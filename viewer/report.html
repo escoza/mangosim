@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+{{if $.Shell}}<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">{{else}}<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'">{{end}}
+<link rel="stylesheet" href="report.css">
+<title data-f="test">{{.Test}}</title>
+</head>
+<body>
+<h1>mangosim report</h1>
+<nav><a href="#failed">What failed</a><a href="#reproduce">Reproduce</a><a href="#environment">Environment</a><a href="#params">Run parameters</a><a href="#output">Output</a><a href="#trace">Trace</a></nav>
+{{if $.Shell}}<p id="status">This page draws the report in your browser. It needs JavaScript and an HTTP address. Without JavaScript, open index.html. From a downloaded copy, run: mangosim serve &lt;this directory&gt;</p>{{end}}
+{{if $.Shell}}<main hidden data-doc="run.json" data-format="mangosim-report/1" data-cap="4194304">{{else}}<main data-doc="run.json" data-format="mangosim-report/1" data-cap="4194304">{{end}}
+<h2 id="failed">What failed</h2>
+<table>
+<tr><th>Test</th><td class="mono" data-f="test">{{.Test}}</td></tr>
+<tr><th>Package</th><td class="mono" data-f="pkg">{{.Pkg}}</td></tr>
+<tr><th>Class</th><td class="fail" data-f="class">{{.Class}}</td></tr>
+<tr><th>Reason</th><td data-f="reason">{{.Reason}}</td></tr>
+</table>
+
+<h2 id="reproduce">Reproduce</h2>
+<p>Run these in a shell; the last line replays the recorded run and shows the same failure.</p>
+<div class="pre">git clone <span data-f="repo">{{.Repo}}</span> src &amp;&amp; cd src &amp;&amp; git checkout <span data-f="commit">{{.Commit}}</span>
+{{if or $.Shell (on .Tool.InstallVersion)}}<span data-if="tool.install_version">GOTOOLCHAIN=<span data-f="tool.go">{{.Tool.Go}}</span> go install go.escoza.com/mangosim/cmd/mangosim@<span data-f="tool.install_version">{{.Tool.InstallVersion}}</span></span>{{end}}{{if or $.Shell (off .Tool.InstallVersion)}}<span data-unless="tool.install_version">build mangosim at <span data-f="tool.host">{{.Tool.Host}}</span> with <span data-f="tool.go">{{.Tool.Go}}</span></span>{{end}}
+mangosim replay BUNDLE        (BUNDLE: a directory holding this page's run.json, trace.txt and test.wasm)</div>
+
+<h2 id="environment">Environment</h2>
+<table>
+<tr><th>Repository</th><td class="mono" data-f="repo">{{.Repo}}</td></tr>
+<tr><th>Commit</th><td class="mono" data-f="commit">{{.Commit}}</td></tr>
+<tr><th>Seed</th><td class="mono" data-f="seed">{{.Seed}}</td></tr>
+<tr><th>mangosim</th><td class="mono" data-f="tool.host">{{.Tool.Host}}</td></tr>
+<tr><th>Module version</th><td class="mono" data-f="tool.module_version">{{.Tool.ModuleVersion}}</td></tr>
+<tr><th>Go</th><td class="mono" data-f="tool.go">{{.Tool.Go}}</td></tr>
+<tr><th>OS</th><td class="mono" data-f="tool.os">{{.Tool.OS}}</td></tr>
+<tr><th>Architecture</th><td class="mono" data-f="tool.arch">{{.Tool.Arch}}</td></tr>
+<tr><th>Test binary sha256</th><td class="mono" data-f="hashes.guest">{{.Hashes.Guest}}</td></tr>
+<tr><th>Package directory sha256</th><td class="mono" data-f="hashes.mount">{{.Hashes.Mount}}</td></tr>
+<tr><th>Trace sha256</th><td class="mono" data-f="hashes.trace">{{.Hashes.Trace}}</td></tr>
+</table>
+{{if or $.Shell (on .Dirty)}}<p class="warn" data-if="dirty">The package directory had uncommitted changes when this run was recorded; the commit above does not fully describe the code.</p>{{end}}
+<p>Bundle files: <a href="run.json">run.json</a>, <a href="test.wasm">test.wasm</a>, <a href="trace.txt">trace.txt</a>.<span data-each="files" data-except="run.json test.wasm trace.txt">{{range unlinked .Files}}{{if $.Shell}}<template>{{template "also" .}}</template>{{else}}{{template "also" .}}{{end}}{{end}}</span></p>
+<table>
+<thead><tr><th>File</th><th>sha256</th><th>Size (bytes)</th></tr></thead>
+<tbody data-each="files">{{range .Files}}{{if $.Shell}}<template>{{template "file" .}}</template>{{else}}{{template "file" .}}{{end}}{{end}}</tbody>
+</table>
+
+<h2 id="params">Run parameters</h2>
+<h3>Args</h3>
+<table>
+<tbody data-each="args">{{range .Args}}{{if $.Shell}}<template>{{template "kv" .}}</template>{{else}}{{template "kv" .}}{{end}}{{end}}</tbody>
+</table>
+<h3>Exec</h3>
+<table>
+<tbody data-each="exec">{{range .Exec}}{{if $.Shell}}<template>{{template "kv" .}}</template>{{else}}{{template "kv" .}}{{end}}{{end}}</tbody>
+</table>
+<h3>Env</h3>
+<table>
+<tbody data-each="env">{{range .Env}}{{if $.Shell}}<template>{{template "kv" .}}</template>{{else}}{{template "kv" .}}{{end}}{{end}}</tbody>
+</table>
+
+<h2 id="output">Output</h2>
+<div class="pre" data-f="output.head">{{.Output.Head}}</div>
+{{if or $.Shell (on .Output.OmittedLines)}}<p data-if="output.omitted_lines">... <span data-f="output.omitted_lines">{{.Output.OmittedLines}}</span> lines of output omitted here ...</p>{{end}}
+<div class="pre" data-f="output.tail">{{.Output.Tail}}</div>
+
+<h2 id="trace">Trace</h2>
+<p>The complete trace is <a href="trace.txt">trace.txt</a> in the bundle: <span data-f="trace.bytes">{{.Trace.Bytes}}</span> bytes, <span data-f="trace.lines">{{.Trace.Lines}}</span> lines.</p>
+<div class="pre" data-slice="first" data-file="trace.txt" data-cut="trace">{{.TraceFirst}}</div>
+{{if or $.Shell (on .Trace.OmittedLines)}}<p data-if="trace.omitted_lines">... <span data-f="trace.omitted_lines">{{.Trace.OmittedLines}}</span> lines omitted here; trace.txt in the bundle is complete ...</p>{{end}}
+<div class="pre" data-slice="last" data-file="trace.txt" data-cut="trace">{{.TraceLast}}</div>
+{{if or $.Shell (on .Analysis)}}<section data-if="analysis">
+<p class="warn">AI-drafted analysis. Not checked by a person. Compare it with the evidence above.</p>
+<div class="pre" data-f="analysis">{{.Analysis}}</div>
+</section>{{end}}
+</main>
+<footer>{{if $.Shell}}<a href="index.html">The same report, drawn without JavaScript</a>{{else}}<a href="client.html">The same report, drawn in your browser</a>{{end}}</footer>
+{{if $.Shell}}<script src="report.js"></script>{{end}}
+</body>
+</html>
+{{define "kv"}}<tr><td class="mono" data-f="key">{{.Key}}</td><td class="mono" data-f="value">{{.Value}}</td></tr>{{end}}
+{{define "file"}}<tr><td class="mono" data-f="name">{{.Name}}</td><td class="mono" data-f="sha256">{{.SHA256}}</td><td class="mono" data-f="size">{{.Size}}</td></tr>{{end}}
+{{define "also"}} This bundle also holds: <span class="mono" data-f="name">{{.Name}}</span>.{{end}}

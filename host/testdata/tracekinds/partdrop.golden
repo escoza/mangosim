@@ -1,0 +1,446 @@
+== partdrop cell 0
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 deliver 1B fd0c5087 to n0.0
+1.004137712 net   conn=1 deliver 1B fc0c4ef4 to n1.0
+1.004137712 sim   quiescent: nothing left to do
+1.004137712 n0.0  exit 137
+1.004137712 n1.0  exit 137
+== partdrop cell 1
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+1.004137712 net   conn=1 data to aborted socket: RST to n0.0 lost to partition
+1.204137712 net   conn=1 retransmit lost to partition (tick 1)
+1.604137712 net   conn=1 retransmit answered by RST from aborted socket at n1.0
+1.605137712 net   conn=1 RST to n0.0
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 2
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+1.604137712 net   conn=1 data to aborted socket: RST to n0.0 at 1.605137712s
+1.605137712 net   conn=1 RST to n0.0
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 3
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+1.004137712 net   conn=1 data to aborted socket: RST to n0.0 lost to partition
+1.004186386 net   conn=1 data to aborted socket: RST to n0.0 lost to partition
+1.204137712 net   conn=1 retransmit lost to partition (tick 1)
+1.604137712 net   conn=1 retransmit answered by RST from aborted socket at n1.0
+1.605137712 net   conn=1 RST to n0.0
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 4
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+1.004137712 net   conn=1 data to aborted socket: RST to n0.0 lost to partition
+1.204137712 net   conn=1 retransmit lost to partition (tick 1)
+1.604137712 net   conn=1 retransmit lost to partition (tick 2)
+2.404137712 net   conn=1 retransmit lost to partition (tick 3)
+4.004137712 net   conn=1 retransmit lost to partition (tick 4)
+7.204137712 net   conn=1 retransmit lost to partition (tick 5)
+13.604137712 net   conn=1 retransmit lost to partition (tick 6)
+26.404137712 net   conn=1 retransmit lost to partition (tick 7)
+52.004137712 net   conn=1 retransmit answered by RST from aborted socket at n1.0
+52.005137712 net   conn=1 RST to n0.0
+60.000000000 sim   stop
+60.000000000 n0.0  exit 137
+60.000000000 n1.0  exit 137
+== partdrop cell 5
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+1.004137712 net   conn=1 data to aborted socket: RST to n0.0 lost to partition
+1.204137712 net   conn=1 retransmit lost to partition (tick 1)
+1.604137712 net   conn=1 retransmit lost to partition (tick 2)
+2.404137712 net   conn=1 retransmit lost to partition (tick 3)
+4.004137712 net   conn=1 retransmit lost to partition (tick 4)
+7.204137712 net   conn=1 retransmit lost to partition (tick 5)
+13.604137712 net   conn=1 retransmit lost to partition (tick 6)
+26.404137712 net   conn=1 retransmit lost to partition (tick 7)
+52.004137712 net   conn=1 retransmit lost to partition (tick 8)
+103.204137712 net   conn=1 retransmit lost to partition (tick 9)
+205.604137712 net   conn=1 retransmit lost to partition (tick 10)
+325.604137712 net   conn=1 retransmit lost to partition (tick 11)
+445.604137712 net   conn=1 retransmit lost to partition (tick 12)
+565.604137712 net   conn=1 retransmit lost to partition (tick 13)
+685.604137712 net   conn=1 retransmit lost to partition (tick 14)
+805.604137712 net   conn=1 retransmit lost to partition (tick 15)
+925.604137712 net   conn=1 retransmit timeout at n0.0
+930.000000000 sim   stop
+930.000000000 n0.0  exit 137
+930.000000000 n1.0  exit 137
+== partdrop cell 6
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+1.004137712 net   conn=1 data to aborted socket: RST to n0.0 lost to partition
+1.200000000 n1.0  KILL (power loss)
+1.200000000 n1.0  exit 137
+1.200000000 n1.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+925.604137712 net   conn=1 retransmit timeout at n0.0
+930.000000000 sim   stop
+930.000000000 n0.0  exit 137
+== partdrop cell 7
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+1.200000000 n1.0  KILL (power loss)
+1.200000000 n1.0  exit 137
+1.200000000 n1.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+1.604137712 net   conn=1 FIN to aborted socket: n1.0 powered off, no RST
+926.204137712 net   conn=1 retransmit timeout at n0.0
+930.000000000 sim   stop
+930.000000000 n0.0  exit 137
+== partdrop cell 8
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+1.004137712 net   conn=1 data to aborted socket: RST to n0.0 lost to partition
+1.200000000 n1.0  KILL (power loss)
+1.200000000 n1.0  exit 137
+1.200000000 n1.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+2.000000000 n1.1  spawn
+2.050000000 n1.1  dial n0:9000 conn=2 fd=4 syn@2.054186386s
+2.054186386 net   conn=2 SYN arrived at n0:9000
+2.404137712 net   conn=1 retransmit answered by RST from restarted n1.0
+2.405137712 net   conn=1 RST to n0.0
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.1  exit 137
+== partdrop cell 9
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+1.200000000 n1.0  KILL
+1.200000000 n1.0  exit 137
+1.604137712 net   conn=1 data to aborted socket: RST to n0.0 at 1.605137712s
+1.605137712 net   conn=1 RST to n0.0
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+== partdrop cell 10
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 deliver 1B fd0c5087 to n0.0
+2.000000000 n0.0  | FINAL read=deadline t=2000
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 11
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 12
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+605.000000000 sim   stop
+605.000000000 n0.0  exit 137
+605.000000000 n1.0  exit 137
+== partdrop cell 13
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 deliver 1B fd0c5087 to n0.0
+1.004137712 net   conn=1 FIN to n1.0
+1.004137712 n1.0  | FINAL read=eof t=1004
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 14
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+1.004137712 net   conn=1 FIN to aborted socket: RST to n0.0 lost to partition
+1.204137712 net   conn=1 retransmit lost to partition (tick 1)
+1.604137712 net   conn=1 retransmit answered by RST from aborted socket at n1.0
+1.605137712 net   conn=1 RST to n0.0
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 15
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 deliver 1B fd0c5087 to n0.0
+1.000000000 net   conn=1 close by n0.0: RST (unread 1B)
+1.000000000 n0.0  | FINAL closed t=1000
+1.001000000 net   conn=1 RST to n1.0
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 16
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+1.000000000 net   conn=1 close by n0.0: FIN
+1.004137712 net   conn=1 FIN to aborted socket: RST to n0.0 lost to partition
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 17
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.600000000 net   held SYN n1->n0 by partition until 700ms
+0.600000000 n1.0  dial n0:9000 conn=1 fd=4 syn@704.077493ms
+0.600000000 net   held seg n1->n0 by partition until 700ms
+0.704077493 net   conn=1 SYN arrived at n0:9000
+0.704077493 n0.0  accept conn=1 fd=5
+0.704077493 net   conn=1 deliver 1B fd0c5087 to n0.0
+0.708215205 net   conn=1 deliver 5B 4f9f2cab to n1.0
+3.000000000 n0.0  | FINAL accepted=1
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 18
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.600000000 net   held SYN n1->n0 by partition until 1.5s
+0.600000000 n1.0  dial n0:9000 conn=1 fd=4 syn@1.504077493s
+0.600000000 net   held seg n1->n0 by partition until 1.5s
+1.504077493 net   conn=1 SYN arrived at n0:9000
+1.504077493 n0.0  accept conn=1 fd=5
+1.504077493 net   conn=1 deliver 1B fd0c5087 to n0.0
+1.508215205 net   conn=1 deliver 5B 4f9f2cab to n1.0
+3.000000000 n0.0  | FINAL accepted=1
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 19
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 801ms (RTO backoff 1)
+0.801000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+0.801000000 net   conn=1 RST to n1.0
+0.801000000 n1.0  | FINAL read=reset t=801
+2.104137712 net   conn=1 data to aborted socket: RST to n0.0 at 2.105137712s
+2.105137712 net   conn=1 RST to n0.0
+3.500000000 sim   stop
+3.500000000 n0.0  exit 137
+3.500000000 n1.0  exit 137
+== partdrop cell 20
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 1.2s (RTO backoff 1)
+1.200000000 net   conn=1 resend 1B n1->n0 still cut, next due 2s (RTO backoff 2)
+2.000000000 net   conn=1 resend 1B n1->n0 still cut, next due 3.6s (RTO backoff 3)
+3.600000000 net   conn=1 deliver 1B fd0c5087 to n0.0
+5.000000000 n0.0  | FINAL read=deadline t=5000
+6.000000000 sim   stop
+6.000000000 n0.0  exit 137
+6.000000000 n1.0  exit 137
+== partdrop cell 21
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.600000000 net   conn=1 DROP 1B n1->n0 (partition)
+0.600000000 net   conn=1 resend 1B n1->n0 due 800ms (RTO)
+0.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 1.2s (RTO backoff 1)
+1.200000000 net   conn=1 resend 1B n1->n0 still cut, next due 2s (RTO backoff 2)
+2.000000000 net   conn=1 resend 1B n1->n0 still cut, next due 3.6s (RTO backoff 3)
+3.600000000 net   conn=1 resend 1B n1->n0 still cut, next due 6.8s (RTO backoff 4)
+6.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 13.2s (RTO backoff 5)
+13.200000000 net   conn=1 resend 1B n1->n0 still cut, next due 26s (RTO backoff 6)
+26.000000000 net   conn=1 resend 1B n1->n0 still cut, next due 51.6s (RTO backoff 7)
+51.600000000 net   conn=1 resend 1B n1->n0 still cut, next due 1m42.8s (RTO backoff 8)
+102.800000000 net   conn=1 resend 1B n1->n0 still cut, next due 3m25.2s (RTO backoff 9)
+205.200000000 net   conn=1 resend 1B n1->n0 still cut, next due 5m25.2s (RTO backoff 10)
+325.200000000 net   conn=1 resend 1B n1->n0 still cut, next due 7m25.2s (RTO backoff 11)
+445.200000000 net   conn=1 resend 1B n1->n0 still cut, next due 9m25.2s (RTO backoff 12)
+565.200000000 net   conn=1 resend 1B n1->n0 still cut, next due 11m25.2s (RTO backoff 13)
+685.200000000 net   conn=1 resend 1B n1->n0 still cut, next due 13m25.2s (RTO backoff 14)
+805.200000000 net   conn=1 resend 1B n1->n0 still cut, next due 15m25.2s (RTO backoff 15)
+925.200000000 net   conn=1 DROP 1B n1->n0 (RTO resend across partition: n1.0 gives up)
+925.200000000 net   conn=1 RST to n1.0
+925.200000000 n1.0  | FINAL read=reset t=925200
+930.000000000 sim   stop
+930.000000000 n0.0  exit 137
+930.000000000 n1.0  exit 137

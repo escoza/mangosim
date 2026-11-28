@@ -1,0 +1,333 @@
+{
+ "row": "D1,D2,P2",
+ "fs": "ext4",
+ "kernel": "6.1.0-54-cloud-amd64",
+ "mkfs": "mkfs.ext4 -q -F -E lazy_itable_init=0,lazy_journal_init=0 \u003c512M image\u003e",
+ "mount": "rw,relatime",
+ "tool": "mke2fs 1.47.0 (5-Feb-2023); Library version: 1.02.185 (2022-05-18)",
+ "date": "2026-11-05",
+ "env": {
+  "dumpe2fs_h": "Filesystem volume name:   \u003cnone\u003e\nFilesystem magic number:  0xEF53\nFilesystem revision #:    1 (dynamic)\nFilesystem features:      has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum\nFilesystem flags:         signed_directory_hash \nDefault mount options:    user_xattr acl\nFilesystem state:         clean\nErrors behavior:          Continue\nFilesystem OS type:       Linux\nInode count:              32768\nBlock count:              131072\nReserved block count:     6553\nOverhead clusters:        6347\nFree blocks:              124719\nFree inodes:              32757\nFirst block:              0\nBlock size:               4096\nFragment size:            4096\nGroup descriptor size:    64\nReserved GDT blocks:      63\nBlocks per group:         32768\nFragments per group:      32768\nInodes per group:         8192\nInode blocks per group:   512\nFlex block group size:    16\nMaximum mount count:      -1\nCheck interval:           0 (\u003cnone\u003e)\nReserved blocks uid:      0 (user root)\nReserved blocks gid:      0 (group root)\nFirst inode:              11\nInode size:\t          256\nRequired extra isize:     32\nDesired extra isize:      32\nJournal inode:            8\nDefault directory hash:   half_md4\nJournal backup:           inode blocks\nJournal features:         (none)\nTotal journal size:       16M\nTotal journal blocks:     4096\nMax transaction length:   4096\nFast commit length:       0\nJournal start:            0",
+  "ext4_options": "rw\nbsddf\nnogrpid\nblock_validity\ndioread_nolock\nnodiscard\ndelalloc\nnowarn_on_error\njournal_checksum\nbarrier\nauto_da_alloc\nuser_xattr\nacl\nnoquota\nresuid=0\nresgid=0\nerrors=continue\ncommit=5\nmin_batch_time=0\nmax_batch_time=15000\nstripe=0\ndata=ordered\ninode_readahead_blks=32\ninit_itable=10\nmax_dir_size_kb=0",
+  "fua.dm": "1",
+  "proc_mounts": "/dev/mapper/\u003clw\u003e \u003cwork\u003e/live ext4 rw,relatime 0 0",
+  "uname_v": "#1 SMP PREEMPT_DYNAMIC Debian 6.1.190-1 (2026-10-16)",
+  "vm.dirty_background_bytes": "0",
+  "vm.dirty_background_ratio": "10",
+  "vm.dirty_bytes": "0",
+  "vm.dirty_expire_centisecs": "3000",
+  "vm.dirty_ratio": "20",
+  "vm.dirty_writeback_centisecs": "500",
+  "write_cache.data_loop": "write back",
+  "write_cache.dm": "write back",
+  "write_cache.log_loop": "write back"
+ },
+ "obs": [
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "2",
+    "mark": "n0",
+    "n_s": "0",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "1008",
+    "mark": "n1",
+    "n_s": "1",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "5018",
+    "mark": "n5",
+    "n_s": "5",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "10023",
+    "mark": "n10",
+    "n_s": "10",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "30046",
+    "mark": "n30",
+    "n_s": "30",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "45076",
+    "mark": "n45",
+    "n_s": "45",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "status": "OK"
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "entries": "50",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "-",
+    "file": "absent",
+    "mark": "n0",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "-",
+    "state": "flushed",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "-",
+    "file": "absent",
+    "mark": "n1",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "-",
+    "state": "flushed",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "-",
+    "file": "absent",
+    "mark": "n5",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "-",
+    "state": "flushed",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "n10",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "4096",
+    "state": "flushed",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "n30",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "4096",
+    "state": "flushed",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "4096",
+    "state": "flushed",
+    "variant": "newfile_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "status": "OK"
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "3",
+    "mark": "n0",
+    "n_s": "0",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "1004",
+    "mark": "n1",
+    "n_s": "1",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "5020",
+    "mark": "n5",
+    "n_s": "5",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "10024",
+    "mark": "n10",
+    "n_s": "10",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "30102",
+    "mark": "n30",
+    "n_s": "30",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "45077",
+    "mark": "n45",
+    "n_s": "45",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "status": "OK"
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "entries": "58",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "-",
+    "file": "absent",
+    "mark": "n0",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "-",
+    "state": "flushed",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "-",
+    "file": "absent",
+    "mark": "n1",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "-",
+    "state": "flushed",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "-",
+    "file": "absent",
+    "mark": "n5",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "-",
+    "state": "flushed",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "n10",
+    "mount": "ok",
+    "nd_dir": "yes",
+    "size": "4096",
+    "state": "flushed",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "n30",
+    "mount": "ok",
+    "nd_dir": "yes",
+    "size": "4096",
+    "state": "flushed",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "yes",
+    "size": "4096",
+    "state": "flushed",
+    "variant": "newdir_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "status": "OK"
+  }
+ ]
+}

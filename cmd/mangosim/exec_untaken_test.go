@@ -1,0 +1,372 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go.escoza.com/mangosim/disk"
+	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/shrink"
+)
+
+// The plan document's code step 9: a run of an
+// unedited MANGOSIM_PLAN whose disk-enospc event was untaken is refused with
+// a message naming the plan event, its op and the -fs profile; a run with
+// none (or no result) is not.
+func TestPlanUntakenErr(t *testing.T) {
+	if err := planUntakenErr(nil); err != nil {
+		t.Fatalf("nil result: %v", err)
+	}
+	d := disk.New(disk.Mode{FS: disk.FSExt4}, rand.New(rand.NewPCG(1, 2)))
+	r := &host.Result{Disks: []*disk.FS{d}, OpFaults: []host.FaultEvent{{ID: 1, Kind: host.FDiskEIO, Op: 3, Nodes: []int{0}}}}
+	if err := planUntakenErr(r); err != nil {
+		t.Fatalf("no untaken event: %v", err)
+	}
+	r.PlanUntaken = []host.FaultEvent{{ID: 7, Kind: host.FDiskENOSPC, Op: 12, Nodes: []int{0}}, {ID: 9, Kind: host.FDiskENOSPC, Op: 20, Nodes: []int{0}}}
+	err := planUntakenErr(r)
+	want := "plan event 7 (disk-enospc at disk op 12) cannot be taken by that op under -fs ext4: the plan predates the per-profile ENOSPC rule; re-record it"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v\nwant %s", err, want)
+	}
+	r.PlanUntaken[0].Nodes = []int{5}
+	if err := planUntakenErr(r); err == nil || !strings.Contains(err.Error(), "-fs ?") {
+		t.Fatalf("node without a disk: %v", err)
+	}
+}
+
+// untakenPlan is a MANGOSIM_FAULTS=disk plan at seed with one disk-enospc
+// event, on TestWriteFsyncRead's disk op 4. Under exec's posix profile
+// that op cannot take ENOSPC (it allocates no block), while its ops 0-3
+// can: a probe of one-event plans on ops 0-29 at seed 3 gave rc 2 (the
+// event untaken) on op 4 and rc 1 (fault-fail, the event taken) on 0-3.
+func untakenPlan(seed uint64) *host.Plan {
+	return &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: seed, Args: []string{"MANGOSIM_FAULTS=disk"},
+		Faults: []host.FaultEvent{{ID: 0, Kind: host.FDiskENOSPC, Nodes: []int{0}, Op: 4}}}
+}
+
+// The plan document's code step 9, end to end: mangosim
+// exec refuses a MANGOSIM_PLAN run whose disk-enospc event was untaken (runOne
+// returns planUntakenErr: exit 2, the message names the plan event), and
+// mangosim shrink -exec refuses a trace whose recorded plan has one on its
+// first, unedited run (exit 2, "mangosim shrink: <trace>: plan event ...").
+func TestPlanUntakenExecShrink(t *testing.T) {
+	wasm := faultsFixture(t)
+	const test = "TestWriteFsyncRead"
+	planFile := filepath.Join(t.TempDir(), "untaken.json")
+	if err := os.WriteFile(planFile, untakenPlan(3).Marshal(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// runExec's call, kept here for its stderr (where the refusal goes).
+	env := map[string]string{"MANGOSIM_PLAN": planFile, "MANGOSIM_OUT": t.TempDir()}
+	t.Chdir(filepath.Join(testWd, faultsDir))
+	var eo, ee bytes.Buffer
+	rc := execMain([]string{wasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.run=^" + test + "$"}, func(k string) string { return env[k] }, &eo, &ee)
+	if rc != 2 || !strings.Contains(ee.String(), "mangosim exec: ") || !strings.Contains(ee.String(), "plan event 0 (disk-enospc at disk op 4) cannot be taken by that op under -fs posix") {
+		t.Fatalf("mangosim exec MANGOSIM_PLAN=%s: rc %d, want 2 and the untaken-event refusal\n%s%s", planFile, rc, eo.String(), ee.String())
+	}
+
+	// shrink -exec: a recorded fault-fail trace of the same test, its
+	// header's plan swapped for the untaken one through the host's own
+	// header marshal (the seed kept, so only the plan differs).
+	_, out, rep := runExec(t, faultsDir, wasm, map[string]string{"MANGOSIM_FAULTS": "disk", "MANGOSIM_SEEDS": "1:12", "MANGOSIM_J": "4"}, "-test.run=^"+test+"$")
+	tt := testByName(rep, test)
+	if tt == nil || firstSeed(tt, clsFaultFail) == nil {
+		t.Fatalf("no fault-fail seed of %s\n%s", test, out)
+	}
+	rec := firstSeed(tt, clsFaultFail)
+	h, body, err := host.ParseTraceFile(readTraceBytes(t, rec.Trace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Plan == nil {
+		t.Fatalf("%s: no plan in the header", rec.Trace)
+	}
+	p := untakenPlan(h.Plan.Seed)
+	p.Args = h.Plan.Args
+	h.Plan = p
+	trace := filepath.Join(t.TempDir(), "trace.txt")
+	if err := os.WriteFile(trace, h.Marshal(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var so, se bytes.Buffer
+	shrunk := filepath.Join(t.TempDir(), "shrunk.json")
+	rc = shrinkCmd([]string{"-exec", trace, "-o", shrunk, "-budget", "10", "-q"}, &so, &se)
+	want := "mangosim shrink: " + trace + ": plan event "
+	if rc != 2 || !strings.Contains(se.String(), want) || !strings.Contains(se.String(), "cannot be taken by that op") {
+		t.Fatalf("mangosim shrink -exec: rc %d, want 2 and %q\n%s%s", rc, want, so.String(), se.String())
+	}
+	if _, err := os.Stat(shrunk); err == nil {
+		t.Errorf("refused shrink wrote %s", shrunk)
+	}
+}
+
+// #894 r1 item 5, end to end: a shrink whose -budget runs out on a kept
+// candidate with an untaken disk-enospc event writes a plan without it,
+// and the replay of that plan is accepted by mangosim exec. The plan is three
+// events on TestIgnoresWriteErrors's first round (ops 0-1 its t.TempDir
+// mkdirs, op 2 the create, ops 3-5 its first three 1000-byte writes):
+// C, ENOSPC on write 1 (it lands nothing, so write 2 starts at offset 0
+// and needs a block); B, ENOSPC on write 2 (taken in the original run); A,
+// EIO on write 3 (the test ignores write errors, so A alone fails it on
+// the contents). ddmin's first candidate drops C: write 1 lands, write 2
+// stays in its allocated block and cannot take ENOSPC, so B goes untaken
+// while A still fails the run. -budget 3 (the original, that candidate,
+// the final check) stops there with B in the best candidate.
+func TestShrinkDropsUntaken(t *testing.T) {
+	wasm := faultsFixture(t)
+	const test = "TestIgnoresWriteErrors"
+	_, out, rep := runExec(t, faultsDir, wasm, map[string]string{"MANGOSIM_FAULTS": "disk", "MANGOSIM_SEEDS": "1:12", "MANGOSIM_J": "4"}, "-test.run=^"+test+"$")
+	tt := testByName(rep, test)
+	if tt == nil || firstSeed(tt, clsFaultFail) == nil {
+		t.Fatalf("no fault-fail seed of %s\n%s", test, out)
+	}
+	rec := firstSeed(tt, clsFaultFail)
+	h, body, err := host.ParseTraceFile(readTraceBytes(t, rec.Trace))
+	if err != nil || h.Plan == nil {
+		t.Fatalf("%s: %v, plan %v", rec.Trace, err, h.Plan)
+	}
+	h.Plan = &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: h.Plan.Seed, Args: h.Plan.Args,
+		Faults: []host.FaultEvent{
+			{ID: 0, Kind: host.FDiskENOSPC, Nodes: []int{0}, Op: 3},
+			{ID: 1, Kind: host.FDiskENOSPC, Nodes: []int{0}, Op: 4},
+			{ID: 2, Kind: host.FDiskEIO, Nodes: []int{0}, Op: 5},
+		}}
+	trace := filepath.Join(t.TempDir(), "trace.txt")
+	if err := os.WriteFile(trace, h.Marshal(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var so, se bytes.Buffer
+	shrunk := filepath.Join(t.TempDir(), "shrunk.json")
+	rc := shrinkCmd([]string{"-exec", trace, "-o", shrunk, "-budget", "3", "-merge=false"}, &so, &se)
+	msg := so.String() + se.String()
+	// The precondition: the kept candidate's run left B untaken.
+	if !strings.Contains(se.String(), "candidate: plan event 1 (disk-enospc at disk op 4) cannot be taken by that op under -fs posix") {
+		t.Fatalf("the candidate without C did not leave B untaken (the fixture's op layout moved?): rc %d\n%s", rc, msg)
+	}
+	if rc != 0 || !strings.Contains(so.String(), ": 3 -> 1 faults in 3 runs") || !strings.Contains(so.String(), "mangosim shrink: replay: ") {
+		t.Fatalf("mangosim shrink -exec -budget 3: rc %d, want 0, 3 -> 1 faults and a replay line\n%s", rc, msg)
+	}
+	b, err := os.ReadFile(shrunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := host.ParsePlan(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Faults) != 1 || p.Faults[0].Kind != host.FDiskEIO || p.Faults[0].Op != 5 || !strings.Contains(p.Note, "1 untaken disk-enospc events dropped") {
+		t.Fatalf("written plan: %+v (note %q), want only A (disk-eio at op 5), B dropped", p.Faults, p.Note)
+	}
+	// The replay line's plan through mangosim exec: accepted, the same
+	// fault-fail (not exit 2, re-record it).
+	if rc, pr := replayPlan(t, wasm, shrunk, test); rc != 1 || pr.Class != clsFaultFail {
+		t.Fatalf("replay of the shrunk plan: rc %d, %+v, want 1 (fault-fail)", rc, pr)
+	}
+}
+
+// The shrink's final check fails closed (#894 r1 item 5): a run of the
+// written plan that misses the key (by case too: the match is byte for byte),
+// has no result, or holds an untaken disk-enospc event (which the replay
+// line's mangosim exec refuses) fails it.
+func TestShrinkFinalErr(t *testing.T) {
+	ok := &host.Result{}
+	untaken := &host.Result{PlanUntaken: []host.FaultEvent{{ID: 4, Kind: host.FDiskENOSPC, Op: 9}}}
+	for _, c := range []struct {
+		r         *host.Result
+		got, want string
+		frag      string // "" = passes
+	}{
+		{ok, "fail (x_test.go:3)", "fail (x_test.go:3)", ""},
+		{ok, "pass", "fail (x_test.go:3)", `did NOT reproduce "fail (x_test.go:3)" on its final check (got "pass")`},
+		// A key that differs only in case (its class, its file, its panic
+		// text) is another failure, both ways.
+		{ok, "FAIL (x_test.go:3)", "fail (x_test.go:3)", `did NOT reproduce "fail (x_test.go:3)" on its final check (got "FAIL (x_test.go:3)")`},
+		{ok, "fail (x_test.go:3)", "FAIL (x_test.go:3)", `did NOT reproduce "FAIL (x_test.go:3)" on its final check (got "fail (x_test.go:3)")`},
+		{ok, "fail (X_test.go:3)", "fail (x_test.go:3)", `did NOT reproduce "fail (x_test.go:3)" on its final check (got "fail (X_test.go:3)")`},
+		{ok, "fail (x_test.go:3)", "fail (X_test.go:3)", `did NOT reproduce "fail (X_test.go:3)" on its final check (got "fail (x_test.go:3)")`},
+		{ok, "fail (x_test.go:3; panic: EOF)", "fail (x_test.go:3; panic: eof)", `did NOT reproduce "fail (x_test.go:3; panic: eof)" on its final check (got "fail (x_test.go:3; panic: EOF)")`},
+		{ok, "fail (x_test.go:3; panic: eof)", "fail (x_test.go:3; panic: EOF)", `did NOT reproduce "fail (x_test.go:3; panic: EOF)" on its final check (got "fail (x_test.go:3; panic: eof)")`},
+		{nil, "fail (x_test.go:3)", "fail (x_test.go:3)", "did NOT reproduce"},
+		{untaken, "fail (x_test.go:3)", "fail (x_test.go:3)", "did NOT pass its final check: plan event 4 (disk-enospc at disk op 9) cannot be taken"},
+	} {
+		got := shrinkFinalErr(c.r, c.got, c.want)
+		if (c.frag == "") != (got == "") || !strings.Contains(got, c.frag) {
+			t.Errorf("shrinkFinalErr(%v, %q, %q) = %q, want %q", c.r != nil, c.got, c.want, got, c.frag)
+		}
+	}
+}
+
+// dropUntaken removes exactly the disk-enospc events at the untaken ops:
+// not another kind at the same op, not an enospc at another op.
+func TestDropUntaken(t *testing.T) {
+	p := &host.Plan{Faults: []host.FaultEvent{
+		{ID: 0, Kind: host.FDiskENOSPC, Op: 3},
+		{ID: 1, Kind: host.FDiskEIO, Op: 4},
+		{ID: 2, Kind: host.FDiskENOSPC, Op: 4},
+		{ID: 3, Kind: host.FDiskENOSPC, Op: 7},
+		{ID: 4, Kind: host.FDiskENOSPC, Op: 9},
+	}}
+	if n := dropUntaken(p, nil); n != 0 || len(p.Faults) != 5 {
+		t.Fatalf("no untaken events: dropped %d, left %d", n, len(p.Faults))
+	}
+	n := dropUntaken(p, []host.FaultEvent{{ID: 2, Kind: host.FDiskENOSPC, Op: 4}, {ID: -1, Kind: host.FDiskENOSPC, Op: 9}})
+	var ids []int
+	for _, f := range p.Faults {
+		ids = append(ids, f.ID)
+	}
+	if n != 2 || fmt.Sprint(ids) != "[0 1 3]" {
+		t.Fatalf("dropped %d, left %v, want 2 and [0 1 3]", n, ids)
+	}
+}
+
+// writeShrunkPlan writes the best plan with its note (the trace, faults
+// kept of the start's, runs; dropped untaken events; derived steps) and
+// reads back the file it wrote. Each row's note is written out.
+func TestWriteShrunkPlan(t *testing.T) {
+	two := &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: 1, Faults: []host.FaultEvent{
+		{ID: 0, Kind: host.FDiskEIO, Op: 4},
+		{ID: 1, Kind: host.FDiskENOSPC, Op: 7},
+	}}
+	for _, r := range []struct {
+		name    string
+		derived []string
+		untaken []host.FaultEvent
+		faults  int
+		note    string
+	}{
+		{"plain", nil, nil, 2, "shrunk from tr.txt: 2 of 5 faults, 9 runs"},
+		{"untaken", nil, []host.FaultEvent{{Kind: host.FDiskENOSPC, Op: 7}}, 1, "shrunk from tr.txt: 1 of 5 faults, 9 runs; 1 untaken disk-enospc events dropped"},
+		{"derived", []string{"merge 0+2"}, nil, 2, "shrunk from tr.txt: 2 of 5 faults, 9 runs; derived: merge 0+2"},
+	} {
+		out := filepath.Join(t.TempDir(), "shrunk.json")
+		res := &shrink.Result{Best: shrink.Candidate{Plan: two.Clone()}, Start: 5, Runs: 9, Derived: r.derived}
+		untaken := map[string][]host.FaultEvent{string(two.Marshal()): r.untaken}
+		best, back, err := writeShrunkPlan("tr.txt", out, res, untaken)
+		if err != nil {
+			t.Fatalf("%s: %v", r.name, err)
+		}
+		if best.Note != r.note || len(best.Faults) != r.faults || best.Derived != (r.derived != nil) {
+			t.Errorf("%s: note %q, %d faults, derived %v; want %q, %d, %v", r.name, best.Note, len(best.Faults), best.Derived, r.note, r.faults, r.derived != nil)
+		}
+		if disk, _ := os.ReadFile(out); string(disk) != string(best.Marshal()) || string(back.Marshal()) != string(best.Marshal()) {
+			t.Errorf("%s: file or read-back differs from the plan written", r.name)
+		}
+		if len(res.Best.Plan.Faults) != 2 {
+			t.Fatalf("%s: the best candidate's plan was edited", r.name)
+		}
+	}
+	if _, _, err := writeShrunkPlan("tr.txt", t.TempDir(), &shrink.Result{Best: shrink.Candidate{Plan: two.Clone()}}, nil); err == nil {
+		t.Error("a directory as -o: no error")
+	}
+}
+
+// writeShrunkOne runs writeShrunkPlan for a start of one fault whose best
+// plan keeps none: the plan it would write has seed 1 and no fault.
+func writeShrunkOne(out string) (best, back *host.Plan, err error) {
+	res := &shrink.Result{Best: shrink.Candidate{Plan: &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: 1}}, Start: 1}
+	return writeShrunkPlan("tr.txt", out, res, nil)
+}
+
+// TestWriteShrunkPlanMode: the plan file written gets 0o644 less the umask, as
+// os.WriteFile gives (ref, made beside it with 0o777, is the umask's answer),
+// never a mode only its writer can read. The umask is read from ref, never
+// set: it is process-wide (TestExportDirMode).
+func TestWriteShrunkPlanMode(t *testing.T) {
+	dir := t.TempDir()
+	ref := filepath.Join(dir, "ref")
+	if err := os.WriteFile(ref, nil, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	perm := func(p string) os.FileMode {
+		t.Helper()
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Mode().Perm()
+	}
+	want, bug := perm(ref)&0o644, perm(ref)&0o600
+	if want == bug {
+		t.Skipf("umask leaves 0o644 at %v, the mode of a 0o600 plan: no case tells them apart", want)
+	}
+	out := filepath.Join(dir, "shrunk.json")
+	if _, _, err := writeShrunkOne(out); err != nil {
+		t.Fatal(err)
+	}
+	if got := perm(out); got != want {
+		t.Errorf("the written plan: mode %v, want %v (0o644 less the umask)", got, want)
+	}
+}
+
+// TestWriteShrunkPlanWriteErr: -o names an old valid plan this process cannot
+// write. writeShrunkPlan is an error: with none, its read-back hands the final
+// run the old plan, and the replay line names a file that was never shrunk.
+// The old plan is 0o444, so root skips the row: root writes a 0o444 file.
+func TestWriteShrunkPlanWriteErr(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a 0o444 file: no case")
+	}
+	out := filepath.Join(t.TempDir(), "shrunk.json")
+	old := &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: 7}
+	if err := os.WriteFile(out, old.Marshal(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(out, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	// The case itself, checked where it is used: the write fails, and the
+	// old plan still reads back whole and valid.
+	if err := os.WriteFile(out, []byte("x"), 0o644); err == nil {
+		t.Skipf("euid %d writes a 0o444 file: no case", os.Geteuid())
+	}
+	b, err := os.ReadFile(out)
+	if p, perr := host.ParsePlan(b); err != nil || perr != nil || p.Seed != old.Seed {
+		t.Fatalf("the old plan at %s no longer reads back whole and valid (read %v, parse %v): no case", out, err, perr)
+	}
+	_, back, err := writeShrunkOne(out)
+	if err == nil {
+		t.Fatalf("no error, though the write to %s failed: the final run would replay the old plan (read back is the old plan: %v)", out, back != nil && back.Seed == old.Seed)
+	}
+}
+
+// TestShrinkExecOutUnwritable: shrink -exec with -o inside a directory this
+// process cannot write to (TestWriteShrunkPlanWriteErr is the same refusal at
+// writeShrunkPlan, on a 0o444 file). The shrunk plan's write fails, and the
+// command exits 2 with that error alone, which names the path: no plan and no
+// replay line, so no final run replays a stale plan or a missing file.
+// TestShrinkExecBareFailKey is the control: the same fixture and command with
+// a writable -o exits 0. Root writes into a 0o555 directory: the permission
+// check does not apply, and the row skips.
+func TestShrinkExecOutUnwritable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a 0o555 directory: the permission check does not apply, no case")
+	}
+	rec := shrinkkeySeed(t)
+	locked := filepath.Join(t.TempDir(), "locked")
+	if err := os.Mkdir(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) }) // last registered, so it runs before TempDir's removal
+	out := filepath.Join(locked, "shrunk.json")
+	// The case, checked where it is used: a user with CAP_DAC_OVERRIDE writes too.
+	if err := os.WriteFile(out, nil, 0o644); err == nil {
+		t.Skipf("euid %d writes into a 0o555 directory: the permission check does not apply, no case", os.Geteuid())
+	}
+	// -budget 2 runs the original only (TestShrinkExecBudgetNote's cut case).
+	var so, se bytes.Buffer
+	rc := shrinkCmd([]string{"-exec", rec.Trace, "-o", out, "-budget", "2", "-q"}, &so, &se)
+	if want := "mangosim shrink: open " + out + ": permission denied\n"; rc != 2 || se.String() != want {
+		t.Errorf("rc %d, stderr %q; want 2 and the write's error alone:\n%s", rc, se.String(), want)
+	}
+	if so.Len() != 0 {
+		t.Errorf("stdout %q; want none: no plan, no replay line", so.String())
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Errorf("a plan was written to %s", out)
+	}
+}

@@ -1,0 +1,11 @@
+exit 2
+--- stdout
+--- stderr
+usage: mangosim check [-v] [-x] [-tags t] [-modfile f] [packages]  (default ./...)
+exit 0 the test binaries build for wasip1; 1 every failure is a native compile error too (same file:line and message), a go vet finding or a pattern not found; 3 a mangosim limit (no native error with its message at its file:line), even beside a 1; 2 mangosim could not tell
+  -modfile string
+    	the go.mod file of both builds (as go test -modfile; the base of the compat overlay)
+  -tags string
+    	the build tags of both builds (as go test -tags; comma-separated)
+  -v	also print the grouped diagnosis and the raw output of both builds
+  -x	print the environment (as mangosim env prints it) and the go commands before running them

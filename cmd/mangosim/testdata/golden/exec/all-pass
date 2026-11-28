@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+mangosim exec: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults: 1 tests x seeds 1:2 (faults none): 1 stable-pass
+mangosim exec: unsupported: 0
+mangosim exec: report $SCRATCH/exec-pass/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/report.md
+PASS
+--- stderr

@@ -1,0 +1,1 @@
+{"seed":2,"ok":true,"trace_sha256":"ac2026f14c15258338bc3df8d71bd004b30e4403a3cb3b3bcf52b081ad071050","violations":0,"virt_end":"1m2.648359422s","faults":["clock-step","kill","pause"],"client_ops":210,"target":"nats","image":"","guest_sha256":"","host":"","go":"","options":null}

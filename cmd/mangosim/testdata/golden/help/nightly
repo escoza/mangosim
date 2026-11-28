@@ -1,0 +1,26 @@
+exit 2
+--- stdout
+--- stderr
+Usage of nightly:
+  -cache string
+    	wazero compile cache dir (default <out>/<target>/cache)
+  -config string
+    	target config (continuous/<target>.yaml)
+  -j int
+    	parallel runs (default NCPU)
+  -out string
+    	output root (default <root>/continuous/out)
+  -ref string
+    	override upstream.ref (a sha, branch or tag)
+  -root string
+    	the mangosim module root (config paths are relative to it) (default ".")
+  -run-id string
+    	run id (default: UTC timestamp)
+  -seeds string
+    	override the night's seed range a:b (state.json is not advanced)
+  -unfreeze
+    	clear a freeze left by a failed control (the controls run again tonight)
+  -wasm string
+    	use this prebuilt guest instead of fetching and building (dry runs, tests)
+  -window duration
+    	override the config's window

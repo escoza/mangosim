@@ -1,0 +1,15 @@
+func skipNoOverlay(t testing.TB, err error) {
+	_, err = stdoverlay.Check("/zoneinfo.zip", nil)
+	t.Skipf("no stdlib overlay for this toolchain: %v", err)
+}
+
+func skipNoOverlayStderr(t testing.TB, rc int, se string) {
+	_ = stdoverlay.Check(se, nil)
+	t.Skipf("no stdlib overlay for this toolchain (exit %d): %s", rc, se)
+}
+
+func a(dir string) {
+	if _, err := envCmd(nil, nil, nil); err != nil {
+		t.Skipf("not in a guard, so still a violation")
+	}
+}

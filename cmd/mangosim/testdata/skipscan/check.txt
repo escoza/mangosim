@@ -1,0 +1,5 @@
+func a(path string) {
+	if _, err := stdoverlay.Check(path, nil); err != nil {
+		t.Skip("overlay check failed")
+	}
+}

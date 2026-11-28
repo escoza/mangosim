@@ -1,0 +1,92 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"testing"
+)
+
+// goldenFile pins the fault fixtures' records (class, faults, trace sha256)
+// for every MANGOSIM_FAULTS profile at seeds 1:6, captured on origin/main
+// before MANGOSIM_FAULT_RATE and MANGOSIM_FAULTS_MIN existed. With both unset the
+// records must be unchanged, except all|disk/TestIgnoresWriteErrors/5,
+// re-recorded for the ENOSPC block rule: seed 5's drawn ENOSPC lands on
+// round 0's last write (off=9000 of a 10000-byte file written in 1000-byte
+// chunks), which stays inside the file's last partly-filled block and so no
+// longer takes ENOSPC; the run passes with the clean trace. The hashes
+// depend on the Go toolchain that builds the guest, so the file records it
+// and a different toolchain skips the comparison (MANGOSIM_UPDATE_GOLDEN=1
+// rewrites the file).
+const goldenFile = "testdata/exec/faults-profiles.golden.json"
+
+type goldenRecs struct {
+	Go   string            `json:"go"`
+	Recs map[string]string `json:"recs"`
+}
+
+func collectProfileRecs(t *testing.T, wasm string) map[string]string {
+	t.Helper()
+	m := map[string]string{}
+	for _, profile := range []string{"none", "disk", "net", "all"} {
+		_, _, rep := runExec(t, faultsDir, wasm, map[string]string{"MANGOSIM_FAULTS": profile, "MANGOSIM_SEEDS": "1:6", "MANGOSIM_J": "4"},
+			"-test.run=^Test(WriteFsyncRead|IgnoresWriteErrors|NoIO|TCPEcho)$")
+		for _, tt := range rep.Tests {
+			for _, s := range tt.Seeds {
+				// A failing run's trace holds the package directory's absolute
+				// path (the failure output), so its hash moves with the
+				// checkout; pass hashes do not.
+				h := s.TraceSHA256
+				if s.Class != clsPass {
+					h = "(path-dependent)"
+				}
+				m[fmt.Sprintf("%s/%s/%d", profile, tt.Name, s.Seed)] = fmt.Sprintf("%s %d %s %s", s.Class, s.FaultsInjected, s.FaultKinds, h)
+			}
+		}
+	}
+	return m
+}
+
+// TestExecFaultsUnsetUnchanged: with MANGOSIM_FAULT_RATE and MANGOSIM_FAULTS_MIN
+// unset, the exec fixtures' trace hashes equal origin/main's.
+func TestExecFaultsUnsetUnchanged(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the fixtures under four profiles")
+	}
+	wasm := faultsFixture(t)
+	got := goldenRecs{Go: goVersion(), Recs: collectProfileRecs(t, wasm)}
+	path := filepath.Join(testWd, goldenFile)
+	if os.Getenv("MANGOSIM_UPDATE_GOLDEN") == "1" {
+		b, _ := json.MarshalIndent(got, "", " ")
+		if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want goldenRecs
+	if err := json.Unmarshal(b, &want); err != nil {
+		t.Fatal(err)
+	}
+	if want.Go != got.Go {
+		t.Skipf("golden recorded with %s, this toolchain is %s: guest hashes differ", want.Go, got.Go)
+	}
+	if len(got.Recs) != len(want.Recs) || len(got.Recs) < 4*4*5 {
+		t.Errorf("%d records, golden has %d", len(got.Recs), len(want.Recs))
+	}
+	var keys []string
+	for k := range want.Recs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if got.Recs[k] != want.Recs[k] {
+			t.Errorf("%s: got %q, origin/main had %q", k, got.Recs[k], want.Recs[k])
+		}
+	}
+}

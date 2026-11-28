@@ -1,0 +1,661 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"go.escoza.com/mangosim/disk"
+	"go.escoza.com/mangosim/host"
+)
+
+// ---- plan, host config and runs ----
+
+// execPrepare parses the options and the test binary, refuses a binary under
+// the mangosim env of another module (execEnvModule), snapshots the package
+// directory and builds the report header; warnings go to stderr.
+func execPrepare(args []string, getenv func(string) string, stderr io.Writer) (*execPlan, error) {
+	o, err := execOptions(getenv)
+	if err != nil {
+		return nil, err
+	}
+	x := &execPlan{o: o, name: args[0]}
+	if x.wasm, err = readWasm(args[0]); err != nil {
+		return nil, err
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	modRoot, pkg, pkgRel := execPackage(dir)
+	if err := execEnvModule(getenv, dir, modRoot, x.wasm); err != nil {
+		return nil, err
+	}
+	if o.out, err = execOutDir(o.out, modRoot, dir, pkg); err != nil {
+		return nil, err
+	}
+	zoneinfo, zoneGuest, zoneWarn, err := execZoneinfo(getenv)
+	if err != nil {
+		return nil, err
+	}
+	if zoneWarn != "" {
+		fmt.Fprintf(stderr, "mangosim exec: warning: %s\n", zoneWarn)
+	}
+	// A binary built with -trimpath carries no checkout or GOROOT path, so
+	// the guest must not see them either: its working directory and time
+	// zone database are at fixed virtual paths, and the same seed gives the
+	// same trace from any checkout or machine. Any other binary keeps the
+	// host paths (its traces hold them anyway, and are as they always were).
+	x.trimmed, x.guestDir, x.zoneinfo = wasmTrimpath(x.wasm), dir, zoneinfo
+	if x.trimmed {
+		x.guestDir = execVirtualDir
+		if zoneinfo != "" {
+			zoneGuest = execVirtualZoneinfo
+		}
+	}
+	mount, err := snapshotDir(dir, x.guestDir, zoneinfo, zoneGuest)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range mount.warns {
+		fmt.Fprintf(stderr, "mangosim exec: warning: %s\n", w)
+	}
+	guestSum := sha256.Sum256(x.wasm)
+	x.rep = &execReport{Package: pkg, pkgRel: pkgRel, Dir: dir, GuestSHA256: hex.EncodeToString(guestSum[:]), MountSHA256: mount.sha, ZoneinfoSHA: mount.zoneSHA, zoneSrc: zoneinfo, zoneGuest: zoneGuest, Host: host.HostVersion(),
+		Seeds: fmt.Sprintf("%d:%d", o.lo, o.hi), Faults: o.faultsLabel(), Timeout: o.timeout.String()}
+	if x.trimmed {
+		x.rep.GuestDir = x.guestDir
+	}
+	x.rep.Net = netNote(x.wasm)
+	if err := x.planGuest(args[1:], mount.files, getenv, stderr); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// planGuest splits the test flags, refuses what the run cannot honour (a
+// -test.run it would run differently, a -test.bench outside MANGOSIM_WHOLE
+// and -test.list,
+// MANGOSIM_SCHED for a binary without the
+// sched set) and sets the guest's environment, disk and the build notes of
+// the report.
+func (x *execPlan) planGuest(testArgs []string, mount []host.File, getenv func(string) string, stderr io.Writer) error {
+	o, rep := x.o, x.rep
+	x.base, x.userRun, x.verbose, x.list = execArgs(testArgs)
+	// A -test.list run only lists names (userList): it runs no test and no
+	// benchmark, so neither refusal applies to it.
+	if !o.whole && x.list == "" {
+		if err := checkRunPattern(x.userRun); err != nil {
+			return err
+		}
+		if err := checkBenchFlag(x.base); err != nil {
+			return err
+		}
+	}
+	x.env = []string{"PWD=" + x.guestDir, "TMPDIR=/tmp"}
+	if x.trimmed && x.zoneinfo != "" {
+		// runtime.GOROOT() is empty in a -trimpath binary, so
+		// time.LoadLocation cannot find <GOROOT>/lib/time/zoneinfo.zip.
+		x.env = append(x.env, "ZONEINFO="+rep.zoneGuest)
+	}
+	if !x.trimmed && x.list == "" {
+		fmt.Fprint(stderr, execNoTrimpathWarning)
+	}
+	x.fast = host.CanFast(x.wasm)
+	x.imp, _ = fastImportNames(x.wasm)
+	rep.Sched = "none"
+	if m := host.SchedMode(x.wasm); m != "" {
+		rep.Sched = m
+		if o.sched != "" {
+			rep.Sched = o.sched
+		}
+	} else if o.sched != "" {
+		// Running it in FIFO order would look like a pass under the mode.
+		return fmt.Errorf("MANGOSIM_SCHED=%s: %s was built without the sched set (mangosim env -std ...,sched), so its goroutine order cannot be chosen", o.sched, x.name)
+	}
+	cx := execCompat(x.wasm, getenv)
+	rep.Compat, rep.CompatStale = cx.applied, cx.stale
+	if cx.stale {
+		fmt.Fprintf(stderr, execStaleWarning+"\n", cx.changed)
+	}
+	rep.StdSets = strings.Join(wasmStdSets(x.imp), ",")
+	if rep.StdSets == "" {
+		rep.StdSets = "none"
+	}
+	x.argv0, x.files = execSelf(x.imp, mount)
+	return nil
+}
+
+// planUntakenErr refuses a run of an unedited MANGOSIM_PLAN whose disk-enospc
+// event fell on an op that cannot take ENOSPC (host Result.PlanUntaken):
+// the plan predates the per-profile ENOSPC rule (or was hand-edited), and
+// replaying it as OK would silently differ from the recording (plan
+// the plan document, code step 9). nil when r is nil or
+// has none.
+func planUntakenErr(r *host.Result) error {
+	if r == nil || len(r.PlanUntaken) == 0 {
+		return nil
+	}
+	ev := r.PlanUntaken[0]
+	fs := "?"
+	if len(ev.Nodes) > 0 && ev.Nodes[0] < len(r.Disks) {
+		fs = r.Disks[ev.Nodes[0]].Mode().FS.String()
+	}
+	return fmt.Errorf("plan event %d (%s at disk op %d) cannot be taken by that op under -fs %s: the plan predates the per-profile ENOSPC rule; re-record it", ev.ID, ev.Kind, ev.Op, fs)
+}
+
+// runT runs the binary once at seed with guestArgs, the wall-clock bound
+// timeout and the faults (arm, plan) given.
+func (x *execPlan) runT(timeout time.Duration, seed uint64, guestArgs []string, arm *host.Arm, plan *host.Plan) (*host.Result, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return host.Run(x.wasm, x.hostConfig(ctx, seed, guestArgs, arm, plan))
+}
+
+// execHostSpec is the set of exec options that reach host.Config, read
+// wherever the run's config comes from: execOpts (the environment, for mangosim
+// exec's own runs) or a recorded trace header (replay -exec and shrink -exec).
+// One type feeds one builder (execHostConfig), so a knob cannot be threaded
+// into one of the two paths and not the other (R1).
+type execHostSpec struct {
+	// vlimit is MANGOSIM_VIRTUAL_LIMIT or the header's virtual_limit: the
+	// run's virtual stop time (host.Config.StopAt).
+	vlimit time.Duration
+	// fs is the FS profile of the run's disk model (host.Config.Disk.FS):
+	// execModel's for a mangosim exec run, the recorded model's for a re-run.
+	fs disk.FSProfile
+	// sched is MANGOSIM_SCHED or the header's sched: the run-queue order,
+	// "" = the default.
+	sched string
+	// closeMode is the run's net-close mode (MANGOSIM_NETCLOSE / the header's
+	// net_close), host.ClosePosixSim when unset.
+	closeMode host.CloseMode
+	// clockCharge is MANGOSIM_CLOCK_CHARGE, 0 = off.
+	clockCharge time.Duration
+	// readLat is MANGOSIM_READ_LAT (or the header's read_lat), 0 = off.
+	readLat time.Duration
+	// writeLat is MANGOSIM_WRITE_LAT (or the header's write_lat), 0 = off.
+	writeLat time.Duration
+	// opLat is MANGOSIM_OP_LAT (or the header's op_lat), 0 = off.
+	opLat time.Duration
+	// clockPhase is MANGOSIM_CLOCK_PHASE or the header's clock_phase,
+	// host.ClockPhaseNone when unset.
+	clockPhase host.ClockPhaseMode
+	// spinYield is MANGOSIM_SPIN_YIELD, 0 = off.
+	spinYield time.Duration
+	// watchdog is MANGOSIM_WATCHDOG or the header's watchdog exactly as parsed:
+	// 0 = off, and nothing between the option and the host may turn a 0 into
+	// a default window (R2).
+	watchdog time.Duration
+}
+
+// execHostConfig builds the host.Config of one guest run: the one place every
+// exec option that reaches the host is set (R1) — for mangosim exec's own runs
+// (execPlan.hostConfig, filled from execOpts) and for the re-runs replay -exec
+// and shrink -exec make from a recorded trace header (execRun.hostConfig), so
+// the two paths cannot drift apart and a test can pin what a run carries
+// without building a wasm. MANGOSIM_WATCHDOG arrives exactly as parsed (0 = off):
+// nothing here may turn a 0 into a default window (R2).
+func execHostConfig(ctx context.Context, fast bool, spec execHostSpec, seed uint64, env []string, argv0 string, files []host.File, guestArgs []string, arm *host.Arm, plan *host.Plan) host.Config {
+	cfg := host.Config{
+		RunSpec: host.RunSpec{
+			Seed:              seed,
+			Nodes:             1,
+			Servers:           1,
+			StopAt:            spec.vlimit,
+			Plan:              plan,
+			Arm:               arm,
+			Env:               env,
+			Files:             files,
+			Argv0:             argv0,
+			Args:              func(int) []string { return guestArgs },
+			StrictUnsupported: true,
+			Sched:             spec.sched,
+		},
+		Harness: host.Harness{
+			Fast: fast,
+			Ctx:  ctx,
+		},
+	}
+	cfg.Net.Close = spec.closeMode
+	cfg.Disk.FS = spec.fs
+	cfg.Disk.ReadLat = spec.readLat
+	cfg.Disk.WriteLat = spec.writeLat
+	cfg.Disk.OpLat = spec.opLat
+	cfg.ClockCharge = spec.clockCharge
+	cfg.ClockPhase = spec.clockPhase
+	cfg.SpinYield = spec.spinYield
+	cfg.Watchdog = spec.watchdog
+	return cfg
+}
+
+// hostConfig is the config of one run of the binary at seed: execHostConfig,
+// the one builder, filled from this plan's options and prepared guest state.
+func (x *execPlan) hostConfig(ctx context.Context, seed uint64, guestArgs []string, arm *host.Arm, plan *host.Plan) host.Config {
+	o := x.o
+	return execHostConfig(ctx, x.fast, execHostSpec{vlimit: o.vlimit, fs: execModel(o.profile).FS, sched: o.sched, closeMode: o.tune.Close,
+		clockCharge: o.clockCharge, clockPhase: o.clockPhase, readLat: o.readLat, writeLat: o.writeLat, opLat: o.opLat,
+		spinYield: o.spinYield, watchdog: o.watchdog}, seed, x.env, x.argv0, x.files, guestArgs, arm, plan)
+}
+
+// listRun is a -test.list run: it runs init and TestMain but no test, so
+// MANGOSIM_TIMEOUT (a per-test budget) does not apply; it has its own bound,
+// listTimeout.
+func (x *execPlan) listRun(guestArgs []string) (*host.Result, error) {
+	return x.runT(x.o.listTimeout(), x.o.lo, guestArgs, x.o.arm, x.o.plan)
+}
+
+// userList is the -test.list the user asked for: one plain run, its output
+// unchanged.
+func (x *execPlan) userList(stdout io.Writer) (int, error) {
+	r, err := x.listRun(append(x.base, "-test.list="+x.list))
+	if err != nil {
+		return 0, err
+	}
+	out, exit, _, _, _ := guestLines(r.Trace)
+	for _, l := range out {
+		fmt.Fprintln(stdout, l)
+	}
+	if exit < 0 {
+		return 0, fmt.Errorf("-test.list: the test binary did not exit by MANGOSIM_VIRTUAL_LIMIT (%v)", x.o.vlimit)
+	}
+	return exit, nil
+}
+
+// unsupported reports a package that imports a known-unsupported client:
+// no test runs.
+func (x *execPlan) unsupported(why string, stdout io.Writer) (int, error) {
+	rep := x.rep
+	rep.Unsupported = why
+	fmt.Fprintf(stdout, "mangosim exec: %s: unsupported(%s); no test run\n", rep.Package, why)
+	rep.Exit = execExit(rep, x.o)
+	if err := writeExecReport(x.o.out, rep); err != nil {
+		return 0, err
+	}
+	printUnsupported(stdout, []string{rep.Package})
+	printVerdict(stdout, rep, x.o)
+	return rep.Exit, nil
+}
+
+// printVerdict prints the package's one verdict line for rep.Exit: PASS at
+// exit 0, the NO VERDICT line (noVerdictLine) at exit 3, FAIL otherwise.
+func printVerdict(stdout io.Writer, rep *execReport, o *execOpts) {
+	switch rep.Exit {
+	case 0:
+		fmt.Fprintln(stdout, "PASS")
+	case 3:
+		fmt.Fprintln(stdout, noVerdictLine(rep, o))
+	default:
+		fmt.Fprintln(stdout, "FAIL")
+	}
+}
+
+// listTests lists the tests to run (Benchmarks run only with -test.bench,
+// which mangosim exec leaves to the whole-binary mode: checkBenchFlag refuses
+// it in the per-test mode); under MANGOSIM_WHOLE the
+// one "test" is "", the whole binary.
+func (x *execPlan) listTests(stderr io.Writer) ([]string, error) {
+	if x.o.whole {
+		return []string{""}, nil
+	}
+	// -test.list does not split on "/": list with the top-level element.
+	pat, _ := splitRunPattern(x.userRun)
+	if pat == "" {
+		pat = "."
+	}
+	// A list run runs TestMain too, and the guest's output cannot tell a line
+	// TestMain prints from a listed name (C4). So a line is a test only when
+	// it names a test function the binary declares (testFuncs), each name
+	// once, in the order first printed. The table is read before any run, so
+	// a binary without one never starts.
+	decl, err := testFuncs(x.wasm)
+	if err != nil {
+		return nil, fmt.Errorf("listing tests: %w", err)
+	}
+	declared := decl.tests
+	out, err := x.listOut(pat, "listing tests", stderr)
+	if err != nil {
+		return nil, err
+	}
+	// A table with no function under the package's symbol prefixes means
+	// the prefixes are not the ones the linker wrote, not that the package
+	// has no functions: its tests, TestMain and init would be there. So a
+	// list that prints test names fails the listing rather than run nothing
+	// and pass (B3).
+	if decl.funcs == 0 && slices.ContainsFunc(out, isTestFunc) {
+		return nil, fmt.Errorf("listing tests: the test binary's function table has no function of its package %s (symbol prefix %q or %q), so its tests cannot be told from what TestMain prints",
+			decl.pkg, decl.prefixes[0], decl.prefixes[1])
+	}
+	// -test.list ignores -test.skip: drop the tests it excludes, which
+	// would otherwise run nothing and look inconclusive (BH1).
+	skip, _ := testFlagValue(x.base, "test.skip")
+	seen := map[string]bool{}
+	var tests []string
+	for _, l := range out {
+		if !isTestFunc(l) || strings.HasPrefix(l, "Benchmark") || !declared[l] || seen[l] || skipExcludes(skip, l) {
+			continue
+		}
+		seen[l] = true
+		tests = append(tests, l)
+	}
+	return tests, nil
+}
+
+// pkgDecl is what a test binary's function table declares for its package
+// under test (testFuncs).
+type pkgDecl struct {
+	pkg      string          // the import path its build info names
+	prefixes [2]string       // the symbol prefixes of pkg and pkg_test, "." included
+	tests    map[string]bool // the top-level test functions (isTestFunc) under them
+	funcs    int             // the functions of pkg and pkg_test under them, of any name
+}
+
+// testFuncs is the top-level test functions (isTestFunc) the test binary
+// declares in its package under test: the functions <pkg>.<Name> and
+// <pkg>_test.<Name> of its Go function table (host.FuncTableNames, present
+// in every build mode), with <pkg> the import path its build info names
+// (the main package is <pkg>.test) in the linker's symbol form
+// (pathToPrefix). Methods and closures (a further '.' in <Name>, which
+// isTestFunc refuses) are not. A binary without that table or that build
+// info is an error, so the listing fails closed.
+func testFuncs(wasm []byte) (pkgDecl, error) {
+	names, err := host.FuncTableNames(wasm)
+	if err != nil {
+		return pkgDecl{}, err
+	}
+	bi, ok := wasmBuildInfo(wasm)
+	if !ok || !strings.HasSuffix(bi.Path, ".test") {
+		return pkgDecl{}, fmt.Errorf("the test binary's build info names no package under test (want the main package <pkg>.test)")
+	}
+	return declaredFuncs(strings.TrimSuffix(bi.Path, ".test"), names), nil
+}
+
+// declaredFuncs is the pkgDecl of import path pkg in a function table that
+// holds names. A name of another package that only starts with a prefix
+// (x/a.b/c.F for x/a, which pathToPrefix leaves unescaped) has a '/' before
+// any type argument list and is not counted.
+func declaredFuncs(pkg string, names []string) pkgDecl {
+	d := pkgDecl{pkg: pkg, prefixes: [2]string{pathToPrefix(pkg) + ".", pathToPrefix(pkg+"_test") + "."}, tests: map[string]bool{}}
+	for _, n := range names {
+		for _, prefix := range d.prefixes {
+			name, ok := strings.CutPrefix(n, prefix)
+			if fn, _, _ := strings.Cut(name, "["); !ok || strings.Contains(fn, "/") {
+				continue
+			}
+			d.funcs++
+			if isTestFunc(name) {
+				d.tests[name] = true
+			}
+		}
+	}
+	return d
+}
+
+// pathToPrefix is the symbol prefix the linker writes for import path s in
+// the function name table: go1.27.3 cmd/internal/objabi/path.go:18
+// PathToPrefix, ported byte for byte (cmd/compile/internal/types/pkg.go:49
+// sets each package's Prefix with it). Control bytes, space, '%', '"' and
+// bytes >= 0x7F become %xx (lower-case hex) everywhere, '.' only after the
+// last '/'; so example.com/yaml.v3's TestA is example.com/yaml%2ev3.TestA.
+func pathToPrefix(s string) string {
+	slash := strings.LastIndex(s, "/")
+	const hex = "0123456789abcdef"
+	p := make([]byte, 0, len(s))
+	for r := 0; r < len(s); r++ {
+		if c := s[r]; c <= ' ' || (c == '.' && r > slash) || c == '%' || c == '"' || c >= 0x7F {
+			p = append(p, '%', hex[c>>4], hex[c&0xF])
+		} else {
+			p = append(p, c)
+		}
+	}
+	return string(p)
+}
+
+// isTestFunc reports whether name is a Go identifier the testing package
+// takes for a Test, Benchmark, Fuzz or Example function: the prefix, then
+// nothing or a rune that is not lower case (cmd/go's isTest).
+func isTestFunc(name string) bool {
+	for _, r := range name {
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	for _, prefix := range []string{"Test", "Benchmark", "Fuzz", "Example"} {
+		if rest, ok := strings.CutPrefix(name, prefix); ok {
+			r, _ := utf8.DecodeRuneInString(rest)
+			return rest == "" || !unicode.IsLower(r)
+		}
+	}
+	return false
+}
+
+// listOut is the output lines of a -test.list=pat run; a run that fails,
+// does not exit or exits non-zero is an error prefixed with what (its lines
+// go to stderr).
+func (x *execPlan) listOut(pat, what string, stderr io.Writer) ([]string, error) {
+	r, err := x.listRun(append(append([]string{}, x.base...), "-test.list="+pat))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	out, exit, _, _, _ := guestLines(r.Trace)
+	if exit != 0 {
+		for _, l := range out {
+			fmt.Fprintln(stderr, l)
+		}
+		if exit < 0 {
+			return nil, fmt.Errorf("%s: the test binary did not exit by MANGOSIM_VIRTUAL_LIMIT (%v)", what, x.o.vlimit)
+		}
+		return nil, fmt.Errorf("%s: the test binary exited %d", what, exit)
+	}
+	return out, nil
+}
+
+// runTests runs every (test, seed) on o.jobs workers: recs[test][seed-lo].
+// The error is a trace that could not be written.
+func (x *execPlan) runTests(tests []string) ([][]execRecord, error) {
+	o := x.o
+	type job struct {
+		ti   int    // index into tests
+		seed uint64 // seed to run, within [o.lo, o.hi]
+	}
+	nseeds := int(o.hi - o.lo + 1)
+	recs := make([][]execRecord, len(tests))
+	for i := range recs {
+		recs[i] = make([]execRecord, nseeds)
+	}
+	jobs := make(chan job)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var runErr error
+	for w := 0; w < o.jobs; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobs {
+				rec, err := x.runOne(tests[j.ti], j.seed)
+				if err != nil {
+					mu.Lock()
+					runErr = err
+					mu.Unlock()
+				}
+				recs[j.ti][j.seed-o.lo] = rec
+			}
+		}()
+	}
+	for ti := range tests {
+		// Not "s <= o.hi": with hi the largest uint64 that never ends.
+		for s := o.lo; ; s++ {
+			jobs <- job{ti, s}
+			if s == o.hi {
+				break
+			}
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	return recs, runErr
+}
+
+// execRunHook is a test-only hook: runOne calls it with each run's *host.Result —
+// the faulted run's and, when one is made, its faults-off baseline's (nil in production).
+var execRunHook func(*host.Result)
+
+// runOne runs one (test, seed) and classifies it: under faults, a failing
+// run that injected a fault is re-run with faults off (attribute); a
+// non-pass run's trace is written (writeExecTrace, whose error is returned
+// with the record).
+func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
+	o := x.o
+	ga := append([]string{}, x.base...)
+	if test != "" {
+		run := "^" + test + "$"
+		if _, sub := splitRunPattern(x.userRun); sub != "" {
+			run += "/" + sub // the user's subtest elements
+		}
+		ga = append(ga, "-test.run="+run)
+	} else if x.userRun != "" {
+		ga = append(ga, "-test.run="+x.userRun)
+	}
+	t0 := time.Now()
+	r, err := x.runT(o.timeout, seed, ga, o.arm, o.plan)
+	if execRunHook != nil {
+		execRunHook(r)
+	}
+	if err := planUntakenErr(r); err != nil {
+		return execRecord{Test: displayName(test), Seed: seed}, err
+	}
+	oc := classify(test, r, err, o.timeout.String(), o.watchdog.String())
+	rec := execRecord{Test: displayName(test), Seed: seed, Class: oc.Class, Reason: oc.Reason, Skipped: oc.Skipped, WallNS: int64(time.Since(t0)), out: oc.Out, Net: x.rep.Net}
+	if r != nil && o.arm != nil {
+		rec.FaultsInjected, rec.FaultKinds = len(r.OpFaults), faultSummary(r.OpFaults)
+		if oc.Class == clsFail && (len(r.OpFaults) > 0 || o.plan != nil) {
+			br, berr := x.runT(o.timeout, seed, ga, nil, nil)
+			if execRunHook != nil {
+				execRunHook(br)
+			}
+			attribute(&rec, test, oc.Out, r.OpFaults, classify(test, br, berr, o.timeout.String(), o.watchdog.String()))
+		}
+	}
+	var werr error
+	if r != nil {
+		rec.VirtualNS, rec.TraceSHA256 = int64(r.VirtEnd), r.TraceHash
+		if oc.Class != clsPass {
+			werr = writeExecTrace(o, x.rep, x.wasmCopy, test, seed, ga, x.env, r, &rec)
+		}
+	}
+	return rec, werr
+}
+
+// ---- test flag patterns ----
+
+// execArgs splits the go command's test flags: base keeps everything but
+// -test.run, -test.v and -test.list, and adds -test.v (test2json framing is
+// kept when go test -json asked for it, so its parser still works).
+func execArgs(args []string) (base []string, run string, verbose bool, list string) {
+	v := "true"
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		takeVal := func() string {
+			if hasVal {
+				return val
+			}
+			if i+1 < len(args) {
+				i++
+				return args[i]
+			}
+			return ""
+		}
+		switch name {
+		case "test.run":
+			run = takeVal()
+		case "test.list":
+			list = takeVal()
+		case "test.v":
+			if !hasVal || val == "true" || val == "test2json" {
+				verbose = true
+			}
+			if val == "test2json" {
+				v = "test2json"
+			}
+		default:
+			base = append(base, a)
+		}
+	}
+	return append(base, "-test.v="+v), run, verbose, list
+}
+
+// splitRunPattern splits a -test.run pattern at its first "/" that is outside
+// brackets, parentheses and escapes (the testing package's splitRegexp rule):
+// top selects the top-level tests, rest the subtests ("" when none).
+func splitRunPattern(s string) (top, rest string) {
+	cs, cp := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '[':
+			cs++
+		case ']':
+			if cs--; cs < 0 {
+				cs = 0
+			}
+		case '(':
+			if cs == 0 {
+				cp++
+			}
+		case ')':
+			if cs == 0 {
+				cp--
+			}
+		case '\\':
+			i++
+		case '/':
+			if cs == 0 && cp == 0 {
+				return s[:i], s[i+1:]
+			}
+		}
+	}
+	return s, ""
+}
+
+// checkRunPattern rejects a -test.run pattern that has 2 or more top-level
+// alternatives (splitAlternatives: the testing package splits at every
+// top-level "|", before or after a "/") when any of them has a top-level "/".
+// exec lists with the pattern's first top-level element and runs each listed
+// test with the rest as its subtest part, so "A|B/x" would run A/x as well as
+// B/x, where go test runs all of A and only B/x, and "A/x|B" would never list
+// B, or run it inside A's run under A's name. Silently under-testing is worse
+// than refusing.
+func checkRunPattern(s string) error {
+	alts := splitAlternatives(s)
+	if len(alts) < 2 {
+		return nil
+	}
+	for _, a := range alts {
+		if top, _ := splitRunPattern(a); len(top) < len(a) {
+			return fmt.Errorf("-test.run=%q: a top-level \"|\" together with \"/\" is not supported (go test runs each alternative on its own, some as whole tests and some as subtests); use a separate -test.run per alternative, or MANGOSIM_WHOLE=1", s)
+		}
+	}
+	return nil
+}
+
+// checkBenchFlag rejects a non-empty -test.bench in the per-test mode: exec
+// lists no benchmarks and every per-test run carries the flag, so
+// "-run '^$' -bench ." would run nothing and exit 0 where go test fails on a
+// failing benchmark, and "-bench ." would run every benchmark inside each
+// test's run and blame the test. An empty value runs no benchmark, as in the
+// testing package.
+func checkBenchFlag(base []string) error {
+	if b, _ := testFlagValue(base, "test.bench"); b != "" {
+		return fmt.Errorf("-test.bench=%q: benchmarks run only with MANGOSIM_WHOLE=1 (the per-test mode lists and judges tests, not benchmarks)", b)
+	}
+	return nil
+}

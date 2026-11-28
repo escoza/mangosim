@@ -1,0 +1,21 @@
+0.000000000 n1.0  | EV ack scope=harness id=dump-undecided
+0.000000000 n0.0  disk: EIO truncate ino=4 size=65536
+0.000000000 n0.0  | FATAL open /data: db.buildIndexes error: truncate /data/0.dat: I/O error
+0.000000000 n0.0  exit 1
+2.000000000 n1.0  | EV kv.inv id=c0-0 op=put key=k1 val=c0-0
+2.000000000 n1.0  | EV kv.inv id=g1-0 op=get key=k1
+2.000000000 n1.0  | EV kv.inv id=c2-0 op=put key=k0 val=c2-0
+2.000000000 n1.0  | EV kv.info id=g1-0
+2.000000000 n1.0  | EV kv.inv id=c1-1 op=put key=k0 val=c1-1
+16.000000000 n1.0  | EV kv.info id=c0-0
+16.000000000 n1.0  | EV kv.info id=c1-1
+16.000000000 n1.0  | EV kv.info id=c2-0
+19.900000000 n1.0  | CLIENT dump FAILED puts 3 acked 0
+19.900000000 n1.0  | EV ack scope=harness id=dump-failed
+19.900000000 n1.0  | EV effect scope=harness id=dump-undecided
+19.900000000 n1.0  | EV ack scope=harness id=no-acked-put
+19.900000000 n1.0  | EV kv.inv id=f-0 op=get key=k0
+19.900000000 n1.0  | EV kv.info id=f-0
+19.900000000 n1.0  | EV kv.inv id=f-1 op=get key=k1
+19.900000000 n1.0  | EV kv.info id=f-1
+19.900000000 n1.0  exit 0

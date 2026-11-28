@@ -1,0 +1,13 @@
+# mangosim-trace-header {"guest_sha256":"6536f8f3ff294e63e54172feef432655a537f5c09d378e430e1237d9f6637182","host":"exe:11b7f688b2e9","go":"go1.27.3","seed":2,"args":["-test.paniconexit0","-test.timeout=10m0s","-test.count=1","-test.v=true","-test.run=^TestFsyncErrModel$"],"trace_sha256":"0e592d598eaf521db20aab6ecdfd6e81b7f969ce9625f1639015398f56e95f96","target":"exec:TestFsyncErrModel","replay":"mangosim replay /tmp/out-execfsync/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestFsyncErrModel/2/trace.txt","plan":{"format":"mangosim-fault-plan","version":1,"target":"exec:TestFsyncErrModel","seed":2,"args":["MANGOSIM_FAULTS=disk","MANGOSIM_FAULT_RATE=8"],"faults":[{"id":0,"at":"18.390323ms","kind":"disk-eio","nodes":[0],"op":14},{"id":1,"at":"72.300175ms","kind":"disk-eio","nodes":[0],"op":40},{"id":2,"at":"159.718197ms","kind":"disk-eio","nodes":[0],"op":82}]},"env":["PWD=/cache/work/mangosim/cmd/mangosim/testdata/exec/faults","TMPDIR=/tmp"],"exec":{"compat":"none","dir":"/cache/work/mangosim/cmd/mangosim/testdata/exec/faults","fault_rate":"8","faults":"disk","mount_sha256":"e5740bbdbfba14f73ed6eb8d4eb4441da26486dae880af994e1fe47a91b70820","test":"TestFsyncErrModel","timeout":"1m0s","virtual_limit":"1h0m0s","wasm":"/tmp/out-execfsync/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-6536f8f3ff29.wasm","watchdog":"0s","zoneinfo_guest":"/usr/local/go/lib/time/zoneinfo.zip","zoneinfo_sha256":"b2d18a7c8fa8142097a48c99609fb3c92db5ee98bc740294e57eab8ae9f94779","zoneinfo_src":"/usr/local/go/lib/time/zoneinfo.zip"}}
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | === RUN   TestFsyncErrModel
+0.000000000 sim   faults armed
+0.018390323 n0.0  disk: EIO fsync ino=127
+0.072300175 n0.0  disk: EIO fsync ino=127
+0.159718197 n0.0  disk: EIO fsync ino=127
+0.161685365 n0.0  |     disk_test.go:143: second fd's 1 fsync errors after 2 failed fsyncs of the first
+0.161685365 n0.0  | --- FAIL: TestFsyncErrModel (0.16s)
+0.161685365 sim   faults disarmed
+0.161685365 n0.0  | FAIL
+0.161685365 n0.0  exit 1
+0.161685365 sim   quiescent: nothing left to do

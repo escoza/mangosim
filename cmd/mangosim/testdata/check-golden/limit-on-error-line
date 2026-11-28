@@ -1,0 +1,5 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/sameline: mmap: undefined: syscall.Mmap at sameline/f.go:5:27 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+mangosim: compile error: fx/sameline: cannot use "x" (untyped string constant) as int value in variable declaration at sameline/f.go:5:60: also fails for $HOST, so this is not a mangosim limit
+--- stderr

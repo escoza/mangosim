@@ -1,0 +1,203 @@
+# viewer: spec
+
+Status: pilot spec (Code of Code section D, an experiment). Read this before
+changing `viewer`; update it in the same PR as any behaviour change.
+The behaviour reference (formerly `README.md`) is the appendix.
+
+## Purpose
+
+Render one mangosim trace as one self-contained HTML page: node
+lanes, delivered segments, faults and the checker's violations, with
+click-through to the trace line (`viewer.go:1-14`). It is a view: it must
+not run a simulation, own an invariant, or reach the network.
+
+## Interface
+
+- `Render(w, trace, title) error` writes the page: the embedded
+  `template.html` with the JSON of `Parse` in its single data slot
+  (`viewer.go:706`). The only caller outside the package is `mangosim view`
+  (`cmd/mangosim/view.go:53`).
+- `Parse(trace, title) *Model` builds the model (`viewer.go:174`). `Model`,
+  `Header`, `Lane`, `Inc`, `Band`, `Seg`, `Mark`, `Op`, `Hit`, `Group`
+  and `Checks` are its JSON shape.
+- The run report has one document and two renderers (`report.go`).
+  `run.json` (format `ReportFormat`, `mangosim-report/1`) is the
+  `Report` struct encoded as JSON, and `Report` with its parts
+  (`ReportText`, `ReportTool`, `ReportHashes`, `ReportKV`, `ReportFile`,
+  `ReportTrace`) is the only statement of that format. Every scalar is a
+  JSON string or bool (64-bit integers carry `,string`), every list is an
+  array of objects (`TestReportFieldsAreStrings`). `DecodeReport` is the
+  one strict reader: one JSON value, an object, a known format (else
+  `ErrReportFormat`, naming the known formats), no unknown, case-variant,
+  missing or null keys (`analysis` is the one optional key: absent means
+  no section), canonical decimals only, kind `exec`, and value
+  rules (`TestDecodeReport`). Every key and every string value holds
+  graphic characters only (`CheckGraphic`, `unicode.IsGraphic`: no line
+  break, tab, escape byte or bidi override), except the run's own text
+  (`ReportFreeText`: `reason`, `output.head`, `output.tail`, `analysis`,
+  which mangosim replay never prints); `hashes.*` are lowercase hex sha256s; and
+  `checkTool`: `tool.os` and `tool.arch` a `[a-z0-9]+` word,
+  `tool.install_version` is `InstallVersion(tool.host)` (what mangosim
+  report writes: `go install ...@<host>` builds the one host the replay
+  takes) or `InstallVersion(tool.module_version)` (what report wrote
+  before, so those bundles still read),
+  `tool.host` one version token, `tool.go` a Go version (its GOEXPERIMENT list may hold commas) and one
+  token beside an install version. mangosim replay applies `CheckGraphic` to
+  the bundle's trace header too, so no string it prints from a bundle holds
+  a line break or an escape (`TestReplayBundleGraphicFields`). A present
+  `analysis` meets `CheckAnalysis`: at least one visible character (not
+  empty, white space or format characters only), not the text `0` (the
+  slot rule reads it as off, so no page would show it), valid UTF-8, and at
+  most `MaxAnalysisBytes` (64 KiB); `mangosim report -analysis FILE` applies
+  the same check to its file, the one place the analysis comes from, and
+  refuses the flag given with no file.
+- `RenderReport(w, *Report, trace) error` is the server renderer: the
+  embedded `report.html` run through html/template, with the trace slices
+  cut from `trace` by the document's stored cut. `RenderReportShell(w,
+  format)` writes the same template with no data (main hidden), which the
+  browser renderer `report.js` fills from `run.json` and the files beside
+  it; `ReportAsset` serves `report.js` and `report.css`. Both renderers
+  follow the slot attributes of the template (`data-f`, `data-if`,
+  `data-unless`, `data-each`, `data-except`, `data-slice`, `data-file`,
+  `data-cut`, `data-doc`, `data-format`, `data-cap`; the `slotKinds` table,
+  `TestReportSlotConventions`, `TestReportScriptSlotKinds`), and
+  `report.js` names no document field but the cut's
+  (`TestReportScriptNamesNoField`). `ReportLinks` is the list of bundle
+  files the pages link to. The bundle-files sentence links `noteLinks`
+  (`run.json`, `test.wasm`, `trace.txt`) and then names, as text and in the
+  document's order, every file of the document's list that is not one of
+  them (`unlinked`; the shell's list leaves the same names out by
+  `data-except`, which is `noteLinks`): a bundle that holds `zoneinfo` says
+  so, and a file a bundle may lack is never linked. With no such file,
+  nothing follows the sentence.
+- `Cut(trace) ReportTrace` computes the trace cut once, at write time: a
+  trace over `maxInlineTrace` (4 MiB) is shown as its first and last lines
+  (at most 2,000 each and at most half the cap in bytes each, so a trace of
+  few long lines is cut too) with a line saying how many lines are omitted
+  and that `trace.txt` in the bundle is complete; over the cap, at least
+  one line is always omitted. Readers never re-cut: `CheckCut(cut,
+  fileLen)` is the single guard both renderers apply (no negative value,
+  head plus tail within the cap and within the file, `bytes` equal to the
+  file's length; else `ErrCut` and nothing is written,
+  `TestReportCutGuard`). `InstallVersion(v)` is the version the install
+  line names, empty for a non-release build.
+- A leading `# mangosim-trace-header` line is parsed into `Model.Header` and
+  stays line 1 of the line pane, so line numbers match the file
+  (`Parse`; `TestHeaderLine`). The checker gets the trace without it.
+  The viewer does not check the header's version (it keeps no dependency
+  on `host`): `mangosim view` refuses a header or embedded plan whose version
+  is above the one this release reads (`host.CheckTraceVersion`), exit 1,
+  before it calls `Render` (`TestNewerTraceRefused`, cmd/mangosim). The
+  header magic is spelled only here and in `host/header.go`
+  (`TestTraceHeaderReaders`, internal/codecheck).
+
+## Invariants
+
+1. **One source of truth for violations.** The viewer has no check of its
+   own: `Parse` calls `checker.Check(body, servers)` once (`viewer.go:414`)
+   and localizes each reported violation string to trace lines through the
+   `rules` table. `TestEveryViolationFormatLocalized` fails when a violation
+   format in `checker/checker.go` has no rule; `TestEveryCheckerClass`
+   requires the viewer to show exactly as many hits as the checker reports.
+2. **What ran is always stated.** `Model.Checks` carries the classes that
+   ran, the assumed server count, the summary and the warnings; a trace with
+   no raft events reads "NOT CHECKED", never "clean". Test:
+   `TestChecksAlwaysStated`.
+3. **Server count is inferred from the trace**: the node that wrote `H`
+   lines is the client and its id is the number of servers; with no client,
+   the highest lane plus one (`viewer.go:404-409`).
+4. **The page is self-contained.** The template has exactly one inline
+   script and nothing that fetches, links or imports; trace text and title
+   cannot break out of the data slot or the title (`</` is escaped, the
+   title is HTML-escaped, the slot is split before the title is filled).
+   Tests: `TestSelfContained`, `TestPlaceholderCollision`.
+   The report pages keep these properties, each with its own test: the
+   server page has no script and the shell loads only `report.js`, both
+   load only `report.css` (`TestSelfContained`, which walks every embedded
+   `*.html`); the only links are `#anchors` and the names in `ReportLinks`
+   (`TestReportLinks`); data sits only in element text and the `<title>`,
+   never inside a tag and never in a `<style>`
+   (`TestReportNoDataInAttributes`); hostile data in any field adds no
+   markup (`TestReportHostileData`); `report.js` writes only `textContent`
+   and `hidden` and has no network, markup or navigation call
+   (`TestReportScriptTokens`). Each page carries its exact content security
+   policy, without `'unsafe-inline'`, inside `<head>` before the style
+   (`TestReportPolicyInEffect`). `TestReportShowsEveryField` requires a
+   field on the page or an entry in a named allow-list with a reason.
+   `TestReportRenderersAgree` (headless Chromium, skipped without
+   `MANGOSIM_CHROMIUM`; not in `e2e-tests.txt`, because the gate boxes have
+   no Chromium) requires both renderers to produce the same `<main>`.
+   The analysis, when the document has one, is the page's last section, a
+   fixed label and the text escaped in a `div.pre`; with no key there is no
+   section and no label, in both renderers (`TestReportAnalysis`, and the
+   browser test's analysis rows).
+5. **Unknown lines are kept, not dropped.** They show in the line pane and
+   a line not in tracef's exact shape draws nothing — even where the regex
+   reader drew it (KILLx, CRLF, a who padded wrong) — while the end time and
+   the lanes follow the regex reader's prefix for every timed line, whatever
+   `trace.Parse` made of the rest: a `%d.%09d` time, one space, then the run
+   of bytes outside `\s` (" \t\n\f\r"; a `\v` is not whitespace there), so a
+   who holding `\t`, `\r`, `\f` or `\v` still counts the line's end time and,
+   when it parses as a node, its lane (`Parse` doc, `timedPrefix`). When the
+   two readings of the who disagree — the who holds a `\t`, `\f` or `\r`
+   before a non-space byte, so `timedPrefix`'s token is a proper prefix of
+   `trace.Parse`'s — the line belongs to this same deliberate class: it
+   counts for the end time and the lanes and draws nothing. An empty
+   trace still renders (`TestEmptyTrace`); an 8k-line trace renders quickly
+   (`TestLargeTrace`).
+
+## Determinism and trace obligations
+
+Output is a pure function of `(trace, title)`: no clock reads, randomness
+or environment in `Render`; ordering of hits and lines is by explicit
+`sort` calls (`viewer.go:628-682`). `time` is imported only for
+`time.ParseDuration` of trace timestamps (`viewer.go:211`). The one
+nondeterminism is cost: `checker.Check` may spend its porcupine time budget
+(see `checker/SPEC.md`), so a hard history can make `mangosim view` slow and
+add a "timed out" warning to the page. The viewer reads trace line formats
+(`LEADER`, `APPEND`, `APPLY`, `CHAIN`, `LOG`, `H`, `deliver`, `plan ...`,
+`PAUSE`); a change to those formats in the host or guest must update
+`trace.Parse` (the line reader every line goes through) and the message
+regexps and rules table in the same PR. The old regex reader is kept as
+`parseFields` in `viewer_diff_test.go`, and
+`TestParseMatchesFieldsReaderOnTestdata` fails when the two readers disagree
+on any recorded trace.
+
+## Non-goals
+
+- No checks, no verdict of its own, no network, no server.
+- No timeline of `EV` kit events: kit violations and warnings appear only
+  as the checker reports them (`kit_test.go`).
+- Not a trace editor or diff tool.
+
+## Covers
+
+- `Render`, `Parse`, `RenderReport`, `RenderReportShell`, `ReportAsset`,
+  `DecodeReport`, `Cut`, `CheckCut`, `CheckAnalysis`, `MaxAnalysisBytes`,
+  `InstallVersion`
+- `Report`, `ReportText`, `ReportTool`, `ReportHashes`, `ReportKV`,
+  `ReportFile`, `ReportTrace`, `ReportLinks`, `noteLinks`, `unlinked`,
+  `ReportFormat`, `ErrReportFormat`, `ErrCut`
+- `Model`, `Checks`, `Header`, `Lane`, `Inc`, `Band`, `Seg`, `Mark`, `Op`,
+  `Hit`, `Group`
+
+## Appendix: behaviour reference (formerly README.md)
+
+```
+go run ./cmd/mangosim raftsim -wasm raft-4c8f61a.wasm -seed 1 -trace t.txt   # the #695 reproduction
+go run ./cmd/mangosim view t.txt                                        # writes t.html
+go run ./cmd/mangosim view -o out.html t.txt
+```
+
+The output is one file with inline CSS and JS: no network access, no CDN, no server. It reads only the trace, so it works on any trace the host wrote (kv or raft). A `# mangosim-trace-header` line (host D1) is kept as line 1 and summarised in the page title.
+
+- **Lanes:** one per node, with a bar per incarnation (`n2.0`, `n2.1`, ...) and the client's operations (green ok, red fail, amber indeterminate).
+- **Segments:** each delivered TCP segment is a rung from the sender lane to the receiver lane at its delivery time.
+- **Faults:** bands for partitions, one-way cuts, isolated leaders, pauses and kills (until the next spawn); a power loss on an already-down process (`KILL (power loss, process down)`) adds only its fault mark — the node's open down band stands, since the process state does not change; a kill deferred past an fsync (`KILL (deferred: fsync in progress)`) opens its band at its death line `KILL (after fsync)`, not at the kill; marks for kills, clock steps, disk crashes, lost fsyncs; the network lane shows drops, partition holds, resets and refused dials.
+- **Raft events:** leader flags, `APPEND` ticks, `APPLY` ticks, WARN/ERROR lines.
+- **Invariant hits: one source of truth.** The viewer has no checks of its own. It calls `checker.Check` (the call `raftsim` makes) on the trace and shows every violation it returns: linearizability (porcupine), election safety, state machine safety, state machine chain, acked write never applied (the ACK line plus whatever sits at that index instead), acked write lost (APPLY form and final-log form), log matching on every stored entry, log matching on the final log dumps (the #721 class) and committed entry lost. Each violation is mapped to the trace lines it is about (the LEADER, APPEND, APPLY or LOG lines involved) and boxed; consecutive indexes merge, so #695 shows as `log matching (131-133, t4)`. A violation that names no line, such as "history is not linearizable", gets a dashed chip marked `[not localized]` and no highlights. Because `checker.Check` reports strings, the viewer parses their format to find the lines; the localizers are one table (`rules` in viewer.go); `TestEveryViolationFormatLocalized` reads the violation formats out of `checker/checker.go` and fails when one has no rule or no "checks run" entry, and `TestEveryCheckerClass` requires a hit of every class and checks that the viewer shows exactly as many hits as `checker.Check` reports.
+- **What ran is always stated.** Under the chips the page lists the checks that ran, the number of raft servers it assumed (the client is the node that wrote `H` lines), the checker's summary and its warnings (for example "only 2/3 servers dumped their logs", or "linearizability check timed out", which means that class was not verified). A trace with no raft events (a kv trace) reads "NOT CHECKED", never "clean". `checker.Check` can take up to its 20 s porcupine budget on a hard history, so `mangosim view` can be slow on such a trace.
+- **Click to the trace line:** clicking any mark, rung, bar or band selects its line in the pane below; clicking a line centres the timeline on it. The filter box and "only lines of the selected hit" narrow the pane.
+- Mouse wheel zooms, drag pans, double click resets. Deep links: `#g0` (first hit), `#g0o` (first hit, only its lines), `#l2603` (trace line 2603).
+
+`testdata/695-log-matching.png` is the view of the #695 trace (4c8f61a guest, seed 1, sha256 `20f889157934...e7f9`, 8322 body lines) at `#g0o`; regenerate it with `screenshot.js` (needs playwright). Test `TestTrace695` checks the real trace when `MANGOSIM_TRACE_695=t.txt` is set.

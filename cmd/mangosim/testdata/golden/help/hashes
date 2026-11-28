@@ -1,0 +1,8 @@
+exit 2
+--- stdout
+--- stderr
+Usage of hashes:
+  -seeds string
+    	expected overall seed range a:b
+  -verdict
+    	print 'seed trace_sha256 verdict classes' lines (the targethash.sh format) instead

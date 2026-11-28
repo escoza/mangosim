@@ -1,0 +1,15 @@
+exit 3
+--- stdout
+=== RUN   TestSymlink
+=== RUN   TestSkip
+    noverdict_test.go:24: needs a real network
+--- SKIP: TestSkip (0.00s)
+mangosim exec: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict: 3 tests x seeds 1:2 (faults none): 1 inconclusive, 1 stable-pass, 1 unsupported
+mangosim exec:   unsupported   TestSymlink: fs: path_symlink is not implemented (the host ended the guest)
+mangosim exec:     replay: mangosim replay $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestSymlink/1/trace.txt
+mangosim exec:   inconclusive  TestSkip: t.Skip: noverdict_test.go:24: needs a real network
+mangosim exec:     replay: mangosim replay $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestSkip/1/trace.txt
+mangosim exec: unsupported: 1 (TestSymlink)
+mangosim exec: report $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/report.md
+mangosim exec: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict: NO VERDICT (exit 3): 0 failed, 1 unsupported (TestSymlink: fs: path_symlink is not implemented (the host ended the guest)), 1 skipped; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#unsupported-call
+--- stderr

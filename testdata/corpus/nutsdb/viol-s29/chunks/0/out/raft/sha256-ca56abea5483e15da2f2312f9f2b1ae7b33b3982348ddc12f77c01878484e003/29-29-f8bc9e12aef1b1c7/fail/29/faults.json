@@ -1,0 +1,77 @@
+{
+  "format": "mangosim-fault-plan",
+  "version": 1,
+  "target": "raft",
+  "seed": 29,
+  "args": [
+    "-servers",
+    "1",
+    "-faults",
+    "4",
+    "-eio",
+    "0.0002",
+    "-tornprofile",
+    "ordered",
+    "-mix",
+    "kill=3,power=3,slowdisk=1,clock=1"
+  ],
+  "generator": {
+    "faults": 4,
+    "servers": 1,
+    "from": "2s",
+    "to": "13s",
+    "mix": {
+      "Partition": 0,
+      "OneWay": 0,
+      "IsolateLeader": 0,
+      "Kill": 3,
+      "PowerLoss": 3,
+      "PowerLossAll": 0,
+      "Pause": 0,
+      "ClockStep": 1,
+      "SlowDisk": 1,
+      "DiskFull": 0,
+      "BadRange": 0,
+      "FSReadonly": 0,
+      "FSShutdown": 0
+    }
+  },
+  "faults": [
+    {
+      "id": 2,
+      "at": "2.301886759s",
+      "kind": "power-loss",
+      "nodes": [
+        0
+      ],
+      "dur": "1.734936828s"
+    },
+    {
+      "id": 1,
+      "at": "4.38961786s",
+      "kind": "kill",
+      "nodes": [
+        0
+      ],
+      "dur": "113.315247ms"
+    },
+    {
+      "id": 3,
+      "at": "4.392539246s",
+      "kind": "kill",
+      "nodes": [
+        0
+      ],
+      "dur": "848.797239ms"
+    },
+    {
+      "id": 0,
+      "at": "11.822888725s",
+      "kind": "kill",
+      "nodes": [
+        0
+      ],
+      "dur": "834.296831ms"
+    }
+  ]
+}

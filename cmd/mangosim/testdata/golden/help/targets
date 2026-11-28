@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+--- stderr
+Usage of targets:
+  -json
+    	print the registry as JSON

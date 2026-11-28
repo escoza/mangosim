@@ -1,0 +1,163 @@
+pin crypto/internal/fips140/sha256/sha256block_noasm.go b481697aa528de27d61b405f4cdc5f5ab262c0a64d291a6d8e17ecf2e6f0793d
+pin hash/crc32/crc32_otherarch.go d1ea13e0d46e3ed8ea97331f2c979f447a377a1dede1c585ff2454f500a5b38e
+pin crypto/internal/fips140/sha256/sha256.go 25831dcfd27f53c86d87ba9a3a9ef6851654b0aa4ec30e40f07b3714d7371b6d 94f8a5508cda46bc036b891d32eae19eb31253946d3442e44d4bb3e0341643b8
+pin hash/crc32/crc32.go e58a8bab79519fc144331e7a5f69246f5728762fff50c97e3bd6ffbe8096039e 85f9b1484d31d449fda4c70b6df4e8c78455b5384d06fecd5f7a359638de2f76
+== plain
+go: $GO
+env: 
+overlay: $OUT/overlay.json
+shadow: false
+flags: -overlay=$OUT/overlay.json
+d .
+d files
+d files/crypto
+d files/crypto/internal
+d files/crypto/internal/fips140
+d files/crypto/internal/fips140/sha256
+f files/crypto/internal/fips140/sha256/sha256block_noasm.go 68f9153285e24c6fcf411d821ba8fea2afe7b22f71476328274322ea6679bc5a
+d files/hash
+d files/hash/crc32
+f files/hash/crc32/crc32_otherarch.go cd6f8dd6876f699c71fea9d6ad9c551da51b6638cdf1ac831a854b82eccb1a65
+f overlay.json
+{
+  "Replace": {
+    "$GOROOT/src/crypto/internal/fips140/sha256/sha256block_noasm.go": "$OUT/files/crypto/internal/fips140/sha256/sha256block_noasm.go",
+    "$GOROOT/src/hash/crc32/crc32_otherarch.go": "$OUT/files/hash/crc32/crc32_otherarch.go"
+  }
+}
+== shadow
+go: $OUT/goroot/bin/go
+env: GOROOT=$OUT/goroot GOTOOLCHAIN=local
+overlay: $OUT/overlay.json
+shadow: true
+flags: -overlay=$OUT/overlay.json
+d .
+d files
+d files/crypto
+d files/crypto/internal
+d files/crypto/internal/fips140
+d files/crypto/internal/fips140/sha256
+f files/crypto/internal/fips140/sha256/sha256block_noasm.go 68f9153285e24c6fcf411d821ba8fea2afe7b22f71476328274322ea6679bc5a
+d files/hash
+d files/hash/crc32
+f files/hash/crc32/crc32_otherarch.go cd6f8dd6876f699c71fea9d6ad9c551da51b6638cdf1ac831a854b82eccb1a65
+d goroot
+d goroot/src
+d goroot/src/crypto
+d goroot/src/crypto/internal
+d goroot/src/crypto/internal/fips140
+d goroot/src/crypto/internal/fips140/sha256
+l goroot/src/crypto/internal/fips140/sha256/sha256.go -> $GOROOT/src/crypto/internal/fips140/sha256/sha256.go
+l goroot/src/crypto/internal/fips140/sha256/sha256block_noasm.go -> $GOROOT/src/crypto/internal/fips140/sha256/sha256block_noasm.go
+d goroot/src/hash
+d goroot/src/hash/crc32
+l goroot/src/hash/crc32/crc32.go -> $GOROOT/src/hash/crc32/crc32.go
+l goroot/src/hash/crc32/crc32_otherarch.go -> $GOROOT/src/hash/crc32/crc32_otherarch.go
+f overlay.json
+{
+  "Replace": {
+    "$OUT/goroot/src/crypto/internal/fips140/sha256/sha256block_noasm.go": "$OUT/files/crypto/internal/fips140/sha256/sha256block_noasm.go",
+    "$OUT/goroot/src/hash/crc32/crc32_otherarch.go": "$OUT/files/hash/crc32/crc32_otherarch.go"
+  }
+}
+== modcache
+go: $OUT/goroot/bin/go
+env: GOROOT=$OUT/goroot GOTOOLCHAIN=local
+overlay: $OUT/overlay.json
+shadow: true
+flags: -overlay=$OUT/overlay.json
+d .
+d files
+d files/crypto
+d files/crypto/internal
+d files/crypto/internal/fips140
+d files/crypto/internal/fips140/sha256
+f files/crypto/internal/fips140/sha256/sha256block_noasm.go 68f9153285e24c6fcf411d821ba8fea2afe7b22f71476328274322ea6679bc5a
+d files/hash
+d files/hash/crc32
+f files/hash/crc32/crc32_otherarch.go cd6f8dd6876f699c71fea9d6ad9c551da51b6638cdf1ac831a854b82eccb1a65
+d goroot
+d goroot/src
+d goroot/src/crypto
+d goroot/src/crypto/internal
+d goroot/src/crypto/internal/fips140
+d goroot/src/crypto/internal/fips140/sha256
+l goroot/src/crypto/internal/fips140/sha256/sha256.go -> $GOROOT/src/crypto/internal/fips140/sha256/sha256.go
+l goroot/src/crypto/internal/fips140/sha256/sha256block_noasm.go -> $GOROOT/src/crypto/internal/fips140/sha256/sha256block_noasm.go
+d goroot/src/hash
+d goroot/src/hash/crc32
+l goroot/src/hash/crc32/crc32.go -> $GOROOT/src/hash/crc32/crc32.go
+l goroot/src/hash/crc32/crc32_otherarch.go -> $GOROOT/src/hash/crc32/crc32_otherarch.go
+f overlay.json
+{
+  "Replace": {
+    "$OUT/goroot/src/crypto/internal/fips140/sha256/sha256block_noasm.go": "$OUT/files/crypto/internal/fips140/sha256/sha256block_noasm.go",
+    "$OUT/goroot/src/hash/crc32/crc32_otherarch.go": "$OUT/files/hash/crc32/crc32_otherarch.go"
+  }
+}
+== hostmin
+go: $GO
+env: X=1
+overlay: $OUT/overlay.json
+shadow: false
+flags: -overlay=$OUT/overlay.json
+d .
+d files
+d files/crypto
+d files/crypto/internal
+d files/crypto/internal/fips140
+d files/crypto/internal/fips140/sha256
+f files/crypto/internal/fips140/sha256/sha256block_noasm.go 29fc82b2d5cf2a46bf98b92234d48e52eefea669a1f1caa5fb066ff121e45a3c
+d files/hash
+d files/hash/crc32
+f files/hash/crc32/crc32_otherarch.go 95843f91c37bd1baa419a0c7e26b90f840f193df5c03d2ad65ed09d1eb1f30d7
+f overlay.json
+{
+  "Replace": {
+    "$GOROOT/src/crypto/internal/fips140/sha256/sha256block_noasm.go": "$OUT/files/crypto/internal/fips140/sha256/sha256block_noasm.go",
+    "$GOROOT/src/hash/crc32/crc32_otherarch.go": "$OUT/files/hash/crc32/crc32_otherarch.go"
+  }
+}
+== shadow-hostmin
+go: $OUT/goroot/bin/go
+env: X=1 GOROOT=$OUT/goroot GOTOOLCHAIN=local
+overlay: $OUT/overlay.json
+shadow: true
+flags: -overlay=$OUT/overlay.json
+d .
+d files
+d files/crypto
+d files/crypto/internal
+d files/crypto/internal/fips140
+d files/crypto/internal/fips140/sha256
+f files/crypto/internal/fips140/sha256/sha256block_noasm.go ff86e5b3e7ada128df30864e4f88a8ea8b56eec5505aecba391ac6e002c6cfe5
+d files/hash
+d files/hash/crc32
+f files/hash/crc32/crc32_otherarch.go c2ad0181ab13bdf73c5eb1c4d13a8e5f20a19d07d182bb0a24c845143ab735c1
+d goroot
+d goroot/src
+d goroot/src/crypto
+d goroot/src/crypto/internal
+d goroot/src/crypto/internal/fips140
+d goroot/src/crypto/internal/fips140/sha256
+l goroot/src/crypto/internal/fips140/sha256/sha256.go -> $GOROOT/src/crypto/internal/fips140/sha256/sha256.go
+l goroot/src/crypto/internal/fips140/sha256/sha256block_noasm.go -> $GOROOT/src/crypto/internal/fips140/sha256/sha256block_noasm.go
+d goroot/src/hash
+d goroot/src/hash/crc32
+l goroot/src/hash/crc32/crc32.go -> $GOROOT/src/hash/crc32/crc32.go
+l goroot/src/hash/crc32/crc32_otherarch.go -> $GOROOT/src/hash/crc32/crc32_otherarch.go
+f overlay.json
+{
+  "Replace": {
+    "$OUT/goroot/src/crypto/internal/fips140/sha256/sha256block_noasm.go": "$OUT/files/crypto/internal/fips140/sha256/sha256block_noasm.go",
+    "$OUT/goroot/src/hash/crc32/crc32_otherarch.go": "$OUT/files/hash/crc32/crc32_otherarch.go"
+  }
+}
+== refuse edit hash/crc32/crc32.go
+go1.27.3: GOROOT/src/hash/crc32/crc32.go has sha256 4cbcd4791a5114acebc9f398870236d2f33fbe5032098a6315223a7947a13995, not a version mangosim's fast path knows (e58a8bab79519fc144331e7a5f69246f5728762fff50c97e3bd6ffbe8096039e, 85f9b1484d31d449fda4c70b6df4e8c78455b5384d06fecd5f7a359638de2f76); build without the fast path
+== refuse missing hash/crc32/crc32.go
+go1.27.3: GOROOT/src/hash/crc32/crc32.go does not exist, not a version mangosim's fast path knows; build without the fast path
+== refuse edit hash/crc32/crc32_otherarch.go
+go1.27.3: GOROOT/src/hash/crc32/crc32_otherarch.go has sha256 4cbcd4791a5114acebc9f398870236d2f33fbe5032098a6315223a7947a13995, not a version mangosim's fast path knows (d1ea13e0d46e3ed8ea97331f2c979f447a377a1dede1c585ff2454f500a5b38e); build without the fast path
+== refuse missing hash/crc32/crc32_otherarch.go
+go1.27.3: GOROOT/src/hash/crc32/crc32_otherarch.go does not exist, not a version mangosim's fast path knows; build without the fast path

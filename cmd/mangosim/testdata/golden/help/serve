@@ -1,0 +1,14 @@
+exit 2
+--- stdout
+--- stderr
+usage: mangosim serve [-addr HOST:PORT] DIR
+       mangosim serve -export OUT DIR
+experimental: serves the report bundle in DIR (written by mangosim report) on a
+loopback address: the report page at /, the page your browser draws at
+/client.html, and the bundle's files. It prints the address; Ctrl-C stops it.
+-export writes the same answers as files, a static site that is still a bundle.
+Exit 0 served or wrote it, 2 refused.
+  -addr string
+    	loopback address to listen on (127.0.0.1 or ::1; port 0 picks one) (default "127.0.0.1:0")
+  -export string
+    	write what the server would answer, one file per path, into this new directory instead of serving; must not exist or be empty

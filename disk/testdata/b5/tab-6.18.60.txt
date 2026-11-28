@@ -1,0 +1,50 @@
+6.18.60 ext4 r1 n7.52 present size=0 empty dat=15000
+6.18.60 ext4 r1 n20 present size=0 empty dat=15000
+6.18.60 ext4 r1 n35 present size=0 empty dat=15000
+6.18.60 ext4 r1 n45 present size=43 full dat=15000
+6.18.60 ext4 r1 ALL-FLUSH-POINTS:  1 absent:-:-; 156 present:0:empty; 7 present:43:full;
+6.18.60 xfs r1 n7.52 present size=0 empty dat=15000
+6.18.60 xfs r1 n20 present size=0 empty dat=15000
+6.18.60 xfs r1 n35 present size=0 empty dat=15000
+6.18.60 xfs r1 n45 present size=0 empty dat=15000
+6.18.60 xfs r1 ALL-FLUSH-POINTS:  1 absent:-:-; 156 present:0:empty; 4 present:43:full;
+6.18.60 ext4 r2 n7.52 present size=0 empty dat=15000
+6.18.60 ext4 r2 n20 present size=0 empty dat=15000
+6.18.60 ext4 r2 n35 present size=0 empty dat=15000
+6.18.60 ext4 r2 n45 present size=43 full dat=15000
+6.18.60 ext4 r2 ALL-FLUSH-POINTS:  1 absent:-:-; 156 present:0:empty; 7 present:43:full;
+6.18.60 xfs r2 n7.52 present size=0 empty dat=15000
+6.18.60 xfs r2 n20 present size=0 empty dat=15000
+6.18.60 xfs r2 n35 present size=0 empty dat=15000
+6.18.60 xfs r2 n45 present size=0 empty dat=15000
+6.18.60 xfs r2 ALL-FLUSH-POINTS:  1 absent:-:-; 156 present:0:empty; 4 present:43:full;
+6.18.60 ext4 r3 n7.52 present size=0 empty dat=15000
+6.18.60 ext4 r3 n20 present size=0 empty dat=15000
+6.18.60 ext4 r3 n35 present size=0 empty dat=15000
+6.18.60 ext4 r3 n45 present size=43 full dat=15000
+6.18.60 ext4 r3 ALL-FLUSH-POINTS:  1 absent:-:-; 156 present:0:empty; 7 present:43:full;
+6.18.60 xfs r3 n7.52 present size=0 empty dat=15000
+6.18.60 xfs r3 n20 present size=0 empty dat=15000
+6.18.60 xfs r3 n35 present size=43 full dat=15000
+6.18.60 xfs r3 n45 present size=43 full dat=15000
+6.18.60 xfs r3 ALL-FLUSH-POINTS:  1 absent:-:-; 156 present:0:empty; 4 present:43:full;
+6.18.60 ext4 r4 n7.52 present size=0 empty dat=15000
+6.18.60 ext4 r4 n20 present size=0 empty dat=15000
+6.18.60 ext4 r4 n35 present size=0 empty dat=15000
+6.18.60 ext4 r4 n45 present size=43 full dat=15000
+6.18.60 ext4 r4 ALL-FLUSH-POINTS:  1 absent:-:-; 156 present:0:empty; 7 present:43:full;
+6.18.60 xfs r4 n7.52 present size=0 empty dat=15000
+6.18.60 xfs r4 n20 present size=0 empty dat=15000
+6.18.60 xfs r4 n35 present size=43 full dat=15000
+6.18.60 xfs r4 n45 present size=43 full dat=15000
+6.18.60 xfs r4 ALL-FLUSH-POINTS:  1 absent:-:-; 156 present:0:empty; 4 present:43:full;
+6.18.60 ext4 r5 n7.52 present size=0 empty dat=15000
+6.18.60 ext4 r5 n20 present size=0 empty dat=15000
+6.18.60 ext4 r5 n35 present size=0 empty dat=15000
+6.18.60 ext4 r5 n45 present size=43 full dat=15000
+6.18.60 ext4 r5 ALL-FLUSH-POINTS:  1 absent:-:-; 156 present:0:empty; 7 present:43:full;
+6.18.60 xfs r5 n7.52 present size=0 empty dat=15000
+6.18.60 xfs r5 n20 present size=0 empty dat=15000
+6.18.60 xfs r5 n35 present size=43 full dat=15000
+6.18.60 xfs r5 n45 present size=43 full dat=15000
+6.18.60 xfs r5 ALL-FLUSH-POINTS:  1 absent:-:-; 156 present:0:empty; 4 present:43:full;

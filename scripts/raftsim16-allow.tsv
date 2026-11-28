@@ -1,0 +1,118 @@
+# raftsim16-allow.tsv: the allow list of the raftsim16 guard (scripts/raftsim16.sh, run by
+# lint.sh's raftsim16 section). One entry per line: an exact path relative to the module root
+# (paths in the repo-level tool directories keep their repo paths), a TAB, then the WHOLE failing line with leading and trailing whitespace stripped. Compared for equality, path
+# and text: a line that changes at all un-matches its entry and fails the guard, and an entry no
+# failing line uses is stale and fails it too. Lines starting with # are comments. This file is
+# skipped by the scan (it quotes the lines it excuses): every *-allow.tsv is out of scope, and an
+# entry whose own path is an allow file is an error, rc 2 — it could never excuse anything.
+
+# history: the P1 merge note names the wrapper as it then was; the perf notes are not rewritten
+
+# history: the engineering record describes the wrapper and the commands as they ran at the recorded commits; the record is not rewritten
+docs/internal/record.md	| `cmd/raftsim` | CLI for a single run (prints the trace hash and the report) or a parallel sweep (`-sweep a:b -j N`), with `-mix`, `-bug`, `-torn`, `-lostfsync`, `-ext4`, `-args`, and the X1 flags `-eio`, `-enospc`, `-fsynclat`, `-drop`, `-partdrop`, `-getput`. Every bad seed is printed with its replay command. `-fast` (stripped data segments, cached memory image, pooled runtimes) is on by default; `-fast=false` is the slow reference path. `-cache DIR` keeps compiled modules across processes; `-hashes F` writes per-seed trace hashes; `-faultsout F` writes the run's fault plan and `-plan F` runs one (D2); `-prof` prints a wall-time breakdown (see PERF.md). |
+docs/internal/record.md	GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false -modfile=raft-4c8f61a.mod -o raft-4c8f61a.wasm ./raftguest
+docs/internal/record.md	go run ./cmd/raftsim -wasm raft-4c8f61a.wasm -seed 1 -trace t.txt                        # the #695 seed
+docs/internal/record.md	go run ./cmd/raftsim -wasm raft-4c8f61a.wasm -sweep 1:600 -j 6 -mix partition=3,oneway=2,leader=3
+docs/internal/record.md	| #695 log matching, (69, t4) with the in-flight partition host (before it: (62-63, t4)); seed 1 was layout-sensitive with this host under the strict disk model (a `-trimpath` build gave another trace, same class); under the ext4+linux default its plain and `-trimpath -buildvcs=false` builds hash the same ("Determinism" above, measured 2026-11-14) | 4c8f61a | 1 | `go run ./cmd/raftsim -wasm raft-4c8f61a.wasm -seed 1 -trace t.txt` |
+docs/internal/record.md	| #695 log matching, (131-133, t4), before the in-flight partition host (with it seed 1 `-getput` is clean) | 4c8f61a | 1 | `go run ./cmd/raftsim -wasm raft-4c8f61a.wasm -seed 1 -args -getput -trace t.txt` |
+docs/internal/record.md	| #695 | 4c8f61a | 109, 263, 285 (142 before the in-flight partition host) | `go run ./cmd/raftsim -wasm raft-4c8f61a.wasm -seed 109 -trace t.txt` (and so on) |
+docs/internal/record.md	| #695 | v1.8.0, main | 1 | `go run ./cmd/raftsim -wasm raft.wasm -seed 1` / `-wasm raft-main.wasm -seed 1` |
+docs/internal/record.md	| #721 class, stale entries kept after InstallSnapshot | 4c8f61a | 48 | `go run ./cmd/raftsim -wasm raft-4c8f61a.wasm -seed 48 -mix partition=3,oneway=2,leader=3 -trace t.txt` |
+docs/internal/record.md	| planted nosync (calibration) | v1.8.0 | 1 | `go run ./cmd/raftsim -wasm raft.wasm -seed 1 -faults 3 -bug nosync -mix powerall=1 -args '-precheck' -trace t.txt` |
+docs/internal/record.md	go run ./cmd/raftsim -wasm etcd.wasm -sweep 1:1000 -j 3
+docs/internal/record.md	go run ./cmd/raftsim -wasm etcd_tla.wasm -seed 1 -ndjson t.ndjson   # merged per-node TLA events in virtual-time order (input for K3)
+
+# live: fixtures and mutants for the base-form probe; they build a fake pre-PR-4 base tree with the wrapper path in it
+hashcheck-basetest.sh	# ./cmd/raftsim wrapper when the base tree has cmd/raftsim/main.go, runs
+hashcheck-basetest.sh	#     and a directory in place of cmd/raftsim/main.go (a file witness, not a
+hashcheck-basetest.sh	#     ./cmd/raftsim build or "$out/raftsim" use is left -- a text check, since
+hashcheck-basetest.sh	old) mkdir -p "$t/base/cmd/raftsim"; : >"$t/base/cmd/raftsim/main.go" ;;
+hashcheck-basetest.sh	both) mkdir -p "$t/base/cmd/raftsim" "$t/base/internal/raftcmd"
+hashcheck-basetest.sh	: >"$t/base/cmd/raftsim/main.go"; : >"$t/base/internal/raftcmd/raftcmd.go" ;;
+hashcheck-basetest.sh	dir) mkdir -p "$t/base/cmd/raftsim/main.go" ;;
+hashcheck-basetest.sh	dir+new) mkdir -p "$t/base/cmd/raftsim/main.go" "$t/base/internal/raftcmd"; : >"$t/base/internal/raftcmd/raftcmd.go" ;;
+hashcheck-basetest.sh	grep -qF 'hashcheck: base tree has neither cmd/raftsim/main.go nor internal/raftcmd/raftcmd.go' "$t/err" &&
+hashcheck-basetest.sh	if [ "$(hc_head)" = 2 ] && ! grep -q '"\$out/raftsim"' "$hc" && ! grep -q 'go build -o "\$out/raftsim" ./cmd/raftsim' "$hc"; then
+hashcheck-basetest.sh	! grep -q '"\$out/raftsim"' "$fp" && ! grep -q 'go build -o "\$out/raftsim" ./cmd/raftsim' "$fp"; then
+hashcheck-basetest.sh	# fake `go` first on PATH whose builds of ./cmd/mangosim and ./cmd/raftsim write a fake
+hashcheck-basetest.sh	# binary. Both base forms (old: cmd/raftsim in the base tree; new: only
+hashcheck-basetest.sh	# fake go: only "build". ./cmd/mangosim and ./cmd/raftsim write the fake host (and fail,
+hashcheck-basetest.sh	./cmd/mangosim | ./cmd/raftsim)
+hashcheck-basetest.sh	if [ "$form" = old ]; then mkdir -p "$o/base/cmd/raftsim"; : >"$o/base/cmd/raftsim/main.go"; fi
+hashcheck-basetest.sh	plant "$f" 'if [ -f "$1/cmd/raftsim/main.go" ]; then
+hashcheck-basetest.sh	echo new' 'if [ -f "$1/cmd/raftsim/main.go" ]; then
+hashcheck-basetest.sh	plant "$f" '    echo "$2: base tree has neither cmd/raftsim/main.go nor internal/raftcmd/raftcmd.go (the mangosim raftsim command); no base host" >&2
+
+# live: the base-form probe and the old-form base build support a base archive older than PR-4 (order constraint 3); the head itself runs mangosim raftsim
+hashcheck-fastpath.sh	baseform() { # dir tag: print "old" when the tree's base host is the cmd/raftsim wrapper,
+hashcheck-fastpath.sh	# The witnesses are files, probed in the base tree itself: cmd/raftsim/main.go
+hashcheck-fastpath.sh	if [ -f "$1/cmd/raftsim/main.go" ]; then
+hashcheck-fastpath.sh	echo "$2: base tree has neither cmd/raftsim/main.go nor internal/raftcmd/raftcmd.go (the mangosim raftsim command); no base host" >&2
+hashcheck-fastpath.sh	(cd "$basedir" && go build -o "$out/base-raftsim" ./cmd/raftsim) || die "base build failed (cmd/raftsim)"
+
+# live: the base-form probe and the old-form base build support a base archive older than PR-4 (order constraint 3); the head itself runs mangosim raftsim
+hashcheck.sh	baseform() { # dir tag: print "old" when the tree's base host is the cmd/raftsim wrapper,
+hashcheck.sh	# The witnesses are files, probed in the base tree itself: cmd/raftsim/main.go
+hashcheck.sh	if [ -f "$1/cmd/raftsim/main.go" ]; then
+hashcheck.sh	echo "$2: base tree has neither cmd/raftsim/main.go nor internal/raftcmd/raftcmd.go (the mangosim raftsim command); no base host" >&2
+hashcheck.sh	(cd "$basedir" && go build -o "$out/base-raftsim" ./cmd/raftsim)
+
+# lab: probe and pilot scripts move to the top-level lab/ in PR-5; no gate or schedule runs them
+lab/probes/gvisornet/FALSIFIER.md	- `raftguest/`, `hashicorp/raft`, `cmd/raftsim`, the host and simnet: byte for byte
+
+# lab: probe and pilot scripts move to the top-level lab/ in PR-5; no gate or schedule runs them
+lab/probes/gvisornet/rf.sh	go build -o "$W/raftsim" ./cmd/raftsim || exit $?
+
+# lab: probe and pilot scripts move to the top-level lab/ in PR-5; no gate or schedule runs them
+lab/scripts/pilot-a2/run.sh	go build -o "$out/raftsim" ./cmd/raftsim
+
+# lab: probe and pilot scripts move to the top-level lab/ in PR-5; no gate or schedule runs them
+lab/scripts/pilot-c1/run.sh	go build -o "$out/raftsim" ./cmd/raftsim || return 1
+
+
+# history: the corpus entry records where the fixture was built
+testdata/corpus/README.md	`cmd/raftsim` on the build box (build of `sweep_lib.sh` raft-x2: the compat overlay of targets/raft/modfiles/raft-x2.mod,
+scripts/raftsim16.sh	# Blind-check witness: this comment names the deleted wrapper, cmd/raftsim, so the scan must list
+
+# live: lint_test.sh's own raftsim16 fixture rows quote the planted lines verbatim (the rows that
+# plant the modfile patterns); the guard scans them like any other file, so they are excused here,
+# and a changed fixture line un-matches its row and fails the guard
+lint_test.sh	r16eq() { printf '%s\n' 'go build -modfile=raft-x.mod -o g ./x' >"$1/$M/scripts/one.sh" && r16allow "$1" && stage_all "$1"; }
+lint_test.sh	r16sp() { printf '%s\n' 'go build -modfile raft-x.mod -o g ./x' >"$1/$M/scripts/one.sh" && r16allow "$1" && stage_all "$1"; }
+lint_test.sh	r16path() { printf '%s\n' "go build -modfile=$M/raft-main.sum -o g ./x" >"$1/$M/scripts/one.sh" && r16allow "$1" && stage_all "$1"; }
+
+# live: the Dockerfile comment names the bare pin; in the image it is valid, because the COPY
+# flattens targets/raft/modfiles/ into /src, so the bare name resolves there
+Dockerfile	# RAFT_MODFILE=raft-4c8f61a.mod builds the guest against another raft pin.
+
+# history: the perf note records the guest modfile the spike ran; the perf notes are not rewritten
+PERF.md	Hardware: a 6-core benchmark machine (pinned to cores 0-3, load < 1 at start), Go 1.27.3, raft guest `raft-4c8f61a.mod`, 3 nodes, default 20 s scenario, trace of seed 2, `-j 1`. Fork rows: `mangosim replay -from t.trace -at 2s -branch 1:30 -out f -rate`; fresh rows: `raftsim -sweep 1:30 -j 1`. Run interleaved (fork, fresh, fork, fresh). 30 seeds, not the 200 the plan asked for: the 200-seed run was not done (see the PR's not-done list), so these are provisional.
+
+# history: the engineering record's modfile table and RAFT_MODFILE test line, as they ran at the
+# recorded commits; the record is not rewritten
+docs/internal/record.md	| `raft-4c8f61a.mod`, `raft-main.mod` | Modfiles pinning hashicorp/raft at 4c8f61a (`v1.7.4-0.20260519195656-4c8f61ac9255`, the commit Antithesis tested) and at main a5b4692. `go.mod` pins v1.8.0 (0f543c0). |
+docs/internal/record.md	RAFT_MODFILE=raft-4c8f61a.mod go test ./raftguest/scenario                                # tests against 4c8f61a
+
+# live: the overlay comment and its test's label name the modfiles by their short names; the
+# paths they resolve are the targets/raft/modfiles/ ones the same lines spell
+scripts/sweep_lib.sh	# needs raft-boltdb/v2 and raft-wal, which raft-main.mod does not require:
+scripts/sweep_lib_test.sh	# required there, not in raft-main.mod) and BUILDTAGS=mangosim_x2 (the -store flag of store_x2.go exists only in
+scripts/sweep_lib_test.sh	eq "raft-x2: MODFILE (raft-boltdb/v2 and raft-wal are in raft-x2.mod, not raft-main.mod)" "$(tgt raft-x2 MODFILE)" "targets/raft/modfiles/raft-x2.mod"
+
+# live: the continuous-yaml comment names the .sum that sits next to the pinned modfile
+continuous/hashicorp-raft.yaml	base_modfile: targets/raft/modfiles/raft-4c8f61a.mod   # its raft-4c8f61a.sum sits next to it
+
+# live: the pin gate keeps the bare modfile name as the -modfile default (the flag is given
+# inside mangosim/, where that name resolves) and pins the moved path on the same line
+.claude/bin/premerge.sh	mf=raft-4c8f61a.mod; [ ! -f targets/raft/modfiles/raft-4c8f61a.mod ] || mf=targets/raft/modfiles/raft-4c8f61a.mod   # step 16 PR-3 moves the modfiles
+
+# the widened token (the tfu17 round): prose and comment mentions of globbed or research
+# modfile names the narrow [a-z0-9]+ span never read. None is a caller: the raft star globs are
+# history notes on the root-level files step 16 moved into targets/raft/modfiles/ (and a
+# Dockerfile cache key), the raft-wal star pins live in a raftwal checkout outside this
+# repository.
+cloud/README.md	`targets/raft/modfiles/` (the root-level `raft-*.mod` files went in step
+cloud/worker.Dockerfile	# when a go.mod/go.sum/raft-*.mod changes, not on every source edit.
+cloud/worker.Dockerfile	# root-level raft-*.mod files went in step 16's PR-4), and (best effort)
+docs/codemap.md	| raftguest/x2store | Package x2store opens the real hashicorp/raft stores, raft-boltdb/v2 (bbolt) and raft-wal (v0.5.0 in targets/raft/modfiles/raft-x2.mod; v0.4.0, a pre-fix commit and v0.4.1 in the raft-wal*.mod pins of the research notes), for the raft guest. | — |
+raftguest/x2store/x2store.go	// v0.4.1 in the raft-wal*.mod pins of the research notes), for the raft

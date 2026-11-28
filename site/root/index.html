@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>escoza</title>
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="escoza: tools for testing hard systems. mangosim runs Go tests under a deterministic simulator.">
+<link rel="icon" href="/mangosim/favicon.svg" type="image/svg+xml">
+<style>
+:root { --bg: #FFFFFF; --text: #1A1D21; --muted: #57606A; --accent: #1D5FA6; --mango: #F2A01F; --border: #DDE1E6; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0F1317; --text: #D8DEE5; --muted: #9099A4; --accent: #6CB0F2; --mango: #F2A01F; --border: #2A323C; }
+}
+:root[data-theme="dark"] { --bg: #0F1317; --text: #D8DEE5; --muted: #9099A4; --accent: #6CB0F2; --mango: #F2A01F; --border: #2A323C; }
+:root[data-theme="light"] { --bg: #FFFFFF; --text: #1A1D21; --muted: #57606A; --accent: #1D5FA6; --mango: #F2A01F; --border: #DDE1E6; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; line-height: 1.6; }
+main { max-width: 40rem; margin: 0 auto; padding: 18vh 1.5rem 4rem; }
+.mark { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; font-size: 1.6rem; letter-spacing: -.01em; }
+.mark .dot { display: inline-block; width: .42em; height: .42em; border-radius: 50%; background: var(--mango); margin: 0 .1em .12em 0; }
+.rule { width: 3rem; height: 3px; background: var(--mango); margin: 1.2rem 0 1.6rem; }
+p { color: var(--muted); margin: 0 0 1.2rem; }
+a.project { display: block; border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.2rem; color: var(--text); text-decoration: none; }
+a.project:hover { border-color: var(--accent); }
+a.project strong { color: var(--accent); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+a.project span { display: block; color: var(--muted); font-size: .95rem; margin-top: .2rem; }
+footer { margin-top: 3rem; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+footer a { color: var(--accent); }
+footer .sep { margin: 0 .35em; }
+</style>
+</head>
+<body>
+<main>
+  <div class="mark"><span class="dot" aria-hidden="true"></span>escoza</div>
+  <div class="rule" aria-hidden="true"></div>
+  <p>Open-source tools for testing hard systems.</p>
+  <a class="project" href="/mangosim/"><strong>mangosim</strong><span>Run your Go tests under a deterministic simulator: a failing seed leaves a trace that replays to the same trace.</span></a>
+  <footer><a href="mailto:team@escoza.com">Email</a><span class="sep" aria-hidden="true">&middot;</span><a href="https://github.com/escoza/mangosim">GitHub</a><span class="sep" aria-hidden="true">&middot;</span><a href="/mangosim/docs/">Docs</a><span class="sep" aria-hidden="true">&middot;</span>Apache-2.0<span class="sep" aria-hidden="true">&middot;</span>&copy; 2026 Andrey Petrov</footer>
+</main>
+</body>
+</html>

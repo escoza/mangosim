@@ -1,0 +1,11 @@
+# Example only: nothing installs this (see mangosim-nightly.service).
+[Unit]
+Description=mangosim nightly, once a night
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

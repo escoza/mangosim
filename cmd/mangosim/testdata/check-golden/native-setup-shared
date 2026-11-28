@@ -1,0 +1,5 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/shr/f: mmap: undefined: syscall.Mmap at shr/f/f.go:5:27 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+mangosim: fails natively only: fx/shr/t: compile error: no required module provides package nonexist.example/x; to add it: at shr/t/t_linux.go:3:8: the $HOST build fails here and the wasip1 build does not report it, so it decides no exit code
+--- stderr

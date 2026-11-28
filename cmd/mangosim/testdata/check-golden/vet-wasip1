@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+mangosim: vet: fx/vetwasip1: fmt.Printf format %d has arg "s" of wrong type string at vetwasip1/vetwasip1_wasip1_test.go:8:40: go vet's finding, on which go test fails too; not a mangosim limit; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#vet
+--- stderr

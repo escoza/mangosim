@@ -1,0 +1,201 @@
+# third_party: upstream licence texts for the overlay files
+
+Files under `compat/_overlay` and `stdoverlay/_overlay` are copies or
+adaptations of upstream source. This directory holds the upstream licence
+texts (and NOTICE, PATENTS and LICENSE_WINDOWS files where upstream ships
+them) for those files. Each text is byte for byte the file in the upstream
+module (Go module cache) or, for the Go standard library, in the toolchain's
+`GOROOT`. The Apache-2.0 text in `apache-2.0/` is from
+<https://www.apache.org/licenses/LICENSE-2.0.txt>.
+
+This is a record of what the files are, not legal advice.
+
+## Files
+
+Every file under `compat/_overlay` and `stdoverlay/_overlay` is in exactly one
+of the three tables below. Paths are relative to the module root. The first table
+lists the derived files that carry a `Copyright` or `SPDX` line, the second the
+derived files that name an upstream file or module in their header but carry
+no such line, and the third mangosim's own files and the short fragments that
+`stdoverlay` splices into Go runtime files. `internal/codecheck`
+(`TestThirdPartyReadme`) checks that:
+
+- the files in the tables are exactly the files in the two overlay trees;
+- a file is in the first table if and only if it has a `Copyright` or `SPDX`
+  line;
+- each row's licence is the licence of the directory it names, every
+  directory holds a `LICENSE`, and every directory under `third_party/` is
+  named by a row;
+- each `NOTICE` is carried below, in the block labelled with its path;
+- the Exhibit A list under "MPL-2.0 files" is exactly the `MPL-2.0` rows.
+
+A new overlay file therefore fails the test until it is put in one of the
+tables.
+
+Where two versions of one upstream ship the same text, one directory serves
+both and the versions are listed in the row. The two go-sockaddr versions
+differ, so each has its own directory.
+
+### Derived files with a copyright line
+
+| File | Upstream module and version | Licence (SPDX) | Directory |
+|---|---|---|---|
+| `stdoverlay/_overlay/exec/os/exec/lp_wasm.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/exec/os/pipe_wasm.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/exec/os/wait_unimp.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/exec/syscall/syscall_wasip1.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/fastpath/crypto/internal/fips140/sha256/sha256block_noasm.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/fastpath/hash/crc32/crc32_otherarch.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/net/net/fd_fake.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/net/net/net_fake.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/net/net/sockopt_fake.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/net/net/tcpsockopt_stub.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/syscall/syscall/tables_wasip1.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `compat/_overlay/github.com/boltdb/bolt@v1.3.1/bolt_wasip1.go` | github.com/boltdb/bolt v1.3.1 | MIT | `bolt` |
+| `compat/_overlay/go.etcd.io/bbolt@v1.5.0/bolt_wasip1.go` | go.etcd.io/bbolt v1.5.0 | MIT | `bbolt` |
+| `compat/_overlay/github.com/cockroachdb/pebble/v2@v2.1.7/internal/rawalloc/rawalloc_wasm.go` | github.com/cockroachdb/pebble/v2 v2.1.7 | Apache-2.0 | `apache-2.0` |
+| `compat/_overlay/github.com/cockroachdb/pebble/v2@v2.1.7/vfs/default_wasip1.go` | github.com/cockroachdb/pebble/v2 v2.1.7 | BSD-3-Clause | `pebble` |
+| `compat/_overlay/github.com/cockroachdb/pebble/v2@v2.1.7/vfs/errors_wasip1.go` | github.com/cockroachdb/pebble/v2 v2.1.7 | BSD-3-Clause | `pebble` |
+| `compat/_overlay/github.com/cockroachdb/pebble/v2@v2.1.7/vfs/file_lock_wasip1.go` | github.com/cockroachdb/pebble/v2 v2.1.7 | BSD-3-Clause | `pebble` |
+| `compat/_overlay/github.com/coreos/etcd@v3.3.27+incompatible/pkg/fileutil/lock_flock.go` | github.com/coreos/etcd v3.3.27+incompatible | Apache-2.0 | `etcd-v3.3.27` |
+| `compat/_overlay/go.etcd.io/etcd/client/pkg/v3@v3.6.4/fileutil/lock_flock.go` | go.etcd.io/etcd/client/pkg/v3 v3.6.4 and v3.6.12 | Apache-2.0 | `etcd-client-pkg` |
+| `compat/_overlay/go.etcd.io/etcd/client/pkg/v3@v3.6.12/fileutil/lock_flock.go` | go.etcd.io/etcd/client/pkg/v3 v3.6.4 and v3.6.12 | Apache-2.0 | `etcd-client-pkg` |
+| `compat/_overlay/github.com/coreos/go-systemd/v22@v22.5.0/journal/journal_wasip1.go` | github.com/coreos/go-systemd/v22 v22.5.0 | Apache-2.0 | `go-systemd` |
+| `compat/_overlay/github.com/coreos/pkg@v0.0.0-20220810130054-c7d1c02cb6cf/capnslog/init_wasip1.go` | github.com/coreos/pkg v0.0.0-20220810130054-c7d1c02cb6cf | Apache-2.0 | `coreos-pkg` |
+| `compat/_overlay/github.com/dgraph-io/ristretto/v2@v2.2.0/z/mmap_wasip1.go` | github.com/dgraph-io/ristretto/v2 v2.2.0 | Apache-2.0 | `ristretto` |
+| `compat/_overlay/github.com/prometheus/procfs@v0.10.1/fs_statfs_wasip1.go` | github.com/prometheus/procfs v0.10.1 | Apache-2.0 | `procfs` |
+| `compat/_overlay/github.com/syndtr/goleveldb@v1.0.0/leveldb/storage/file_storage_wasip1.go` | github.com/syndtr/goleveldb v1.0.0 | BSD-2-Clause | `goleveldb` |
+
+### Derived files without a copyright line
+
+| File | Upstream module and version | Licence (SPDX) | Directory |
+|---|---|---|---|
+| `compat/_overlay/github.com/hashicorp/go-sockaddr@v1.0.7/ifaddrs.go` | github.com/hashicorp/go-sockaddr v1.0.7 | MPL-2.0 | `go-sockaddr-v1.0.7` |
+| `compat/_overlay/github.com/hashicorp/go-sockaddr@v1.0.7/ifaddrs_other.go` | github.com/hashicorp/go-sockaddr v1.0.7 | MPL-2.0 | `go-sockaddr-v1.0.7` |
+| `compat/_overlay/github.com/hashicorp/go-sockaddr@v1.0.7/ifaddrs_wasip1.go` | github.com/hashicorp/go-sockaddr v1.0.7 | MPL-2.0 | `go-sockaddr-v1.0.7` |
+| `compat/_overlay/github.com/hashicorp/go-sockaddr@v1.0.7/route_info_wasip1.go` | github.com/hashicorp/go-sockaddr v1.0.7 | MPL-2.0 | `go-sockaddr-v1.0.7` |
+| `compat/_overlay/github.com/hashicorp/go-sockaddr@v1.0.0/route_info_wasip1.go` | github.com/hashicorp/go-sockaddr v1.0.0 | MPL-2.0 | `go-sockaddr-v1.0.0` |
+| `compat/_overlay/github.com/bgentry/speakeasy@v0.1.0/speakeasy_wasip1.go` | github.com/bgentry/speakeasy v0.1.0 and v0.2.0 | MIT | `speakeasy` |
+| `compat/_overlay/github.com/bgentry/speakeasy@v0.2.0/speakeasy_wasip1.go` | github.com/bgentry/speakeasy v0.1.0 and v0.2.0 | MIT | `speakeasy` |
+| `compat/_overlay/github.com/go-kit/log@v0.2.1/term/terminal_wasip1.go` | github.com/go-kit/log v0.2.1 | MIT | `go-kit-log` |
+| `compat/_overlay/github.com/sirupsen/logrus@v1.4.0/terminal_check_wasip1.go` | github.com/sirupsen/logrus v1.4.0 and v1.9.3 | MIT | `logrus` |
+| `compat/_overlay/github.com/sirupsen/logrus@v1.9.3/terminal_check_wasip1.go` | github.com/sirupsen/logrus v1.4.0 and v1.9.3 | MIT | `logrus` |
+| `compat/_overlay/golang.org/x/sys@any/unix/mangosim_wasip1.go` | golang.org/x/sys v0.50.0 (mangosim's own file, written for that module path) | BSD-3-Clause | `x-sys` |
+
+### mangosim's own files
+
+| File | What it is |
+|---|---|
+| `compat/_overlay/github.com/boltdb/bolt@v1.3.1/bolt_wasm.go` | not an upstream file: bolt's per-arch sizes for wasm |
+| `compat/_overlay/github.com/cockroachdb/pebble/v2@v2.1.7/vfs/disk_usage_wasip1.go` | mangosim's own code: GetDiskUsage for wasip1 |
+| `compat/_overlay/github.com/dgraph-io/ristretto/v2@v2.2.0/z/rtutil.s` | replaces upstream's empty rtutil.s |
+| `compat/_overlay/go.etcd.io/bbolt@v1.5.0/internal/common/bolt_wasm.go` | not an upstream file: bbolt's per-arch sizes for wasm |
+| `stdoverlay/_overlay/sched/runtime/mangosim_sched_other.go` | added to package runtime by the sched set |
+| `stdoverlay/_overlay/sched/runtime/mangosim_sched_wasip1.go` | added to package runtime by the sched set |
+| `stdoverlay/_overlay/sched/runtime/proc.go` | fragment the sched set splices into runqget; not a file |
+| `stdoverlay/_overlay/syscall/runtime/runtime.go` | fragment that replaces syscall_Getpagesize; not a file |
+| `stdoverlay/_overlay/syscall/syscall/mangosim_wasip1.go` | added to package syscall by the syscall set |
+| `stdoverlay/_overlay/yield/runtime/chan.go` | one-line fragment the yield set inserts; not a file |
+| `stdoverlay/_overlay/yield/runtime/mangosim_yield.go` | added to package runtime by the yield set |
+| `stdoverlay/_overlay/yield/runtime/mangosim_yield_other.go` | added to package runtime by the yield set |
+| `stdoverlay/_overlay/yield/runtime/mangosim_yield_wasip1.go` | added to package runtime by the yield set |
+| `stdoverlay/_overlay/yield/runtime/select.go` | one-line fragment the yield set inserts; not a file |
+| `stdoverlay/_overlay/yield/sync/mangosim_yield.go` | added to package sync by the yield set |
+| `stdoverlay/_overlay/yield/sync/mutex.go` | one-line fragment the yield set inserts; not a file |
+| `stdoverlay/_overlay/yield/sync/rwmutex.go` | one-line fragment the yield set inserts; not a file |
+| `stdoverlay/_overlay/yield/time/mangosim_yield.go` | added to package time by the yield set |
+| `stdoverlay/_overlay/yield/time/time.go` | one-line fragment the yield set inserts; not a file |
+
+Directory contents (all upstream files, unchanged): `go-stdlib` and `x-sys`
+hold `LICENSE` and `PATENTS`; `speakeasy` holds `LICENSE` and
+`LICENSE_WINDOWS`; `etcd-v3.3.27`, `go-systemd`, `coreos-pkg` and `procfs`
+hold `LICENSE` and `NOTICE`; the others hold `LICENSE` only. `go-stdlib`'s
+texts are identical in go1.24.4, go1.25.0, go1.26.10 and go1.27.3. pebble's
+`rawalloc` is Apache-2.0 but upstream ships no Apache text, so those files point
+to `apache-2.0/LICENSE`.
+
+## NOTICE texts
+
+Apache-2.0 §4(d) asks for the NOTICE text of the upstream work to be carried
+along. Each block below is the upstream NOTICE file unchanged.
+
+etcd v3.3.27 (`etcd-v3.3.27/NOTICE`):
+
+```
+CoreOS Project
+Copyright 2014 CoreOS, Inc
+
+This product includes software developed at CoreOS, Inc.
+(http://www.coreos.com/).
+```
+
+go-systemd v22.5.0 (`go-systemd/NOTICE`; the upstream file says 2018):
+
+```
+CoreOS Project
+Copyright 2018 CoreOS, Inc
+
+This product includes software developed at CoreOS, Inc.
+(http://www.coreos.com/).
+```
+
+coreos/pkg (`coreos-pkg/NOTICE`):
+
+```
+CoreOS Project
+Copyright 2014 CoreOS, Inc
+
+This product includes software developed at CoreOS, Inc.
+(http://www.coreos.com/).
+```
+
+prometheus/procfs v0.10.1 (`procfs/NOTICE`):
+
+```
+procfs provides functions to retrieve system, kernel and process
+metrics from the pseudo-filesystem proc.
+
+Copyright 2014-2015 The Prometheus Authors
+
+This product includes software developed at
+SoundCloud Ltd. (http://soundcloud.com/).
+```
+
+## MPL-2.0 files
+
+The go-sockaddr overlay files are Mozilla Public License 2.0 Source Code Form.
+The licence text is `go-sockaddr-v1.0.7/LICENSE` and `go-sockaddr-v1.0.0/LICENSE`.
+Exhibit A notice for these files:
+
+> This Source Code Form is subject to the terms of the Mozilla Public License,
+> v. 2.0. If a copy of the MPL was not distributed with this file, You can
+> obtain one at https://mozilla.org/MPL/2.0/.
+
+It covers:
+
+- `compat/_overlay/github.com/hashicorp/go-sockaddr@v1.0.7/ifaddrs.go`
+- `compat/_overlay/github.com/hashicorp/go-sockaddr@v1.0.7/ifaddrs_other.go`
+- `compat/_overlay/github.com/hashicorp/go-sockaddr@v1.0.7/ifaddrs_wasip1.go`
+- `compat/_overlay/github.com/hashicorp/go-sockaddr@v1.0.7/route_info_wasip1.go`
+- `compat/_overlay/github.com/hashicorp/go-sockaddr@v1.0.0/route_info_wasip1.go`
+
+These files stay under MPL-2.0. The rest of the repository is not covered by it.
+
+## Change notices (Apache-2.0 §4(b))
+
+Apache-2.0 §4(b) asks that modified files carry a prominent notice that they
+were changed. A modified file here carries one only if its header says so. Each
+Apache-2.0-derived file in the first table starts with a "mangosim build
+overlay" comment that names the change. Whether each of those comments is
+prominent enough for §4(b) is not settled; see Follow-ups. The overlay files
+are not edited for this: a comment change shifts guest line tables and the
+pins (`ops/code-of-code.md` H3).
+
+## Follow-ups
+
+- Decide whether the "mangosim build overlay" header of each Apache-2.0-derived
+  file is a sufficiently prominent §4(b) change notice. If any file needs a
+  fuller notice, add it together with the pin and line-table updates, not here.
+- The fragments in the third table (`proc.go`, `runtime.go` and the `yield`
+  one-liners) carry Go runtime file names but hold only mangosim's lines.
+  Say so in the public NOTICE if they are judged to need an attribution.

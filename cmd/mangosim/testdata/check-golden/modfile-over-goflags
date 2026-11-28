@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+mangosim: compile error: fx/rng: cannot range over 10 (untyped int constant): requires go1.22 or later (-lang was set to go1.21; check go.mod) at rng/r.go:4:17: also fails for $HOST, so this is not a mangosim limit
+--- stderr

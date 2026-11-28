@@ -1,0 +1,10 @@
+# EXPECT: what the readers must say about this run; hand-written (see ../README.md)
+verdict violating
+seed 29
+violations 21
+client_ops 2417
+analyse n=1 clean=0 viol=1 inconc=0 err=0 noops=0 zviol=0 usage=0 total=1 opsmin=2417 opsmed=2417
+report clean seeds=0  bad seeds (violations)=1 (100.00% of distinct)
+report kit          ack-without-effect
+report relax: n/a=1
+report faults: kill=1, power-loss=1

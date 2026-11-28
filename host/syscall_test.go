@@ -1,0 +1,374 @@
+package host
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"go.escoza.com/mangosim/disk"
+	"go.escoza.com/mangosim/internal/goenv"
+	"go.escoza.com/mangosim/stdoverlay"
+)
+
+// X8: the stdoverlay "syscall" set (host/testdata/syscalltest): Flock is the
+// X2 flock table behind a syscall.Flock; Statfs and UnixRights are stubs
+// that the host sees.
+
+var (
+	sysOnce sync.Once
+	sysW    []byte
+	sysErr  error
+)
+
+// buildSets builds the wasip1 package pkg (a path relative to this
+// directory) with -trimpath and the stdoverlay sets (none: a plain build).
+func buildSets(pkg string, sets ...stdoverlay.Set) ([]byte, error) {
+	dir, err := os.MkdirTemp("", "mangosim-syscalltest")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	gocmd, err := goenv.Tool()
+	if err != nil {
+		return nil, err
+	}
+	var b stdoverlay.Build
+	b.Go = gocmd
+	if len(sets) > 0 {
+		if b, err = stdoverlay.Write(stdoverlay.Options{Go: gocmd}, filepath.Join(dir, "ov"), sets...); err != nil {
+			return nil, err
+		}
+	}
+	out := filepath.Join(dir, "g.wasm")
+	var flags []string
+	if len(sets) > 0 {
+		flags = b.Flags()
+	}
+	cmd := exec.Command(b.Go, append(append([]string{"build", "-trimpath", "-buildvcs=false", "-o", out}, flags...), pkg)...)
+	cmd.Env = append(append(os.Environ(), b.Env...), "GOOS=wasip1", "GOARCH=wasm")
+	if o, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("build %s: %v\n%s", pkg, err, o)
+	}
+	return os.ReadFile(out)
+}
+
+// syscallWasm builds host/testdata/syscalltest with the syscall set, once
+// per process.
+func syscallWasm(t *testing.T) []byte {
+	t.Helper()
+	sysOnce.Do(func() { sysW, sysErr = buildSets("./testdata/syscalltest", stdoverlay.Syscall) })
+	if sysErr != nil {
+		t.Fatal(sysErr)
+	}
+	return sysW
+}
+
+func sysCfg(seed uint64, mode string) Config {
+	return Config{
+		RunSpec: RunSpec{
+			Seed:   seed,
+			Nodes:  1,
+			StopAt: 30 * time.Second,
+			Args:   func(int) []string { return []string{mode} },
+		},
+	}
+}
+
+func sysRun(t *testing.T, c Config) *Result {
+	t.Helper()
+	r, err := Run(syscallWasm(t), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// flockOrder is the order in which the two contenders acquire the lock, for
+// seeds 1 to 20: seed dependent (each draws its own start delay) and
+// replayable.
+var flockOrder = strings.Fields("BA AB AB AB AB AB BA AB AB BA AB AB BA AB BA BA BA AB AB AB")
+
+// TestSyscallFlockTrace: criterion 2. Two goroutines of one guest contend on
+// syscall.Flock(LOCK_EX); the waiter sleeps in virtual time while the holder
+// runs; a LOCK_EX|LOCK_NB attempt against a held lock is EWOULDBLOCK
+// (== EAGAIN), and closing the holder's description releases it. The same
+// seed gives the same TraceHash, twice in this process (the fresh-process
+// run is the caller's second `go test -count=1`).
+func TestSyscallFlockTrace(t *testing.T) {
+	orders := map[string]bool{}
+	var lines bytes.Buffer
+	for seed := uint64(1); seed <= 20; seed++ {
+		r := sysRun(t, sysCfg(seed, "flock"))
+		got := results(r, "n0.0")
+		if len(got) != 6 ||
+			(got[0] != "order [A B] waited=true" && got[0] != "order [B A] waited=true") ||
+			got[1] != "nb err=resource temporarily unavailable ewouldblock=true eagain=true" ||
+			got[2] != "sh-vs-ex err=resource temporarily unavailable" ||
+			got[3] != "after close err=<nil>" ||
+			got[4] != "bad fd err=bad file descriptor" {
+			t.Fatalf("seed %d: results %q\n%s", seed, got, tail(r.Trace, 30))
+		}
+		orders[got[0]] = true
+		if want := "order [" + string(flockOrder[seed-1][0]) + " " + string(flockOrder[seed-1][1]) + "] waited=true"; got[0] != want {
+			t.Errorf("seed %d: %s, golden %s", seed, got[0], want)
+		}
+		again := sysRun(t, sysCfg(seed, "flock"))
+		if again.TraceHash != r.TraceHash || !bytes.Equal(again.Trace, r.Trace) {
+			t.Fatalf("seed %d: two runs, two traces (%s vs %s)", seed, r.TraceHash, again.TraceHash)
+		}
+		fmt.Fprintf(&lines, "%d %s %s\n", seed, strings.Fields(got[0])[1]+strings.Fields(got[0])[2], r.TraceHash)
+	}
+	if len(orders) != 2 {
+		t.Errorf("acquisition orders over 20 seeds: %v, want both", orders)
+	}
+	if *procHashes != "" {
+		if err := os.WriteFile(*procHashes+".syscall", lines.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestSyscallStubsLenient: criterion 4, without StrictUnsupported Statfs and
+// UnixRights tell the host (one trace line each) and fail soft.
+func TestSyscallStubsLenient(t *testing.T) {
+	r := sysRun(t, sysCfg(1, "stubs"))
+	if got := results(r, "n0.0"); len(got) != 2 || got[0] != "statfs err=function not implemented enosys=true" || got[1] != "unixrights nil=true" {
+		t.Fatalf("results %q\n%s", got, tail(r.Trace, 20))
+	}
+	for _, name := range []string{"statfs", "unixrights"} {
+		want := "unsupported syscall: " + name + " returns ENOSYS"
+		if n := bytes.Count(r.Trace, []byte(want)); n != 1 {
+			t.Errorf("%d trace lines %q, want 1\n%s", n, want, tail(r.Trace, 20))
+		}
+	}
+	if r.Unsupported != nil {
+		t.Errorf("Unsupported %+v without StrictUnsupported", r.Unsupported)
+	}
+}
+
+// TestSyscallStubsStrict: criterion 4, under StrictUnsupported the stub ends
+// the guest at the call, with the name the host fixed.
+func TestSyscallStubsStrict(t *testing.T) {
+	for _, c := range []struct{ mode, call string }{
+		{"statfs", "syscall: statfs"},
+		{"unixrights", "syscall: unixrights"},
+		{"stubs", "syscall: statfs"}, // the first call ends the guest
+	} {
+		cfg := sysCfg(1, c.mode)
+		cfg.StrictUnsupported = true
+		r := sysRun(t, cfg)
+		if r.Unsupported == nil || r.Unsupported.Call != c.call || r.Unsupported.Node != "n0.0" {
+			t.Fatalf("%s: Unsupported %+v\n%s", c.mode, r.Unsupported, tail(r.Trace, 10))
+		}
+		if !bytes.Contains(r.Trace, []byte(fmt.Sprintf("exit %d", UnsupportedExit))) || len(results(r, "n0.0")) != 0 {
+			t.Errorf("%s: the guest was not ended at the call:\n%s", c.mode, tail(r.Trace, 10))
+		}
+	}
+}
+
+// TestSyscallFlockUsesHostTable: Flock reaches the host's flock table, not
+// a stub (no "unsupported" line).
+func TestSyscallFlockUsesHostTable(t *testing.T) {
+	r := sysRun(t, sysCfg(1, "flock"))
+	if bytes.Contains(r.Trace, []byte("unsupported")) {
+		t.Errorf("flock mode reached a stub:\n%s", tail(r.Trace, 20))
+	}
+}
+
+// errnoForms maps every errno text of Go's wasip1 syscall/tables_wasip1.go
+// and of the syscall set's replacement (Linux's text) to "<errno N>", for
+// comparing a trace of the plain build with one of the set modulo errno
+// text. Longer texts come first, so "no such device or address" is not
+// rewritten as "<errno 43> or address".
+func errnoForms(t *testing.T) *strings.Replacer {
+	t.Helper()
+	goroot, gerr := goenv.GOROOT()
+	if gerr != nil {
+		t.Fatal(gerr)
+	}
+	up, err := os.ReadFile(filepath.Join(goroot, "src", "syscall", "tables_wasip1.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ov, err := stdoverlay.Source(stdoverlay.Syscall, "syscall/tables_wasip1.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type form struct{ text, name string }
+	var forms []form
+	for _, src := range [][]byte{up, ov} {
+		_, table, ok := strings.Cut(string(src), "var errorstr = [...]string{\n")
+		table, _, ok2 := strings.Cut(table, "\n}\n")
+		if !ok || !ok2 {
+			t.Fatal("no errorstr table")
+		}
+		for _, line := range strings.Split(table, "\n") {
+			name, val, ok := strings.Cut(strings.TrimSpace(line), ":")
+			val = strings.TrimSuffix(strings.TrimSpace(val), ",")
+			if val == `"Not implemented on " + runtime.GOOS` {
+				val = `"Not implemented on wasip1"`
+			}
+			text, err := strconv.Unquote(val)
+			if !ok || err != nil {
+				t.Fatalf("errorstr line %q", line)
+			}
+			forms = append(forms, form{text, "<errno " + name + ">"})
+		}
+	}
+	if len(forms) != 2*77 {
+		t.Fatalf("%d errno texts, want 2*77", len(forms))
+	}
+	sort.SliceStable(forms, func(i, j int) bool { return len(forms[i].text) > len(forms[j].text) })
+	var old []string
+	for _, f := range forms {
+		old = append(old, f.text, f.name)
+	}
+	return strings.NewReplacer(old...)
+}
+
+// TestSyscallSameTraces: criterion 3 for a guest that never calls the three
+// functions. The kv guest (net/http, three nodes, partitions and kills)
+// built with the syscall set (alone, and with every set) has the same trace
+// per seed as the plain build modulo errno text (the set gives Linux's
+// text, so a trace that prints an error differs there and nowhere else),
+// though its wasm bytes differ. hashcheck.sh is the full sweep against
+// origin/main.
+func TestSyscallSameTraces(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds guests and runs sweeps")
+	}
+	plain, err := buildSets("../guest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	forms := errnoForms(t)
+	textDiff := 0 // runs whose traces differ in errno text only
+	defer func() {
+		// The kv seeds print connection errors, so the comparison is not
+		// vacuous: some traces must differ, in errno text only.
+		if !t.Failed() && textDiff == 0 {
+			t.Error("no trace differed in errno text: the set's errno table did not reach the guest")
+		}
+		t.Logf("%d of 8 runs differ from the plain build in errno text only", textDiff)
+	}()
+	for _, c := range []struct {
+		name string
+		sets []stdoverlay.Set
+	}{
+		{"syscall", []stdoverlay.Set{stdoverlay.Syscall}},
+		{"all", []stdoverlay.Set{stdoverlay.Fastpath, stdoverlay.Net, stdoverlay.Exec, stdoverlay.Syscall}},
+	} {
+		with, err := buildSets("../guest", c.sets...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Equal(plain, with) {
+			t.Fatalf("%s: the overlay did not change the kv guest", c.name)
+		}
+		for seed := uint64(1); seed <= 4; seed++ {
+			cf := cfg(seed, false, true)
+			cf.Fast = true
+			a, err := Run(plain, cf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := Run(with, cf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if na, nb := forms.Replace(string(a.Trace)), forms.Replace(string(b.Trace)); na != nb {
+				t.Errorf("%s: kv seed %d: trace %s plain, %s with the set, and not only in errno text", c.name, seed, a.TraceHash, b.TraceHash)
+			} else if a.TraceHash != b.TraceHash {
+				textDiff++
+			}
+		}
+	}
+}
+
+// TestLinkNotSupported: the disk has no hard links, and path_link fails
+// soft even under StrictUnsupported (Pebble's TestVFS ended there). A link
+// that gets past Linux's checks fails with EXDEV, as across mounts: not a
+// permission error (nor ErrUnsupported), so a Pebble-style LinkOrCopy falls
+// back to a copy. The checks Linux makes first keep their errors (do_linkat
+// order: source, target directory, existing target), and a directory
+// source is EXDEV too (the mount check comes before vfs_link's EPERM).
+// Nothing is created.
+func TestLinkNotSupported(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		cfg := sysCfg(1, "link")
+		cfg.StrictUnsupported = strict
+		r := sysRun(t, cfg)
+		const no = " unsupported=false perm=false exist=false notexist=false"
+		want := []string{
+			"link file: invalid cross-device link unsupported=false perm=false exist=false notexist=false",
+			"link file left no target: true",
+			"link into dir: invalid cross-device link unsupported=false perm=false exist=false notexist=false",
+			"link missing src: no such file or directory unsupported=false perm=false exist=false notexist=true",
+			"link existing dst: file exists unsupported=false perm=false exist=true notexist=false",
+			"link missing dst dir: no such file or directory unsupported=false perm=false exist=false notexist=true",
+			"link dst under file: not a directory" + no,
+			"link dir: invalid cross-device link" + no,
+			`linkorcopy err=<nil> copy="payload" readerr=<nil>`,
+		}
+		if got := results(r, "n0.0"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("strict=%v: results\n%s\nwant\n%s\n%s", strict, strings.Join(got, "\n"), strings.Join(want, "\n"), tail(r.Trace, 20))
+		}
+		if r.Unsupported != nil || bytes.Contains(r.Trace, []byte("unsupported fs:")) {
+			t.Errorf("strict=%v: path_link reached a stub (%+v)\n%s", strict, r.Unsupported, tail(r.Trace, 20))
+		}
+		if n := bytes.Count(r.Trace, []byte(": EXDEV (no hard links)")); n != 4 {
+			t.Errorf("strict=%v: %d EXDEV link trace lines, want 4", strict, n)
+		}
+	}
+}
+
+// TestSyscallErrnoText: the syscall set gives a guest Linux's errno text
+// (syscall/zerrors_linux_amd64.go), not wasip1's capitalised one, so a guest
+// that matches error text (nats-server's isOutOfSpaceErr looks for "no space
+// left on device") takes its Linux path. errors.Is is unchanged, and an
+// ENOSPC from a full disk reaches os as an *os.PathError with the Linux text.
+// An errno past the table (200) keeps upstream's "errno N" form, and
+// ENOTCAPABLE (no Linux errno) its wasip1 text.
+func TestSyscallErrnoText(t *testing.T) {
+	cfg := sysCfg(1, "errno")
+	cfg.Disk = disk.Mode{ENOSPCProb: 1}
+	r := sysRun(t, cfg)
+	want := []string{
+		`errno 51 "no space left on device"`,
+		`errno 29 "input/output error"`,
+		`errno 6 "resource temporarily unavailable"`,
+		`errno 52 "function not implemented"`,
+		`errno 76 "Capabilities insufficient"`,
+		`errno 200 "errno 200"`,
+		"is enoent=true eexist=true enotempty=true eacces=true eperm=true enosys=true enospc-exist=false",
+		"write err=open /full: no space left on device pathError=true op=open enospc=true",
+	}
+	if got := results(r, "n0.0"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("results\n%s\nwant\n%s\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"), tail(r.Trace, 20))
+	}
+	if !bytes.Contains(r.Trace, []byte("disk: ENOSPC ")) {
+		t.Errorf("the host injected no ENOSPC:\n%s", tail(r.Trace, 20))
+	}
+}
+
+// TestSyscallPagesize: with the syscall set a guest sees Linux's 4096-byte
+// page through both os.Getpagesize and syscall.Getpagesize (os calls
+// syscall, which the runtime supplies), so bbolt and boltdb pick 4096-byte
+// DB pages as on Linux (upstream gives wasm's 65536 to both). The runtime
+// still grows linear memory by wasm's 64 KiB pages: a 32 MiB allocation
+// after the read succeeds.
+func TestSyscallPagesize(t *testing.T) {
+	r := sysRun(t, sysCfg(1, "pagesize"))
+	want := []string{"pagesize os=4096 syscall=4096", "grew 32 MiB"}
+	if got := results(r, "n0.0"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("results\n%s\nwant\n%s\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"), tail(r.Trace, 20))
+	}
+}

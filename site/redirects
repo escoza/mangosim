@@ -1,0 +1,4 @@
+# redirects: Cloudflare Pages _redirects for escoza.com, one `<from> <to> <status>` rule per line.
+# build.sh copies it to the top of the output as _redirects. Empty at launch; every later change to a
+# page URL adds a line here (ia.md 4.2), for example:
+#   /mangosim/docs/old-name/ /mangosim/docs/new-name/ 301

@@ -1,0 +1,4 @@
+0.000000000 n0 | START seed=42
+0.001250000 n0 | APPEND key=a value=1
+0.002500000 n1 | APPEND key=a value=2
+0.003750000 n0 | CHECK linearizable: fail

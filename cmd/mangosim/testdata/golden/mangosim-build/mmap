@@ -1,0 +1,12 @@
+exit 1
+--- stdout
+mangosim: 1 package fails to build for GOOS=wasip1 GOARCH=wasm
+
+[mmap] go.escoza.com/mangosim/diag/testdata/fixtures/mmap
+  at:  diag/testdata/fixtures/mmap/mmap.go:10:17
+  msg: undefined: syscall.Mmap
+  msg: undefined: syscall.PROT_READ
+  msg: undefined: syscall.MAP_SHARED
+  fix: wasip1 has no mmap; use plain file reads and writes or memory, or guard the mmap code with //go:build !wasip1
+  doc: https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+--- stderr

@@ -1,0 +1,17 @@
+exit 2
+--- stdout
+--- stderr
+usage: mangosim report [-o DIR] [-repo URL] [-commit SHA] [-analysis FILE] TRACE
+experimental: replays the failing mangosim exec run recorded in TRACE and, when the
+failure reproduces, writes a report bundle: the run's document, its trace with
+host paths blanked and its test binary. The test binary must be built with
+-trimpath (eval "$(mangosim env)"). Exit 0 wrote it, 2 refused, 3 passes now,
+else replay's code; only exit 0 writes a bundle.
+  -analysis string
+    	file holding an AI-drafted analysis, shown as plain text in the report (at most 64 KiB)
+  -commit string
+    	40-hex commit of the project (default: git rev-parse HEAD in the package directory)
+  -o string
+    	bundle directory to create (default: report beside the trace); must not exist or be empty
+  -repo string
+    	repository URL of the project (default: git remote get-url origin in the package directory)

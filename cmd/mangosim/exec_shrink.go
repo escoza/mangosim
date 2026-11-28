@@ -1,0 +1,696 @@
+package main
+
+// mangosim shrink -exec TRACE: minimise the fault plan of a mangosim exec
+// fault-fail (or any failing faulted run) with the D2 shrinker, keeping the
+// same failing assertion.
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"go.escoza.com/mangosim/disk"
+	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/shrink"
+)
+
+// execRun is one recorded mangosim exec (test, seed) set up for re-running
+// with other faults: the header's build, package directory, limits and
+// profile.
+type execRun struct {
+	h     host.Header // the trace's exec header (Seed, Args, Exec[...])
+	wasm  []byte      // the run's test binary, read from the recorded path or -wasm
+	mount *execMount  // the package directory matched to the trace's mount sha256
+	// zoneinfo is the time zone database file resolveExecMount matched (the
+	// recorded one when the current $ZONEINFO or $GOROOT database differs),
+	// "" when the mount has none.
+	zoneinfo    string
+	dir         string              // the package directory the mount was taken from (not the recorded one for a trimpath trace)
+	vlimit      time.Duration       // Header.Exec["virtual_limit"]: the virtual-time stop
+	timeout     time.Duration       // Header.Exec["timeout"]: the run's wall deadline
+	tune        faultTune           // the header's fault knobs (fault_rate, faults_min, netclose)
+	clockCharge time.Duration       // Header.Exec["clock_charge"], 0 when absent
+	clockPhase  host.ClockPhaseMode // Header.Exec["clock_phase"], host.ClockPhaseNone when absent (an old trace replays as recorded)
+	readLat     time.Duration       // Header.Exec["read_lat"], 0 when absent
+	writeLat    time.Duration       // Header.Exec["write_lat"], 0 when absent
+	opLat       time.Duration       // Header.Exec["op_lat"], 0 when absent
+	spinYield   time.Duration       // Header.Exec["spinyield"], 0 when absent
+	watchdog    time.Duration       // Header.Exec["watchdog"] (the D4 watchdog), 0 = off (also when absent: an old trace recorded the watchdog off, and replays as it was recorded)
+	prof        execProfile         // the header's profile, its FsyncErr set to model's
+	model       disk.Model          // execReplayModel: the recorded disk model
+	argv0       string              // execSelf of the wasm: host.SelfExe for a binary built with the exec set
+	files       []host.File         // the mount, plus execSelf's marker
+	sched       string              // Exec["sched"]: MANGOSIM_SCHED when it was not the default
+}
+
+// headerWatchdog parses the trace header's watchdog (Header.Exec["watchdog"],
+// the D4 knob): absent is 0 (off — a trace recorded before the knob existed
+// replays with the watchdog off, as it was recorded), and a present value must
+// be a duration >= 0 (0 = off, fail closed). loadExecRun and the watchdog
+// twins share this one parse, so what the tests exercise is the parse the
+// re-run side really uses, not a copy of it.
+func headerWatchdog(h host.Header) (time.Duration, error) {
+	s := h.Exec["watchdog"]
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("watchdog %q: want a duration >= 0 (0 = off)", s)
+	}
+	return d, nil
+}
+
+// headerNetClose parses the trace header's net-close mode
+// (Header.Exec["net_close"], the D10 knob): absent is posix (a trace recorded
+// before the knob existed replays with the pre-netclose close model, as it
+// was recorded), and a present value must be a mode the env knob's own parse
+// accepts, so the header and MANGOSIM_NETCLOSE share one spelling and one
+// refusal. loadExecRun and the net-close twins share this one parse, so what
+// the tests exercise is the parse the re-run side really uses, not a copy of
+// it.
+func headerNetClose(h host.Header) (host.CloseMode, error) {
+	return parseNetClose(h.Exec["net_close"])
+}
+
+// headerCallLat parses the trace header's disk-call latencies
+// (Header.Exec["read_lat"/"write_lat"/"op_lat"], the L1 knobs): absent is 0
+// (off — a trace recorded before the knobs existed replays with them off, as
+// it was recorded), and a present value must be a positive duration (the
+// writer records one only when > 0; fail closed). loadExecRun uses this one
+// parse, so what the tests exercise is the parse the re-run side really
+// uses, not a copy of it.
+func headerCallLat(h host.Header) (read, write, op time.Duration, err error) {
+	for _, d := range []struct {
+		key string         // the header key's name
+		v   *time.Duration // its latency; 0 = off
+	}{{"read_lat", &read}, {"write_lat", &write}, {"op_lat", &op}} {
+		if s := h.Exec[d.key]; s != "" {
+			v, e := time.ParseDuration(s)
+			if e != nil || v <= 0 {
+				return 0, 0, 0, fmt.Errorf("%s %q: want a positive duration", d.key, s)
+			}
+			*d.v = v
+		}
+	}
+	return read, write, op, nil
+}
+
+// loadExecRun checks a trace's header against the build (a host or Go
+// difference is still refused here: unlike raft and sim traces, exec traces
+// have no warn-and-compare mode, and -strict-host does not apply) and the package
+// directory (refusing a mismatch, as mangosim replay does).
+func loadExecRun(file string, h host.Header, wasmPath string) (*execRun, error) {
+	return loadExecRunZone(file, h, wasmPath, "")
+}
+
+// errBuildDiffers is wrapped by loadExecRun's refusal of a trace whose build
+// (guest, host, Go toolchain, fork or disk model: Header.Diff) is not this
+// one, so a caller can tell that refusal from a mount or header refusal
+// (errors.Is).
+var errBuildDiffers = errors.New("the build differs from the one that wrote it")
+
+// loadExecRunZone is loadExecRun with zoneFirst, a time zone database file
+// tried before every other candidate when the mount is matched ("" = the
+// bundle file next to file, execZoneBeside): a report bundle's own copy, so
+// the database on the replaying machine does not decide the mount hash.
+func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string) (*execRun, error) {
+	if wasmPath == "" {
+		wasmPath = h.Exec["wasm"]
+	}
+	wasm, err := os.ReadFile(wasmPath)
+	if err != nil {
+		return nil, fmt.Errorf("%v (pass -wasm <the test binary>)", err)
+	}
+	model, err := execReplayModel(h)
+	if err != nil {
+		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
+	}
+	if d := h.Diff(host.NewHeader(wasm, h.Seed, h.Args, model)); len(d) > 0 {
+		return nil, fmt.Errorf("refusing to replay %s (seed %d): %w\n  %s", file, h.Seed, errBuildDiffers, strings.Join(d, "\n  "))
+	}
+	dir, zoneinfo, mount, err := resolveExecMountZone(file, h, os.Getenv, zoneFirst)
+	if err != nil {
+		return nil, err
+	}
+	vlimit, err1 := time.ParseDuration(h.Exec["virtual_limit"])
+	timeout, err2 := time.ParseDuration(h.Exec["timeout"])
+	if err1 != nil || err2 != nil {
+		return nil, fmt.Errorf("bad exec header in %s", file)
+	}
+	prof, ok := execProfiles[h.Exec["faults"]]
+	if !ok {
+		return nil, fmt.Errorf("%s: unknown fault profile %q (written by another mangosim)", file, h.Exec["faults"])
+	}
+	prof.Disk.FsyncErr = model.FsyncErr // the recorded model, not the profile table's
+	tune := faultTune{Rate: h.Exec["fault_rate"], Min: h.Exec["faults_min"] == "1"}
+	if _, err := newArm(prof, tune, nil); err != nil {
+		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
+	}
+	if tune.Close, err = headerNetClose(h); err != nil {
+		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
+	}
+	var clockCharge time.Duration
+	if s := h.Exec["clock_charge"]; s != "" {
+		if clockCharge, err = time.ParseDuration(s); err != nil || clockCharge <= 0 {
+			return nil, fmt.Errorf("%s: bad exec header: clock_charge %q: want a positive duration", file, s)
+		}
+	}
+	var readLat, writeLat, opLat time.Duration
+	if readLat, writeLat, opLat, err = headerCallLat(h); err != nil {
+		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
+	}
+	clockPhase := host.ClockPhaseNone
+	if s, ok := h.Exec["clock_phase"]; ok {
+		if clockPhase, err = host.ParseClockPhase(s); err != nil || clockPhase == host.ClockPhaseNone {
+			return nil, fmt.Errorf("%s: bad exec header: clock_phase %q: want seed", file, s)
+		}
+	}
+	var spinYield time.Duration
+	if s := h.Exec["spinyield"]; s != "" {
+		if spinYield, err = time.ParseDuration(s); err != nil || spinYield <= 0 || spinYield > host.SpinYieldMax {
+			return nil, fmt.Errorf("%s: bad exec header: spinyield %q: want a duration in (0, %v]", file, s, host.SpinYieldMax)
+		}
+	}
+	watchdog, err := headerWatchdog(h)
+	if err != nil {
+		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
+	}
+	sched := h.Exec["sched"]
+	if _, _, err := host.ParseSched(sched); err != nil {
+		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
+	}
+	imp, _ := fastImportNames(wasm)
+	argv0, files := execSelf(imp, mount.files)
+	return &execRun{h: h, wasm: wasm, mount: mount, zoneinfo: zoneinfo, dir: dir, vlimit: vlimit, clockCharge: clockCharge, clockPhase: clockPhase, readLat: readLat, writeLat: writeLat, opLat: opLat, spinYield: spinYield, watchdog: watchdog, timeout: timeout, prof: prof, model: model, tune: tune, argv0: argv0, files: files, sched: sched}, nil
+}
+
+// execRuns counts the guest runs execRun.run makes, so tests can check that
+// mangosim shrink -exec -budget N runs the guest at most N times.
+var execRuns atomic.Int64
+
+// hostConfig is the config of one re-run of the recorded (test, seed):
+// execHostConfig, the one builder (R1), filled with the trace header's own
+// values, so a replay's or a shrink's re-run carries exactly what the
+// recorded run did — including Header.Exec["watchdog"] (0 = off when absent:
+// an old trace replays as it was recorded).
+func (x *execRun) hostConfig(ctx context.Context, arm *host.Arm, plan *host.Plan) host.Config {
+	return execHostConfig(ctx, host.CanFast(x.wasm), execHostSpec{vlimit: x.vlimit, fs: x.model.FS, sched: x.sched, closeMode: x.tune.Close,
+		clockCharge: x.clockCharge, clockPhase: x.clockPhase, readLat: x.readLat, writeLat: x.writeLat, opLat: x.opLat,
+		spinYield: x.spinYield, watchdog: x.watchdog}, x.h.Seed, x.h.Env, x.argv0, x.files, x.h.Args, arm, plan)
+}
+
+// run runs the recorded (test, seed) with plan's faults (nil: the header's
+// own draw, without a plan) under ctx, bounded by the recorded timeout.
+func (x *execRun) run(ctx context.Context, plan *host.Plan) (*host.Result, outcome) {
+	execRuns.Add(1)
+	var arm *host.Arm
+	var timed *host.Plan
+	if plan != nil {
+		var ops []host.FaultEvent
+		ops, timed = splitPlan(plan)
+		arm = mustArm(x.prof, x.tune, ops)
+	} else if x.h.Exec["faults"] != "none" {
+		arm = mustArm(x.prof, x.tune, nil)
+	}
+	h := x.h
+	ctx, cancel := context.WithTimeout(ctx, x.timeout)
+	defer cancel()
+	r, err := host.Run(x.wasm, x.hostConfig(ctx, arm, timed))
+	return r, classify(h.Exec["test"], r, err, x.timeout.String(), x.watchdog.String())
+}
+
+// failKey is the class mangosim shrink -exec keeps: the run's class, and for a
+// failure every t.Log/t.Error/t.Fatal location between the test's === RUN
+// and its --- FAIL, sorted and each once, then the first unindented panic
+// or Go runtime "fatal error: " line, then for a binary the host ended on a
+// trap the first line of the host's error, the crash line with its
+// addresses and goroutine numbers dropped ("fail (x_test.go:10, x_test.go:12; panic:
+// ...)", "fail (fatal error: concurrent map writes)", "fail (host: wasm
+// error: unreachable)"), so a shrunk plan fails the same assertions the
+// same way. The text cannot tell t.Log from t.Error, so a candidate that
+// drops an incidental log line keys apart (a less minimal plan, never a
+// different failure). No location, no crash line and no trap is "fail".
+// The crash line and the host's error are the guest's text, and shrink
+// prints the key with %v, so each goes through termSafe before it joins the
+// key (a location matches testLogLine, so it is safe text already). termSafe
+// is deterministic, so the same crash still keys alike (no new split); it is
+// not injective, so two crashes collide only when one message literally
+// contains the other's escaped (strconv.Quote) form.
+func failKey(test string, oc outcome) string {
+	if oc.Class != clsFail {
+		return oc.Class
+	}
+	start, end := 0, len(oc.Out)
+	for i, l := range oc.Out {
+		l = strings.TrimPrefix(strings.TrimLeft(l, " "), execVerdictMarker)
+		if f := strings.Fields(l); test != "" && start == 0 && len(f) == 3 && f[0] == "===" && f[1] == "RUN" && f[2] == test {
+			start = i + 1
+		}
+		if test != "" && strings.HasPrefix(l, "--- FAIL: "+test+" ") {
+			end = i
+			break
+		}
+	}
+	seen := map[string]bool{}
+	var parts []string
+	for _, l := range oc.Out[start:end] {
+		l = strings.TrimSpace(strings.TrimPrefix(l, execVerdictMarker))
+		if loc, _, _ := strings.Cut(l, ": "); testLogLine.MatchString(l) && !seen[loc] {
+			seen[loc] = true
+			parts = append(parts, loc)
+		}
+	}
+	slices.Sort(parts)
+	key := strings.Join(parts, ", ")
+	for _, l := range oc.Out[start:] {
+		if l = strings.TrimPrefix(l, execVerdictMarker); strings.HasPrefix(l, "panic: ") || strings.HasPrefix(l, "fatal error: ") {
+			l = termSafe(panicGoroutine.ReplaceAllString(panicAddr.ReplaceAllString(l, "0x?"), "goroutine ?"))
+			key = strings.TrimPrefix(key+"; "+l, "; ")
+			break
+		}
+	}
+	// classify's guestTrap Reason: "[fault: ...; ]the test binary crashed
+	// (exit N): host: <host error>", the error one trace line (guestLines),
+	// maybe quoted (guestStr) with its stack trace after a `\n`.
+	// A Reason that is not termSafe (an unquoted host error holding a control
+	// byte) is cut in its quoted form, so the line keyed is the escaped one.
+	if _, after, ok := strings.Cut(termSafe(oc.Reason), trapReason); ok {
+		if _, h, ok := strings.Cut(after, "): host: "); ok {
+			h, _, _ = strings.Cut(strings.TrimPrefix(h, `"`), `\n`)
+			key = strings.TrimPrefix(key+"; host: "+strings.TrimSuffix(h, `"`), "; ")
+		}
+	}
+	if key == "" {
+		return clsFail
+	}
+	return clsFail + " (" + key + ")"
+}
+
+// panicAddr and panicGoroutine are the parts of a panic line that differ
+// between two runs of the same panic: a hex address, a goroutine number.
+var (
+	panicAddr      = regexp.MustCompile(`0x[0-9a-fA-F]+`)
+	panicGoroutine = regexp.MustCompile(`goroutine \d+`)
+)
+
+// shrinkExecCmd is `mangosim shrink -exec TRACE [-budget N] [-o FILE] [-q]`.
+// Exit 0 with a plan that replays (minimal unless the summary line says the
+// budget was reached), 1 if the shrunk plan does not
+// reproduce on its final check, 2 on errors (including a trace whose run
+// does not fail under its plan).
+func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("shrink -exec", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	budget := fs.Int("budget", 50, "max runs, the original and the final replay check included")
+	outPath := fs.String("o", "", "write the minimal plan here (default shrunk.json next to the trace)")
+	wasmPath := fs.String("wasm", "", "the test binary (default: the header's copy)")
+	quiet := fs.Bool("q", false, "do not log every run")
+	merge := fs.Bool("merge", true, "when no single fault can go, try merging two same-kind timed faults (op faults never merge; a merge marks the plan derived)")
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q]")
+		return 2
+	}
+	trace := args[0]
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	fail := func(f string, a ...any) int { fmt.Fprintf(stderr, "mangosim shrink: "+f+"\n", a...); return 2 }
+	// The original run and the final replay check are two of the budget.
+	if *budget < 2 {
+		return fail("-budget must be at least 2")
+	}
+	raw, err := os.ReadFile(trace)
+	if err != nil {
+		return fail("%v", err)
+	}
+	h, _, err := host.ParseTraceFile(raw)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if !strings.HasPrefix(h.Target, "exec:") {
+		return fail("%s is not a mangosim exec trace (target %q); mangosim shrink without -exec shrinks raft runs", trace, h.Target)
+	}
+	if h.Plan == nil {
+		return fail("%s has no fault plan (it ran with MANGOSIM_FAULTS=none): nothing to shrink", trace)
+	}
+	// The replay line below names the header's test binary, and the default
+	// -o is beside the trace: a header with no binary path (a report bundle's
+	// trace.txt, hostPathKeys blanked) is refused before any run, so shrink
+	// neither prints a line that cannot run nor writes into the bundle
+	// (TestShrinkReportBundleFileForm).
+	if h.Exec["wasm"] == "" {
+		return fail("%s records no test binary path (a report bundle's trace.txt has its host paths blanked), so no replay line could name one: shrink the run's own trace, or replay the bundle with mangosim replay <bundle-dir>", trace)
+	}
+	x, err := loadExecRun(trace, h, *wasmPath)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if *outPath == "" {
+		*outPath = filepath.Join(filepath.Dir(trace), "shrunk.json")
+	}
+	test := h.Exec["test"]
+	var log io.Writer = stderr
+	if *quiet {
+		log = nil
+	}
+	start := h.Plan.Clone()
+	r0, oc0 := x.run(context.Background(), start)
+	if err := planUntakenErr(r0); err != nil {
+		return fail("%s: %v", trace, err) // the unedited plan (code step 9)
+	}
+	key := failKey(test, oc0)
+	// shrink.Shrink's first call is the original plan, which is the run just
+	// made: it is reused, so that run counts once against -budget.
+	first := true
+	// untaken maps a candidate plan (its Marshal) to its run's untaken
+	// disk-enospc events, so the written plan can drop the best one's.
+	untaken := map[string][]host.FaultEvent{}
+	tf := func(c shrink.Candidate) ([]string, string, error) {
+		r, oc := r0, oc0
+		if !first {
+			r, oc = x.run(context.Background(), c.Plan)
+			if err := planUntakenErr(r); err != nil {
+				// A candidate can diverge (an earlier fault removed), so
+				// its event lands on an op that cannot take it: not an
+				// error. The run is kept; the event had no effect.
+				untaken[string(c.Plan.Marshal())] = r.PlanUntaken
+				if log != nil {
+					fmt.Fprintf(log, "candidate: %v (run kept, the event untaken)\n", err)
+				}
+			}
+		}
+		first = false
+		id := ""
+		if r != nil {
+			id = r.TraceHash
+		}
+		return []string{failKey(test, oc)}, id, nil
+	}
+	if oc0.Class != clsFail {
+		return fail("%s: the run under its plan is %s (%s), not a failure: nothing to shrink", trace, oc0.Class, oc0.Reason)
+	}
+	// Exact: a fail key is one failure, so the bare "fail" (no location)
+	// keeps no "fail (x_test.go:N)" run, which the final check would refuse.
+	res, err := shrink.Shrink(shrink.Candidate{Plan: start}, tf, shrink.Options{Class: key, Exact: true, Budget: *budget - 1, NoMerge: !*merge, Log: log})
+	if err != nil {
+		return fail("%v", err)
+	}
+	best, back, err := writeShrunkPlan(trace, *outPath, res, untaken)
+	if err != nil {
+		return fail("%v", err)
+	}
+	r, oc := x.run(context.Background(), back)
+	fmt.Fprint(stdout, best.Describe())
+	abs, _ := filepath.Abs(*outPath)
+	wantKey := key
+	if msg := shrinkFinalErr(r, failKey(test, oc), wantKey); msg != "" {
+		fmt.Fprintf(stdout, "mangosim shrink: the shrunk plan %s %s\n", abs, msg)
+		return 1
+	}
+	sum := sha256.Sum256(r.Trace)
+	fmt.Fprintf(stdout, "mangosim shrink: %s: %d -> %d faults in %d runs, keeps %q (trace %s)%s\n", h.Target, res.Start, len(best.Faults), res.Runs+1, wantKey, hex.EncodeToString(sum[:])[:12], budgetNote(res))
+	// The replay line goes through mangosim exec, which picks the current
+	// environment's time zone database (execZoneinfo: $ZONEINFO, else
+	// $GOROOT/lib/time/zoneinfo.zip). When that differs from the database the
+	// mount matched, the line names the matched one, or the pasted command
+	// mounts the wrong database and the trace does not reproduce. A relative
+	// $ZONEINFO is named too even when it resolves to the matched database:
+	// execZoneinfo makes it absolute against shrink's working directory, and
+	// the pasted line's cd is the package directory, where the same relative
+	// path points somewhere else.
+	zone := ""
+	// A current $ZONEINFO that execZoneinfo refuses (a file time cannot read)
+	// is no database of its own: the line below then names the matched one,
+	// which is the only database the pasted command can mount anyway.
+	z, _, _, _ := execZoneinfo(os.Getenv)
+	if env := os.Getenv("ZONEINFO"); x.zoneinfo != "" && (x.zoneinfo != z || env != "" && !filepath.IsAbs(env)) {
+		zone = " ZONEINFO=" + shellQuote(x.zoneinfo)
+	}
+	// replayEnvPrefix: the header's knobs the plan file does not carry, which
+	// mangosim exec reads from the environment only (P5).
+	fmt.Fprintf(stdout, "mangosim shrink: replay: cd %s && MANGOSIM_PLAN=%s%s%s mangosim exec %s %s\n", shellQuote(x.dir), shellQuote(abs), replayEnvPrefix(h), zone, shellQuote(h.Exec["wasm"]), shellJoin(h.Args))
+	return 0
+}
+
+// writeShrunkPlan writes res's best plan to outPath, with a note that names
+// trace, and reads it back: best is the plan written, back the plan parsed
+// from the file, so the final run replays what is on disk. untaken maps a
+// candidate plan (its Marshal) to its run's untaken disk-enospc events.
+func writeShrunkPlan(trace, outPath string, res *shrink.Result, untaken map[string][]host.FaultEvent) (best, back *host.Plan, err error) {
+	best = res.Best.Plan.Clone()
+	// An untaken event of the best candidate's run had no effect (the op
+	// ran as OK) and mangosim exec refuses a plan that holds one, so the
+	// written plan leaves it out.
+	nd := dropUntaken(best, untaken[string(res.Best.Plan.Marshal())])
+	best.Note = fmt.Sprintf("shrunk from %s: %d of %d faults, %d runs", trace, len(best.Faults), res.Start, res.Runs)
+	if nd > 0 {
+		best.Note += fmt.Sprintf("; %d untaken disk-enospc events dropped", nd)
+	}
+	if len(res.Derived) > 0 {
+		best.Derived = true
+		best.Note += "; derived: " + strings.Join(res.Derived, "; ")
+	}
+	if err := os.WriteFile(outPath, best.Marshal(), 0o644); err != nil {
+		return nil, nil, err
+	}
+	b, _ := os.ReadFile(outPath)
+	back, err = host.ParsePlan(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	return best, back, nil
+}
+
+// dropUntaken removes from p every disk-enospc event that ev (a run's
+// Result.PlanUntaken) names, matched as the arm keys a plan's op fault: by
+// kind and disk op. It returns how many it removed.
+func dropUntaken(p *host.Plan, ev []host.FaultEvent) int {
+	if len(ev) == 0 {
+		return 0
+	}
+	gone := map[int]bool{}
+	for _, e := range ev {
+		gone[e.Op] = true
+	}
+	keep := p.Faults[:0:0]
+	for _, f := range p.Faults {
+		if f.Kind != host.FDiskENOSPC || !gone[f.Op] {
+			keep = append(keep, f)
+		}
+	}
+	n := len(p.Faults) - len(keep)
+	p.Faults = keep
+	return n
+}
+
+// shrinkFinalErr is the final check of the written plan's run r, whose
+// fail key is got: "" when it reproduces want and mangosim exec would accept
+// the plan, else the reason the shrink fails (exit 1). It fails closed: no
+// result, another key, or an untaken disk-enospc event (planUntakenErr,
+// which the replay line's mangosim exec would refuse) is a failure.
+func shrinkFinalErr(r *host.Result, got, want string) string {
+	if got != want || r == nil {
+		return fmt.Sprintf("did NOT reproduce %q on its final check (got %q)", want, got)
+	}
+	if err := planUntakenErr(r); err != nil {
+		return fmt.Sprintf("did NOT pass its final check: %v", err)
+	}
+	return ""
+}
+
+// execDirCandidates lists, in order, the package directories to try rebuilding
+// a recorded exec run's mount from, and (for the error message) where in the
+// current checkout it looked.
+//
+// A trace from a binary built without -trimpath (no guest_dir) holds host
+// paths in the guest's view, so it is replayed from the recorded one only. A
+// -trimpath trace does not: the guest sees /mangosim/pkg whatever the host path
+// was, and the point is that the trace replays from another checkout. So the
+// candidates are the recorded directory (as on main, when it is intact), then
+// the recorded module-relative path in the module around the working
+// directory, then in the one around the trace file.
+func execDirCandidates(file string, h host.Header) (dirs []string, looked string) {
+	seen := map[string]bool{}
+	add := func(d string) {
+		if d != "" && !seen[d] {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	add(h.Exec["dir"])
+	if h.Exec["guest_dir"] == "" {
+		return dirs, ""
+	}
+	rel, pkg := h.Exec["pkg_rel"], h.Exec["pkg"]
+	if rel == "" || pkg == "" {
+		// Recorded before the module-relative path was: the package is
+		// the one the replay runs in, as for mangosim exec.
+		if wd, err := os.Getwd(); err == nil {
+			add(wd)
+		}
+		return dirs, ""
+	}
+	modPath := strings.TrimSuffix(pkg, "/"+rel)
+	if rel == "." {
+		modPath = pkg
+	}
+	var starts []string
+	if wd, err := os.Getwd(); err == nil {
+		starts = append(starts, wd)
+	}
+	if abs, err := filepath.Abs(file); err == nil {
+		starts = append(starts, filepath.Dir(abs))
+	}
+	for _, s := range starts {
+		root, path, ok := moduleAt(s)
+		if !ok || path != modPath {
+			continue
+		}
+		d := filepath.Join(root, filepath.FromSlash(rel))
+		add(d)
+		looked += " " + d
+	}
+	return dirs, looked
+}
+
+// execZoneCandidates lists the time zone database files to try, in order: for
+// a -trimpath trace the current $ZONEINFO or $GOROOT's, then the recorded one
+// (as on main). A trace without a time zone database has the one empty entry.
+func execZoneCandidates(h host.Header, getenv func(string) string) []string {
+	rec := h.Exec["zoneinfo_src"]
+	if rec == "" {
+		return []string{""}
+	}
+	var zs []string
+	if h.Exec["guest_dir"] != "" {
+		// A current $ZONEINFO that execZoneinfo refuses (a readable non-zip
+		// file, or a zip time cannot read) is skipped like any other
+		// current-environment miss: the recorded database below is still
+		// tried, so a replay is never refused because the environment's
+		// $ZONEINFO is broken (TestExecZoneCandidates).
+		if z, _, _, err := execZoneinfo(getenv); err == nil && z != "" {
+			zs = append(zs, z)
+		}
+	}
+	if len(zs) == 0 || zs[0] != rec {
+		zs = append(zs, rec)
+	}
+	return zs
+}
+
+// execZoneBeside is the report bundle's time zone database file next to the
+// trace file (bundleFiles' zoneinfo row), when the header records one
+// (zoneinfo_sha256) and that path is a regular file; else "". A bundle's
+// header has zoneinfo_src blanked (hostPathKeys), so replay -wasm on a
+// bundle's own trace.txt takes the bundle's database as the first candidate,
+// as replay <dir> does; the mount hash still decides, so an edited file is
+// refused like any other changed database (TestReplayBundleFileForm). A
+// header without zoneinfo_sha256 gets no extra candidate.
+func execZoneBeside(file string, h host.Header) string {
+	if h.Exec["zoneinfo_sha256"] == "" {
+		return ""
+	}
+	if z := filepath.Join(filepath.Dir(file), bundleName(roleZone)); regularFile(z) {
+		return z
+	}
+	return ""
+}
+
+// resolveExecMount finds the package directory and time zone database whose
+// mount hashes to the trace's: it crosses execDirCandidates with
+// execZoneCandidates and takes the first combination that matches, so a
+// replay that works from the recorded paths is never refused because a
+// different checkout or $ZONEINFO is also at hand. If none matches it refuses,
+// listing every combination it tried.
+func resolveExecMount(file string, h host.Header, getenv func(string) string) (dir, zoneinfo string, mount *execMount, err error) {
+	return resolveExecMountZone(file, h, getenv, "")
+}
+
+// resolveExecMountZone is resolveExecMount with zoneFirst tried ahead of
+// execZoneCandidates ("" = execZoneBeside's file, if any; see loadExecRunZone).
+func resolveExecMountZone(file string, h host.Header, getenv func(string) string, zoneFirst string) (dir, zoneinfo string, mount *execMount, err error) {
+	dirs, looked := execDirCandidates(file, h)
+	zones := execZoneCandidates(h, getenv)
+	if zoneFirst == "" {
+		zoneFirst = execZoneBeside(file, h)
+	}
+	if zoneFirst != "" {
+		zones = append([]string{zoneFirst}, zones...)
+	}
+	guestDir := h.Exec["guest_dir"]
+	want := h.Exec["mount_sha256"]
+	short := func(s string) string {
+		if len(s) > 12 {
+			return s[:12]
+		}
+		return s
+	}
+	var tried []string
+	var inside []string // candidates whose snapshot holds file itself
+	found := false
+	for _, d := range dirs {
+		if fi, serr := os.Stat(d); serr != nil || !fi.IsDir() {
+			tried = append(tried, d+": not a directory")
+			continue
+		}
+		found = true
+		if snapshotHolds(d, file) {
+			inside = append(inside, d)
+		}
+		gd := guestDir
+		if gd == "" {
+			gd = d
+		}
+		for _, z := range zones {
+			m, serr := snapshotDir(d, gd, z, h.Exec["zoneinfo_guest"])
+			if serr != nil {
+				tried = append(tried, fmt.Sprintf("%s (zoneinfo %q): %v", d, z, serr))
+				continue
+			}
+			if m.sha == want {
+				return d, z, m, nil
+			}
+			if z != "" {
+				tried = append(tried, fmt.Sprintf("%s with zoneinfo %s: mount sha256 %s", d, z, short(m.sha)))
+			} else {
+				tried = append(tried, fmt.Sprintf("%s: mount sha256 %s", d, short(m.sha)))
+			}
+		}
+	}
+	list := "\n  " + strings.Join(tried, "\n  ")
+	if !found && guestDir != "" {
+		return "", "", nil, fmt.Errorf("refusing to replay %s: package %s is not in the current checkout (run mangosim replay from a checkout of module %s; looked for %s%s; tried:%s)", file, h.Exec["pkg"], strings.TrimSuffix(h.Exec["pkg"], "/"+h.Exec["pkg_rel"]), h.Exec["pkg_rel"], looked, list)
+	}
+	if len(inside) > 0 {
+		// The trace (a bundle's trace.txt) is part of the mount it is
+		// checked against, so no candidate can match while it stays there.
+		return "", "", nil, fmt.Errorf("refusing to replay %s: it is inside the package directory %s, which mangosim exec copies onto the simulated disk, so its own files change the mount; move it (a bundle: its whole directory) outside %s or under a mangosim-out directory; tried:%s", file, inside[0], inside[0], list)
+	}
+	return "", "", nil, fmt.Errorf("refusing to replay %s: the package directory or the time zone database changed since the run (trace has mount sha256 %s); tried:%s", file, short(want), list)
+}
+
+// moduleAt is the root and module path of the module containing dir, and
+// whether there is one.
+func moduleAt(dir string) (root, path string, ok bool) {
+	for d := dir; ; d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, "go.mod")); err == nil {
+			r, p := findModule(d)
+			return r, p, true
+		}
+		if filepath.Dir(d) == d {
+			return "", "", false
+		}
+	}
+}

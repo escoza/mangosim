@@ -1,0 +1,5 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/apart: mmap: undefined: syscall.Mmap at apart/f.go:6:17 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+mangosim: compile error: fx/apart: cannot use "x" (untyped string constant) as int value in variable declaration at apart/f.go:7:14: also fails for $HOST, so this is not a mangosim limit
+--- stderr

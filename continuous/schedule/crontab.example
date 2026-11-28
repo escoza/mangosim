@@ -1,0 +1,5 @@
+# Example only: nothing installs this. The cron equivalent of mangosim-nightly.timer.
+# Edit the paths, then `crontab -e` as the user that owns the checkout.
+# `go` and `git` must be on cron's PATH; the log is overwritten each night.
+PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
+0 2 * * * cd /srv/mangosim/code/mangosim && mkdir -p continuous/out && nice -n 10 ./mangosim nightly -config continuous/hashicorp-raft.yaml -j 6 > continuous/out/last.log 2>&1

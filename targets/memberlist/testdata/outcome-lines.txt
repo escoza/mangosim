@@ -1,0 +1,29 @@
+# accuser-seed8504-faults4.txt.gz verdict=clean
+ops=41 joins=7/98 events=34 members=492 failed=2 excused=2 afterleave=0 faults=4 leavers=1 live=4 heal=11.4878037s settle=38s end=1m0s: ok
+# accuser-seed9747-faults4.txt.gz verdict=clean
+ops=38 joins=6/105 events=32 members=487 failed=1 excused=1 afterleave=0 faults=4 leavers=1 live=4 heal=13.218552698s settle=38s end=1m0s: ok
+# afterleave-seed28-faults4.txt.gz verdict=clean
+ops=44 joins=8/110 events=36 members=485 failed=1 excused=0 afterleave=1 faults=4 leavers=1 live=4 heal=10.472393556s settle=38s end=1m0s: ok
+# clean-seed1-faults0.txt.gz verdict=clean
+ops=35 joins=5/109 events=30 members=492 failed=0 excused=0 afterleave=0 faults=0 leavers=1 live=4 heal=8.038445573s settle=38s end=1m0s: ok
+# deadleave-seed2795-faults4.txt.gz verdict=clean
+ops=49 joins=7/109 events=42 members=485 failed=2 excused=1 afterleave=1 faults=4 leavers=1 live=4 heal=11.131517132s settle=38s end=1m0s: ok
+# missedleave-seed41-faults4.txt.gz verdict=clean
+ops=42 joins=6/83 events=36 members=485 failed=2 excused=2 afterleave=0 faults=4 leavers=1 live=4 heal=12.515938721s settle=38s end=1m0s: ok
+# nosuspect-seed1-faults0.txt.gz verdict=violating
+ops=56 joins=8/109 events=48 members=492 failed=6 excused=0 afterleave=0 faults=0 leavers=1 live=4 heal=8.038445573s settle=33s end=1m0s: 7 violation(s): false-death, convergence
+  VIOLATION false-death: n2.0 marked node0 failed at 22s (0 peer confirmations, line 272), but node0 was running and reachable from it for the whole 3s window before (no kill, pause, clock step or partition between them)
+  VIOLATION false-death: n1.0 marked node0 failed at 22.004317735s (0 peer confirmations, line 276), but node0 was running and reachable from it for the whole 3s window before (no kill, pause, clock step or partition between them)
+  VIOLATION false-death: n1.0 marked node3 failed at 28s (0 peer confirmations, line 344), but node3 was running and reachable from it for the whole 3s window before (no kill, pause, clock step or partition between them)
+  VIOLATION false-death: n0.0 marked node3 failed at 28.009336509s (0 peer confirmations, line 346), but node3 was running and reachable from it for the whole 3s window before (no kill, pause, clock step or partition between them)
+  VIOLATION false-death: n1.0 marked node2 failed at 42s (0 peer confirmations, line 494), but node2 was running and reachable from it for the whole 3s window before (no kill, pause, clock step or partition between them)
+  VIOLATION false-death: n0.0 marked node2 failed at 42.089942719s (0 peer confirmations, line 497), but node2 was running and reachable from it for the whole 3s window before (no kill, pause, clock step or partition between them)
+# oldguest-seed2795-cut.txt.gz verdict=violating
+ops=48 joins=7/8 events=41 members=80 failed=1 excused=1 afterleave=0 faults=4 leavers=1 live=4 heal=11.131517132s settle=38s end=8.810264121s: 8 violation(s): malformed-event
+  VIOLATION malformed-event: n3.0 at 8.112768224s (line 144): "EVENT leave node4" is not EVENT join|update <node> or EVENT leave <node> state=left|dead inc=<uint32> (a guest from before state= and inc= cannot tell a failure from a graceful leave, so the trace is refused)
+  VIOLATION malformed-event: n4.0 at 8.136579127s (line 148): "EVENT leave node4" is not EVENT join|update <node> or EVENT leave <node> state=left|dead inc=<uint32> (a guest from before state= and inc= cannot tell a failure from a graceful leave, so the trace is refused)
+  VIOLATION malformed-event: n0.0 at 8.180815933s (line 150): "EVENT leave node4" is not EVENT join|update <node> or EVENT leave <node> state=left|dead inc=<uint32> (a guest from before state= and inc= cannot tell a failure from a graceful leave, so the trace is refused)
+  VIOLATION malformed-event: n2.0 at 8.185950378s (line 151): "EVENT leave node4" is not EVENT join|update <node> or EVENT leave <node> state=left|dead inc=<uint32> (a guest from before state= and inc= cannot tell a failure from a graceful leave, so the trace is refused)
+  VIOLATION malformed-event: n1.1 at 8.201453785s (line 152): "EVENT leave node4" is not EVENT join|update <node> or EVENT leave <node> state=left|dead inc=<uint32> (a guest from before state= and inc= cannot tell a failure from a graceful leave, so the trace is refused)
+  VIOLATION malformed-event: n2.0 at 8.20367925s (line 154): "EVENT leave node4" is not EVENT join|update <node> or EVENT leave <node> state=left|dead inc=<uint32> (a guest from before state= and inc= cannot tell a failure from a graceful leave, so the trace is refused)
+  WARNING convergence: the run stopped at 8.810264121s, before the settle window ended (last fault healed at 11.131517132s, settle 38s)

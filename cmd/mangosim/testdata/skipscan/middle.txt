@@ -1,0 +1,13 @@
+func a() {
+	t.Skip("not a producer function")
+}
+
+func b(dir string) {
+	if _, err := envCmd([]string{"-std", "net"}, nil, nil); err != nil {
+		t.SkipNow()
+	}
+}
+
+func c() {
+	t.Skip("not a producer function either")
+}

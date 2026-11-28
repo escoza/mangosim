@@ -1,0 +1,10 @@
+id	file	old	new
+lane-inc	viewer/viewer.go	if node, _, ok := trace.ParseWho(who); ok {\n\t\t\tlane = node	if _, inc, ok := trace.ParseWho(who); ok {\n\t\t\tlane = inc
+child-slash-split	viewer/viewer.go	if i := strings.IndexAny(rest, ws); i >= 0 {	if i := strings.IndexAny(rest, ws+"/"); i >= 0 {
+time-plus-one	viewer/viewer.go	t, who, ok := timedPrefix(line)	t, who, ok := timedPrefix(line)\n\t\tt++
+walk-empty	viewer/viewer_diff_test.go	for _, suf := range []string{".trace", ".trace.gz", ".txt.gz"} {	for _, suf := range []string{".nope"} {
+kind-not-prefix	viewer/viewer.go	t, who, ok := timedPrefix(line)\n\t\tif !ok {\n\t\t\tcontinue\n\t\t}	t, who, _ := timedPrefix(line)\n\t\tif ln.Kind == trace.Refused {\n\t\t\tcontinue\n\t\t}
+refused-draws	viewer/viewer.go	if ln.Kind != trace.Host && ln.Kind != trace.Guest {\n\t\t\tcontinue // refused or untimed: the end time and the lane map only\n\t\t}	if ln.Kind == trace.Guest {\n\t\t\tcontinue // refused or untimed: the end time and the lane map only\n\t\t}
+who-gate	viewer/viewer.go	if ln.Pre.Who != who {	if false {
+multiset-boolean	viewer/viewer_diff_test.go	if extra := drawExtra(drawMultiset(mn), drawMultiset(mo)); len(extra) > 0 {\n\t\t\t\t\tt.Fatalf("%s: %q: the strict reader drew where the old one did not: %v", filepath.Base(p), mutated, extra)	if drew(mn) && !drew(mo) {\n\t\t\t\t\tt.Fatalf("%s: %q: the strict reader drew where the old one did not", filepath.Base(p), mutated)
+two-byte-none	viewer/viewer_diff_test.go	for _, c := range mut2 {	for _, c := range "" {

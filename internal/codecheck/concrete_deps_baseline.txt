@@ -1,0 +1,58 @@
+# Concrete cross-package dependencies (Code of Code B4); see concretedeps_test.go.
+# One "importer -> pkg.Type  # why: reason" per line. Only shrinks.
+adapters/badger/internal/harness -> raftguest/scenario.Outcome  # why: run result record that fails rule S (Result holds host.Result, whose Disks hold disk.FS with unexported state); its callers read fields only
+adapters/badger/internal/harness -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows
+adapters/etcdraft -> raftguest/store.Store  # why: guest-side raft store with behaviour; candidate for a store interface (B1 follow-up)
+adapters/nats/cmd/natsim -> host.Config  # why: run input record that fails rule S (RunSpec.Args is a func); its methods only validate and derive fields
+adapters/nats/scenario -> host.Compiler  # why: compile cache with behaviour; G2c (host.Compiler interface) replaces this edge
+adapters/nats/scenario -> host.Config  # why: run input record that fails rule S (RunSpec.Args is a func); its methods only validate and derive fields
+adapters/paxi -> raftguest/scenario.Outcome  # why: run result record that fails rule S (Result holds host.Result, whose Disks hold disk.FS with unexported state); its callers read fields only
+adapters/paxi -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows
+adapters/paxi/cmd/paxisim -> raftguest/scenario.Outcome  # why: run result record that fails rule S (Result holds host.Result, whose Disks hold disk.FS with unexported state); its callers read fields only
+adapters/paxi/cmd/paxisim -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows
+checker -> checker/internal/violation.Violation  # why: checker.Violation is an alias of it; the type sits in its own internal package so only that package can touch its fields (refactor 1-a)
+cmd/mangosim -> compat.Prep  # why: prepared overlay record that fails rule S (Applied holds compat.Module, whose Guard is a func)
+cmd/mangosim -> guide.Config  # why: search settings that fail rule S (Clock is a func, the injected clock)
+cmd/mangosim -> host.Compiler  # why: compile cache with behaviour; G2c (host.Compiler interface) replaces this edge
+cmd/mangosim -> host.Config  # why: run input record that fails rule S (RunSpec.Args is a func); its methods only validate and derive fields
+cmd/mangosim -> host.GuestProf  # why: guest profiler with behaviour; candidate for a profiler interface (B1 follow-up)
+cmd/mangosim -> host.Prof  # why: run profile accumulator guarded by an unexported mutex (fails rule S, so not a record); AddCheck and Report lock it
+cmd/mangosim -> host.Snapshot  # why: snapshot with behaviour (Fork); candidate for a forker interface (B1 follow-up)
+cmd/mangosim -> host.WakeStats  # why: wake-counter accumulator guarded by an unexported mutex (fails rule S, so not a record); Report locks it
+cmd/mangosim -> nightly.DB  # why: findings store with behaviour; candidate for a store interface (B1 follow-up)
+cmd/mangosim -> raftguest/scenario.Guest  # why: closed by ruling T2: Guest stays concrete so every result-affecting option reaches RunID; guide holds it only to pass to scenario.PlanFor, the same edge internal/raftcmd has
+cmd/mangosim -> raftguest/scenario.Outcome  # why: run result record that fails rule S (Result holds host.Result, whose Disks hold disk.FS with unexported state); its callers read fields only
+cmd/mangosim -> shard.DirBackend  # why: concrete shard.Backend held by the command that chose it; callers below it take shard.Backend
+cmd/mangosim -> shard.Spec  # why: shard identity that fails rule S (Target is the shard.Target interface)
+cmd/mangosim -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows
+cmd/mangosim -> stdoverlay.Set  # why: overlay set that fails rule S (Fix is a func)
+driver -> raftguest/scenario.Guest  # why: compiled guest handle with behaviour (Run); same edge as the other adapter drivers, replaced when scenario takes an interface
+driver -> raftguest/scenario.Outcome  # why: run result record that fails rule S (Result holds host.Result, whose Disks hold disk.FS with unexported state); its callers read fields only
+driver -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows
+examples/matrix -> host.Config  # why: run input record that fails rule S (RunSpec.Args is a func); its methods only validate and derive fields
+host -> disk.FS  # why: B2 carve-out item 3: per-fd disk ops stay concrete on the hot path; a disk.Backend chosen at setup is the B1 follow-up
+host -> disk.Inode  # why: B2 carve-out item 3: inode state behind the per-fd disk ops
+host -> fastpath.SHA256  # why: B2 carve-out item 6: everything under fastpath stays concrete
+internal/raftcmd -> raftguest/scenario.Guest  # why: closed by ruling T2: Guest stays concrete so every result-affecting option reaches RunID
+internal/raftcmd -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows
+lab/probes/nats/scenario -> host.Config  # why: run input record that fails rule S (RunSpec.Args is a func); its methods only validate and derive fields
+raftguest/scenario -> checker.Report  # why: checker verdict that fails rule S (Violations hold checker.Violation, whose fields are unexported by design, refactor 1-a)
+raftguest/scenario -> host.Config  # why: run input record that fails rule S (RunSpec.Args is a func); its methods only validate and derive fields
+raftguest/scenario -> host.Snapshot  # why: snapshot with behaviour (Fork); candidate for a forker interface (B1 follow-up)
+raftguest/scenario -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows
+sim -> host.Compiler  # why: compile cache with behaviour; G2c (host.Compiler interface) replaces this edge
+sim -> host.Config  # why: run input record that fails rule S (RunSpec.Args is a func), in the sim harness's signatures; in publicRows
+sim -> host.GuestProf  # why: guest profiler with behaviour; candidate for a profiler interface (B1 follow-up)
+sim -> host.Prof  # why: run profile accumulator guarded by an unexported mutex (fails rule S, so not a record), in experimental RaftOptions fields; in publicRows
+sim -> host.WakeStats  # why: wake-counter accumulator guarded by an unexported mutex (fails rule S, so not a record), in experimental RaftOptions fields; in publicRows
+targets/memberlist -> raftguest/scenario.Outcome  # why: run result record that fails rule S (Result holds host.Result, whose Disks hold disk.FS with unexported state); its callers read fields only
+targets/memberlist -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows
+targets/memberlist -> targets/memberlist/check.Report  # why: the memberlist checker's verdict, the target's own sub-package; fails rule S (Violations hold checker.Violation, whose fields are unexported by design)
+targets/nsq -> raftguest/scenario.Outcome  # why: run result record that fails rule S (Result holds host.Result, whose Disks hold disk.FS with unexported state); its callers read fields only
+targets/nsq -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows
+targets/nsq -> targets/nsq/check.Report  # why: the nsq checker's verdict, the target's own sub-package; fails rule S (Violations hold checker.Violation, whose fields are unexported by design)
+targets/pebble -> raftguest/scenario.Outcome  # why: run result record that fails rule S (Result holds host.Result, whose Disks hold disk.FS with unexported state); its callers read fields only
+targets/pebble -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows
+targets/pebble -> targets/pebble/check.Report  # why: the pebble checker's verdict, the target's own sub-package; fails rule S (Violations hold checker.Violation, whose fields are unexported by design)
+targets/raft -> raftguest/scenario.Outcome  # why: run result record that fails rule S (Result holds host.Result, whose Disks hold disk.FS with unexported state); its callers read fields only
+targets/raft -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows

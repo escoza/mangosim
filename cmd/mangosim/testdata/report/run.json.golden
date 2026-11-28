@@ -1,0 +1,148 @@
+{
+  "format": "mangosim-report/1",
+  "kind": "exec",
+  "repo": "https://example.com/proj.git",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "dirty": false,
+  "pkg": "./cmd/mangosim/testdata/exec/classify",
+  "test": "TestFail",
+  "seed": "1",
+  "class": "fail",
+  "reason": "",
+  "output": {
+    "head": "=== RUN   TestFail\n    classify_test.go:28: deliberate failure\n--- FAIL: TestFail (0.00s)\nFAIL",
+    "tail": "",
+    "omitted_lines": "0"
+  },
+  "tool": {
+    "host": "$HOSTREV",
+    "module_version": "v0.1.0",
+    "install_version": "",
+    "go": "go1.27.3",
+    "os": "linux",
+    "arch": "amd64"
+  },
+  "hashes": {
+    "guest": "$EXEC_GUEST",
+    "mount": "f24adb42478ab667a592321810c408a825d4b0b33a18bf9866204b07c963f8a4",
+    "trace": "e18068391c257af590dc65ccd5496f5b4f32fd8bef70e5ff4363b3881b865ad2"
+  },
+  "args": [
+    {
+      "key": "-test.paniconexit0",
+      "value": ""
+    },
+    {
+      "key": "-test.timeout",
+      "value": "10m0s"
+    },
+    {
+      "key": "-test.v",
+      "value": "true"
+    },
+    {
+      "key": "-test.run",
+      "value": "^TestFail$"
+    }
+  ],
+  "exec": [
+    {
+      "key": "compat",
+      "value": "none"
+    },
+    {
+      "key": "dir",
+      "value": ""
+    },
+    {
+      "key": "faults",
+      "value": "none"
+    },
+    {
+      "key": "guest_dir",
+      "value": "/mangosim/pkg"
+    },
+    {
+      "key": "mount_sha256",
+      "value": "f24adb42478ab667a592321810c408a825d4b0b33a18bf9866204b07c963f8a4"
+    },
+    {
+      "key": "pkg",
+      "value": "go.escoza.com/mangosim/cmd/mangosim/testdata/exec/classify"
+    },
+    {
+      "key": "pkg_rel",
+      "value": "cmd/mangosim/testdata/exec/classify"
+    },
+    {
+      "key": "test",
+      "value": "TestFail"
+    },
+    {
+      "key": "timeout",
+      "value": "1m0s"
+    },
+    {
+      "key": "virtual_limit",
+      "value": "1h0m0s"
+    },
+    {
+      "key": "wasm",
+      "value": ""
+    },
+    {
+      "key": "watchdog",
+      "value": "0s"
+    },
+    {
+      "key": "zoneinfo_guest",
+      "value": "/mangosim/zoneinfo.zip"
+    },
+    {
+      "key": "zoneinfo_sha256",
+      "value": "$ZONEINFO_SHA256"
+    },
+    {
+      "key": "zoneinfo_src",
+      "value": ""
+    }
+  ],
+  "env": [
+    {
+      "key": "PWD",
+      "value": "/mangosim/pkg"
+    },
+    {
+      "key": "TMPDIR",
+      "value": "/tmp"
+    },
+    {
+      "key": "ZONEINFO",
+      "value": "/mangosim/zoneinfo.zip"
+    }
+  ],
+  "files": [
+    {
+      "name": "trace.txt",
+      "sha256": "$SHA256",
+      "size": "0"
+    },
+    {
+      "name": "test.wasm",
+      "sha256": "$SHA256",
+      "size": "0"
+    },
+    {
+      "name": "zoneinfo",
+      "sha256": "$SHA256",
+      "size": "0"
+    }
+  ],
+  "trace": {
+    "bytes": "1231",
+    "lines": "8",
+    "head_bytes": "1231",
+    "tail_bytes": "0",
+    "omitted_lines": "0"
+  }
+}

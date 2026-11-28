@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+sweep seeds=1..2 fixed=false faults=false diverged=2 [1 2] wall=WALL seeds/s=RATE (j=2)
+--- stderr

@@ -1,0 +1,8 @@
+exit 2
+--- stdout
+--- stderr
+Usage of knownbug:
+  -json
+    	print the registry as JSON
+  -masks string
+    	print the mask names of the known rows of this target, one per line

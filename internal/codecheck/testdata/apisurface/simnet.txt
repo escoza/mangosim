@@ -1,0 +1,11 @@
+# Stable Go API (docs/compatibility.md). Regenerate: go test ./internal/codecheck -run TestAPISurface -update
+[!wasip1]
+field Net.ID int
+func (Net) Dial(ctx context.Context, network, addr string) (net.Conn, error)
+func (Net) Listen(port int) (net.Listener, error)
+type Net struct
+[wasip1]
+func (Net) Dial(ctx context.Context, network, addr string) (net.Conn, error)
+func (Net) Listen(port int) (net.Listener, error)
+type Net struct
+reaches:

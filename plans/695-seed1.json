@@ -1,0 +1,56 @@
+{
+  "format": "mangosim-fault-plan",
+  "version": 1,
+  "target": "raft",
+  "seed": 1,
+  "args": [
+    "-servers",
+    "3",
+    "-faults",
+    "6",
+    "-fsyncerr",
+    "linux",
+    "-fs",
+    "ext4"
+  ],
+  "generator": {
+    "faults": 6,
+    "servers": 3,
+    "from": "2s",
+    "to": "13s",
+    "mix": {
+      "Partition": 3,
+      "OneWay": 2,
+      "IsolateLeader": 3,
+      "Kill": 2,
+      "PowerLoss": 3,
+      "PowerLossAll": 1,
+      "Pause": 2,
+      "ClockStep": 2,
+      "SlowDisk": 0,
+      "DiskFull": 0,
+      "BadRange": 0,
+      "FSReadonly": 0,
+      "FSShutdown": 0
+    }
+  },
+  "derived": true,
+  "note": "shrunk from seed 1's 6 faults; accepted steps: drop faults [2 0]; drop faults [1]; merge faults 5+4 (isolate-leader) into id 4 at 2.237850983s for 3.309272303s, fault 3 moved -150ms",
+  "faults": [
+    {
+      "id": 4,
+      "at": "2.237850983s",
+      "kind": "isolate-leader",
+      "dur": "3.309272303s"
+    },
+    {
+      "id": 3,
+      "at": "6.209703324s",
+      "kind": "pause",
+      "nodes": [
+        2
+      ],
+      "dur": "1.574901511s"
+    }
+  ]
+}

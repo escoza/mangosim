@@ -1,0 +1,368 @@
+package main
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.escoza.com/mangosim/host"
+)
+
+// ---- options, help and seeds ----
+
+const execHelpFmt = `usage: mangosim exec <test.wasm> [-test.* flags]
+
+Runs a wasip1 go test binary under the deterministic host. Meant for
+	GOOS=wasip1 GOARCH=wasm go test -exec 'mangosim exec' ./...
+Each test (from -test.list, less those -test.skip excludes) runs in its own
+guest instance once per seed: virtual time, seeded random_get and scheduling,
+the package directory copied onto the simulated disk at its real path
+(snapshot at start; a symlink inside it is copied as what it points to, one
+that leads outside it, into its .git, mangosim-out or .mangosim, is broken or loops
+is left out with a warning),
+TMPDIR=/tmp on the simulated disk, and the time zone database ($ZONEINFO if it
+names a readable zip file, else $GOROOT/lib/time/zoneinfo.zip, with a warning
+if $ZONEINFO was set; a readable file that time's zip reader cannot load
+every entry from is refused: not a zip archive, bytes before or after it, an
+archive comment, compressed entries, or zip64 entries)
+mounted at <GOROOT>/lib/time/zoneinfo.zip, where
+the guest's runtime.GOROOT() fallback finds it (wasip1 Go has no system
+zoneinfo, so time.LoadLocation needs it). No environment variable is set.
+
+Same seed, same trace, from any checkout or machine: that needs a test binary
+without the checkout's path in it, and go test builds the binary, so build it
+with -trimpath (eval "$(mangosim env)" sets it in GOFLAGS). For such a binary the
+package directory is at /mangosim/pkg (PWD and the disk), the time zone database
+at /mangosim/zoneinfo.zip (ZONEINFO is set; runtime.GOROOT() is empty), and the
+trace hashes of the same test and seed match across checkouts and hosts. Any
+other binary keeps the host paths, so it gets a warning and its traces depend
+on them.
+mangosim replay of such a trace looks for the package in the current checkout (the
+module around the working directory), not at the recorded host path.
+Tests that locate fixtures with runtime.Caller(0) fail under mangosim env: with
+-trimpath the file name is module-relative, not a directory on disk. Use a path
+relative to the package instead (os.ReadFile("testdata/x.json")); go test and
+mangosim exec run the test in its package directory. -trimpath=false in GOFLAGS
+turns trimming off (then the binary holds host paths, with the warning above).
+go test passes no extra arguments, so options come from the environment.
+
+options:
+
+  MANGOSIM_SEEDS=a:b         seed range per test (default 1:5)
+  MANGOSIM_FAULTS=PROFILE    seeded per-op faults, injected only inside a test's
+                          window: from the testing package's "=== RUN " stdout
+                          line to its "--- PASS/FAIL/SKIP" line (so not in
+                          process init or after the test, e.g. TestMain
+                          teardown). The host reads that text from the guest's
+                          stdout; a guest that prints such a line itself moves
+                          the window. Profiles:
+%s  MANGOSIM_PLAN=FILE        replay an exact fault plan (a faults.json mangosim exec
+                          wrote, or one mangosim shrink -exec wrote): its seed (unless
+                          MANGOSIM_SEEDS is set), its profile's draws, its faults only
+  MANGOSIM_TIMEOUT=DUR       wall-clock limit per (test, seed), enforced through the
+                          host Ctx; a guest that spins without yielding is stopped
+                          (default 60s). -test.timeout runs in virtual time and
+                          does not fire on busy loops. The run that lists the
+                          tests (and -test.list) is bounded by max(DUR, 5m)
+                          instead: it runs init and TestMain, no test.
+  MANGOSIM_OUT=DIR           report root: each package writes <DIR>/<package import path>, so
+                          one MANGOSIM_OUT serves go test ./... (default <module root>/mangosim-out/exec).
+                          An absolute path outside the package directory (which is copied
+                          onto the simulated disk), or under a mangosim-out directory there:
+                          go test runs mangosim exec in the package directory, so a relative
+                          path would resolve there, not where you ran go test. Refused otherwise.
+  MANGOSIM_J=N               parallel runs (default 1)
+  MANGOSIM_FLAKY_OK=1        flaky tests do not fail the package (CI adoption)
+  MANGOSIM_INCONCLUSIVE_OK=1 inconclusive tests (t.Skip, no verdict) do not fail it
+  MANGOSIM_UNSUPPORTED_OK=1  unsupported tests (could not be evaluated) do not fail it
+  MANGOSIM_REPLAY=TRACE      replay one recorded (test, seed) instead (= mangosim replay TRACE)
+
+experimental options (may change or be removed in any 0.x release):
+
+  MANGOSIM_SCHED=MODE        goroutine order of a test binary built with the sched set
+                          (mangosim env -std ...,sched): random (default; a seeded
+                          uniform pick at each dequeue), fifo (Go's order), or
+                          pct:D with 0 <= D <= 16 (random per-goroutine priorities,
+                          the highest runnable goroutine runs; D change points
+                          each demote the goroutine about to run below the others;
+                          reaches orders where one goroutine is overtaken by
+                          several). The report's sched: line names it; a non-default
+                          mode is recorded in the trace header, which replays use.
+                          An error for a binary without the set.
+  MANGOSIM_FAULT_RATE=X     multiply every probability of the profile (EIO, ENOSPC, slow,
+                          drop, reset, loss) by X >= 0, each clamped to 1; latencies
+                          stay. The profile's rates are low (a test with a few disk
+                          ops rarely sees a fault): 10 or 20 makes faults common.
+                          Default 1. Recorded in the trace header and the plan, which
+                          replays use. Needs a MANGOSIM_FAULTS profile other than none.
+  MANGOSIM_FAULTS_MIN=1      at least one fault in every test that does a faultable disk
+                          op or TCP segment in its window (UDP is not forced): the
+                          first eligible disk op (or TCP segment, if the profile has
+                          net and it comes first) is faulted when nothing has been
+                          injected by then. The seed picks the kind
+                          (disk: EIO or ENOSPC; net: drop, reset or loss) and no random
+                          draw is spent, so the rest of the run is the unforced
+                          run's. Recorded as an ordinary fault in the plan (and
+                          MANGOSIM_FAULTS_MIN=1 in its args), so replays are exact.
+                          Tests with no eligible op still get none.
+  MANGOSIM_NETCLOSE=linux    close host sockets as Linux does (default posix): a killed or
+                          exiting process (a child of the test) sends FIN, or RST where
+                          it left received data unread, instead of always RST; close()
+                          with unread data sends RST; data for a closed socket gets RST.
+                          A peer then reads EOF where it read ECONNRESET, which surfaces
+                          "EOF means the message is complete" bugs. Not a fault: no
+                          profile needed, the whole run uses it. Recorded in the trace
+                          header and the plan, which replays use.
+  MANGOSIM_WATCHDOG=DUR      the watchdog, off by default: DUR arms it. When
+                          armed, a run whose one scheduler step (the guest
+                          running without yielding control back, through
+                          non-blocking host calls too) has held its OS thread's
+                          CPU for DUR of wall time is stopped and classed
+                          watchdog, ahead of MANGOSIM_TIMEOUT, even if the step
+                          would have finished (a correct test that computes
+                          longer than DUR without yielding fails; raise DUR or
+                          unset it to turn the watchdog off, 0 = off). A guest
+                          that blocks (or a box too starved for its thread to
+                          run) never trips it; MANGOSIM_TIMEOUT stays the bound.
+                          Recorded in the trace header, which replays use.
+  MANGOSIM_VIRTUAL_LIMIT=DUR virtual-time limit per run (default 1h)
+  MANGOSIM_CLOCK_CHARGE=DUR  mean virtual time charged to the test per clock read, e.g. 1us:
+                          guest time moves during compute (default 0 = off). Recorded in
+                          the trace header, which replays use.
+  MANGOSIM_CLOCK_PHASE=MODE  realtime clock start: none (default, 2026-01-01T00:00:00Z in every
+                          run) or seed (plus a per-seed phase in [0, 180 days); the monotonic
+                          clock is unchanged). Recorded in the trace header, which replays use.
+  MANGOSIM_READ_LAT=DUR      mean virtual time of one disk read, e.g. 2ms (default 0 = off). Recorded
+                          in the trace header, which replays use.
+  MANGOSIM_WRITE_LAT=DUR     mean virtual time of one disk write, e.g. 2ms (default 0 = off). Recorded
+                          in the trace header, which replays use.
+  MANGOSIM_OP_LAT=DUR        mean virtual time of one metadata disk call (open, stat, readdir,
+                          truncate, rename, unlink, mkdir), e.g. 2ms (default 0 = off). Recorded
+                          in the trace header, which replays use.
+  MANGOSIM_SPIN_YIELD=DUR    after every 1024 host calls without a real block, the test blocks
+                          for DUR of virtual time (0 to 1s, default 0 = off), so a loop of
+                          non-blocking syscalls cannot freeze virtual time. Recorded in the
+                          trace header, which replays use.
+  MANGOSIM_WHOLE=1           run the whole binary per seed instead of each test
+
+Classes per (test, seed): pass, fail, fault-fail, timeout, watchdog,
+inconclusive, unsupported(reason); per test: stable-pass, stable-fail, flaky,
+fault-fail, timeout, watchdog, inconclusive, unsupported. Every non-pass seed
+that finished (a watchdog or wall timeout leaves no trace) gets
+<out>/<test>/<seed>/trace.txt with its header (the guest, the host and the Go
+toolchain a replay checks them against, and the run's settings); its replay
+command is printed.
+
+Under faults, a failing (test, seed) that injected any fault is re-run with
+faults off at the same seed. It is fault-fail when that baseline passes (the
+record has the seed, faults.json with every injected fault, and a replay
+command that reproduces it identically); a plain fail when the baseline fails
+too, or when the baseline did not pass or fail (it is then not attributed to
+the faults; never a pass). A fault-fail whose last t.Error/t.Fatal line names
+an injected error (I/O error, no space left on device, connection reset) and
+that did not panic is tagged fault-surfaced (the name may be on an indented
+continuation line of that message, as testify prints it): the test's own check reported an
+injected error. Untagged, it failed some other way under faults (wrong data, a
+panic) or the injected error was only logged (a logger line, or a message
+that does not name it), so untagged does not by itself mean corrupted
+state. mangosim shrink -exec TRACE minimises a fault-fail plan.
+
+A run is unsupported only when the package imports a known-unsupported client
+(docker) or the host itself ended the guest on an unimplemented WASI call
+(os.Symlink: the host runs in strict mode and records the call out of
+band, never in text) or tried to run a program that is not a wasm module
+(exec.Command of a shell script or git on the simulated disk: unsupported(exec:
+<path>)) before any --- FAIL or t.Error/t.Fatal output (file.go:N: lines; a recorded
+failure makes it a fail, even with MANGOSIM_UNSUPPORTED_OK=1). A --- FAIL, or any other nonzero
+exit (a panic after --- PASS, a fatal error, log.Fatal), is a fail. os/exec
+in a binary built without the stdlib exec overlay fails inside the guest
+without the host seeing it, and so does a dial in a binary built without the
+stdlib net overlay (mangosim env), so they are fails. With the net overlay, a
+dial outside the simulation (8.8.8.8:53) ends the run as unsupported
+("net: dial 8.8.8.8:53").
+
+os/exec: a test binary built with the standard-library exec overlay runs
+exec.Command as a child guest of the same simulated node (same disk and
+address, own pipes, exit code, Wait/Kill; the test binary is argv[0]
+/mangosim/self.wasm, so the helper-process pattern exec.Command(os.Args[0],
+"-test.run=TestHelperProcess") works). Build it with
+    eval "$(mangosim env)" && go test -exec 'mangosim exec' ./...
+(mangosim build applies the same overlay). A program on the simulated disk that is
+not a wasm module is unsupported(exec: <path>); a name not on the disk is the
+stock "executable file not found in $PATH" error. A binary built without the
+overlay keeps failing in os/exec, and the report says "std overlay: none" with
+this hint. report.json has std_sets.
+
+An unsupported test could not be evaluated, so like an inconclusive one it is
+never clean. The summary always gives the unsupported count and names (up to 20).
+
+exit: 0 every test stable-pass; 1 any fail, flaky, fault-fail, timeout or
+watchdog;
+2 runner error, or an internal error of mangosim itself (a seed class "internal":
+a Go panic in a host import, a failed module instantiation; it says nothing
+about the test, and no MANGOSIM_*_OK excuses it, so it is 2 even with
+MANGOSIM_FLAKY_OK=1 and MANGOSIM_INCONCLUSIVE_OK=1); 3 no failure but some seed
+inconclusive or unsupported (0 instead when MANGOSIM_INCONCLUSIVE_OK=1 /
+MANGOSIM_UNSUPPORTED_OK=1 excuse them; each excuses only seeds of its own
+class, and MANGOSIM_FLAKY_OK never a timeout, watchdog, inconclusive or
+unsupported seed of a flaky test).
+With MANGOSIM_REPLAY the codes are mangosim replay's: 0 the seed now passes,
+1 identical trace and the failure reproduced, 2 refused (the build or the
+package directory differs) or an identical trace reproduced an internal
+error ("internal error reproduced"), 3 the trace DIFFERS, there was none to compare
+(the replay hit the wall timeout), or an identical trace reproduced an
+unsupported or inconclusive run ("unsupported reproduced (not a failure)",
+"inconclusive reproduced (not a failure)").
+`
+
+func execHelp() string { return fmt.Sprintf(execHelpFmt, profileHelp()) }
+
+// execOpts are mangosim exec's options, from the environment.
+type execOpts struct {
+	lo, hi                uint64              // the seed range per test, inclusive (MANGOSIM_SEEDS, default 1:5)
+	faults                string              // the profile name
+	profile               execProfile         // its rates
+	tune                  faultTune           // MANGOSIM_FAULT_RATE, MANGOSIM_FAULTS_MIN
+	arm                   *host.Arm           // nil: no faults
+	plan                  *host.Plan          // time-based D2 faults of MANGOSIM_PLAN (host.Config.Plan)
+	fullPlan              *host.Plan          // MANGOSIM_PLAN as read
+	planFile              string              // the MANGOSIM_PLAN file (or MANGOSIM_FAULTS, when its value is not a profile name), absolute; "" without a plan
+	timeout               time.Duration       // MANGOSIM_TIMEOUT: wall-clock limit per (test, seed) (default 60s)
+	vlimit                time.Duration       // MANGOSIM_VIRTUAL_LIMIT: the run's virtual-time limit (default 1h)
+	watchdog              time.Duration       // MANGOSIM_WATCHDOG (the D4 watchdog), 0 = off; set into host.Config.Watchdog by hostConfig
+	clockCharge           time.Duration       // MANGOSIM_CLOCK_CHARGE, 0 = off
+	clockPhase            host.ClockPhaseMode // MANGOSIM_CLOCK_PHASE, host.ClockPhaseNone = off
+	readLat               time.Duration       // MANGOSIM_READ_LAT, 0 = off
+	writeLat              time.Duration       // MANGOSIM_WRITE_LAT, 0 = off
+	opLat                 time.Duration       // MANGOSIM_OP_LAT, 0 = off
+	spinYield             time.Duration       // MANGOSIM_SPIN_YIELD, 0 = off
+	out                   string              // MANGOSIM_OUT: the report root; "" = execOutDir's default
+	whole                 bool                // MANGOSIM_WHOLE=1: run the whole binary per seed, not each test
+	jobs                  int                 // MANGOSIM_J: parallel runs (default 1)
+	flakyOK, incOK, unsOK bool                // MANGOSIM_FLAKY_OK / MANGOSIM_INCONCLUSIVE_OK / MANGOSIM_UNSUPPORTED_OK: that class does not fail the package
+	sched                 string              // MANGOSIM_SCHED ("" = the default, random)
+}
+
+// execWatchdogDefault is MANGOSIM_WATCHDOG's default, the D4 watchdog: off. The
+// knob is the wall time one scheduler step may hold its thread's CPU before
+// the run is stopped and classed watchdog (host.Config.Watchdog); 0 leaves
+// every class, report and trace exactly as a run without the knob (R2). A
+// correct test that computes longer than a non-zero window without yielding
+// is stopped and classed watchdog even though it would have finished, which
+// is why the default is off: with it on by default such a test would fail
+// (review r1 BLOCKING 1); MANGOSIM_TIMEOUT stays the default bound.
+const execWatchdogDefault = 0
+
+// execListTimeout is the least wall-clock budget of the run that lists a
+// package's tests (-test.list, before any test runs). MANGOSIM_TIMEOUT is a
+// per-(test, seed) budget, often set short on purpose so that a spinning test
+// times out; it must not decide whether the listing finishes, and under heavy
+// load a 3s budget did not (the listing run took 3.3s).
+const execListTimeout = 5 * time.Minute
+
+// listTimeout is the wall-clock bound of the listing run: execListTimeout, or
+// MANGOSIM_TIMEOUT when that is larger.
+func (o *execOpts) listTimeout() time.Duration { return max(o.timeout, execListTimeout) }
+
+func execOptions(getenv func(string) string) (*execOpts, error) {
+	o := &execOpts{lo: 1, hi: 5, faults: "none", timeout: 60 * time.Second, vlimit: time.Hour, watchdog: execWatchdogDefault, jobs: 1}
+	if s := getenv("MANGOSIM_SEEDS"); s != "" {
+		lo, hi, err := parseExecSeeds(s)
+		if err != nil {
+			return nil, fmt.Errorf("MANGOSIM_SEEDS=%q: %w", s, err)
+		}
+		o.lo, o.hi = lo, hi
+	}
+	for _, d := range []struct {
+		env string         // the environment variable's name
+		v   *time.Duration // the option field it sets; the duration must be positive
+	}{{"MANGOSIM_TIMEOUT", &o.timeout}, {"MANGOSIM_VIRTUAL_LIMIT", &o.vlimit}} {
+		if s := getenv(d.env); s != "" {
+			v, err := time.ParseDuration(s)
+			if err != nil || v <= 0 {
+				return nil, fmt.Errorf("%s=%q: want a positive duration", d.env, s)
+			}
+			*d.v = v
+		}
+	}
+	if s := getenv("MANGOSIM_WATCHDOG"); s != "" {
+		v, err := time.ParseDuration(s)
+		if err != nil || v < 0 {
+			return nil, fmt.Errorf("MANGOSIM_WATCHDOG=%q: want a duration >= 0 (0 = off)", s)
+		}
+		o.watchdog = v
+	}
+	if s := getenv("MANGOSIM_CLOCK_CHARGE"); s != "" {
+		v, err := time.ParseDuration(s)
+		if err != nil || v < 0 {
+			return nil, fmt.Errorf("MANGOSIM_CLOCK_CHARGE=%q: want a duration >= 0 (0 = off)", s)
+		}
+		o.clockCharge = v
+	}
+	if s := getenv("MANGOSIM_CLOCK_PHASE"); s != "" {
+		v, err := host.ParseClockPhase(s)
+		if err != nil {
+			return nil, fmt.Errorf("MANGOSIM_CLOCK_PHASE=%q: %v", s, err)
+		}
+		o.clockPhase = v
+	}
+	for _, d := range []struct {
+		env string         // the environment variable's name
+		v   *time.Duration // its option field; 0 = off
+	}{{"MANGOSIM_READ_LAT", &o.readLat}, {"MANGOSIM_WRITE_LAT", &o.writeLat}, {"MANGOSIM_OP_LAT", &o.opLat}} {
+		if s := getenv(d.env); s != "" {
+			v, err := time.ParseDuration(s)
+			if err != nil || v < 0 {
+				return nil, fmt.Errorf("%s=%q: want a duration >= 0 (0 = off)", d.env, s)
+			}
+			*d.v = v
+		}
+	}
+	if s := getenv("MANGOSIM_SPIN_YIELD"); s != "" {
+		v, err := time.ParseDuration(s)
+		if err != nil || v < 0 || v > host.SpinYieldMax {
+			return nil, fmt.Errorf("MANGOSIM_SPIN_YIELD=%q: want a duration from 0 (off) to %v", s, host.SpinYieldMax)
+		}
+		o.spinYield = v
+	}
+	if err := o.setFaults(getenv("MANGOSIM_FAULTS"), getenv("MANGOSIM_PLAN"), getenv("MANGOSIM_SEEDS") != "", getenv("MANGOSIM_FAULT_RATE"), getenv("MANGOSIM_FAULTS_MIN"), getenv("MANGOSIM_NETCLOSE")); err != nil {
+		return nil, err
+	}
+	o.out = getenv("MANGOSIM_OUT")
+	o.whole = getenv("MANGOSIM_WHOLE") == "1"
+	o.flakyOK = getenv("MANGOSIM_FLAKY_OK") == "1"
+	o.incOK = getenv("MANGOSIM_INCONCLUSIVE_OK") == "1"
+	o.unsOK = getenv("MANGOSIM_UNSUPPORTED_OK") == "1"
+	if err := o.setSched(getenv("MANGOSIM_SCHED")); err != nil {
+		return nil, err
+	}
+	if s := getenv("MANGOSIM_J"); s != "" {
+		j, err := strconv.Atoi(s)
+		if err != nil || j < 1 {
+			return nil, fmt.Errorf("MANGOSIM_J=%q: want a positive integer", s)
+		}
+		o.jobs = j
+	}
+	return o, nil
+}
+
+// execMaxSeeds is the most seeds MANGOSIM_SEEDS may name per test.
+const execMaxSeeds = 1 << 31
+
+// parseExecSeeds parses MANGOSIM_SEEDS: exactly a:b, two decimal numbers with
+// a <= b and at most execMaxSeeds seeds. fmt.Sscanf("%d:%d") stopped at the
+// first non-digit, so "1:1e3" ran seed 1 alone; and a range ending at the
+// largest uint64 never ended (the seed loop wrapped).
+func parseExecSeeds(s string) (lo, hi uint64, err error) {
+	a, b, ok := strings.Cut(s, ":")
+	lo, err1 := strconv.ParseUint(a, 10, 64)
+	hi, err2 := strconv.ParseUint(b, 10, 64)
+	switch {
+	case !ok || err1 != nil || err2 != nil || hi < lo:
+		return 0, 0, fmt.Errorf("want a:b with a <= b")
+	case hi-lo >= execMaxSeeds:
+		return 0, 0, fmt.Errorf("want at most %d seeds", uint64(execMaxSeeds))
+	}
+	return lo, hi, nil
+}

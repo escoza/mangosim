@@ -1,0 +1,6 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/unrel/a: mmap: undefined: syscall.Mmap at unrel/a/f.go:5:27 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+mangosim: fails natively only: fx/unrel/a: compile error: cannot use "x" (untyped string constant) as int value in variable declaration at unrel/a/a_linux.go:3:13: the $HOST build fails here and the wasip1 build does not report it, so it decides no exit code
+mangosim: fails natively only: fx/unrel/c: compile error: no required module provides package nonexist.example/x; to add it: at unrel/c/c_linux.go:3:8: the $HOST build fails here and the wasip1 build does not report it, so it decides no exit code
+--- stderr

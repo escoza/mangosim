@@ -1,0 +1,6 @@
+# The spec pilot (Code of Code section D; ruling T3, review 235): the spec
+# files the D4 checks in specs_test.go enforce. Specs outside this list are
+# optional and unchecked. One path per line, relative to mangosim/.
+checker/SPEC.md
+compat/SPEC.md
+host/SPEC-sched.md

@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+sweep seeds=1..2 fixed=true faults=false diverged=2 [1 2] wall=WALL seeds/s=RATE (j=2)
+--- stderr
+memory cap: seeds=2 [1 2]
+mangosim: the guest memory cap (-mem 6 MiB; 0 = the 4 GiB wasm limit) ended a guest in 2 of 2 seeds; those seeds are inconclusive, not results (exit 0, as a sweep with no capped seed does)

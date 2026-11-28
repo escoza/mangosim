@@ -1,0 +1,34 @@
+# mangosim: run your Go tests under a deterministic simulator
+
+**Documentation: [escoza.com/mangosim](https://escoza.com/mangosim/).** Start with the [quick start](https://escoza.com/mangosim/docs/quickstart/), which takes you from install to a found, replayed and viewed bug.
+
+Run your existing Go tests under mangosim, unchanged, and a failing seed leaves a trace that `mangosim replay` re-runs to the same trace: `go test -exec 'mangosim exec'` runs each test once per seed. In our census of the top 120 repos by stars among 246 candidate repos (distributed systems, databases, consensus, messaging, controllers), 51 run at least one existing test package unmodified under mangosim. With schedule exploration on, it reproduced 3 documented upstream flaky tests, each with its own setting; most flakes we tried did not reproduce, and the [limits](https://escoza.com/mangosim/docs/guide/limits/) say why.
+
+Pointed at other projects, it has found 12 new bugs in 7 Go projects so far: bbolt, go-sqlite3, hashicorp/raft, nsq, nutsdb, pebble and rosedb.
+
+mangosim builds your code for `GOOS=wasip1 GOARCH=wasm` with a stock Go toolchain and runs every node in one process on the wazero WebAssembly runtime: no Docker, no C toolchain and no fork of the Go toolchain. Time, scheduling, the network and the disk belong to the simulator, so it can inject partitions, node kills and restarts, lost writes and disk errors, sweep thousands of seeds, and replay a failing seed's trace byte for byte.
+
+## Install and try it
+
+You need Linux (amd64 or arm64) and Go 1.26 or newer. The module asks for Go 1.27.3, and `go` downloads it by itself without changing the Go you have installed. From a checkout of this repository, at its root (the directory that holds `go.mod`; the module path is `go.escoza.com/mangosim`):
+
+```sh doccheck
+go install ./cmd/mangosim
+bin="$(go env GOBIN)"; export PATH="${bin:-$(go env GOPATH)/bin}:$PATH"
+mangosim test ./examples/httpretry -seeds 1:50 -j 2
+```
+
+That puts the install directory first on `PATH`, then runs an HTTP payment service with a retrying client on 50 seeds. It should end with `0 violating` and exit code 0, which means "no violation reported", not proof that the service is correct. The [quick start](https://escoza.com/mangosim/docs/quickstart/) turns on a planted bug, finds it, replays it and views the trace, with the output of every step. To test an existing `*_test.go` suite instead, see [`mangosim exec`](https://escoza.com/mangosim/docs/exec/).
+
+## Read on
+
+- **Get started**: the [quick start](https://escoza.com/mangosim/docs/quickstart/) and the [examples](https://escoza.com/mangosim/docs/examples/).
+- **Guide**: nine chapters read in order, from [testing your own service](https://escoza.com/mangosim/docs/guide/test-your-service/) and [running your existing tests](https://escoza.com/mangosim/docs/guide/run-existing-tests/) to [what mangosim cannot tell you](https://escoza.com/mangosim/docs/guide/limits/).
+- **Reference**: the [command line](https://escoza.com/mangosim/docs/cli/), [`mangosim exec`](https://escoza.com/mangosim/docs/exec/), [writing tests in Go](https://escoza.com/mangosim/docs/writing-tests/), [concepts](https://escoza.com/mangosim/docs/concepts/) and [compatibility](https://escoza.com/mangosim/docs/compatibility/).
+- **Limits**: [what mangosim cannot tell you](https://escoza.com/mangosim/docs/guide/limits/): wasm is single-threaded, there is no cgo, and runs are slower than native.
+
+## Contributing and security
+
+[Contributing](https://escoza.com/mangosim/docs/developers/) says how to build mangosim, run the lint and the tests, and what a pull request needs. To report a vulnerability, see the [security policy](https://escoza.com/mangosim/docs/security/).
+
+Apache-2.0.

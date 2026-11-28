@@ -1,0 +1,4 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/taglim: mmap: undefined: syscall.Mmap at taglim/lim.go:7:17 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+--- stderr

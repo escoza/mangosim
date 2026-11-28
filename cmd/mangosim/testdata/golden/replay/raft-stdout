@@ -1,0 +1,16 @@
+exit 1
+seed=3 trace_sha256=167307f8272eea72da56d545f0f6a1aa64169c1355f7262dff5aeed44d6bcac7 lines=4278 steps=2579 virt=8s wall=WALL
+  ops=473 ok_w=94 ok_r=102 info=102 fail=175 terms=3 max_index=136 dumps=0 lin=Illegal VIOLATIONS=133: state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n1.1 | state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n2.1 | state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n0.1
+  VIOLATION state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n1.1
+  VIOLATION state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n2.1
+  VIOLATION state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n0.1
+  VIOLATION state machine safety: index 7 applied as (t2,9ad7d83b) by n1.0 and (t3,7f6b3c8c) by n1.1
+  VIOLATION state machine safety: index 7 applied as (t2,9ad7d83b) by n1.0 and (t3,7f6b3c8c) by n2.1
+  VIOLATION state machine safety: index 7 applied as (t2,9ad7d83b) by n1.0 and (t3,7f6b3c8c) by n0.1
+  VIOLATION state machine safety: index 9 applied as (t2,118e0edd) by n1.0 and (t3,a37a508c) by n1.1
+  VIOLATION state machine safety: index 9 applied as (t2,118e0edd) by n1.0 and (t3,a37a508c) by n0.1
+  VIOLATION state machine safety: index 10 applied as (t2,b78f4427) by n1.0 and (t3,37ce3ef0) by n1.1
+  VIOLATION state machine safety: index 10 applied as (t2,b78f4427) by n1.0 and (t3,37ce3ef0) by n0.1
+  ... and 123 more violations
+  replay: trace identical to $SCRATCH/sweep/raft/sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/$RAFT_SHARD/fail/3/trace.txt, and the run violates, as recorded (exit 1: the failure is reproduced)
+  relax-check: n/a

@@ -1,0 +1,10 @@
+exit 2
+--- stdout
+--- stderr
+mangosim check: the native build failed and no package could be blamed: exit status 1
+# ./nosuch
+stat $MOD/nosuch: directory not found
+FAIL	./nosuch [setup failed]
+?   	fx/mmap	[no test files]
+FAIL
+

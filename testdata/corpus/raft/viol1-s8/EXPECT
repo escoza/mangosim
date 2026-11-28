@@ -1,0 +1,10 @@
+# EXPECT: what the readers must say about this run; hand-written (see ../README.md)
+verdict violating
+seed 8
+violations 1
+client_ops 741
+analyse n=1 clean=0 viol=1 inconc=0 err=0 noops=0 zviol=0 usage=0 total=1 opsmin=741 opsmed=741
+report clean seeds=0  bad seeds (violations)=1 (100.00% of distinct)
+report raft-safety  log matching
+report relax: survives=1
+report faults: isolate-leader=1, pause=1

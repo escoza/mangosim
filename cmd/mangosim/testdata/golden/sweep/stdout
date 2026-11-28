@@ -1,0 +1,2 @@
+exit 0
+shard $RAFT_SHARD image=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef guest=$RAFT_GUEST12 runs=4 bad=1 [3] errors=0 inconclusive=0 kinds=map[destructive:4 kill:2 power-loss:3] wall=WALL seeds/s=RATE (j=2) -> $SCRATCH/sweep/raft/sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/$RAFT_SHARD/

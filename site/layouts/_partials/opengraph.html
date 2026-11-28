@@ -1,0 +1,16 @@
+{{- /* Replaces the theme's opengraph.html, whose og:description carries the template's newlines and
+indent (whitespace only on the home page). Same fields, trimmed; the description is the same text as
+the page's meta description. */ -}}
+{{- $desc := partial "utils/page-description.html" . | strings.TrimSpace -}}
+<meta property="og:title" content="{{ if .IsHome }}{{ site.Title }}{{ else }}{{ .Title }} – {{ site.Title }}{{ end }}">
+{{- with $desc }}
+<meta property="og:description" content="{{ . }}">
+{{- end }}
+<meta property="og:type" content="{{ if .IsPage }}article{{ else }}website{{ end }}">
+<meta property="og:url" content="{{ .Permalink }}">
+<meta property="og:site_name" content="{{ site.Title }}">
+{{- with site.Params.images }}
+<meta property="og:image" content="{{ index . 0 | strings.TrimPrefix "/" | relURL | absURL }}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+{{- end }}

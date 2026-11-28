@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+mangosim exec: open $SCRATCH/nosuch.test.wasm: no such file or directory

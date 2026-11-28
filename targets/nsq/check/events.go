@@ -1,0 +1,437 @@
+package check
+
+import (
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// ---- the trace's history events ----
+
+// kill is one host kill of a server process, in trace order.
+type kill struct {
+	at    int64  // virtual time of the kill, ns
+	when  string // the same time as the trace prints it, seconds
+	node  int    // server node id
+	inc   int    // incarnation that was killed (0: the node's first)
+	power bool   // a power loss ("KILL (power loss)", also ", process down" on a dead process), not a plain SIGKILL
+	dead  bool   // the ", process down" spelling: the process was already down when the power loss landed (host/sim.go kill's dead path)
+}
+
+// The two disk queues of the guest: the topic's, and the channel's that the
+// consume phase creates. A metadata error on any other queue name is not
+// accepted as a site.
+const (
+	topicQueue = "t"
+	chanQueue  = "t:ch"
+)
+
+// metaErr is a "failed to retrieveMetaData" IO error of a server's disk queue.
+type metaErr struct {
+	at    int64  // virtual time of the error, ns
+	when  string // the same time as the trace prints it, seconds
+	node  int    // server node id
+	queue string // the disk queue's name in "DISKQUEUE(name)"
+}
+
+// skip is a restart's "writePos W < file size S, skipping to new file".
+type skip struct {
+	at    int64  // virtual time of the line, ns
+	when  string // the same time as the trace prints it, seconds (never "": skipRE requires it)
+	node  int    // server node id
+	inc   int    // incarnation that logged the line (0: the node's first)
+	queue string // the disk queue's name in "DISKQUEUE(name)"
+	file  string // the file the metadata names, as logged (the writes skip past it)
+	pos   int64  // the metadata's write position W, bytes (0: the file's start)
+	size  int64  // the file's size S, bytes (always > pos: newCaveats keeps only W < S)
+}
+
+// writeFile is one transition of a node's write file for a disk queue: from
+// its time on, the queue's writes go to file. The timeline holds the lines of
+// every incarnation (a restart's writeOne() reopened line is a transition
+// too, even to the same file: the file on the node's disk is one thing across
+// incarnations). file "" is a poison mark: a line that does not name the
+// queue's own data file, or a skip line whose successor cannot be named,
+// makes the write file unknown from there (fail closed).
+//
+// A name is not a file: go-diskqueue reuses file numbers. A read error
+// renames the file .bad and only marks the metadata for a later sync
+// (handleReadError: writeFileNum++, needSync), so a power loss before that
+// sync restarts the writer on the old number, and writeOne creates a fresh
+// file under the old name. id is the file's identity (timeline assigns it): one id is one file
+// on the node's disk, the entries of an id are one contiguous run of the
+// timeline, and an id never comes back once the timeline has left it.
+type writeFile struct {
+	at   int64  // virtual time of the transition, ns
+	file string // the data file the queue's writes go to from at on; "" = unknown
+	id   int    // the file's identity, from 1 on; 0 with file "" (unknown)
+}
+
+// writeMark is one raw line of a queue's write-file timeline, before
+// timeline orders the lines and assigns the file identities; caveats.jumps
+// keeps the jump marks for fileID.
+type writeMark struct {
+	at   int64  // virtual time of the line, ns
+	kind int    // markJump, markSkip or markOpen: the order of lines of one time
+	file string // the jump's abandoned file, the skip's next file, the open's file; "" = none named
+}
+
+// The writeMark kinds, in the order timeline places lines of one time: a
+// jump first (it ends an identity before an equal-time reopen could extend
+// it: fail closed), then the restart skip (retrieveMetaData runs before the
+// first writeOne), then the writeOne() opened line.
+const (
+	markJump = iota // handleReadError's "jump to next file": the file it names is abandoned
+	markSkip        // the restart skip line's move to the next file number
+	markOpen        // writeOne() opened
+)
+
+// timeline orders one queue's raw lines in time and assigns the file
+// identities. An open line of the file the previous entry already names,
+// with no jump of that file in between, is the same file (a restart's
+// reopen). Every other entry starts a new identity (fail closed): a new
+// name, a name the timeline left before (a file number reused after stale
+// metadata, or reached again after a reset), a name after its own jump, a
+// skip's move (the writes restart at byte 0 of the next file), and any
+// entry after a poison mark. A jump that names no data file of the queue
+// ends the current identity too. Jump marks add no entry.
+func timeline(ms []writeMark) []writeFile {
+	sort.SliceStable(ms, func(i, j int) bool {
+		if ms[i].at != ms[j].at {
+			return ms[i].at < ms[j].at
+		}
+		return ms[i].kind < ms[j].kind
+	})
+	var out []writeFile
+	var cur writeFile
+	id, ended := 0, false
+	for _, m := range ms {
+		switch {
+		case m.kind == markJump:
+			if m.file == "" || m.file == cur.file {
+				ended = true
+			}
+			continue
+		case m.file == "":
+			cur = writeFile{at: m.at}
+		case m.kind == markOpen && m.file == cur.file && !ended:
+			cur.at = m.at
+		default:
+			id++
+			cur = writeFile{at: m.at, file: m.file, id: id}
+		}
+		ended = false
+		out = append(out, cur)
+	}
+	return out
+}
+
+// writeKey identifies one disk queue's write-file timeline on one node.
+type writeKey struct {
+	node  int    // server node id
+	queue string // the disk queue's name in "DISKQUEUE(name)"
+}
+
+// clockStep is the host's step of a server node's clocks ("CLOCK STEP").
+type clockStep struct {
+	at   int64 // virtual time of the step, ns
+	node int   // server node id
+}
+
+// readErr is one nsqd data-file read error event that an injected EIO caused
+// (readErrs collects them): go-diskqueue's ioLoop failed a record read of a
+// queue's data file at position pos, and the file — with every record of it
+// from pos on that no reader had read — was abandoned (handleReadError renames
+// it .bad and jumps to the next file). Its k is the queue depth that the one
+// "positive depth at tail (K)" line bound to this error line (readErrs binds
+// them 1:1) logged once the reader reached the writer: an upper bound on the
+// messages the read error dropped, never an exact count — it also counts
+// records nsqd never acked, and a restart can reset it from stale metadata.
+// k == 0: no depth line bound to the event, so it excuses nothing (fail
+// closed).
+type readErr struct {
+	at    int64  // virtual time of the read-error line, ns
+	when  string // the same time as the trace prints it, seconds
+	node  int    // server node id
+	inc   int    // incarnation that logged the lines (0: the node's first)
+	queue string // the disk queue's name in "DISKQUEUE(name)"
+	file  string // the abandoned data file's path, as the error line logs it
+	pos   int64  // the read position the error line names, bytes
+	k     int    // upper bound on the messages the error dropped: the K of the one depth line bound to it; 0 = none
+	used  int    // losses this event has excused so far (its own budget: at most k)
+}
+
+// readAhead is how far past a record's start go-diskqueue's readOne can read:
+// nsqd's disk queues take messages of at most MaxMsgSize + minValidMsgLength
+// bytes (nsqd v1.3.0 defaults, nsqd/channel.go:114: 1 MiB + 26), readOne reads
+// a 4-byte size before the message, and its 4 KiB bufio buffer fills ahead of
+// both — so every byte the failing read touched lies within readAhead of the
+// read position the error line names.
+const readAhead = 4 + (1 << 20) + 26 + 4096
+
+// spawn is the host's start of a server process ("spawn").
+type spawn struct {
+	at   int64 // virtual time of the start, ns
+	node int   // server node id
+}
+
+// serverNode parses a trace regex's node group and reports whether it names
+// one of the run's servers: n < servers. The client is node servers, and a
+// node the run does not have is none of them.
+func serverNode(b []byte, servers int) (int, bool) {
+	n, _ := strconv.Atoi(string(b))
+	return n, n < servers
+}
+
+// isDataFile reports whether path is a data file of the disk queue q, as
+// go-diskqueue names them (fileName: <dataPath>/<q>.diskqueue.NNNNNN.dat).
+func isDataFile(q, path string) bool {
+	return strings.HasPrefix(path, "/data/"+q+".diskqueue.") && strings.HasSuffix(path, ".dat")
+}
+
+// readErrs lists a trace's data-file read-error events (readErr). One error
+// counts only with its companions in trace order (byte offsets order the lines
+// the trace already orders by time): the host's injected "disk: EIO read" of
+// the same node and incarnation before the error line, with its fault offset
+// at or past the read position the error names and within one buffered record
+// of it (readAhead; the trace does not name the read's inode, so the offset
+// span is what ties the fault to this read) — and each such EIO line backs at
+// most one read error, the first it can (1:1) — and the same node and
+// incarnation's "jump to next file" line of the same queue after it —
+// go-diskqueue's own record that it abandoned the file. A read of a file that
+// is not the queue's own data file, or either companion missing, drops the
+// event: nothing is excused on it (fail closed).
+//
+// Every "positive depth at tail (K)" line binds 1:1 to the read-error LINE
+// immediately before it of the same node, incarnation and queue, valid or
+// not: a depth line whose adjacent error line already holds one, or whose
+// adjacent error line failed validation, adds nothing — it never falls back
+// to an earlier error (fail closed). The bound K is that event's own budget.
+func readErrs(trace []byte, servers int) []readErr {
+	// companion is one of the three companion lines, placed by its offset.
+	type companion struct {
+		off   int    // byte offset of the line in the trace: its place in trace order
+		node  int    // node id
+		inc   int    // incarnation that logged the line
+		queue string // disk queue name ("" on the host's EIO line)
+		k     int    // the depth line's tail depth (0 on every other line)
+		pos   int64  // the EIO line's fault offset, bytes (-1 on every other line)
+	}
+	// collect walks re (groups 1 time, 2 node, 3 incarnation, then qg, dg and
+	// pg the queue, depth and fault-offset capture-group numbers, 1-based, 0
+	// for none; group g's span is m[2g]:m[2g+1]) in trace order.
+	collect := func(re *regexp.Regexp, qg, dg, pg int) []companion {
+		var out []companion
+		for _, m := range re.FindAllSubmatchIndex(trace, -1) {
+			node, _ := strconv.Atoi(string(trace[m[4]:m[5]]))
+			inc, _ := strconv.Atoi(string(trace[m[6]:m[7]]))
+			c := companion{off: m[0], node: node, inc: inc, pos: -1}
+			if qg > 0 {
+				c.queue = string(trace[m[2*qg]:m[2*qg+1]])
+			}
+			if dg > 0 {
+				c.k, _ = strconv.Atoi(string(trace[m[2*dg]:m[2*dg+1]]))
+			}
+			if pg > 0 {
+				c.pos, _ = strconv.ParseInt(string(trace[m[2*pg]:m[2*pg+1]]), 10, 64)
+			}
+			out = append(out, c)
+		}
+		return out
+	}
+	eios, jumps, depths := collect(eioReadRE, 0, 0, 5), collect(readJumpRE, 4, 0, 0), collect(readDepthRE, 4, 5, 0)
+	// spent marks the EIO lines a read error has already claimed (1:1).
+	spent := map[int]bool{}
+	// backed reports whether an EIO read line of node.inc sits before offset
+	// off with its fault at or past read position pos and within one buffered
+	// record of it, and claims the first such line still unspent.
+	backed := func(node, inc int, pos, off int) bool {
+		for i, c := range eios {
+			if !spent[i] && c.node == node && c.inc == inc && c.off < off && c.pos >= int64(pos) && c.pos < int64(pos)+readAhead {
+				spent[i] = true
+				return true
+			}
+		}
+		return false
+	}
+	// jumped reports whether a jump line of node.inc's queue q follows
+	// offset off.
+	jumped := func(node, inc int, q string, off int) bool {
+		for _, c := range jumps {
+			if c.node == node && c.inc == inc && c.queue == q && c.off > off {
+				return true
+			}
+		}
+		return false
+	}
+	// errLine is every read-error line in trace order, the valid ones with
+	// their event's index in evs (-1: the line failed validation).
+	type errLine struct {
+		off         int    // byte offset of the line in the trace
+		node, inc   int    // node id and incarnation that logged the line
+		queue, file string // the queue's name and the file the error names
+		ev          int    // index of the line's event in evs, -1 when invalid
+		hasDepth    bool   // a depth line is already bound to this line
+	}
+	var lines []errLine
+	var evs []readErr
+	for _, m := range readErrRE.FindAllSubmatchIndex(trace, -1) {
+		node, _ := strconv.Atoi(string(trace[m[4]:m[5]]))
+		inc, _ := strconv.Atoi(string(trace[m[6]:m[7]]))
+		q, file := string(trace[m[8]:m[9]]), string(trace[m[12]:m[13]])
+		pos, _ := strconv.ParseInt(string(trace[m[10]:m[11]]), 10, 64)
+		l := errLine{off: m[0], node: node, inc: inc, queue: q, file: file, ev: -1}
+		if _, ok := serverNode(trace[m[4]:m[5]], servers); ok && isDataFile(q, file) &&
+			backed(node, inc, int(pos), m[0]) && jumped(node, inc, q, m[0]) {
+			l.ev = len(evs)
+			evs = append(evs, readErr{at: secs(trace[m[2]:m[3]]), when: string(trace[m[2]:m[3]]),
+				node: node, inc: inc, queue: q, file: file, pos: pos})
+		}
+		lines = append(lines, l)
+	}
+	// Bind each depth line to the read-error line immediately before it of
+	// its node, incarnation and queue, one depth line per error line.
+	for _, d := range depths {
+		for i := len(lines) - 1; i >= 0; i-- {
+			l := &lines[i]
+			if l.off >= d.off || l.node != d.node || l.inc != d.inc || l.queue != d.queue {
+				continue // not this depth line's adjacent error line
+			}
+			if !l.hasDepth && l.ev >= 0 {
+				l.hasDepth = true
+				evs[l.ev].k = d.k
+			}
+			break // adjacent line found: bound, or dropped (fail closed)
+		}
+	}
+	return evs
+}
+
+// syncLoss is one fsync failure of the topic queue's data file that a power
+// loss turned into lost records (syncLosses binds it). Under Linux's
+// fsync-error model (grounding row D5, disk.FsyncErrLinux; probe
+// the research notes) the failed writeback marks the
+// dirty pages clean without making them durable, while the page cache keeps
+// the bytes and the size. go-diskqueue's sync closes the write file on the
+// error (diskqueue.go:433-439 at v1.1.0), the next writeOne reopens it at
+// writePos (diskqueue.go:388-395, "writeOne() opened"), and that write's
+// fsync returns OK and persists the size with zeros over the dropped pages
+// it did not re-dirty. The page cache still serves the bytes until the
+// node's next power loss drops it; a restarted nsqd's reader then meets the
+// zeros as a message size of zero and abandons the file from there
+// (handleReadError).
+type syncLoss struct {
+	at     int64  // virtual time of nsqd's "failed to sync - sync F" line, ns
+	when   string // the same time as the trace prints it, seconds
+	node   int    // server node id
+	file   string // the topic data file F the failed sync named, as logged
+	since  int64  // virtual time of the node's last power loss at or before at, ns; -1 = none. A record acked before it was durable or lost at that power loss, not at the failed fsync
+	power  kill   // the node's first power loss after at: it dropped the pages the failed fsync left unwritten
+	zeroAt int64  // virtual time of the first zero-size read of F on the node after power, ns
+	pos    int64  // the read position that zero-size read names, bytes
+}
+
+// syncLosses lists a trace's syncLoss events. A "failed to sync - sync F"
+// line counts only with its companions: the host's "disk: EIO fsync" line of
+// the same node, incarnation and printed time before it, each such line
+// backing at most one sync line (1:1, the first unspent one; every sync
+// line of any queue claims one, so a line of another queue cannot leave its
+// EIO to a topic line); a power loss of the node after it; and, after that
+// power loss, a zero-size read of the same file on the node followed by the
+// same node and incarnation's "jump to next file" line saving that file as
+// .bad. Only the topic queue's own data files count. Any companion missing
+// drops the line (fail closed).
+func syncLosses(trace []byte, servers int, kills []kill) []syncLoss {
+	eios, zeros, jumps := syncLines(trace, eioFsyncRE, 0, 0, 0), syncLines(trace, readZeroRE, 4, 6, 5), syncLines(trace, readJumpRE, 4, 5, 0)
+	spent := map[int]bool{}
+	backed := func(s syncLine) bool {
+		for i, e := range eios {
+			if !spent[i] && e.node == s.node && e.inc == s.inc && e.when == s.when && e.off < s.off {
+				spent[i] = true
+				return true
+			}
+		}
+		return false
+	}
+	var out []syncLoss
+	for _, s := range syncLines(trace, syncErrRE, 4, 5, 0) {
+		if !backed(s) || s.node >= servers || s.queue != topicQueue || !isDataFile(s.queue, s.file) {
+			continue
+		}
+		e := syncLoss{at: secs([]byte(s.when)), when: s.when, node: s.node, file: s.file}
+		var found bool
+		if e.since, e.power, found = powerAround(kills, s.node, e.at); !found {
+			continue
+		}
+		z, ok := zeroRead(zeros, jumps, s.node, s.file, e.power.at)
+		if !ok {
+			continue
+		}
+		e.zeroAt, e.pos = secs([]byte(z.when)), z.pos
+		out = append(out, e)
+	}
+	return out
+}
+
+// syncLine is one trace line syncLosses matched, placed by its offset.
+type syncLine struct {
+	off         int    // byte offset of the line in the trace: its place in trace order
+	when        string // the line's time as printed
+	node, inc   int    // node id and incarnation
+	queue, file string // queue name and file path ("" when the regex has none)
+	pos         int64  // read position (0 when the regex has none)
+}
+
+// syncLines walks re (groups 1 time, 2 node, 3 incarnation, then qg, fg and
+// pg the queue, file and position groups, 0 for none) in trace order.
+func syncLines(trace []byte, re *regexp.Regexp, qg, fg, pg int) []syncLine {
+	var out []syncLine
+	for _, m := range re.FindAllSubmatchIndex(trace, -1) {
+		g := func(i int) string { return string(trace[m[2*i]:m[2*i+1]]) }
+		l := syncLine{off: m[0], when: g(1)}
+		l.node, _ = strconv.Atoi(g(2))
+		l.inc, _ = strconv.Atoi(g(3))
+		if qg > 0 {
+			l.queue, l.file = g(qg), g(fg)
+		}
+		if pg > 0 {
+			l.pos, _ = strconv.ParseInt(g(pg), 10, 64)
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// powerAround is node's power losses around a failed sync at at: since the
+// latest at or before it (-1: none), power the earliest after it (found:
+// one exists), whatever the kills' order.
+func powerAround(kills []kill, node int, at int64) (since int64, power kill, found bool) {
+	since = -1
+	for _, k := range kills {
+		switch {
+		case k.node != node || !k.power:
+		case k.at <= at:
+			since = max(since, k.at)
+		case !found || k.at < power.at:
+			power, found = k, true
+		}
+	}
+	return since, power, found
+}
+
+// zeroRead is the first zero-size read of file f on node after t that its
+// incarnation's jump line saves as f.bad.
+func zeroRead(zeros, jumps []syncLine, node int, f string, t int64) (syncLine, bool) {
+	for _, z := range zeros {
+		if z.node != node || z.queue != topicQueue || z.file != f || secs([]byte(z.when)) <= t {
+			continue
+		}
+		for _, j := range jumps {
+			if j.node == z.node && j.inc == z.inc && j.queue == topicQueue && j.file == f+".bad" && j.off > z.off {
+				return z, true
+			}
+		}
+	}
+	return syncLine{}, false
+}

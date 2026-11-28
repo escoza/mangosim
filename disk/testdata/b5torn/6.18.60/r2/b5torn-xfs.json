@@ -1,0 +1,9655 @@
+{
+ "row": "D1,D2,P2",
+ "fs": "xfs",
+ "kernel": "6.18.60-mangosim-e",
+ "mkfs": "mkfs.xfs -q -f \u003c512M image\u003e",
+ "mount": "rw,relatime,inode64,logbufs=8,logbsize=32k,noquota",
+ "tool": "mkfs.xfs version 6.1.0; Library version: 1.02.185 (2022-05-18)",
+ "date": "2026-11-07",
+ "env": {
+  "fs.xfs.xfssyncd_centisecs": "3000",
+  "fua.dm": "1",
+  "kernel.hz": "250",
+  "kernel.no_hz": "full",
+  "proc_mounts": "/dev/mapper/\u003clw\u003e \u003cwork\u003e/live xfs rw,relatime,inode64,logbufs=8,logbsize=32k,noquota 0 0",
+  "uname_v": "#2 SMP PREEMPT_DYNAMIC Thu Nov  5 11:32:34 UTC 2026",
+  "vm.dirty_background_bytes": "0",
+  "vm.dirty_background_ratio": "10",
+  "vm.dirty_bytes": "0",
+  "vm.dirty_expire_centisecs": "3000",
+  "vm.dirty_ratio": "20",
+  "vm.dirty_writeback_centisecs": "500",
+  "write_cache.data_loop": "write back",
+  "write_cache.dm": "write back",
+  "write_cache.log_loop": "write back",
+  "xfs_info": "meta-data=/dev/mapper/\u003clw\u003e      isize=512    agcount=4, agsize=32768 blks\n         =                       sectsz=512   attr=2, projid32bit=1\n         =                       crc=1        finobt=1, sparse=1, rmapbt=0\n         =                       reflink=1    bigtime=1 inobtcount=1 nrext64=0\ndata     =                       bsize=4096   blocks=131072, imaxpct=25\n         =                       sunit=0      swidth=0 blks\nnaming   =version 2              bsize=4096   ascii-ci=0, ftype=1\nlog      =internal log           bsize=4096   blocks=16384, version=2\n         =                       sectsz=512   sunit=0 blks, lazy-count=1\nrealtime =none                   extsz=4096   blocks=0, rtextents=0"
+ },
+ "obs": [
+  {
+   "id": "b5",
+   "kv": {
+    "dat_bytes": "2500",
+    "elapsed_ms": "2878",
+    "mark": "p24"
+   }
+  },
+  {
+   "id": "b5",
+   "kv": {
+    "dat_bytes": "5000",
+    "elapsed_ms": "3778",
+    "mark": "p49"
+   }
+  },
+  {
+   "id": "b5",
+   "kv": {
+    "dat_bytes": "7500",
+    "elapsed_ms": "4679",
+    "mark": "p74"
+   }
+  },
+  {
+   "id": "b5",
+   "kv": {
+    "dat_bytes": "10000",
+    "elapsed_ms": "5578",
+    "mark": "p99"
+   }
+  },
+  {
+   "id": "b5",
+   "kv": {
+    "dat_bytes": "12500",
+    "elapsed_ms": "6480",
+    "mark": "p124"
+   }
+  },
+  {
+   "id": "b5",
+   "kv": {
+    "dat_bytes": "15000",
+    "elapsed_ms": "7379",
+    "mark": "p149"
+   }
+  },
+  {
+   "id": "b5",
+   "kv": {
+    "dat_bytes": "15000",
+    "elapsed_ms": "7531",
+    "mark": "n7.52"
+   }
+  },
+  {
+   "id": "b5",
+   "kv": {
+    "dat_bytes": "15000",
+    "elapsed_ms": "20024",
+    "mark": "n20"
+   }
+  },
+  {
+   "id": "b5",
+   "kv": {
+    "dat_bytes": "15000",
+    "elapsed_ms": "35025",
+    "mark": "n35"
+   }
+  },
+  {
+   "id": "b5",
+   "kv": {
+    "dat_bytes": "15000",
+    "elapsed_ms": "45021",
+    "mark": "n45"
+   }
+  },
+  {
+   "id": "b5",
+   "status": "OK"
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "entries": "489",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "-",
+    "dat_size": "absent",
+    "file": "absent",
+    "mark": "f5",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "-",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "100",
+    "file": "present",
+    "mark": "f8",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "200",
+    "file": "present",
+    "mark": "f11",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "300",
+    "file": "present",
+    "mark": "f14",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "400",
+    "file": "present",
+    "mark": "f17",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "500",
+    "file": "present",
+    "mark": "f20",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "600",
+    "file": "present",
+    "mark": "f23",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "700",
+    "file": "present",
+    "mark": "f26",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "800",
+    "file": "present",
+    "mark": "f29",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "900",
+    "file": "present",
+    "mark": "f32",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "1000",
+    "file": "present",
+    "mark": "f35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "1100",
+    "file": "present",
+    "mark": "f38",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "1200",
+    "file": "present",
+    "mark": "f41",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "1300",
+    "file": "present",
+    "mark": "f44",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "1400",
+    "file": "present",
+    "mark": "f47",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "1500",
+    "file": "present",
+    "mark": "f50",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "1600",
+    "file": "present",
+    "mark": "f53",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "1700",
+    "file": "present",
+    "mark": "f56",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "1800",
+    "file": "present",
+    "mark": "f59",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "1900",
+    "file": "present",
+    "mark": "f62",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2000",
+    "file": "present",
+    "mark": "f65",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2100",
+    "file": "present",
+    "mark": "f68",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2200",
+    "file": "present",
+    "mark": "f71",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2300",
+    "file": "present",
+    "mark": "f74",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2400",
+    "file": "present",
+    "mark": "f77",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2500",
+    "file": "present",
+    "mark": "p24",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2500",
+    "file": "present",
+    "mark": "p24",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b0",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2500",
+    "file": "present",
+    "mark": "p24",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b1",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2500",
+    "file": "present",
+    "mark": "f81",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2600",
+    "file": "present",
+    "mark": "f84",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2700",
+    "file": "present",
+    "mark": "f87",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2800",
+    "file": "present",
+    "mark": "f90",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "2900",
+    "file": "present",
+    "mark": "f93",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "3000",
+    "file": "present",
+    "mark": "f96",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "3100",
+    "file": "present",
+    "mark": "f99",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "3200",
+    "file": "present",
+    "mark": "f102",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "3300",
+    "file": "present",
+    "mark": "f105",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "3400",
+    "file": "present",
+    "mark": "f108",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "3500",
+    "file": "present",
+    "mark": "f111",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "3600",
+    "file": "present",
+    "mark": "f114",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "3700",
+    "file": "present",
+    "mark": "f117",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "3800",
+    "file": "present",
+    "mark": "f120",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "3900",
+    "file": "present",
+    "mark": "f123",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "4000",
+    "file": "present",
+    "mark": "f127",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "4100",
+    "file": "present",
+    "mark": "f130",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "4200",
+    "file": "present",
+    "mark": "f133",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "4300",
+    "file": "present",
+    "mark": "f136",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "4400",
+    "file": "present",
+    "mark": "f139",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "4500",
+    "file": "present",
+    "mark": "f142",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "4600",
+    "file": "present",
+    "mark": "f145",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "4700",
+    "file": "present",
+    "mark": "f148",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "4800",
+    "file": "present",
+    "mark": "f151",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "4900",
+    "file": "present",
+    "mark": "f154",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5000",
+    "file": "present",
+    "mark": "p49",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5000",
+    "file": "present",
+    "mark": "p49",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b0",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5000",
+    "file": "present",
+    "mark": "p49",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b1",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5000",
+    "file": "present",
+    "mark": "f158",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5100",
+    "file": "present",
+    "mark": "f161",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5200",
+    "file": "present",
+    "mark": "f164",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5300",
+    "file": "present",
+    "mark": "f167",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5400",
+    "file": "present",
+    "mark": "f170",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5500",
+    "file": "present",
+    "mark": "f173",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5600",
+    "file": "present",
+    "mark": "f176",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5700",
+    "file": "present",
+    "mark": "f179",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5800",
+    "file": "present",
+    "mark": "f182",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "5900",
+    "file": "present",
+    "mark": "f185",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "6000",
+    "file": "present",
+    "mark": "f188",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "6100",
+    "file": "present",
+    "mark": "f191",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "6200",
+    "file": "present",
+    "mark": "f194",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "6300",
+    "file": "present",
+    "mark": "f197",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "6400",
+    "file": "present",
+    "mark": "f200",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "6500",
+    "file": "present",
+    "mark": "f203",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "6600",
+    "file": "present",
+    "mark": "f206",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "6700",
+    "file": "present",
+    "mark": "f209",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "6800",
+    "file": "present",
+    "mark": "f212",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "6900",
+    "file": "present",
+    "mark": "f215",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7000",
+    "file": "present",
+    "mark": "f218",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7100",
+    "file": "present",
+    "mark": "f221",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7200",
+    "file": "present",
+    "mark": "f224",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7300",
+    "file": "present",
+    "mark": "f227",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7400",
+    "file": "present",
+    "mark": "f230",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7500",
+    "file": "present",
+    "mark": "p74",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7500",
+    "file": "present",
+    "mark": "p74",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b0",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7500",
+    "file": "present",
+    "mark": "p74",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b1",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7500",
+    "file": "present",
+    "mark": "f234",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7600",
+    "file": "present",
+    "mark": "f237",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7700",
+    "file": "present",
+    "mark": "f240",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7800",
+    "file": "present",
+    "mark": "f243",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "7900",
+    "file": "present",
+    "mark": "f246",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "8000",
+    "file": "present",
+    "mark": "f249",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "8100",
+    "file": "present",
+    "mark": "f253",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "8200",
+    "file": "present",
+    "mark": "f256",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "8300",
+    "file": "present",
+    "mark": "f259",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "8400",
+    "file": "present",
+    "mark": "f262",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "8500",
+    "file": "present",
+    "mark": "f265",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "8600",
+    "file": "present",
+    "mark": "f268",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "8700",
+    "file": "present",
+    "mark": "f271",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "8800",
+    "file": "present",
+    "mark": "f274",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "8900",
+    "file": "present",
+    "mark": "f277",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "9000",
+    "file": "present",
+    "mark": "f280",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "9100",
+    "file": "present",
+    "mark": "f283",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "9200",
+    "file": "present",
+    "mark": "f286",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "9300",
+    "file": "present",
+    "mark": "f289",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "9400",
+    "file": "present",
+    "mark": "f292",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "9500",
+    "file": "present",
+    "mark": "f295",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "9600",
+    "file": "present",
+    "mark": "f298",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "9700",
+    "file": "present",
+    "mark": "f301",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "9800",
+    "file": "present",
+    "mark": "f304",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "9900",
+    "file": "present",
+    "mark": "f307",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10000",
+    "file": "present",
+    "mark": "p99",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10000",
+    "file": "present",
+    "mark": "p99",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b0",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10000",
+    "file": "present",
+    "mark": "p99",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b1",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10000",
+    "file": "present",
+    "mark": "f311",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10100",
+    "file": "present",
+    "mark": "f314",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10200",
+    "file": "present",
+    "mark": "f317",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10300",
+    "file": "present",
+    "mark": "f320",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10400",
+    "file": "present",
+    "mark": "f323",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10500",
+    "file": "present",
+    "mark": "f326",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10600",
+    "file": "present",
+    "mark": "f329",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10700",
+    "file": "present",
+    "mark": "f332",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10800",
+    "file": "present",
+    "mark": "f335",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "10900",
+    "file": "present",
+    "mark": "f338",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "11000",
+    "file": "present",
+    "mark": "f341",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "11100",
+    "file": "present",
+    "mark": "f344",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "11200",
+    "file": "present",
+    "mark": "f347",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "11300",
+    "file": "present",
+    "mark": "f350",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "11400",
+    "file": "present",
+    "mark": "f353",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "11500",
+    "file": "present",
+    "mark": "f356",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "11600",
+    "file": "present",
+    "mark": "f359",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "11700",
+    "file": "present",
+    "mark": "f362",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "11800",
+    "file": "present",
+    "mark": "f365",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "11900",
+    "file": "present",
+    "mark": "f368",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12000",
+    "file": "present",
+    "mark": "f371",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12100",
+    "file": "present",
+    "mark": "f374",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12200",
+    "file": "present",
+    "mark": "f378",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12300",
+    "file": "present",
+    "mark": "f381",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12400",
+    "file": "present",
+    "mark": "f384",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12500",
+    "file": "present",
+    "mark": "p124",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12500",
+    "file": "present",
+    "mark": "p124",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b0",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12500",
+    "file": "present",
+    "mark": "p124",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b1",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12500",
+    "file": "present",
+    "mark": "f388",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12600",
+    "file": "present",
+    "mark": "f391",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12700",
+    "file": "present",
+    "mark": "f394",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12800",
+    "file": "present",
+    "mark": "f397",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "12900",
+    "file": "present",
+    "mark": "f400",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "13000",
+    "file": "present",
+    "mark": "f403",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "13100",
+    "file": "present",
+    "mark": "f406",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "13200",
+    "file": "present",
+    "mark": "f409",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "13300",
+    "file": "present",
+    "mark": "f412",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "13400",
+    "file": "present",
+    "mark": "f415",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "13500",
+    "file": "present",
+    "mark": "f418",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "13600",
+    "file": "present",
+    "mark": "f421",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "13700",
+    "file": "present",
+    "mark": "f424",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "13800",
+    "file": "present",
+    "mark": "f427",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "13900",
+    "file": "present",
+    "mark": "f430",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "14000",
+    "file": "present",
+    "mark": "f433",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "14100",
+    "file": "present",
+    "mark": "f436",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "14200",
+    "file": "present",
+    "mark": "f439",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "14300",
+    "file": "present",
+    "mark": "f442",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "14400",
+    "file": "present",
+    "mark": "f445",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "14500",
+    "file": "present",
+    "mark": "f448",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "14600",
+    "file": "present",
+    "mark": "f451",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "14700",
+    "file": "present",
+    "mark": "f454",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "14800",
+    "file": "present",
+    "mark": "f457",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "14900",
+    "file": "present",
+    "mark": "f460",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "p149",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "p149",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b0",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "p149",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b1",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n7.52",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n7.52",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b0",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n7.52",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b1",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n20",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n20",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b0",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n20",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "torn:0b1",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "f466",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "43",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000000000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100000000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010000000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001000000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000100000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000010000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000001000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000000100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000000010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000000001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011111111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101111111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110111111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111011111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111101111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111110111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100000001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010011100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001111100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010101111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100101010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110110111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011000010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000011011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001010001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000010100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101100101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001100101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100100001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111000001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011101010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101101001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010101101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001100110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110000011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001001101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010100100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010110110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100001000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111110011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011010100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001010011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001000111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011010010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111101000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000100010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000101100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100101000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010111000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011101101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000011000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010111001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000111100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001011110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110000100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000011100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100101101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010111011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010100110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010101000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000000110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101100111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110100000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111101110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001100100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000101111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001101010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000001011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010001110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101100001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110100100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011101000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011110010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001101001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100100011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101111011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100011000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100110011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101010110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010001000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000101101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010111110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010000111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101111001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010010111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010101001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001001011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000010110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110111100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101001011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101011111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111001010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101110010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011010001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011101011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100000101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000110100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111011000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110101011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100010100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111001001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011101001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011100000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101010001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101000000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010000110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111000111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110110100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110011001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110010000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000010111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101000011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011111010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001111010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101001101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110000001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001011100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010011001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110000101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010010100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110100111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101000111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001010110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101100011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011111000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100010000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110011101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000001001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110110000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100011111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111010000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011111011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110111011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010000101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101010111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010010110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111001101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010011011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111000101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110100110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101101010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111010011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110111001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100101001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110000010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101011000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100110000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111011011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101100110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011000101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101000110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110001111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110100011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011000011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001011101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101011011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110111101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100011101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101101100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000101000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010000100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100101111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101001001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001010010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101000001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110001001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010110101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111010101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001001111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010110000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010100011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010001011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010111100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011100001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101111100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111110100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001011111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n35",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111000010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "43",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000000000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100000000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010000000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001000000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000100000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000010000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000001000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000000100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000000010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000000001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011111111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101111111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110111111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111011111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111101111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111110111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100000001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010011100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001111100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010101111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100101010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110110111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011000010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000011011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001010001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000010100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101100101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001100101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100100001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111000001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011101010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101101001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010101101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001100110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110000011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001001101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010100100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010110110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100001000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111110011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011010100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001010011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001000111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011010010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111101000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000100010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000101100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100101000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010111000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011101101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000011000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010111001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000111100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001011110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110000100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000011100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100101101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010111011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010100110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010101000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000000110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101100111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110100000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111101110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001100100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000101111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001101010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000001011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010001110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101100001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110100100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011101000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011110010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001101001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100100011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101111011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100011000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100110011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101010110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010001000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000101101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010111110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010000111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111100000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101111001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010010111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010101001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001001011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000010110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110111100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101001011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101011111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111001010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101110010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011010001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011101011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100000101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000110100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111011000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110101011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111111001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100010100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111001001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011101001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011100000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101010001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101000000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010000110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111000111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110110100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110011001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110010000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000010111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101000011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011111010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001111010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101001101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110000001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001011100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010011001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110000101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010010100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110100111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101000111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001010110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101100011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011111000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100010000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110011101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000001001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110110000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100011111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111010000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011111011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110111011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010000101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101010111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010010110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111001101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010011011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111000101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110100110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011001111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101101010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111010011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110111001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100101001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110000010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101011000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100110000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111011011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101100110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011000101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101000110",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110001111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110100011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011000011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001011101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010001100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101011011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110111101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100011101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101101100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b000101000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010000100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b100101111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101001001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001010010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101000001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b110001001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010110101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001110001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111010101",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001001111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010110000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010100011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010001011",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b010111100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011100001",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b101111100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b011011000",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111110100",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b001011111",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "sampled": "213/2^9",
+    "size": "43",
+    "state": "torn:0b111000010",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "f479",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "43",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "f482",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "43",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "f485",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "43",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "dat_size": "15000",
+    "file": "present",
+    "mark": "f487",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "43",
+    "state": "flushed",
+    "variant": "nutsdb_meta"
+   }
+  },
+  {
+   "id": "d2r",
+   "status": "OK"
+  }
+ ]
+}

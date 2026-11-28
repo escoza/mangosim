@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+mangosim: vet: fx/vettest: fmt.Printf format %d has arg "s" of wrong type string at vettest/vettest_test.go:8:40: also fails for $HOST, so this is not a mangosim limit
+--- stderr

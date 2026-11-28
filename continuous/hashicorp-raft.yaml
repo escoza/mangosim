@@ -1,0 +1,68 @@
+# Nightly config for the hashicorp/raft harness (N1). Run from mangosim/:
+#
+#   go run ./cmd/mangosim nightly -config continuous/hashicorp-raft.yaml -j 6
+#
+# Paths below are relative to mangosim/. Output: continuous/out/hashicorp-raft/<run-id>/
+# (run.json, dashboard.html, shards/, hits/) and, next to the run directories,
+# classes.json, state.json and index.html. See docs/nightly.md.
+target: hashicorp-raft
+
+# Bump on every harness-side change (guest, checker, fault mix, invariants).
+# Hits across harness versions are not compared: classes.json is archived.
+harness_version: 1
+
+upstream:
+  repo: https://github.com/hashicorp/raft
+  # A full commit sha pins the run (N1's dry run); a branch name ("main")
+  # tracks upstream (N2). 4c8f61a is the build #695 was found on.
+  ref: 4c8f61ac9255bb95fb3b8319dfcf0ae53ab325b6
+  module: github.com/hashicorp/raft
+
+# Guest build recipe: GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false
+# -mod=mod -modfile=<run>/build.mod ./raftguest, where build.mod is base_modfile
+# with the module above replaced by the checkout of the ref.
+build:
+  package: ./raftguest
+  base_modfile: targets/raft/modfiles/raft-4c8f61a.mod   # its raft-4c8f61a.sum sits next to it
+  tags: []
+
+# Scenario options: raftsim flags, the same as mangosim sweep/replay/shrink take.
+scenario:
+  # kills and power loss are in the mix; -partdrop makes partitions drop segments (reset the sender) instead of holding and redelivering them.
+  args: ["-servers", "3", "-faults", "6", "-partdrop", "-mix", "partition=3,oneway=2,leader=3,kill=2,power=3,powerall=1,pause=2,clock=2"]
+
+seeds:
+  from: 1
+  budget: 1500       # fresh seeds per night; the next night continues after the last
+  shard_size: 250    # seeds per shard (the unit of the window check)
+
+window: 2h           # nothing starts after this; the whole run is cancelled at it
+seed_timeout: 3m     # one seed over this wall time is quarantined as a timeout
+watchdog: 0s         # D4 watchdog: one scheduler step that holds its CPU for this wall
+                     # time without yielding stops the run, quarantined as "watchdog".
+                     # 0 (or the key absent) = off; a stop is then left to seed_timeout
+max_new_classes: 3   # new classes entering the verification queue per night
+shrink_budget: 50    # max runs of `mangosim shrink` per class of each replayed hit (a hit showing k classes costs up to k x this, inside the window; 0 = off)
+
+# Run first (regression plans cost at most 10% of the window). Each has an
+# expected outcome; any other outcome is an alarm on the dashboard.
+regression:
+  - name: 695-seed1
+    plan: plans/695-seed1.json
+    expect: violates
+    class: log matching
+    note: hashicorp/raft #695, shrunk fault plan of seed 1 ("still present" = not fixed upstream)
+
+# Nightly control run. If either fails, the target's hits are frozen and the
+# seed budget is not spent until a human looks (mangosim nightly -unfreeze).
+controls:
+  - name: nosync-calibration
+    seed: 1
+    args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"]
+    expect: violates
+    note: planted bug; the checker must fire
+  - name: clean-control
+    seed: 1
+    args: ["-faults", "3", "-mix", "powerall=1", "-args", "-precheck"]
+    expect: clean
+    note: the same run without the planted bug must stay clean

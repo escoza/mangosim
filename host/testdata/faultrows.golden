@@ -1,0 +1,141 @@
+apply partition 1
+trace "0.000000000 sim   plan partition [1] 1s..3s"
+cfg partitions=[{From:1s To:3s Side:[1] OneWay:false Leader:false}] kills=[] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[]
+apply oneway 2
+trace "0.000000000 sim   plan one-way partition n0->* 1.5s..3.5s"
+cfg partitions=[{From:1.5s To:3.5s Side:[0] OneWay:true Leader:false}] kills=[] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[]
+apply isolate-leader 3
+trace "0.000000000 sim   plan isolate-leader oneway=true 2s..5s"
+cfg partitions=[{From:2s To:5s Side:[] OneWay:true Leader:true}] kills=[] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[]
+apply kill 4
+trace "0.000000000 sim   plan kill n2 at 2.5s restart 3.7s"
+cfg partitions=[] kills=[n2@2.5s..3.7s power=false] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[]
+apply power-loss 5
+trace "0.000000000 sim   plan power-loss n0 at 3s restart 3.9s"
+cfg partitions=[] kills=[n0@3s..3.9s power=true] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[]
+apply power-loss-all 6
+trace "0.000000000 sim   plan power-loss ALL at 3.5s"
+cfg partitions=[] kills=[n0@3.5s..4.2s power=true n1@3.5s..4.5s power=true n2@3.5s..5s power=true] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[]
+apply pause 7
+trace "0.000000000 sim   plan pause n1 at 4s for 2s"
+cfg partitions=[] kills=[] pauses=[{Node:1 At:4s Dur:2s}] clocksteps=[] slowdisks=[] diskfaults=[]
+apply clock-step 8
+trace "0.000000000 sim   plan clock-step n2 at 4.5s mono+1s real-30m0s"
+cfg partitions=[] kills=[] pauses=[] clocksteps=[{Node:2 At:4.5s Mono:1s Real:-30m0s}] slowdisks=[] diskfaults=[]
+apply slow-disk 9
+trace "0.000000000 sim   plan slow-disk n0 x40 at 5s for 2s"
+cfg partitions=[] kills=[] pauses=[] clocksteps=[] slowdisks=[{Node:0 At:5s Dur:2s Factor:40}] diskfaults=[]
+apply disk-full 10
+trace "0.000000000 sim   plan disk-full [0 2] at 5.5s for 2s"
+cfg partitions=[] kills=[] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[{Node:0 Kind:disk-full At:5.5s Dur:2s Path: From:0 To:0} {Node:2 Kind:disk-full At:5.5s Dur:2s Path: From:0 To:0}]
+apply bad-range 11
+trace "0.000000000 sim   plan bad-range [1] path=wal [512,4096) at 6s for 2s"
+cfg partitions=[] kills=[] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[{Node:1 Kind:bad-range At:6s Dur:2s Path:wal From:512 To:4096}]
+apply fs-readonly 12
+trace "0.000000000 sim   plan fs-readonly [2] at 6.5s for 2s"
+cfg partitions=[] kills=[] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[{Node:2 Kind:fs-readonly At:6.5s Dur:2s Path: From:0 To:0}]
+apply fs-shutdown 13
+trace "0.000000000 sim   plan fs-shutdown [0] at 7s for 2s"
+cfg partitions=[] kills=[] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[{Node:0 Kind:fs-shutdown At:7s Dur:2s Path: From:0 To:0}]
+apply slow-io 17
+trace "0.000000000 sim   plan slow-io n1 x25 at 7.5s for 3s"
+cfg partitions=[] kills=[] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[]
+cfg slowios=[{Node:1 At:7.5s Dur:3s Factor:25}]
+apply cross-file 18
+trace "0.000000000 sim   plan cross-file n2 a=wal b=dir/m1 at 8s"
+cfg partitions=[] kills=[] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[{Node:2 Kind:cross-file At:8s Dur:0s Path:wal From:0 To:0 Path2:dir/m1}]
+apply cross-file 19
+trace "0.000000000 sim   plan cross-file n0 a= b= at 8.5s"
+cfg partitions=[] kills=[] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[{Node:0 Kind:cross-file At:8.5s Dur:0s Path: From:0 To:0}]
+apply kill 14
+trace "0.000000000 sim   plan kill n0 at 1s restart 0s"
+cfg partitions=[] kills=[n0@1s..0s power=false] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[]
+apply power-loss 15
+trace "0.000000000 sim   plan power-loss n1 at 1.5s restart 0s"
+cfg partitions=[] kills=[n1@1.5s..0s power=true] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[]
+apply power-loss-all 16
+trace "0.000000000 sim   plan power-loss ALL at 3s"
+cfg partitions=[] kills=[n0@3s..0s power=true n1@3s..4s power=true] pauses=[] clocksteps=[] slowdisks=[] diskfaults=[]
+validate partition nodes-empty fault 0 (partition at 1s): want at least one node
+validate partition dur-le-0 fault 0 (partition at 1s): want dur > 0
+validate oneway nodes-ne-1 fault 0 (oneway at 1s): want exactly one node, have [0 1]
+validate oneway dur-le-0 fault 0 (oneway at 1s): want dur > 0
+validate isolate nodes-ne-0 fault 0 (isolate-leader at 1s): isolate-leader resolves its node at run time; nodes must be empty
+validate isolate dur-le-0 fault 0 (isolate-leader at 1s): want dur > 0
+validate kill nodes-ne-1 fault 0 (kill at 1s): want exactly one node, have [0 1]
+validate kill dur-lt-0 fault 0 (kill at 1s): negative restart delay
+validate power nodes-ne-1 fault 0 (power-loss at 1s): want exactly one node, have [0 1]
+validate power dur-lt-0 fault 0 (power-loss at 1s): negative restart delay
+validate powerall durs-mismatch fault 0 (power-loss-all at 1s): want one restart delay (durs) per node
+validate powerall dur-lt-0 fault 0 (power-loss-all at 1s): negative restart delay -1s
+validate pause nodes-ne-1 fault 0 (pause at 1s): want exactly one node, have [0 1]
+validate pause dur-le-0 fault 0 (pause at 1s): want dur > 0
+validate clock nodes-ne-1 fault 0 (clock-step at 1s): want exactly one node, have [0 1]
+validate clock mono-lt-0 fault 0 (clock-step at 1s): monotonic clock step must be >= 0
+validate slowdisk nodes-ne-1 fault 0 (slow-disk at 1s): want exactly one node, have [0 1]
+validate slowdisk dur-le-0 fault 0 (slow-disk at 1s): want dur > 0
+validate slowdisk factor-lt-1 fault 0 (slow-disk at 1s): want factor >= 1
+validate diskfull nodes-empty fault 0 (disk-full at 1s): want at least one node
+validate diskfull dur-lt-0 fault 0 (disk-full at 1s): negative dur
+validate badrange nodes-empty fault 0 (bad-range at 1s): want at least one node
+validate badrange dur-lt-0 fault 0 (bad-range at 1s): negative dur
+validate badrange outer from-lt-0 fault 0 (bad-range at 1s): want 0 <= from < to, or to 0 for the end of the file
+validate badrange outer to-le-from fault 0 (bad-range at 1s): want 0 <= from < to, or to 0 for the end of the file
+validate fsro nodes-empty fault 0 (fs-readonly at 1s): want at least one node
+validate fsro dur-lt-0 fault 0 (fs-readonly at 1s): negative dur
+validate fsshutdown nodes-empty fault 0 (fs-shutdown at 1s): want at least one node
+validate fsshutdown dur-lt-0 fault 0 (fs-shutdown at 1s): negative dur
+validate slowio nodes-ne-1 fault 0 (slow-io at 1s): want exactly one node, have [0 1]
+validate slowio dur-le-0 fault 0 (slow-io at 1s): want dur > 0
+validate slowio factor-lt-1 fault 0 (slow-io at 1s): want factor >= 1
+validate slowio factor-eq-1 ok <nil>
+validate slowio node-out-of-range fault 0 (slow-io at 1s): node 3 is not a server (0..2)
+validate crossfile nodes-ne-1 fault 0 (cross-file at 1s): want exactly one node, have [0 1]
+validate crossfile nodes-empty fault 0 (cross-file at 1s): want exactly one node, have []
+validate crossfile dur-ne-0 fault 0 (cross-file at 1s): a point event: want no dur
+validate crossfile same-path fault 0 (cross-file at 1s): path and path2 name one file
+validate crossfile both-empty ok <nil>
+validate crossfile path2-only ok <nil>
+validate crossfile node-out-of-range fault 0 (cross-file at 1s): node 3 is not a server (0..2)
+validate crossfile from-set fault 0 (cross-file at 1s): path, from and to are for bad-range only (path also holds a disk-pick's outcome)
+validate path2 on bad-range fault 0 (bad-range at 1s): path2 is for cross-file only
+validate path2 on kill fault 0 (kill at 1s): path2 is for cross-file only
+validate partition ok <nil>
+validate oneway ok <nil>
+validate isolate-leader ok <nil>
+validate kill ok <nil>
+validate power-loss ok <nil>
+validate power-loss-all ok <nil>
+validate pause ok <nil>
+validate clock-step ok <nil>
+validate slow-disk ok <nil>
+validate disk-full ok <nil>
+validate bad-range ok <nil>
+validate fs-readonly ok <nil>
+validate fs-shutdown ok <nil>
+validate slow-io ok <nil>
+validate cross-file ok <nil>
+validate cross-file ok <nil>
+describe partition 2 nodes "1s             partition      [0 1] cut off for 2s"
+describe oneway "1s             oneway         n0->* dropped for 2s"
+describe isolate oneway=true "1s             isolate-leader current leader cut off for 2s oneway=true"
+describe isolate oneway=false "1s             isolate-leader current leader cut off for 2s oneway=false"
+describe kill restart "1s             kill           n2, restart after 1.2s"
+describe kill stays dead "1s             kill           n2, stays dead"
+describe power restart "1s             power-loss     n0, restart after 900ms"
+describe power stays dead "1s             power-loss     n0, stays dead"
+describe powerall "1s             power-loss-all [0 1], restarts after [0s 1s]"
+describe pause "1s             pause          n1 for 2s"
+describe clock real negative "1s             clock-step     n2 mono+1s real-30m0s"
+describe slowdisk "1s             slow-disk      n0 fsync x40 for 2s"
+describe diskfull for dur "1s             disk-full      n0 for 2s"
+describe diskfull until end "1s             disk-full      n0 until the end"
+describe badrange path to "1s             bad-range      n1 wal [512,4096) for 2s"
+describe badrange path end "1s             bad-range      n1 wal [512,end) for 2s"
+describe badrange largest to "1s             bad-range      n1 (largest file) [0,4096) for 2s"
+describe badrange largest end until end "1s             bad-range      n1 (largest file) [0,end) until the end"
+describe fsro "1s             fs-readonly    n2 for 2s"
+describe fsshutdown "1s             fs-shutdown    n0 for 2s"
+describe slowio "1s             slow-io        n2 read/write/op x33 for 2s"
+describe crossfile paths "1s             cross-file     n2 next crash loses wal, keeps dir/m1"
+describe crossfile resolved "1s             cross-file     n0 next crash loses (largest unsynced file), keeps (latest pending file)"

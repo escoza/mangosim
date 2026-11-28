@@ -1,0 +1,8 @@
+# version sha256 (of linux-<version>.tar.xz from cdn.kernel.org; build-kernel.sh also checks it
+# against kernel.org's sha256sums.asc at fetch time).
+# 6.1.190: the upstream base of the spot VM's Debian kernel (6.1.0-54-cloud-amd64, "Debian 6.1.190-1"),
+#   the cross-check against the E0/E1 fixtures measured on the VM.
+# 6.18.60, 7.2.15: latest point releases of 6.18 (longterm) and 7.2 (stable) on 2026-11-05.
+6.1.190 8aa50daca0412a3d0a61a87af3744f39773d40b3132635fb7bc9be652cdb7b0c
+6.18.60 3c2f44ef6acc021a7ad444d9a2e6ec1ef488ff09368793d0004a6080f69d621e
+7.2.15 d0f6b1d7324c937ccaeb5c4ca7084bfcf71db2edb3e2d3a31f0ad83a681809ab

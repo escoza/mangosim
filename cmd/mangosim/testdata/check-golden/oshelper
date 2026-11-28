@@ -1,0 +1,4 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/oshelper: oshelper: undefined: isTerminal at oshelper/oshelper.go:6:31 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#oshelper
+--- stderr

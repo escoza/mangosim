@@ -1,0 +1,400 @@
+package main
+
+import (
+	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"go.escoza.com/mangosim/host"
+)
+
+// The plan replay lines (mangosim exec's report, mangosim shrink -exec) carry
+// the knobs the trace header records (P5) through replayEnvPrefix, the one
+// helper both printers call. exec_replayline_paste_test.go runs the printed
+// lines; this file covers the helper, that every key of a recorded header is
+// carried or needs no carrying, and that no printer can skip the helper.
+
+// knobVal is a value as a header records it for knob i of execReplayKnobs:
+// no two alike, so a value printed under another knob's name fails.
+func knobVal(i int) string { return strconv.Itoa(i+1) + "ms" }
+
+// TestExecReplayLineEnvPrefix: replayEnvPrefix sets MANGOSIM_WHOLE=1 for a
+// whole-binary header, then every knob the header's exec section records and
+// nothing else, one assignment per knob in execReplayKnobs order whatever the
+// map's order, each value shell-quoted.
+func TestExecReplayLineEnvPrefix(t *testing.T) {
+	// The keys a header holds that are not knobs never reach the line, nor
+	// the fault tune the plan file carries.
+	base := map[string]string{"wasm": "/t.wasm", "dir": "/t", "test": "T", "compat": "none", "zoneinfo_src": "/z",
+		"faults": "disk", "fault_rate": "2", "faults_min": "1", "net_close": "linux", "sched": "fifo"}
+	for i, k := range execReplayKnobs {
+		e := maps.Clone(base)
+		e[k.key] = knobVal(i)
+		if got, want := replayEnvPrefix(host.Header{Exec: e}), " "+k.env+"="+knobVal(i); got != want {
+			t.Errorf("%s=%s: prefix %q, want %q", k.key, knobVal(i), got, want)
+		}
+	}
+	// The whole binary is the test recorded as "", not a missing test key.
+	for _, c := range []struct {
+		exec map[string]string
+		want string
+	}{
+		{map[string]string{"test": ""}, " MANGOSIM_WHOLE=1"},
+		{map[string]string{"test": "T"}, ""},
+		{map[string]string{"test": " "}, ""},
+		{map[string]string{"wasm": "/t.wasm"}, ""},
+		{nil, ""},
+		{map[string]string{"test": "", "clock_charge": "1µs", "timeout": "1m0s"}, " MANGOSIM_WHOLE=1 MANGOSIM_TIMEOUT=1m0s MANGOSIM_CLOCK_CHARGE=1us"},
+		{map[string]string{"test": "T", "clock_charge": "1µs"}, " MANGOSIM_CLOCK_CHARGE=1us"},
+	} {
+		if got := replayEnvPrefix(host.Header{Exec: c.exec}); got != c.want {
+			t.Errorf("exec %v: prefix %q, want %q", c.exec, got, c.want)
+		}
+	}
+	if got := replayEnvPrefix(host.Header{Exec: base}); got != "" {
+		t.Errorf("a header recording no knob (exec %v): prefix %q, want \"\"", base, got)
+	}
+	// A knob recorded with an empty value is left out: execOptions reads an
+	// empty MANGOSIM_ variable as an unset one.
+	if got := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_phase": "", "clock_charge": ""}}); got != "" {
+		t.Errorf("empty values: prefix %q, want \"\"", got)
+	}
+	// Every knob: the table's order, every time. The table is not in
+	// sorted-key order, or this could not tell its order from a walk of the
+	// map.
+	all, want, envOf := maps.Clone(base), "", map[string]string{}
+	for i, k := range execReplayKnobs {
+		all[k.key], want, envOf[k.key] = knobVal(i), want+" "+k.env+"="+knobVal(i), k.env
+	}
+	sorted := ""
+	for _, k := range slices.Sorted(maps.Keys(all)) {
+		if envOf[k] != "" {
+			sorted += " " + envOf[k] + "=" + all[k]
+		}
+	}
+	if sorted == want {
+		t.Fatalf("execReplayKnobs is in sorted-key order: %q", want)
+	}
+	for i := 0; i < 20; i++ {
+		if got := replayEnvPrefix(host.Header{Exec: all}); got != want {
+			t.Fatalf("run %d with every knob recorded: %q, want the table's order %q", i, got, want)
+		}
+	}
+	// The value is data from a file: shell-quoted, and never a byte a
+	// terminal acts on (RR4). A duration's µs (as time.Duration.String
+	// writes it) is printed as us, every time it occurs, and nothing else
+	// changes.
+	for _, c := range []struct{ val, want string }{
+		{"1µs", " MANGOSIM_CLOCK_PHASE=1us"},
+		{"1.5µs", " MANGOSIM_CLOCK_PHASE=1.5us"},
+		{"1µsµs", " MANGOSIM_CLOCK_PHASE=1usus"},
+		{"1µ", " MANGOSIM_CLOCK_PHASE='1µ'"},
+		{"1ms", " MANGOSIM_CLOCK_PHASE=1ms"},
+		{"pct:50", " MANGOSIM_CLOCK_PHASE=pct:50"},
+		{"two words", " MANGOSIM_CLOCK_PHASE='two words'"},
+		{"it's", ` MANGOSIM_CLOCK_PHASE='it'\''s'`},
+		{"$HOME", ` MANGOSIM_CLOCK_PHASE='$HOME'`},
+		{"\x1b[2J", ` MANGOSIM_CLOCK_PHASE=$'\x1b[2J'`},
+	} {
+		got := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_phase": c.val}})
+		if got != c.want {
+			t.Errorf("clock_phase=%q: prefix %q, want %q", c.val, got, c.want)
+		}
+		if bad := termClean(got); bad != "" {
+			t.Errorf("clock_phase=%q: %s in prefix %q", c.val, bad, got)
+		}
+	}
+	// What a header really records parses back to the recorded value.
+	if got, want := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_charge": time.Microsecond.String()}}), " MANGOSIM_CLOCK_CHARGE=1us"; got != want {
+		t.Errorf("clock_charge=%s: prefix %q, want %q", time.Microsecond, got, want)
+	}
+}
+
+// The kinds of execHeaderKeys: how a replay line carries a header key.
+const (
+	keyPrinted = "printed" // the line's own words (cd, wasm, args) or replayEnvPrefix's
+	keyPlan    = "plan"    // the plan file MANGOSIM_PLAN names carries it; why names the reader
+	keyMeta    = "meta"    // the run does not read it again; why says why
+)
+
+// execHeaderKeys is every key a mangosim exec trace header holds
+// (writeExecTrace) but the knobs of execReplayKnobs, which replayEnvPrefix
+// prints: top-level keys by JSON name, the exec section's as exec.<key>. cond,
+// for a key the all-knob recording of TestExecReplayLineHeaderKeys does not
+// write, says when writeExecTrace writes it.
+var execHeaderKeys = map[string]struct{ kind, why, cond string }{
+	"version":              {keyMeta, "the header format version (Marshal)", "only above version 1 (headerVersion)"},
+	"guest_sha256":         {keyMeta, "the sha of the wasm copy the line runs (exec.wasm)", ""},
+	"host":                 {keyMeta, "the recording mangosim build", ""},
+	"go":                   {keyMeta, "the recording toolchain", ""},
+	"seed":                 {keyPlan, "the plan's seed is the one seed the line runs (setFaults)", ""},
+	"args":                 {keyPrinted, "the line's guest args (shellJoin(guestArgs)), -test.run of a named test among them", ""},
+	"trace_sha256":         {keyMeta, "the sha of the trace body", ""},
+	"target":               {keyMeta, "exec: and the display name of exec.test, which the line carries", ""},
+	"replay":               {keyMeta, "the mangosim replay command, another way back to this trace", ""},
+	"plan":                 {keyPlan, "the plan file itself (writePlanFile)", ""},
+	"env":                  {keyMeta, "the guest environment mangosim exec builds itself (ZONEINFO from exec.zoneinfo_guest); the line's run builds it again", "only when it is not empty"},
+	"sched":                {keyMeta, "the build's sched set, which guest_sha256 pins; the mode is exec.sched", "only for a binary built with the sched set"},
+	"disk":                 {keyPlan, "execModel of the fault profile, which the plan's args carry (setFaults)", ""},
+	"exec.wasm":            {keyPrinted, "the line's wasm argument", ""},
+	"exec.dir":             {keyPrinted, "the line's cd", ""},
+	"exec.test":            {keyPrinted, `replayEnvPrefix's MANGOSIM_WHOLE=1 for the whole binary (""); a named test is the line's -test.run (args)`, ""},
+	"exec.mount_sha256":    {keyMeta, "the sha of the package tree the line's cd mounts again", ""},
+	"exec.zoneinfo_src":    {keyMeta, "where the zoneinfo came from, pinned by exec.zoneinfo_sha256; shrink's line sets ZONEINFO when it differs, exec's does not (a follow-up)", ""},
+	"exec.zoneinfo_guest":  {keyMeta, "the guest path of the zoneinfo, which mangosim exec picks again", ""},
+	"exec.zoneinfo_sha256": {keyMeta, "the sha of the zoneinfo bytes", ""},
+	"exec.faults":          {keyPlan, "the plan's args, MANGOSIM_FAULTS (opPlan, setFaults)", ""},
+	"exec.fault_rate":      {keyPlan, "the plan's args (tune.args, setFaults)", ""},
+	"exec.faults_min":      {keyPlan, "the plan's args (tune.args, setFaults)", ""},
+	"exec.net_close":       {keyPlan, "the plan's args (tune.args, setFaults)", ""},
+	"exec.sched":           {keyPlan, "the plan's args (schedArgs, setSched)", ""},
+	"exec.compat":          {keyMeta, "what the binary was built with; the line runs the same wasm copy", ""},
+	"exec.compat_stale":    {keyMeta, "what the binary was built with; the line runs the same wasm copy", "only for a binary built with stale compat"},
+	"exec.pkg":             {keyMeta, "where the package is in another checkout", "only for a -trimpath build (rep.GuestDir)"},
+	"exec.pkg_rel":         {keyMeta, "where the package is in another checkout", "only for a -trimpath build (rep.GuestDir)"},
+	"exec.guest_dir":       {keyMeta, "where the package is in another checkout", "only for a -trimpath build (rep.GuestDir)"},
+}
+
+// execKnob reports whether setting e is a knob of mangosim exec (envSettings
+// names the command of each in its doc).
+func execKnob(e envSetting) bool {
+	return strings.HasPrefix(e.doc, "exec:") || strings.HasPrefix(e.doc, "exec and sim.Run:")
+}
+
+// sameKnob reports whether env, the value a recording set, and rec, the value
+// its header recorded, are the same setting: equal durations, or equal text.
+func sameKnob(env, rec string) bool {
+	a, errA := time.ParseDuration(env)
+	b, errB := time.ParseDuration(rec)
+	if errA == nil && errB == nil {
+		return a == b
+	}
+	return env == rec
+}
+
+// TestExecReplayLineHeaderKeys (P5, structural): one recording with every
+// knob of mangosim exec set, not to its default, and the header it writes.
+// Every key of that header is printed by replayEnvPrefix (execReplayKnobs, or
+// exec.test as MANGOSIM_WHOLE=1), or is in execHeaderKeys, never both or
+// neither; so a new header key, or one a writer renames, fails here until it
+// is carried or named as needing no carrying. Each knob of execReplayKnobs is
+// tied to its variable by the run: the value set is the value recorded, and
+// the printed line sets it again.
+func TestExecReplayLineHeaderKeys(t *testing.T) {
+	wasm := buildStdWasm(t, faultsDir, "sched")
+	env := map[string]string{"MANGOSIM_WHOLE": "1", "MANGOSIM_FAULTS": "net", "MANGOSIM_FAULT_RATE": "2", "MANGOSIM_FAULTS_MIN": "1",
+		"MANGOSIM_NETCLOSE": "linux", "MANGOSIM_SCHED": "fifo", "MANGOSIM_SEEDS": "1:6", "MANGOSIM_J": "2",
+		"MANGOSIM_TIMEOUT": "5m", "MANGOSIM_VIRTUAL_LIMIT": "30m", "MANGOSIM_WATCHDOG": "1m",
+		"MANGOSIM_CLOCK_CHARGE": "1us", "MANGOSIM_CLOCK_PHASE": "seed", "MANGOSIM_READ_LAT": "2us", "MANGOSIM_WRITE_LAT": "3us",
+		"MANGOSIM_OP_LAT": "4us", "MANGOSIM_SPIN_YIELD": "5us",
+		"MANGOSIM_FLAKY_OK": "1", "MANGOSIM_INCONCLUSIVE_OK": "1", "MANGOSIM_UNSUPPORTED_OK": "1"}
+	for _, e := range envSettings {
+		if execKnob(e) && env[e.name] == "" && e.name != "MANGOSIM_PLAN" && e.name != "MANGOSIM_REPLAY" && e.name != "MANGOSIM_OUT" {
+			t.Errorf("%s (%s): an exec knob this recording does not set; set it, so the key it records is classified", e.name, e.doc)
+		}
+	}
+	_, out, rep := runExec(t, faultsDir, wasm, env)
+	tt := testByName(rep, displayName(""))
+	if tt == nil {
+		t.Fatalf("no whole-binary test in the report\n%s", out)
+	}
+	rec := firstSeed(tt, clsFaultFail)
+	if rec == nil || rec.PlanReplay == "" {
+		t.Fatalf("no failing whole-binary seed with a plan replay line\n%s", out)
+	}
+	b, err := os.ReadFile(rec.Trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _, err := host.ParseTraceFile(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := h.Exec["test"]; !ok || v != "" {
+		t.Fatalf("exec.test %q (recorded %v), want the whole binary, \"\"", v, ok)
+	}
+	j, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(j, &top); err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]bool{}
+	for k := range top {
+		keys[k] = k != "exec"
+	}
+	for k := range h.Exec {
+		keys["exec."+k] = true
+	}
+	printed := map[string]bool{}
+	for _, k := range execReplayKnobs {
+		printed["exec."+k.key] = true
+	}
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		_, named := execHeaderKeys[k]
+		switch {
+		case !keys[k]:
+		case named && printed[k]:
+			t.Errorf("header key %s: in execReplayKnobs and in execHeaderKeys; one kind only", k)
+		case !named && !printed[k]:
+			t.Errorf("header key %s: in no kind. Print it (execReplayKnobs), or add it to execHeaderKeys: carried by the plan, or not read by the run, and why", k)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(execHeaderKeys)) {
+		c := execHeaderKeys[k]
+		if c.kind != keyPrinted && c.kind != keyPlan && c.kind != keyMeta || c.why == "" {
+			t.Errorf("execHeaderKeys[%s]: kind %q, why %q; want printed, plan or meta, and a reason", k, c.kind, c.why)
+		}
+		if !keys[k] && c.cond == "" {
+			t.Errorf("execHeaderKeys[%s]: not in the all-knob recording's header and no cond says when it is written", k)
+		}
+	}
+	head, _, ok := strings.Cut(rec.PlanReplay, " mangosim exec ")
+	if !ok || !strings.Contains(head, " MANGOSIM_WHOLE=1") {
+		t.Errorf("a whole-binary line without MANGOSIM_WHOLE=1:\n%s", rec.PlanReplay)
+	}
+	for _, k := range execReplayKnobs {
+		v, ok := h.Exec[k.key]
+		switch {
+		case !ok:
+			t.Errorf("%s: execReplayKnobs prints exec.%s, which the all-knob recording did not write", k.env, k.key)
+		case !sameKnob(env[k.env], v):
+			t.Errorf("exec.%s=%s, but the recording set %s=%q: the row ties the key to another variable", k.key, v, k.env, env[k.env])
+		case !strings.Contains(head+" ", " "+k.env+"="+shellQuote(strings.ReplaceAll(v, "µs", "us"))+" "):
+			t.Errorf("exec.%s=%s: the line does not set %s to it:\n%s", k.key, v, k.env, rec.PlanReplay)
+		}
+	}
+}
+
+// replayLinePrinters is every function that prints a plan replay line, by
+// file: each formats `MANGOSIM_PLAN=... mangosim exec`, and each sets the
+// header's knobs through replayEnvPrefix (TestExecReplayLinePrinters).
+var replayLinePrinters = map[string]string{
+	"shrinkExecCmd":  "exec_shrink.go",
+	"writeExecTrace": "exec_report.go",
+}
+
+// replayLineFuncs lists the functions of src that format a plan replay line
+// (one string literal with `MANGOSIM_PLAN=`, another with the ` mangosim
+// exec` command), and those that call replayEnvPrefix.
+func replayLineFuncs(t *testing.T, name, src string) (prints, calls []string) {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), name, src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		fn, ok := n.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			return true
+		}
+		hasPlan, hasExec := false, false
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.BasicLit:
+				if s, err := strconv.Unquote(n.Value); err == nil {
+					hasPlan = hasPlan || strings.Contains(s, "MANGOSIM_PLAN=")
+					hasExec = hasExec || strings.Contains(s, " mangosim exec %s") || strings.HasSuffix(s, " mangosim exec ")
+				}
+			case *ast.CallExpr:
+				// The call passes the header the printer names (an
+				// identifier), not one built in place with part of it.
+				if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "replayEnvPrefix" && len(n.Args) == 1 {
+					if _, ok := n.Args[0].(*ast.Ident); ok {
+						calls = append(calls, fn.Name.Name)
+					}
+				}
+			}
+			return true
+		})
+		if hasPlan && hasExec {
+			prints = append(prints, fn.Name.Name)
+		}
+		return true
+	})
+	return prints, calls
+}
+
+// TestExecReplayLinePrinters: a plan replay line is printed only by the
+// functions in replayLinePrinters, and each of them sets the header's knobs
+// through replayEnvPrefix. A new printer, or one that drops the call, fails
+// here (the pattern of TestBundleFileNamesOnlyInTable).
+func TestExecReplayLinePrinters(t *testing.T) {
+	ents, err := os.ReadDir(testWd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	printed := map[string]string{} // function -> file
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || !nonTestGo(e.Name()) {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(testWd, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prints, calls := replayLineFuncs(t, e.Name(), string(b))
+		for _, fn := range prints {
+			printed[fn] = e.Name()
+			if replayLinePrinters[fn] != e.Name() {
+				t.Errorf("%s: %s prints a plan replay line and is not in replayLinePrinters: it sets the header's knobs through replayEnvPrefix, then it is listed", e.Name(), fn)
+			}
+			if !slices.Contains(calls, fn) {
+				t.Errorf("%s: %s prints a plan replay line without replayEnvPrefix: the knobs the header records do not reach it", e.Name(), fn)
+			}
+		}
+	}
+	for fn, f := range replayLinePrinters {
+		if printed[fn] != f {
+			t.Errorf("%s prints no plan replay line in %s (found in %q): drop it from replayLinePrinters, or it moved", fn, f, printed[fn])
+		}
+	}
+	// The scan itself, on planted source: a line built by a format and one by
+	// concatenation, a printer without the call, an error message that names
+	// MANGOSIM_PLAN, a caller that prints no line, and a printer that passes
+	// a header built in place (part of its own).
+	const planted = `package main
+
+func a(h host.Header) string {
+	return fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s%s mangosim exec %s %s", d, p, replayEnvPrefix(h), w, args)
+}
+
+func b(h host.Header) string {
+	return fmt.Sprintf("mangosim shrink: replay: cd %s && MANGOSIM_PLAN=%s mangosim exec %s %s", d, p, w, args)
+}
+
+func c(p string) string {
+	return "MANGOSIM_PLAN=" + p + " mangosim exec "
+}
+
+func d(p string) error {
+	return fmt.Errorf("MANGOSIM_PLAN=%s: %w", p, err)
+}
+
+func e(h host.Header) string {
+	return replayEnvPrefix(h) + " mangosim replay"
+}
+
+func f(h host.Header) string {
+	return fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s%s mangosim exec %s %s", d, p, replayEnvPrefix(host.Header{Exec: h.Exec}), w, args)
+}
+`
+	prints, calls := replayLineFuncs(t, "planted.go", planted)
+	if got, want := slices.Sorted(slices.Values(prints)), []string{"a", "b", "c", "f"}; !slices.Equal(got, want) {
+		t.Errorf("planted source: printers %v, want %v", got, want)
+	}
+	if got, want := slices.Sorted(slices.Values(calls)), []string{"a", "e"}; !slices.Equal(got, want) {
+		t.Errorf("planted source: callers of replayEnvPrefix %v, want %v", got, want)
+	}
+}

@@ -1,0 +1,5 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/firstmsg: mmap: undefined: syscall.Mmap at firstmsg/f.go:5:30 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+mangosim: compile error: fx/firstmsg: declared and not used: m at firstmsg/f.go:5:12: also fails for $HOST, so this is not a mangosim limit
+--- stderr

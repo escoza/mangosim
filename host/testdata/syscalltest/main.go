@@ -1,0 +1,194 @@
+// Command syscalltest is the X8 test guest (host/syscall_test.go): a wasip1
+// program built with the stdoverlay "syscall" set. argv[1] picks the mode;
+// results are "RESULT ..." lines on stdout.
+//
+//	flock       two goroutines contend on syscall.Flock(LOCK_EX) of one file
+//	            (each through its own open file description), then a
+//	            LOCK_EX|LOCK_NB attempt against a held lock sees
+//	            EWOULDBLOCK, and a close releases it
+//	statfs      calls syscall.Statfs and prints the error
+//	unixrights  calls syscall.UnixRights and prints whether it is nil
+//	stubs       statfs, then unixrights
+//	link        os.Link (path_link) cases, and a Pebble-style LinkOrCopy
+//	errno       Errno.Error() text and errors.Is of a few errnos, then a
+//	            write that the host fails with ENOSPC (run it with
+//	            Disk.ENOSPCProb 1): the os.PathError's text and errors.Is
+//	pagesize    os.Getpagesize and syscall.Getpagesize (Linux's 4096 with
+//	            the set, wasm's 65536 without), then a 32 MiB allocation
+//	            that grows linear memory
+package main
+
+import (
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"sync"
+	"syscall"
+	"time"
+)
+
+func main() {
+	mode := "flock"
+	if len(os.Args) > 1 {
+		mode = os.Args[1]
+	}
+	switch mode {
+	case "flock":
+		flock()
+	case "statfs":
+		statfs()
+	case "unixrights":
+		unixrights()
+	case "stubs":
+		statfs()
+		unixrights()
+	case "link":
+		link()
+	case "errno":
+		errno()
+	case "pagesize":
+		res("pagesize os=%d syscall=%d", os.Getpagesize(), syscall.Getpagesize())
+		b := make([]byte, 32<<20) // grows linear memory, by wasm's 64 KiB pages
+		b[len(b)-1] = 1
+		res("grew %d MiB", len(b)>>20)
+	default:
+		res("unknown mode %q", mode)
+		os.Exit(2)
+	}
+}
+
+func res(f string, a ...any) { fmt.Printf("RESULT "+f+"\n", a...) }
+
+func statfs() {
+	var st syscall.Statfs_t
+	err := syscall.Statfs("/", &st)
+	res("statfs err=%v enosys=%v", err, errors.Is(err, syscall.ENOSYS))
+}
+
+func unixrights() {
+	b := syscall.UnixRights(1, 2)
+	res("unixrights nil=%v", b == nil)
+}
+
+func flock() {
+	must(os.WriteFile("/lock", nil, 0o644))
+	start := time.Now()
+	var (
+		mu    sync.Mutex
+		order []string
+		wg    sync.WaitGroup
+	)
+	for _, id := range []string{"A", "B"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			time.Sleep(time.Duration(rand.IntN(5)) * time.Millisecond)
+			f, err := os.OpenFile("/lock", os.O_RDWR, 0)
+			must(err)
+			defer f.Close()
+			must(syscall.Flock(int(f.Fd()), syscall.LOCK_EX))
+			mu.Lock()
+			order = append(order, id)
+			mu.Unlock()
+			// The holder keeps running (and is the other goroutine's
+			// reason to wait) for 10 ms of virtual time.
+			time.Sleep(10 * time.Millisecond)
+			must(syscall.Flock(int(f.Fd()), syscall.LOCK_UN))
+		}()
+	}
+	wg.Wait()
+	// The second acquirer waited out the first one's hold: >= 10 ms in all.
+	res("order %v waited=%v", order, time.Since(start) >= 10*time.Millisecond)
+
+	a, err := os.OpenFile("/lock", os.O_RDWR, 0)
+	must(err)
+	b, err := os.OpenFile("/lock", os.O_RDWR, 0)
+	must(err)
+	must(syscall.Flock(int(a.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+	err = syscall.Flock(int(b.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	res("nb err=%v ewouldblock=%v eagain=%v", err, err == syscall.EWOULDBLOCK, errors.Is(err, syscall.EAGAIN))
+	err = syscall.Flock(int(b.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	res("sh-vs-ex err=%v", err)
+	must(a.Close()) // closing the description releases its lock
+	err = syscall.Flock(int(b.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	res("after close err=%v", err)
+	must(syscall.Flock(int(b.Fd()), syscall.LOCK_UN))
+	res("bad fd err=%v", syscall.Flock(99, syscall.LOCK_EX))
+	// O_DIRECT is compile-only: the open ignores the flag.
+	d, err := os.OpenFile("/lock", os.O_RDWR|syscall.O_DIRECT, 0)
+	res("odirect err=%v", err)
+	if d != nil {
+		d.Close()
+	}
+}
+
+// link: the disk has no hard links. os.Link fails without ending the
+// guest: EXDEV (not a permission error) for a file or a directory, and the
+// errors Linux checks first for a missing source, an existing target or a
+// missing target directory.
+func link() {
+	must(os.WriteFile("/src", []byte("payload"), 0o644))
+	must(os.Mkdir("/d", 0o755))
+	kind := func(err error) string {
+		return fmt.Sprintf("%v unsupported=%v perm=%v exist=%v notexist=%v", errors.Unwrap(err),
+			errors.Is(err, errors.ErrUnsupported), os.IsPermission(err), os.IsExist(err), os.IsNotExist(err))
+	}
+	res("link file: %s", kind(os.Link("/src", "/dst")))
+	_, err := os.Stat("/dst")
+	res("link file left no target: %v", os.IsNotExist(err))
+	res("link into dir: %s", kind(os.Link("/src", "/d/dst")))
+	res("link missing src: %s", kind(os.Link("/nope", "/dst")))
+	res("link existing dst: %s", kind(os.Link("/src", "/d")))
+	res("link missing dst dir: %s", kind(os.Link("/src", "/nodir/dst")))
+	res("link dst under file: %s", kind(os.Link("/src", "/src/dst")))
+	res("link dir: %s", kind(os.Link("/d", "/d2")))
+	// Pebble's vfs.LinkOrCopy: any error but exist, not-exist or
+	// permission falls back to a copy.
+	err = linkOrCopy("/src", "/copy")
+	b, rerr := os.ReadFile("/copy")
+	res("linkorcopy err=%v copy=%q readerr=%v", err, b, rerr)
+}
+
+func linkOrCopy(oldname, newname string) error {
+	err := os.Link(oldname, newname)
+	if err == nil {
+		return nil
+	}
+	if os.IsExist(err) || os.IsNotExist(err) || os.IsPermission(err) {
+		return err
+	}
+	b, err := os.ReadFile(oldname)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(newname, b, 0o644)
+}
+
+func errno() {
+	for _, e := range []syscall.Errno{syscall.ENOSPC, syscall.EIO, syscall.EAGAIN, syscall.ENOSYS, syscall.ENOTCAPABLE, syscall.Errno(200)} {
+		res("errno %d %q", int(e), e.Error())
+	}
+	res("is enoent=%v eexist=%v enotempty=%v eacces=%v eperm=%v enosys=%v enospc-exist=%v",
+		errors.Is(syscall.ENOENT, os.ErrNotExist), errors.Is(syscall.EEXIST, os.ErrExist),
+		errors.Is(syscall.ENOTEMPTY, os.ErrExist), errors.Is(syscall.EACCES, os.ErrPermission),
+		errors.Is(syscall.EPERM, os.ErrPermission), errors.Is(syscall.ENOSYS, errors.ErrUnsupported),
+		errors.Is(syscall.ENOSPC, os.ErrExist))
+	err := os.WriteFile("/full", []byte("payload"), 0o644)
+	var pe *os.PathError
+	res("write err=%v pathError=%v op=%s enospc=%v", err, errors.As(err, &pe), pathOp(pe), errors.Is(err, syscall.ENOSPC))
+}
+
+func pathOp(pe *os.PathError) string {
+	if pe == nil {
+		return "-"
+	}
+	return pe.Op
+}
+
+func must(err error) {
+	if err != nil {
+		fmt.Println("ERR", err)
+		os.Exit(1)
+	}
+}

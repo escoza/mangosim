@@ -1,0 +1,214 @@
+== close kill default
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@57.924359ms
+0.057924359 net   conn=1 SYN arrived at n0:9000
+0.057924359 n0.0  accept conn=1 fd=5
+0.057924359 n0.0  | wrote ok
+0.066093728 net   conn=1 deliver 5B 4f9f2cab to n1.0
+1.000000000 n0.0  KILL
+1.000000000 n0.0  exit 137
+1.001000000 net   conn=1 RST to n1.0
+1.201000000 n1.0  exit 0
+1.202000000 sim   quiescent: nothing left to do
+== close kill linux
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.054077493 n0.0  | wrote ok
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+1.000000000 n0.0  KILL
+1.000000000 net   conn=1 close by n0.0: FIN
+1.000000000 n0.0  exit 137
+1.004137712 net   conn=1 FIN to n1.0
+1.008324098 net   conn=1 data after close: RST to n1.0
+1.009324098 net   conn=1 RST to n1.0
+1.204137712 n1.0  exit 0
+1.204137712 sim   quiescent: nothing left to do
+== close power default
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@57.924359ms
+0.057924359 net   conn=1 SYN arrived at n0:9000
+0.057924359 n0.0  accept conn=1 fd=5
+0.057924359 n0.0  | wrote ok
+0.066093728 net   conn=1 deliver 5B 4f9f2cab to n1.0
+1.000000000 n0.0  KILL (power loss)
+1.000000000 n0.0  exit 137
+1.000000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+1.001000000 net   conn=1 RST to n1.0
+1.201000000 n1.0  exit 0
+1.202000000 sim   quiescent: nothing left to do
+== close power linux
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.054077493 n0.0  | wrote ok
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+1.000000000 n0.0  KILL (power loss)
+1.000000000 n0.0  exit 137
+1.000000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+1.001000000 net   conn=1 RST to n1.0
+1.201000000 n1.0  exit 0
+1.201000000 sim   quiescent: nothing left to do
+== close restart default
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@57.924359ms
+0.057924359 net   conn=1 SYN arrived at n0:9000
+0.057924359 n0.0  accept conn=1 fd=5
+0.057924359 n0.0  | wrote ok
+0.066093728 net   conn=1 deliver 5B 4f9f2cab to n1.0
+1.000000000 n0.0  KILL
+1.000000000 n0.0  exit 137
+1.001000000 net   conn=1 RST to n1.0
+1.201000000 n1.0  exit 0
+1.500000000 n0.1  spawn
+1.500000000 n0.1  listen n0:9000 fd=4
+1.500000000 sim   quiescent: nothing left to do
+1.500000000 n0.1  exit 137
+== close restart linux
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.054077493 n0.0  | wrote ok
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+1.000000000 n0.0  KILL
+1.000000000 net   conn=1 close by n0.0: FIN
+1.000000000 n0.0  exit 137
+1.004137712 net   conn=1 FIN to n1.0
+1.008324098 net   conn=1 data after close: RST to n1.0
+1.009324098 net   conn=1 RST to n1.0
+1.204137712 n1.0  exit 0
+1.500000000 n0.1  spawn
+1.500000000 n0.1  listen n0:9000 fd=4
+1.500000000 sim   quiescent: nothing left to do
+1.500000000 n0.1  exit 137
+== close exit default
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@57.924359ms
+0.057924359 net   conn=1 SYN arrived at n0:9000
+0.057924359 n0.0  accept conn=1 fd=5
+0.057924359 n0.0  | wrote ok
+0.066093728 net   conn=1 deliver 5B 4f9f2cab to n1.0
+1.057924359 n0.0  exit 3
+1.058924359 net   conn=1 RST to n1.0
+1.258924359 n1.0  exit 0
+1.259924359 sim   quiescent: nothing left to do
+== close exit linux
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.054077493 n0.0  | wrote ok
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+1.054077493 n0.0  exit 3
+1.054077493 net   conn=1 close by n0.0: FIN
+1.058215205 net   conn=1 FIN to n1.0
+1.062401591 net   conn=1 data after close: RST to n1.0
+1.063401591 net   conn=1 RST to n1.0
+1.258215205 n1.0  exit 0
+1.258215205 sim   quiescent: nothing left to do
+== close unread default
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@57.924359ms
+0.057924359 net   conn=1 SYN arrived at n0:9000
+0.057924359 n0.0  accept conn=1 fd=5
+0.058169369 net   conn=1 deliver 4B 165df089 to n0.0
+1.000000000 n0.0  KILL
+1.000000000 n0.0  exit 137
+1.001000000 net   conn=1 RST to n1.0
+1.001000000 n1.0  | FINAL reset n=0
+1.001000000 n1.0  exit 0
+1.002000000 sim   quiescent: nothing left to do
+== close unread linux
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.054077493 net   conn=1 deliver 4B 165df089 to n0.0
+1.000000000 n0.0  KILL
+1.000000000 net   conn=1 close by n0.0: RST (unread 4B)
+1.000000000 n0.0  exit 137
+1.001000000 net   conn=1 RST to n1.0
+1.001000000 n1.0  | FINAL reset n=0
+1.001000000 n1.0  exit 0
+1.001000000 sim   quiescent: nothing left to do
+== close closeunread default
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@57.924359ms
+0.057924359 net   conn=1 SYN arrived at n0:9000
+0.057924359 n0.0  accept conn=1 fd=5
+0.066093728 net   conn=1 deliver 1B c40bf6cc to n1.0
+0.163423564 net   conn=1 deliver 1B c70bfb85 to n1.0
+0.366093728 n1.0  | FINAL read=ok "A" closed
+0.366093728 n1.0  exit 0
+0.368747308 net   conn=1 FIN to n0.0
+0.657924359 n0.0  exit 0
+0.658924359 sim   quiescent: nothing left to do
+== close closeunread linux
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 1B c40bf6cc to n1.0
+0.158215205 net   conn=1 deliver 1B c70bfb85 to n1.0
+0.357543237 net   conn=1 close by n1.0: RST (unread 1B)
+0.357543237 n1.0  | FINAL read=ok "A" closed
+0.357543237 n1.0  exit 0
+0.358543237 net   conn=1 RST to n0.0
+0.654077493 n0.0  exit 0
+0.654077493 sim   quiescent: nothing left to do
+== close writeafterclose default
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@57.924359ms
+0.057924359 net   conn=1 SYN arrived at n0:9000
+0.057924359 n0.0  accept conn=1 fd=5
+0.066093728 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.066093728 n1.0  | FINAL read=ok "hello" closed
+0.066093728 n1.0  exit 0
+0.071592933 net   conn=1 FIN to n0.0
+1.057924359 n0.0  exit 0
+1.067393340 sim   quiescent: nothing left to do
+== close writeafterclose linux
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.057543237 net   conn=1 close by n1.0: FIN
+0.057543237 n1.0  | FINAL read=ok "hello" closed
+0.057543237 n1.0  exit 0
+0.061680949 net   conn=1 FIN to n0.0
+0.558263879 net   conn=1 data after close: RST to n0.0
+0.559263879 net   conn=1 RST to n0.0
+1.054077493 n0.0  exit 0
+1.054077493 sim   quiescent: nothing left to do

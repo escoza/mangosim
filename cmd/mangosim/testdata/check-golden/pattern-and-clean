@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+mangosim: compile error: ./nosuch: stat $MOD/nosuch: directory not found: also fails for $HOST, so this is not a mangosim limit
+--- stderr

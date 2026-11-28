@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+mangosim: compile error: fx/tagged: undefined: nope at tagged/bad.go:5:9: also fails for $HOST, so this is not a mangosim limit
+--- stderr

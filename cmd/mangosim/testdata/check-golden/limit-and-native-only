@@ -1,0 +1,5 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/mmap: mmap: undefined: syscall.Mmap at mmap/mmap.go:10:17 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+mangosim: fails natively only: fx/nativeonly: compile error: cannot use "x" (untyped string constant) as int value in return statement at nativeonly/nativeonly_other.go:6:23: the $HOST build fails here and the wasip1 build does not report it, so it decides no exit code
+--- stderr

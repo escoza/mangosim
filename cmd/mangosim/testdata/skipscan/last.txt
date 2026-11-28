@@ -1,0 +1,12 @@
+func a(dir string) {
+	stdoverlay.Write(dir, nil)
+}
+
+func b() {
+	t.Skip("clean: not a producer function")
+}
+
+func c(env []string) {
+	stdEnvBuild(env, "")
+	t.Skipf("blanket skip under new wording")
+}

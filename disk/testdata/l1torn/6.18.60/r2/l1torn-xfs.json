@@ -1,0 +1,4295 @@
+{
+ "row": "D1,D2,P2",
+ "fs": "xfs",
+ "kernel": "6.18.60-mangosim-e",
+ "mkfs": "mkfs.xfs -q -f \u003c512M image\u003e",
+ "mount": "rw,relatime,inode64,logbufs=8,logbsize=32k,noquota",
+ "tool": "mkfs.xfs version 6.1.0; Library version: 1.02.185 (2022-05-18)",
+ "date": "2026-11-07",
+ "env": {
+  "fs.xfs.xfssyncd_centisecs": "3000",
+  "fua.dm": "1",
+  "kernel.hz": "250",
+  "kernel.no_hz": "full",
+  "proc_mounts": "/dev/mapper/\u003clw\u003e \u003cwork\u003e/live xfs rw,relatime,inode64,logbufs=8,logbsize=32k,noquota 0 0",
+  "uname_v": "#2 SMP PREEMPT_DYNAMIC Thu Nov  5 11:32:34 UTC 2026",
+  "vm.dirty_background_bytes": "0",
+  "vm.dirty_background_ratio": "10",
+  "vm.dirty_bytes": "0",
+  "vm.dirty_expire_centisecs": "3000",
+  "vm.dirty_ratio": "20",
+  "vm.dirty_writeback_centisecs": "500",
+  "write_cache.data_loop": "write back",
+  "write_cache.dm": "write back",
+  "write_cache.log_loop": "write back",
+  "xfs_info": "meta-data=/dev/mapper/\u003clw\u003e      isize=512    agcount=4, agsize=32768 blks\n         =                       sectsz=512   attr=2, projid32bit=1\n         =                       crc=1        finobt=1, sparse=1, rmapbt=0\n         =                       reflink=1    bigtime=1 inobtcount=1 nrext64=0\ndata     =                       bsize=4096   blocks=131072, imaxpct=25\n         =                       sunit=0      swidth=0 blks\nnaming   =version 2              bsize=4096   ascii-ci=0, ftype=1\nlog      =internal log           bsize=4096   blocks=16384, version=2\n         =                       sectsz=512   sunit=0 blks, lazy-count=1\nrealtime =none                   extsz=4096   blocks=0, rtextents=0"
+ },
+ "obs": [
+  {
+   "id": "l1",
+   "kv": {
+    "done": "l1_commit",
+    "f_bytes": "52757"
+   }
+  },
+  {
+   "id": "l1",
+   "status": "OK"
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "entries": "34",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "-",
+    "file": "absent",
+    "mark": "f5",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "-",
+    "state": "flushed",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "base",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "base",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b0",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "base",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b1",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "appended",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "appended",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b0",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "appended",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b1",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "f10",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b0",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b1",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "f14",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f24",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f27",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f30",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f32",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_commit"
+   }
+  },
+  {
+   "id": "d2r",
+   "status": "OK"
+  },
+  {
+   "id": "l1",
+   "kv": {
+    "done": "l1_wait",
+    "f_bytes": "52757"
+   }
+  },
+  {
+   "id": "l1",
+   "status": "OK"
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "entries": "31",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "-",
+    "file": "absent",
+    "mark": "f5",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "-",
+    "state": "flushed",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "base",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "base",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b0",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "base",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b1",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "appended",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "appended",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b0",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "appended",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b1",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b0",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b1",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "f11",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f21",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f24",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f27",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f29",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_wait"
+   }
+  },
+  {
+   "id": "d2r",
+   "status": "OK"
+  },
+  {
+   "id": "l1",
+   "kv": {
+    "done": "l1_ctl",
+    "f_bytes": "52757"
+   }
+  },
+  {
+   "id": "l1",
+   "status": "OK"
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "entries": "31",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "-",
+    "file": "absent",
+    "mark": "f5",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "-",
+    "state": "flushed",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "base",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "base",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b0",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "base",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b1",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "appended",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "appended",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b0",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "appended",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "torn:0b1",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "old",
+    "file": "present",
+    "mark": "f10",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52664",
+    "state": "flushed",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00000000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00000001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00000010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00000011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00000100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00000101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00000110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00000111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00001000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00001001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00001010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00001011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00001100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00001101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00001110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00001111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00010000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00010001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00010010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00010011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00010100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00010101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00010110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00010111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00011000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00011001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00011010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00011011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00011100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00011101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00011110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00011111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00100000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00100001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00100010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00100011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00100100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00100101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00100110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00100111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00101000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00101001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00101010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00101011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00101100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00101101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00101110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00101111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00110000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00110001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00110010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00110011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00110100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00110101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00110110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00110111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00111000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00111001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00111010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00111011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00111100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00111101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00111110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b00111111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01000000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01000001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01000010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01000011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01000100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01000101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01000110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01000111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01001000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01001001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01001010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01001011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01001100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01001101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01001110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01001111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01010000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01010001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01010010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01010011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01010100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01010101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01010110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01010111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01011000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01011001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01011010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01011011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01011100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01011101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01011110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01011111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01100000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01100001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01100010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01100011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01100100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01100101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01100110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01100111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01101000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01101001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01101010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01101011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01101100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01101101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01101110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01101111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01110000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01110001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01110010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01110011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01110100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01110101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01110110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01110111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01111000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01111001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01111010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01111011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01111100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01111101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01111110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b01111111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10000000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10000001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10000010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10000011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10000100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10000101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10000110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10000111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10001000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10001001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10001010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10001011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10001100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10001101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10001110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10001111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10010000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10010001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10010010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10010011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10010100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10010101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10010110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10010111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10011000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10011001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10011010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10011011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10011100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10011101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10011110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10011111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10100000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10100001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10100010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10100011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10100100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10100101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10100110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10100111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10101000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10101001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10101010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10101011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10101100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10101101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10101110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10101111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10110000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10110001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10110010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10110011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10110100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10110101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10110110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10110111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10111000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10111001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10111010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10111011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10111100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10111101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10111110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b10111111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11000000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11000001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11000010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11000011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11000100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11000101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11000110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11000111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11001000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11001001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11001010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11001011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11001100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11001101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11001110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11001111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11010000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11010001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11010010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11010011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11010100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11010101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11010110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11010111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11011000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11011001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11011010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11011011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11011100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11011101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11011110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11011111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11100000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11100001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11100010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11100011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11100100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11100101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11100110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11100111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11101000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11101001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11101010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11101011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11101100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11101101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11101110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11101111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11110000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11110001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11110010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11110011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11110100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11110101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11110110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11110111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11111000",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11111001",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11111010",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11111011",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11111100",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11111101",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11111110",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "committed",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "torn:0b11111111",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f21",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f24",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f27",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "full",
+    "file": "present",
+    "mark": "f29",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "52757",
+    "state": "flushed",
+    "variant": "l1_ctl"
+   }
+  },
+  {
+   "id": "d2r",
+   "status": "OK"
+  }
+ ]
+}

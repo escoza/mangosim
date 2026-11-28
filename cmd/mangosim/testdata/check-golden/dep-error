@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+mangosim: compile error: fx/deperr/inner: cannot use "x" (untyped string constant) as int value in variable declaration at deperr/inner/inner.go:3:13: also fails for $HOST, so this is not a mangosim limit
+--- stderr

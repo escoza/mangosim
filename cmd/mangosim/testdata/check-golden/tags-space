@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+mangosim check: -tags "a b": GOFLAGS is split at white space (separate tags with commas)

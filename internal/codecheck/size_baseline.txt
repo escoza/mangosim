@@ -1,0 +1,12 @@
+# Function and file size debt (Code of Code R16, R17); see size_test.go.
+# One "path/file.go:Name  # why: reason" per line (a too-long file is "path/file.go"). Only shrinks; a reviewer judges the reason.
+adapters/nats/check/check.go:events  # why: pre-existing, shrink only (R16)
+checker/liveness.go:checkLiveness  # why: pre-existing, shrink only (R16)
+cmd/mangosim/bench.go:benchCmd  # why: pre-existing, shrink only (R16)
+cmd/mangosim/build.go:buildCmd  # why: pre-existing, shrink only (R16)
+cmd/mangosim/shrink.go:shrinkRun1  # why: pre-existing, shrink only (R16)
+compat/compat.go:writeFound  # why: pre-existing, shrink only (R16)
+internal/raftcmd/raftcmd.go:Main  # why: pre-existing, shrink only (R16)
+shrink/shrink.go:Shrink  # why: pre-existing, shrink only (R16)
+targets/memberlist/check/check.go:Check  # why: pre-existing, shrink only (R16)
+viewer/viewer.go:Parse  # why: pre-existing, shrink only (R16)

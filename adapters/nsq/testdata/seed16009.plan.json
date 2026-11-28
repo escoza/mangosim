@@ -1,0 +1,88 @@
+{
+  "format": "mangosim-fault-plan",
+  "version": 1,
+  "target": "nsq",
+  "seed": 16009,
+  "args": [
+    "-servers",
+    "1",
+    "-faults",
+    "4",
+    "-eio",
+    "0.002",
+    "-fsyncerr",
+    "linux",
+    "-tornprofile",
+    "ordered",
+    "-fs",
+    "ext4",
+    "-mix",
+    "kill=3,power=3,slowdisk=1,clock=1",
+    "-stop",
+    "47s",
+    "-mem",
+    "512"
+  ],
+  "generator": {
+    "faults": 4,
+    "servers": 1,
+    "from": "2s",
+    "to": "13s",
+    "mix": {
+      "Partition": 0,
+      "OneWay": 0,
+      "IsolateLeader": 0,
+      "Kill": 3,
+      "PowerLoss": 3,
+      "PowerLossAll": 0,
+      "Pause": 0,
+      "ClockStep": 1,
+      "SlowDisk": 1,
+      "DiskFull": 0,
+      "BadRange": 0,
+      "FSReadonly": 0,
+      "FSShutdown": 0
+    }
+  },
+  "faults": [
+    {
+      "id": 0,
+      "at": "3.886492606s",
+      "kind": "slow-disk",
+      "nodes": [
+        0
+      ],
+      "dur": "2.973877356s",
+      "factor": 23
+    },
+    {
+      "id": 2,
+      "at": "4.943238898s",
+      "kind": "clock-step",
+      "nodes": [
+        0
+      ],
+      "mono": "4.082884139s",
+      "real": "-2m34.934632162s"
+    },
+    {
+      "id": 3,
+      "at": "9.265620303s",
+      "kind": "power-loss",
+      "nodes": [
+        0
+      ],
+      "dur": "1.166172075s"
+    },
+    {
+      "id": 1,
+      "at": "12.771380879s",
+      "kind": "clock-step",
+      "nodes": [
+        0
+      ],
+      "mono": "2.549370199s",
+      "real": "-49m34.250323006s"
+    }
+  ]
+}

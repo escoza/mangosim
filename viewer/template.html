@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>mangosim trace: {{TITLE}}</title>
+<style>
+:root { --bg:#fff; --fg:#1b2024; --mut:#6a737d; --line:#d8dee4; --red:#d1242f; --pane:#f6f8fa; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 13px/1.4 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: var(--fg); background: var(--bg); display: flex; flex-direction: column; }
+#top { padding: 8px 12px 6px; border-bottom: 1px solid var(--line); }
+#top h1 { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
+#top h1 span { color: var(--mut); font-weight: 400; margin-left: 8px; }
+#chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 26px; }
+.chip { border: 1px solid var(--red); color: var(--red); background: #fff1f0; border-radius: 12px; padding: 2px 10px; cursor: pointer; font: inherit; }
+.chip:hover, .chip.on { background: var(--red); color: #fff; }
+.ok { color: #1a7f37; font-weight: 600; }
+.warn { color: #9a6700; font-weight: 600; }
+.chip.nl { border-style: dashed; }
+#checks { color: var(--mut); font-size: 11.5px; margin-top: 2px; }
+#msg { color: var(--red); font: 12px ui-monospace, Menlo, Consolas, monospace; min-height: 16px; white-space: pre-wrap; margin-top: 2px; }
+#ctl { display: flex; gap: 14px; align-items: center; margin-top: 4px; color: var(--mut); flex-wrap: wrap; }
+#ctl label { cursor: pointer; user-select: none; }
+#ctl button { font: inherit; padding: 0 8px; }
+#tl { position: relative; flex: 0 0 auto; border-bottom: 1px solid var(--line); overflow: hidden; }
+canvas { display: block; cursor: grab; }
+canvas.drag { cursor: grabbing; }
+#tip { position: absolute; pointer-events: none; background: #1b2024; color: #fff; font: 11px ui-monospace, Menlo, Consolas, monospace; padding: 3px 6px; border-radius: 3px; max-width: 70ch; white-space: pre-wrap; word-break: break-all; display: none; z-index: 5; }
+#bar { display: flex; gap: 10px; align-items: center; padding: 4px 12px; background: var(--pane); border-bottom: 1px solid var(--line); color: var(--mut); }
+#bar input { flex: 1; max-width: 360px; font: inherit; padding: 1px 6px; }
+#pane { flex: 1 1 0; min-height: 80px; overflow: auto; position: relative; background: var(--pane); font: 11.5px/16px ui-monospace, Menlo, Consolas, monospace; }
+#sp { position: relative; }
+.row { position: absolute; left: 0; right: 0; height: 16px; white-space: pre; cursor: pointer; padding-left: 58px; overflow: hidden; }
+.row:hover { background: #eaeef2; }
+.row .n { position: absolute; left: 0; width: 50px; text-align: right; color: var(--mut); }
+.row.hit { background: #ffebe9; }
+.row.flt { color: #8250df; }
+.row.sel { background: #fff8c5; outline: 1px solid #d4a72c; }
+</style>
+</head>
+<body>
+<div id="top">
+  <h1>mangosim trace <span id="sub"></span></h1>
+  <div id="chips"></div>
+  <div id="msg"></div>
+  <div id="checks"></div>
+  <div id="ctl">
+    <label><input type="checkbox" id="cSeg" checked> segments</label>
+    <label><input type="checkbox" id="cApp" checked> appends</label>
+    <label><input type="checkbox" id="cApl" checked> applies</label>
+    <label><input type="checkbox" id="cOps" checked> client ops</label>
+    <button id="reset">reset zoom</button>
+    <span>wheel: zoom, drag: pan, click: jump to trace line</span>
+  </div>
+</div>
+<div id="tl"><canvas id="cv"></canvas><div id="tip"></div></div>
+<div id="bar"><span id="cnt"></span><input id="flt" placeholder="filter lines (substring)"><label><input type="checkbox" id="cOnly"> only lines of the selected hit</label><span id="selinfo"></span></div>
+<div id="pane"><div id="sp"></div></div>
+<script>
+"use strict";
+const M = /*MANGOSIM_DATA*/null;
+(function () {
+const $ = id => document.getElementById(id);
+const lines = M.lines;
+const nLanes = M.lanes.length;
+const END = Math.max(M.end, 1);
+
+// ---- line times
+const lt = new Float64Array(lines.length);
+for (let i = 0; i < lines.length; i++) {
+  const m = /^(\d+)\.(\d{9}) /.exec(lines[i]); // "# ..." header and unknown lines have no time
+  lt[i] = m ? Number(m[1]) * 1e9 + Number(m[2]) : (i ? lt[i - 1] : 0);
+}
+
+// ---- header
+$("sub").textContent = M.title + "  |  " + lines.length + " lines, " + (END / 1e9).toFixed(3) + " s virtual, " + nLanes + " nodes";
+if (M.header) {
+  const h = M.header;
+  $("sub").textContent += "  |  seed " + h.seed + ", guest " + (h.guest_sha256 || "").slice(0, 8) + ", " + h.go + (h.trace_sha256 ? ", trace " + h.trace_sha256.slice(0, 8) : "");
+  $("sub").title = JSON.stringify(h, null, 1);
+}
+const chips = $("chips");
+const C = M.checks;
+{
+  const s = document.createElement("span");
+  if (!M.hits.length && C.verified && C.warnings.length) { s.className = "warn"; s.textContent = "checker.Check: 0 violations, but " + C.warnings.length + " warning(s), not everything was verified (see below)"; }
+  else if (!M.hits.length && C.verified) { s.className = "ok"; s.textContent = "checker.Check: 0 violations"; }
+  else if (!M.hits.length) { s.className = "warn"; s.textContent = "NOT CHECKED: no raft events in this trace"; }
+  else { s.style.color = "#6a737d"; s.textContent = "checker.Check: " + M.hits.length + " violation" + (M.hits.length > 1 ? "s" : "") + ":"; }
+  chips.appendChild(s);
+}
+const chipEls = M.groups.map((g, gi) => {
+  const b = document.createElement("button"); b.className = "chip" + (g.lines.length ? "" : " nl"); b.textContent = g.label;
+  b.title = g.lines.length ? "click to zoom to the events" : "the trace does not say which lines this is about; click to read it";
+  b.onclick = () => focusGroup(gi); chips.appendChild(b); return b;
+});
+{
+  const el = $("checks");
+  const warn = C.warnings.length ? "  Warnings: " + C.warnings.join("; ") + "." : "";
+  const inc = C.inconclusive ? "INCONCLUSIVE (the invariant kit could not read or decide part of the trace; this is not a pass). " : "";
+  el.textContent = inc + "Ran: " + C.ran.join(", ") + ". Assumed " + C.servers + " raft servers. " + C.summary + ". Events: " + C.events + "." + warn;
+}
+
+// ---- geometry
+const LW = 86, AX = 26, LH = 72, NETH = 46, PADR = 10;
+const laneY = i => AX + i * LH;
+const netY = AX + nLanes * LH;
+const CH = netY + NETH;
+const cv = $("cv"), ctx = cv.getContext("2d"), tl = $("tl"), tip = $("tip");
+let W = 800, dpr = 1;
+let t0 = 0, t1 = END * 1.002;
+let sel = -1, activeGroup = -1;
+const hot = new Set();
+M.hits.forEach(h => h.lines.forEach(l => hot.add(l)));
+let hotG = new Set();
+
+function size() {
+  W = Math.max(400, tl.clientWidth); dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(CH * dpr);
+  cv.style.width = W + "px"; cv.style.height = CH + "px"; tl.style.height = CH + "px";
+}
+const xOf = t => LW + (t - t0) / (t1 - t0) * (W - LW - PADR);
+const tOf = x => t0 + (x - LW) / (W - LW - PADR) * (t1 - t0);
+function clamp() {
+  let span = Math.max(1e6, t1 - t0);
+  span = Math.min(span, END * 1.002 + 1e6);
+  if (t0 < -0.001 * END) t0 = -0.001 * END;
+  t1 = t0 + span;
+  if (t1 > END * 1.001 + 1e6) { t1 = END * 1.001 + 1e6; t0 = t1 - span; }
+}
+function lowerBound(arr, t, key) { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m][key] < t) lo = m + 1; else hi = m; } return lo; }
+
+// ---- palette
+const LANECOL = ["#0969da", "#1a7f37", "#bf8700", "#8250df", "#cf222e", "#0a7f86"];
+const lc = i => LANECOL[i % LANECOL.length];
+const BAND = { partition: ["rgba(207,34,46,.16)", "#cf222e"], oneway: ["rgba(207,34,46,.10)", "#cf222e"], isolate: ["rgba(191,135,0,.18)", "#9a6700"], pause: ["rgba(130,80,223,.16)", "#6e40c9"], down: ["rgba(36,41,47,.22)", "#24292f"] };
+function faultColor(l) {
+  const s = lines[l];
+  if (s.indexOf(" held ") >= 0) return "#bf8700";
+  if (s.indexOf(" drop ") >= 0) return "#e16f24";
+  if (s.indexOf("RESET") >= 0) return "#cf222e";
+  if (s.indexOf("refused") >= 0) return "#8c959f";
+  return "#a40e8f";
+}
+
+// ---- draw
+let pending = false;
+function redraw() { if (!pending) { pending = true; requestAnimationFrame(draw); } }
+let drawMs = 0;
+function draw() {
+  pending = false;
+  const tStart = performance.now();
+  drawBody();
+  drawMs = performance.now() - tStart;
+}
+function drawBody() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, CH);
+  ctx.font = "11px -apple-system, Segoe UI, Helvetica, Arial, sans-serif";
+  ctx.textBaseline = "middle";
+  const pw = W - LW - PADR, ppx = pw / (t1 - t0); // px per ns
+  // lane backgrounds + labels
+  for (let i = 0; i < nLanes; i++) {
+    const y = laneY(i);
+    ctx.fillStyle = i % 2 ? "#fff" : "#fafbfc"; ctx.fillRect(0, y, W, LH);
+    ctx.strokeStyle = "#d8dee4"; ctx.beginPath(); ctx.moveTo(0, y + LH + .5); ctx.lineTo(W, y + LH + .5); ctx.stroke();
+    ctx.fillStyle = lc(i); ctx.fillRect(0, y + 2, 4, LH - 4);
+    ctx.fillStyle = "#1b2024"; ctx.font = "600 12px -apple-system, Segoe UI, Helvetica, Arial, sans-serif"; ctx.textAlign = "left";
+    ctx.fillText(M.lanes[i].name, 10, y + 16);
+    ctx.font = "10px -apple-system, Segoe UI, Helvetica, Arial, sans-serif"; ctx.fillStyle = "#6a737d";
+    ctx.fillText(M.lanes[i].client ? "client" : "raft", 10, y + 30);
+  }
+  ctx.fillStyle = "#f6f8fa"; ctx.fillRect(0, netY, W, NETH);
+  ctx.fillStyle = "#1b2024"; ctx.font = "600 12px -apple-system, Segoe UI, Helvetica, Arial, sans-serif"; ctx.fillText("network", 10, netY + 14);
+  ctx.font = "10px -apple-system, Segoe UI, Helvetica, Arial, sans-serif"; ctx.fillStyle = "#6a737d"; ctx.fillText("faults", 10, netY + 30);
+  // axis
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, AX);
+  const span = (t1 - t0) / 1e9, rough = span / Math.max(2, pw / 90);
+  const pow = Math.pow(10, Math.floor(Math.log10(rough))); let step = pow;
+  for (const m of [1, 2, 5, 10]) { step = pow * m; if (step >= rough) break; }
+  ctx.textAlign = "center"; ctx.fillStyle = "#6a737d"; ctx.strokeStyle = "#e6eaee"; ctx.font = "10px -apple-system, Segoe UI, Helvetica, Arial, sans-serif";
+  for (let s = Math.ceil(t0 / 1e9 / step) * step; s * 1e9 <= t1; s += step) {
+    const x = Math.round(xOf(s * 1e9)) + .5;
+    ctx.beginPath(); ctx.moveTo(x, AX - 4); ctx.lineTo(x, CH); ctx.stroke();
+    ctx.fillText((step < 1 ? s.toFixed(Math.min(6, Math.max(0, -Math.floor(Math.log10(step))))) : s.toFixed(0)) + "s", x, 11);
+  }
+  ctx.save(); ctx.beginPath(); ctx.rect(LW, AX, pw, CH - AX); ctx.clip();
+
+  // bands (faults over time)
+  for (const b of M.bands) {
+    if (b.to < t0 || b.from > t1) continue;
+    const [fill, stroke] = BAND[b.kind] || BAND.partition;
+    const x0 = Math.max(LW, xOf(b.from)), x1 = Math.min(W, xOf(b.to));
+    const y = laneY(b.lane);
+    ctx.fillStyle = fill; ctx.fillRect(x0, y, Math.max(1, x1 - x0), LH);
+    ctx.fillStyle = stroke; ctx.fillRect(x0, y, Math.max(1, x1 - x0), 2);
+    if (x1 - x0 > 50) { ctx.textAlign = "left"; ctx.font = "10px -apple-system, Segoe UI, sans-serif"; ctx.fillText(b.label, x0 + 4, y + LH - 7); }
+  }
+  // incarnations
+  for (const g of M.incs) {
+    if (g.to < t0 || g.from > t1) continue;
+    const x0 = Math.max(LW, xOf(g.from)), x1 = Math.min(W, xOf(g.to)), y = laneY(g.lane) + 6;
+    ctx.fillStyle = lc(g.lane); ctx.globalAlpha = .85; ctx.fillRect(x0, y, Math.max(1, x1 - x0), 12); ctx.globalAlpha = 1;
+    if (x1 - x0 > 26) { ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.font = "600 10px -apple-system, Segoe UI, sans-serif"; ctx.fillText(g.name, x0 + 4, y + 6.5); }
+    ctx.fillStyle = "#fff"; ctx.fillRect(x0, y, 1, 12);
+  }
+  // client ops
+  if ($("cOps").checked) for (const o of M.ops) {
+    if (o.to < t0 || o.from > t1) continue;
+    const x0 = Math.max(LW, xOf(o.from)), x1 = Math.min(W, xOf(o.to)), y = laneY(o.lane) + 21;
+    ctx.fillStyle = o.s === "ok" ? "rgba(26,127,55,.55)" : o.s === "fail" ? "rgba(207,34,46,.55)" : "rgba(191,135,0,.6)";
+    ctx.fillRect(x0, y, Math.max(1.5, x1 - x0), 7);
+  }
+  // segments
+  if ($("cSeg").checked) {
+    // One path per sender lane: thousands of segments stay cheap.
+    const i0 = lowerBound(M.segs, t0, "t"), i1 = lowerBound(M.segs, t1 + 1, "t");
+    ctx.lineWidth = 1;
+    for (let ln = 0; ln < nLanes; ln++) {
+      ctx.strokeStyle = lc(ln); ctx.fillStyle = lc(ln);
+      ctx.globalAlpha = .22; ctx.beginPath();
+      for (let i = i0; i < i1; i++) {
+        const s = M.segs[i]; if (s.f !== ln) continue;
+        const x = Math.round(xOf(s.t)) + .5;
+        ctx.moveTo(x, laneY(s.f) + 36); ctx.lineTo(x, laneY(s.o) + 36);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = .9; ctx.beginPath();
+      for (let i = i0; i < i1; i++) {
+        const s = M.segs[i]; if (s.f !== ln) continue;
+        ctx.rect(Math.round(xOf(s.t)) - 1, laneY(s.o) + 34.5, 3, 3);
+      }
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  // marks
+  const mi = lowerBound(M.marks, t0 - 1e8, "t");
+  const showApp = $("cApp").checked, showApl = $("cApl").checked;
+  for (let i = mi; i < M.marks.length && M.marks[i].t <= t1 + 1e8; i++) {
+    const k = M.marks[i], x = Math.round(xOf(k.t)) + .5, hit = k.hit, g = hotG.has(k.l);
+    if (k.lane < 0) { // network faults
+      ctx.fillStyle = faultColor(k.l); ctx.fillRect(x - .5, netY + 22, 1.5, 16); continue;
+    }
+    const y = laneY(k.lane);
+    switch (k.k) {
+      case "append":
+        if (!showApp) break;
+        if (hit) { ctx.fillStyle = "#d1242f"; ctx.fillRect(x - 2, y + 40, 4, 16); if (g) { ctx.strokeStyle = "#d1242f"; ctx.lineWidth = 1.5; ctx.strokeRect(x - 5, y + 37, 10, 22); ctx.lineWidth = 1; } }
+        else { ctx.fillStyle = "#57606a"; ctx.fillRect(x - .5, y + 44, 1.2, 10); }
+        break;
+      case "apply":
+        if (!showApl) break;
+        ctx.fillStyle = hit ? "#d1242f" : "#2da44e"; ctx.fillRect(x - .5, y + 60, hit ? 3 : 1.2, 8); break;
+      case "leader":
+        ctx.fillStyle = "#bf8700"; ctx.fillRect(x - 1, y + 4, 2, LH - 8);
+        ctx.beginPath(); ctx.moveTo(x, y + 4); ctx.lineTo(x + 16, y + 9); ctx.lineTo(x, y + 14); ctx.fill();
+        ctx.fillStyle = "#7d4e00"; ctx.textAlign = "left"; ctx.font = "600 10px sans-serif"; ctx.fillText("leader t" + k.m, x + 3, y + 28); break;
+      case "warn":
+        ctx.fillStyle = "#e16f24"; ctx.fillRect(x - 1.5, y + 29, 3, 3); break;
+      case "fault":
+        ctx.fillStyle = faultColor(k.l); ctx.fillRect(x - 1, y + 2, 2, LH - 4);
+        ctx.beginPath(); ctx.arc(x, y + LH - 8, 3.5, 0, 7); ctx.fill(); break;
+    }
+  }
+  // hit rails: a red marker at the top of the lane for each hit line
+  for (const h of M.hits) {
+    for (const l of h.lines) {
+      const t = lt[l]; if (t < t0 || t > t1) continue;
+      const mk = markAt(l); if (!mk) continue;
+      const x = Math.round(xOf(t)) + .5;
+      ctx.fillStyle = "#d1242f"; ctx.beginPath(); ctx.moveTo(x - 4, laneY(mk.lane) + 20); ctx.lineTo(x + 4, laneY(mk.lane) + 20); ctx.lineTo(x, laneY(mk.lane) + 27); ctx.fill();
+    }
+  }
+  // selection cursor
+  if (sel >= 0) {
+    const x = Math.round(xOf(lt[sel])) + .5;
+    ctx.strokeStyle = "#0969da"; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(x, AX); ctx.lineTo(x, CH); ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.restore();
+  // hit shade in axis
+  for (const h of M.hits) { if (h.line < 0) continue; const t = lt[h.line]; if (t < t0 || t > t1) continue; ctx.fillStyle = "#d1242f"; ctx.fillRect(Math.round(xOf(t)) - 1, AX - 6, 3, 6); }
+}
+const markByLine = new Map();
+M.marks.forEach(k => { if (k.k === "append" || k.k === "apply" || k.k === "leader") markByLine.set(k.l, k); });
+function markAt(l) { return markByLine.get(l); }
+
+// ---- picking
+function pick(mx, my) {
+  const t = tOf(mx);
+  const tol = 5 / (W - LW - PADR) * (t1 - t0);
+  let best = null, bd = 1e18;
+  const consider = (d, o) => { if (d < bd) { bd = d; best = o; } };
+  const i0 = lowerBound(M.marks, t - tol, "t");
+  for (let i = i0; i < M.marks.length && M.marks[i].t <= t + tol; i++) {
+    const k = M.marks[i];
+    if (k.k === "append" && !$("cApp").checked || k.k === "apply" && !$("cApl").checked) continue;
+    let y0, y1;
+    if (k.lane < 0) { y0 = netY + 20; y1 = netY + 40; }
+    else { const y = laneY(k.lane); [y0, y1] = k.k === "append" ? [y + 36, y + 58] : k.k === "apply" ? [y + 58, y + 70] : k.k === "fault" ? [y, y + LH] : k.k === "leader" ? [y + 2, y + 24] : [y + 26, y + 35]; }
+    if (my < y0 || my > y1) continue;
+    consider(Math.abs(k.t - t) + (k.hit ? -1e3 : 0), { line: k.l });
+  }
+  if (best) return best;
+  if ($("cSeg").checked) {
+    const j0 = lowerBound(M.segs, t - tol, "t");
+    for (let i = j0; i < M.segs.length && M.segs[i].t <= t + tol; i++) {
+      const s = M.segs[i], ya = laneY(s.f) + 36, yb = laneY(s.o) + 36;
+      if (my >= Math.min(ya, yb) - 3 && my <= Math.max(ya, yb) + 3) consider(Math.abs(s.t - t), { line: s.l });
+    }
+    if (best) return best;
+  }
+  for (const o of M.ops) if ($("cOps").checked && t >= o.from - tol && t <= o.to + tol && my >= laneY(o.lane) + 19 && my <= laneY(o.lane) + 30) return { line: o.l, text: "op " + o.label + " [" + o.s + "]\n" + lines[o.l] };
+  for (const b of M.bands) if (t >= b.from && t <= b.to && my >= laneY(b.lane) && my <= laneY(b.lane) + LH) return { line: b.line, text: b.label + "  " + (b.from / 1e9).toFixed(3) + "s .. " + (b.to / 1e9).toFixed(3) + "s\n" + lines[b.line] };
+  for (const g of M.incs) if (t >= g.from && t <= g.to && my >= laneY(g.lane) + 4 && my <= laneY(g.lane) + 19) return { line: g.line, text: g.name + "  " + (g.from / 1e9).toFixed(3) + "s .. " + (g.to / 1e9).toFixed(3) + "s" };
+  return null;
+}
+function showTip(p, mx, my) {
+  if (!p) { tip.style.display = "none"; return; }
+  tip.textContent = p.text || lines[p.line];
+  tip.style.display = "block";
+  tip.style.left = Math.min(mx + 12, Math.max(0, W - 300)) + "px"; tip.style.top = (my + 14) + "px";
+}
+
+// ---- interaction
+let drag = null, moved = false;
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left;
+  const f = Math.exp(e.deltaY * (e.ctrlKey ? .01 : .0015)), tc = tOf(x);
+  t0 = tc - (tc - t0) * f; t1 = tc + (t1 - tc) * f; clamp(); redraw();
+}, { passive: false });
+cv.addEventListener("mousedown", e => { drag = { x: e.clientX, t0, t1 }; moved = false; cv.classList.add("drag"); });
+window.addEventListener("mouseup", e => {
+  cv.classList.remove("drag");
+  if (drag && !moved) {
+    const r = cv.getBoundingClientRect(), p = pick(e.clientX - r.left, e.clientY - r.top);
+    if (p) select(p.line, false);
+  }
+  drag = null;
+});
+window.addEventListener("mousemove", e => {
+  const r = cv.getBoundingClientRect();
+  if (drag) {
+    const dx = e.clientX - drag.x; if (Math.abs(dx) > 3) moved = true;
+    if (moved) { const dt = dx / (W - LW - PADR) * (drag.t1 - drag.t0); t0 = drag.t0 - dt; t1 = drag.t1 - dt; clamp(); redraw(); tip.style.display = "none"; }
+    return;
+  }
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  if (mx >= LW && mx <= W && my >= AX && my <= CH) showTip(pick(mx, my), mx, my); else tip.style.display = "none";
+});
+cv.addEventListener("mouseleave", () => tip.style.display = "none");
+cv.addEventListener("dblclick", resetZoom);
+$("reset").onclick = resetZoom;
+["cSeg", "cApp", "cApl", "cOps"].forEach(id => $(id).onchange = redraw);
+function resetZoom() { t0 = 0; t1 = END * 1.002; activeGroup = -1; hotG = new Set(); chipEls.forEach(c => c.classList.remove("on")); $("msg").textContent = ""; recompute(); clamp(); redraw(); renderPane(); }
+
+function focusGroup(gi) {
+  const g = M.groups[gi];
+  activeGroup = gi; hotG = new Set(g.lines); recompute();
+  chipEls.forEach((c, i) => c.classList.toggle("on", i === gi));
+  $("msg").textContent = M.hits.filter(h => h.kind === g.kind && h.term === g.term && (!g.from || (h.index >= g.from && h.index <= g.to))).map(h => h.msg).join("\n");
+  if (!g.lines.length) { redraw(); renderPane(); return; } // nothing to highlight or zoom to
+  const pad = Math.max(60e6, (g.t1 - g.t0) * 0.6);
+  t0 = g.t0 - pad; t1 = g.t1 + pad; clamp();
+  select(g.lines[0], true);
+}
+
+// ---- trace pane (virtualised)
+const pane = $("pane"), sp = $("sp"), RH = 16;
+let view = null; // null = all lines
+const nView = () => view ? view.length : lines.length;
+const lineAt = i => view ? view[i] : i;
+function renderPane() {
+  const n = nView();
+  sp.style.height = n * RH + "px";
+  const a = Math.max(0, Math.floor(pane.scrollTop / RH) - 4), b = Math.min(n, Math.ceil((pane.scrollTop + pane.clientHeight) / RH) + 4);
+  const frag = document.createDocumentFragment();
+  for (let i = a; i < b; i++) {
+    const l = lineAt(i), d = document.createElement("div");
+    d.className = "row" + (hotG.has(l) ? " hit" : hot.has(l) ? " hit" : "") + (l === sel ? " sel" : "") + (/ (KILL|PAUSE|CLOCK|disk crash|held|drop)/.test(lines[l].slice(0, 60)) ? " flt" : "");
+    d.style.top = i * RH + "px"; d.dataset.l = l;
+    const s = document.createElement("span"); s.className = "n"; s.textContent = l + 1;
+    d.appendChild(s); d.appendChild(document.createTextNode(lines[l]));
+    frag.appendChild(d);
+  }
+  sp.replaceChildren(frag);
+  $("cnt").textContent = (view ? view.length + " / " : "") + lines.length + " lines";
+}
+pane.addEventListener("scroll", renderPane);
+sp.addEventListener("click", e => { const r = e.target.closest(".row"); if (r) select(Number(r.dataset.l), true); });
+function recompute() {
+  const q = $("flt").value.toLowerCase(), only = $("cOnly").checked && activeGroup >= 0;
+  if (!q && !only) { view = null; return; }
+  const base = only ? M.groups[activeGroup].lines : lines.map((_, i) => i);
+  view = q ? base.filter(i => lines[i].toLowerCase().includes(q)) : base;
+}
+$("flt").addEventListener("input", () => { recompute(); pane.scrollTop = 0; renderPane(); });
+$("cOnly").addEventListener("change", () => { recompute(); pane.scrollTop = 0; renderPane(); });
+function select(l, centerTime) {
+  sel = l;
+  if (centerTime) { const half = (t1 - t0) / 2; if (lt[l] < t0 + half * .2 || lt[l] > t1 - half * .2) { t0 = lt[l] - half; t1 = lt[l] + half; clamp(); } }
+  let idx = l;
+  if (view) { idx = view.indexOf(l); if (idx < 0) { view = null; $("flt").value = ""; $("cOnly").checked = false; idx = l; } }
+  pane.scrollTop = Math.max(0, idx * RH - pane.clientHeight / 2);
+  $("selinfo").textContent = "line " + (l + 1) + " @ " + (lt[l] / 1e9).toFixed(9) + "s";
+  renderPane(); redraw();
+}
+
+// ---- boot
+function layout() {
+  size(); clamp(); redraw(); renderPane();
+}
+window.addEventListener("resize", layout);
+layout();
+// Deep links: #g0 focuses the first invariant hit, #g0o also shows only its
+// lines in the pane, #l2602 selects trace line 2602.
+const h = location.hash.match(/^#(g|l)(\d+)(o?)$/);
+if (h && h[1] === "g" && M.groups[+h[2]]) { if (h[3]) $("cOnly").checked = true; focusGroup(+h[2]); }
+else if (h && h[1] === "l" && +h[2] >= 1 && +h[2] <= lines.length) select(+h[2] - 1, true);
+window.__mangosim = { model: M, focusGroup, select, get range() { return [t0, t1]; }, get drawMs() { return drawMs; } };
+})();
+</script>
+</body>
+</html>

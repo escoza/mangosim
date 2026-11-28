@@ -1,0 +1,487 @@
+package host
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"go.escoza.com/mangosim/disk"
+)
+
+// Header pins the inputs a trace depends on: a seed replays only against the
+// same (guest wasm, host, Go toolchain) triple. It is written as one "#" line
+// before the trace body in a trace file. It is NOT part of Result.Trace or
+// Result.TraceHash, so run identity (the sha256 of the body) is unchanged.
+type Header struct {
+	// Version is the header format version, absent (0) at version 1: the
+	// highest since of the hard keys the header uses (headerKeys), which
+	// Marshal sets. A reader refuses a version above HeaderVersion
+	// (CheckTraceVersion).
+	Version int `json:"version,omitempty"`
+	// GuestSHA256 is the sha256 (hex) of the guest wasm the run executed.
+	GuestSHA256 string   `json:"guest_sha256"`
+	Host        string   `json:"host"`                   // identity of this binary: HostVersion at record time
+	Go          string   `json:"go"`                     // Go toolchain that built the host
+	Seed        uint64   `json:"seed"`                   // the run's seed
+	Args        []string `json:"args"`                   // CLI args that produced the run
+	TraceSHA256 string   `json:"trace_sha256,omitempty"` // sha256 of the body that follows
+	// Target says what produced the trace, and so how to replay it. Every
+	// writer sets it to the registry targets' names; the driver hosts write
+	// their own name (nats, paxi), which the registry does not know, so mangosim
+	// replay refuses them; empty is a trace written before the writers set it
+	// (before U1) and means the default target, raft. "sim:<name>" = a sim.Scenario
+	// run from a Go test, replayed by the go test command in Replay (the
+	// test binary is the host), and "exec:<test>" = a mangosim exec run (Exec
+	// holds its parameters).
+	Target string `json:"target,omitempty"`
+	Replay string `json:"replay,omitempty"` // ready-to-run replay command
+	// UDP marks a guest that uses UDP APIs: "guest" when its own module calls
+	// them, "deps" when only a dependency does. Until X3, Go's wasip1 net
+	// drops UDP packets between nodes silently, so a finding from such a run
+	// may be an artifact of total packet loss.
+	UDP string `json:"udp,omitempty"`
+	// Plan is the fault plan of a run started from one (D2), so a replay
+	// does not depend on the plan file still being there.
+	Plan *Plan `json:"plan,omitempty"`
+	// Env is the guest environment of the run (Config.Env), when it is not
+	// empty; it is part of the run's identity.
+	Env []string `json:"env,omitempty"`
+	// Exec holds the mangosim exec run parameters a replay needs beyond Args
+	// and Env (target "exec:<test>"): the test, the package directory, the
+	// virtual limit, the fault mode. Opaque to the host.
+	Exec map[string]string `json:"exec,omitempty"`
+	// Fork marks a trace that is a fork of a snapshot (P5), not a seed: a
+	// forked run's prefix is another seed's, so it is never counted as a
+	// seed anywhere (mangosim hashes, the nightly, shard records).
+	Fork *ForkInfo `json:"fork,omitempty"`
+	// Swarm is the configuration a -swarm run drew (Q6). Metadata only: Args
+	// already hold it as explicit flags, so a replay needs no swarm support.
+	Swarm *SwarmChoice `json:"swarm,omitempty"`
+	// Liveness is the run's liveness phase with its core (K5); nil = none.
+	// Metadata only: Args (-liveness) and Plan already reproduce it.
+	Liveness *LivenessSpec `json:"liveness,omitempty"`
+	// Supervisor is the run's supervisor restart policy; nil = none.
+	// Metadata only: Args (-restart-on-exit) and Plan already reproduce it.
+	Supervisor *SupervisorSpec `json:"supervisor,omitempty"`
+	// Sched is the run-queue order of a guest built with the stdoverlay
+	// "sched" set ("random", "fifo" or "pct:<d>", see ParseSched); empty,
+	// and so absent from the header, for a guest without it, which keeps
+	// every default trace file byte-identical. Metadata only, like Swarm:
+	// Diff does not compare it, because GuestSHA256 already pins the variant
+	// and a non-default mode is replayed from where the run recorded it
+	// (mangosim exec: Exec["sched"]).
+	Sched string `json:"sched,omitempty"`
+	// Yield is the run's Config.Yield (the stdoverlay yield set's percent,
+	// Q5) when it is not 0; absent otherwise, which keeps every default
+	// trace file byte-identical. Metadata only, like Sched: Diff does not
+	// compare it, and a replay takes it from where the run recorded it (a
+	// raft trace's Args, -yield).
+	Yield uint32 `json:"yield,omitempty"`
+	// Disk is the run's disk model, disk.Model.String() ("posix+posix",
+	// "ext4+linux"), which every writer states (NewHeader). It is absent
+	// from a trace written before WP4 PR2, and DiskModel reads an absent
+	// field as disk.Strict: such a run started from the zero model, with
+	// whatever its recorded Args (or exec profile) selected on top, so a
+	// replay seeds strict and then parses those Args, exactly as the run
+	// did. Unlike Sched and Yield it is a hard field: Diff and DiffSplit
+	// refuse a replay whose model differs from a recorded one.
+	Disk string `json:"disk,omitempty"`
+}
+
+// ForkInfo says where a forked trace came from: the run of seed Base up to
+// virtual time At (the branch point), then re-seeded with Seed. The same
+// triple gives the same trace.
+type ForkInfo struct {
+	Base uint64 `json:"base"` // seed of the run the fork branched from
+	At   string `json:"at"`   // time.Duration.String(), e.g. "2s"
+	Seed uint64 `json:"seed"` // the fork's re-seed from At on
+}
+
+func (f *ForkInfo) String() string {
+	if f == nil {
+		return "none"
+	}
+	return fmt.Sprintf("base %d at %s seed %d", f.Base, f.At, f.Seed)
+}
+
+// Equal reports whether f and g describe the same fork (both nil counts).
+func (f *ForkInfo) Equal(g *ForkInfo) bool {
+	if f == nil || g == nil {
+		return f == g
+	}
+	return *f == *g
+}
+
+// NewForkHeader is NewHeader for a fork: seed is the fork's branch seed.
+func NewForkHeader(wasm []byte, base uint64, at time.Duration, seed uint64, args []string, m disk.Model) Header {
+	h := NewHeader(wasm, seed, args, m)
+	h.Fork = &ForkInfo{Base: base, At: at.String(), Seed: seed}
+	return h
+}
+
+const headerPrefix = "# mangosim-trace-header "
+
+// HeaderVersion is the highest trace header version this release reads.
+const HeaderVersion = 1
+
+// headerKey is one row of headerKeys: a JSON key of Header.
+type headerKey struct {
+	key   string // the JSON key
+	hard  bool   // a reader must not ignore it: it changes what a replay runs or compares; false: a reader may ignore it
+	since int    // the header version that introduced the key, 1..HeaderVersion; 0 is not a valid row (TestHeaderKeysTable refuses it)
+}
+
+// headerKeys has one row per JSON key of Header (TestHeaderKeysTable). A new
+// hard key that an older reader would ignore takes since HeaderVersion+1 and
+// raises HeaderVersion; Marshal then writes that version in every header
+// that uses the key, and an older release refuses such a file.
+var headerKeys = []headerKey{
+	{"version", true, 1},
+	{"guest_sha256", true, 1},
+	{"host", true, 1},
+	{"go", true, 1},
+	{"seed", true, 1},
+	{"args", true, 1},
+	{"trace_sha256", true, 1},
+	{"target", true, 1},
+	{"replay", false, 1},
+	{"udp", false, 1},
+	{"plan", true, 1},
+	{"env", true, 1},
+	{"exec", true, 1},
+	{"fork", true, 1},
+	{"swarm", false, 1},
+	{"liveness", false, 1},
+	{"supervisor", false, 1},
+	{"sched", false, 1},
+	{"yield", false, 1},
+	{"disk", true, 1},
+}
+
+// headerVersion is the version of a header whose JSON object holds the keys
+// in present: the highest since among the hard rows present, 1 when none is
+// higher.
+func headerVersion(rows []headerKey, present map[string]json.RawMessage) int {
+	v := 1
+	for _, r := range rows {
+		if _, ok := present[r.key]; ok && r.hard && r.since > v {
+			v = r.since
+		}
+	}
+	return v
+}
+
+// HasTraceHeader reports whether b, a trace file or its first line, starts
+// with the trace header prefix.
+func HasTraceHeader(b []byte) bool {
+	return bytes.HasPrefix(b, []byte(headerPrefix))
+}
+
+// noTraceHeader is the error for a trace file without a header line.
+func noTraceHeader() error {
+	return fmt.Errorf("trace has no %q header line (the trace was written by an older mangosim, before traces had a header)", strings.TrimSpace(headerPrefix))
+}
+
+// CheckTraceVersion reads the version of a trace header line (a file's first
+// line, prefix included) and of the plan it embeds, before anything else in
+// the header is decoded, and refuses a file this release cannot read: a
+// header version above HeaderVersion, or an embedded plan version above
+// PlanVersion, is a file recorded by a newer mangosim; a negative header
+// version is a bad header. An absent or 0 version is 1.
+func CheckTraceVersion(line []byte) error {
+	if !HasTraceHeader(line) {
+		return noTraceHeader()
+	}
+	var v struct {
+		Version int    `json:"version"` // Header.Version; 0 or absent reads as version 1
+		Host    string `json:"host"`    // Header.Host, named in the refusal; "" if absent
+		Plan    *struct {
+			Version int `json:"version"` // Plan.Version; 0 or absent is accepted (a hand-built plan)
+		} `json:"plan"` // Header.Plan; nil: no embedded plan (absent or null), nothing to check
+	}
+	if err := json.Unmarshal(line[len(headerPrefix):], &v); err != nil {
+		return fmt.Errorf("bad trace header: %w", err)
+	}
+	if v.Version < 0 {
+		return fmt.Errorf("bad trace header: version %d", v.Version)
+	}
+	if v.Version > HeaderVersion {
+		return newerTrace("header", v.Version, HeaderVersion, v.Host)
+	}
+	if v.Plan != nil && v.Plan.Version > PlanVersion {
+		return newerTrace("embedded plan", v.Plan.Version, PlanVersion, v.Host)
+	}
+	return nil
+}
+
+// newerTrace is CheckTraceVersion's refusal of a file from a newer release.
+func newerTrace(what string, got, reads int, host string) error {
+	return fmt.Errorf("trace header: recorded by a newer mangosim (%s version %d, this one reads up to %d); replay it with the release that recorded it (host %s)", what, got, reads, host)
+}
+
+// BuildRev, when set at link time (-ldflags "-X go.escoza.com/mangosim/host.BuildRev=<git sha>"),
+// is the host version. A build without vcs stamping (a container build with
+// -buildvcs=false) can then still be replayed by any build of the same commit.
+var BuildRev string
+
+// HostVersion identifies this host binary; hostVersion has the order.
+func HostVersion() string {
+	bi, _ := debug.ReadBuildInfo()
+	return hostVersion(BuildRev, bi, exeDigest)
+}
+
+// hostVersion picks the host identity from its sources, the first that is
+// set: buildRev (linked in); the vcs revision in bi, "+dirty" when modified
+// (stamped by `go build` in a checkout, not by `go run`); bi's main module
+// version when it is a release or pseudo-version (a `go install
+// <module>@<version>` binary has no vcs revision); else exe(), a digest of
+// the executable, so a mismatch is still detected. "(devel)" and "" are not
+// versions. bi may be nil (no build info).
+func hostVersion(buildRev string, bi *debug.BuildInfo, exe func() string) string {
+	if buildRev != "" {
+		return buildRev
+	}
+	if bi != nil {
+		rev, dirty := "", ""
+		for _, s := range bi.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				rev = s.Value
+			case "vcs.modified":
+				if s.Value == "true" {
+					dirty = "+dirty"
+				}
+			}
+		}
+		if rev != "" {
+			return rev + dirty
+		}
+		if v := bi.Main.Version; v != "" && v != "(devel)" {
+			return v
+		}
+	}
+	return exe()
+}
+
+// exeDigest is "exe:" and the first 6 bytes of the executable's sha256 in
+// hex, or "unknown" when the executable cannot be read.
+func exeDigest() string {
+	if exe, err := os.Executable(); err == nil {
+		if b, err := os.ReadFile(exe); err == nil {
+			s := sha256.Sum256(b)
+			return "exe:" + hex.EncodeToString(s[:6])
+		}
+	}
+	return "unknown"
+}
+
+// NewHeader builds the header for a run of wasm with the given seed and args
+// under disk model m: the model the run (or, for a replay's header, the
+// replay) runs, which every caller states (there is no default; R1). A probe
+// that reads only the build identity (GuestSHA256, Host, Go) passes
+// disk.Strict.
+func NewHeader(wasm []byte, seed uint64, args []string, m disk.Model) Header {
+	s := sha256.Sum256(wasm)
+	return Header{GuestSHA256: hex.EncodeToString(s[:]), Host: HostVersion(), Go: runtime.Version(), Seed: seed, Args: args, Sched: SchedMode(wasm), Disk: m.String()}
+}
+
+// DiskModel is the disk model a replay of h seeds before it parses h's Args:
+// the recorded Disk, or disk.Strict when the field is absent (a trace
+// written before WP4 PR2 ran from the zero, strict model; never
+// disk.DefaultModel, which may have moved since). A Disk that is not a model
+// name is an error (ParseTraceFile refuses such a file already).
+func (h Header) DiskModel() (disk.Model, error) {
+	if h.Disk == "" {
+		return disk.Strict, nil
+	}
+	return disk.ParseModel(h.Disk)
+}
+
+// diskDiff is the Diff line for the disk model, "" when they agree. Only a
+// recorded model is compared: an absent one (an old trace) names no model
+// beyond its Args, which the replay parses on top of disk.Strict as the run
+// did, so there is nothing to compare it with (a trace whose Args select
+// -fsyncerr linux, as an old -swarm trace's may, is not refused).
+func (want Header) diskDiff(got Header) string {
+	if want.Disk == "" || want.Disk == got.Disk {
+		return ""
+	}
+	return fmt.Sprintf("disk: trace has %s, this run has %s", want.Disk, got.Disk)
+}
+
+// Marshal returns the trace file contents: the header line, then the body.
+// It sets Version from the keys the header uses (headerVersion) and writes
+// none at version 1, so a version 1 header keeps its bytes.
+func (h Header) Marshal(body []byte) []byte {
+	return h.marshal(body, headerKeys)
+}
+
+// marshal is Marshal with the key table rows.
+func (h Header) marshal(body []byte, rows []headerKey) []byte {
+	sum := sha256.Sum256(body)
+	h.TraceSHA256 = hex.EncodeToString(sum[:])
+	h.Version = 0
+	j, _ := json.Marshal(h)
+	var present map[string]json.RawMessage
+	_ = json.Unmarshal(j, &present)
+	if v := headerVersion(rows, present); v > 1 {
+		h.Version = v
+		j, _ = json.Marshal(h)
+	}
+	out := append([]byte(headerPrefix), j...)
+	return append(append(out, '\n'), body...)
+}
+
+// ParseTraceFile splits a trace file into header and body. A file with no
+// header is an error: it cannot be checked against a build. The version is
+// checked first (CheckTraceVersion), so a file from a newer release is
+// reported as newer, not as a bad key or disk model. The body is checked
+// last, against the header's trace_sha256 (checkBody).
+func ParseTraceFile(b []byte) (Header, []byte, error) {
+	var h Header
+	line, body, _ := bytes.Cut(b, []byte("\n"))
+	if !HasTraceHeader(line) {
+		return h, nil, noTraceHeader()
+	}
+	if err := CheckTraceVersion(line); err != nil {
+		return h, nil, err
+	}
+	if err := json.Unmarshal(line[len(headerPrefix):], &h); err != nil {
+		return h, nil, fmt.Errorf("bad trace header: %w", err)
+	}
+	if _, err := h.DiskModel(); err != nil {
+		return h, nil, fmt.Errorf("bad trace header (written by another mangosim?): %w", err)
+	}
+	if err := checkBody(h, body); err != nil {
+		return h, nil, err
+	}
+	return h, body, nil
+}
+
+// checkBody refuses a body whose sha256 is not the header's trace_sha256:
+// the file was edited or truncated, so a replay would compare the run with
+// bytes no run wrote. Every writer records trace_sha256 (Marshal), so a
+// header without it is refused too.
+func checkBody(h Header, body []byte) error {
+	if h.TraceSHA256 == "" {
+		return errors.New("trace header has no trace_sha256: the body cannot be checked (header edited, or not written by mangosim)")
+	}
+	if s := sha256.Sum256(body); hex.EncodeToString(s[:]) != h.TraceSHA256 {
+		return fmt.Errorf("trace body does not match its header (edited or truncated): body sha256 %x, header trace_sha256 %q", s, h.TraceSHA256)
+	}
+	return nil
+}
+
+// Diff lists the build-identity fields (guest, host, Go), the fork and a
+// recorded disk model that differ between the trace's header (want) and the
+// current build and run (got). Empty means the seed can be replayed here.
+func (want Header) Diff(got Header) []string {
+	var d []string
+	for _, f := range [][3]string{
+		{"guest_sha256", want.GuestSHA256, got.GuestSHA256},
+		{"host", want.Host, got.Host},
+		{"go", want.Go, got.Go},
+	} {
+		if f[1] != f[2] {
+			d = append(d, fmt.Sprintf("%s: trace has %s, this build has %s", f[0], f[1], f[2]))
+		}
+	}
+	if !want.Fork.Equal(got.Fork) {
+		d = append(d, fmt.Sprintf("fork: trace has %s, this run has %s", want.Fork, got.Fork))
+	}
+	if l := want.diskDiff(got); l != "" {
+		d = append(d, l)
+	}
+	return d
+}
+
+// DiffSplit is Diff split by what a difference means. hard lists what makes a
+// replay meaningless: another guest (a different program under test), a
+// different fork or a different recorded disk model. soft lists the host and Go toolchain, which are the mangosim
+// that ran the trace, not the program under test: a changed host very often
+// leaves every trace byte-identical, and when it does not, the trace itself
+// says so. A replay may go ahead on soft differences, as long as it reports
+// whether the trace matched (see HostChange).
+func (want Header) DiffSplit(got Header) (hard, soft []string) {
+	for _, f := range [][4]string{
+		{"guest_sha256", want.GuestSHA256, got.GuestSHA256, "hard"},
+		{"host", want.Host, got.Host, "soft"},
+		{"go", want.Go, got.Go, "soft"},
+	} {
+		if f[1] == f[2] {
+			continue
+		}
+		d := fmt.Sprintf("%s: trace has %s, this build has %s", f[0], f[1], f[2])
+		if f[3] == "hard" {
+			hard = append(hard, d)
+		} else {
+			soft = append(soft, d)
+		}
+	}
+	if !want.Fork.Equal(got.Fork) {
+		hard = append(hard, fmt.Sprintf("fork: trace has %s, this run has %s", want.Fork, got.Fork))
+	}
+	if l := want.diskDiff(got); l != "" {
+		hard = append(hard, l)
+	}
+	return hard, soft
+}
+
+// HostChange describes how the host build that is replaying (got) differs
+// from the one that wrote the trace (want), for a replay report: for example
+// "host changed from exe:aaaa to exe:bbbb". Empty when the host and the Go toolchain are
+// the same.
+func (want Header) HostChange(got Header) string {
+	var p []string
+	if want.Host != got.Host {
+		p = append(p, fmt.Sprintf("host changed from %s to %s", want.Host, got.Host))
+	}
+	if want.Go != got.Go {
+		p = append(p, fmt.Sprintf("Go toolchain changed from %s to %s", want.Go, got.Go))
+	}
+	return strings.Join(p, ", ")
+}
+
+// StrictHostEnv, when set to a non-empty value other than "0", makes a replay
+// that runs inside a go test binary (sim.Run scenarios) refuse a host or Go
+// difference, as -strict-host does for mangosim replay and raftsim -replay.
+const StrictHostEnv = "MANGOSIM_STRICT_HOST"
+
+// StrictHost reports whether StrictHostEnv is set.
+func StrictHost() bool {
+	v := os.Getenv(StrictHostEnv)
+	return v != "" && v != "0"
+}
+
+// ReplayHostWarning is the line printed before a replay that goes ahead on a
+// host or Go difference.
+func ReplayHostWarning(file, change string) string {
+	return fmt.Sprintf("warning: this mangosim differs from the one that wrote %s (%s). Replaying anyway; the result says whether the trace still matches. Pass -strict-host to refuse instead.", file, change)
+}
+
+// ReplayHostIdentical is appended to a "trace identical" report when the host
+// changed: the recorded run is reproduced by this host too.
+func ReplayHostIdentical(change string) string {
+	return fmt.Sprintf(" despite the change (%s): it did not affect this trace", change)
+}
+
+// ReplayHostDiffers is the report of a replay whose trace differs while the
+// host changed: nothing was reproduced, and the cause may be mangosim.
+func ReplayHostDiffers(file, change string) string {
+	return fmt.Sprintf("replay: trace DIFFERS from %s, and %s, so this may be a mangosim behaviour change, not your bug. NOT REPRODUCED: anything reported above is from this run, not the recorded one. Replay with the mangosim that wrote the trace (same commit) to tell the two apart.", file, change)
+}
+
+// ReplayChecksNote is said, in place of "reproduced" or "as recorded", about
+// the violations of a replay whose trace is identical but whose host changed.
+// Checkers run in the host and the header records no verdict, so after a host
+// change the checks themselves may differ from the recording's: a violation
+// here is this mangosim's, and is not known to be the recorded one.
+const ReplayChecksNote = "trace identical (the system did the same thing); violations above come from this mangosim's checks and were not compared with the recording"

@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+mangosim check: -modfile "a\tb": GOFLAGS is split at white space

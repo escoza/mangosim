@@ -1,0 +1,83 @@
+# mangosim-trace-header {"guest_sha256":"f44a020119d3f31271b78608d1ba36b6f3edee1409dd917311d33c657f76160f","host":"exe:8d3700a07874","go":"go1.27.3","seed":15,"args":["-wasm","/var/tmp/mangosim/mangosim/w/nutsdb.wasm","-servers","1","-seed","15","-faults","0","-trace","/var/tmp/mangosim/mangosim/w/tr/nutsdb.txt"],"trace_sha256":"cbc805e496c28fc4f4ac9e6011251622f8de5c7d5d997c974007568cba305744"}
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:8080 fd=8
+0.000000000 n0.0  | SERVER up sync true seg 65536
+2.000000000 n1.0  | EV kv.inv id=c0-0 op=put key=k1 val=c0-0
+2.000000000 n1.0  | EV kv.inv id=c1-0 op=put key=k0 val=c1-0
+2.000000000 n1.0  | EV kv.inv id=c2-0 op=put key=k1 val=c2-0
+2.000000000 n1.0  dial n0:8080 conn=1 fd=4 syn@2.009239438s
+2.000000000 n1.0  dial n0:8080 conn=2 fd=5 syn@2.002118273s
+2.000000000 n1.0  dial n0:8080 conn=3 fd=6 syn@2.00497081s
+2.002118273 net   conn=2 SYN arrived at n0:8080
+2.002118273 n0.0  accept conn=2 fd=9
+2.004970810 net   conn=3 SYN arrived at n0:8080
+2.004970810 n0.0  accept conn=3 fd=10
+2.008547739 net   conn=2 deliver 107B 9ef8493d to n0.0
+2.009239438 net   conn=1 SYN arrived at n0:8080
+2.009239438 n0.0  accept conn=1 fd=11
+2.009239438 net   conn=1 deliver 107B 689de397 to n0.0
+2.009909208 net   conn=3 deliver 107B f88fc911 to n0.0
+2.009909208 net   drop seg n0->n1 (retransmit after 200ms)
+2.013146499 net   conn=1 deliver 118B 82190a70 to n1.0
+2.013146499 n1.0  | EV kv.ok id=c0-0
+2.013146499 n1.0  | EV ack scope=nutsdb id=c0-0
+2.013146499 n1.0  | EV kv.inv id=c0-1 op=put key=k1 val=c0-1
+2.014532977 net   conn=1 deliver 107B 63568d7a to n0.0
+2.016886309 net   conn=2 deliver 118B 82190a70 to n1.0
+2.016886309 n1.0  | EV kv.ok id=c1-0
+2.016886309 n1.0  | EV ack scope=nutsdb id=c1-0
+2.016886309 n1.0  | EV kv.inv id=c1-1 op=put key=k1 val=c1-1
+2.021355984 net   conn=1 deliver 118B 82190a70 to n1.0
+2.021355984 n1.0  | EV kv.ok id=c0-1
+2.021355984 n1.0  | EV ack scope=nutsdb id=c0-1
+2.021355984 n1.0  | EV kv.inv id=c0-2 op=put key=k1 val=c0-2
+2.022022434 net   conn=2 deliver 107B 2eb5ab73 to n0.0
+2.025845565 net   conn=1 deliver 107B 02cf29bd to n0.0
+2.031831277 net   conn=2 deliver 118B 82190a70 to n1.0
+2.031831277 n1.0  | EV kv.ok id=c1-1
+2.031831277 n1.0  | EV ack scope=nutsdb id=c1-1
+2.031831277 n1.0  | EV kv.inv id=g1-2 op=get key=k1
+2.035109512 net   conn=1 deliver 118B 82190a70 to n1.0
+2.035109512 n1.0  | EV kv.ok id=c0-2
+2.035109512 n1.0  | EV ack scope=nutsdb id=c0-2
+2.035109512 n1.0  | EV kv.inv id=g0-3 op=get key=k1
+2.037796889 net   conn=2 deliver 98B 3fa35bf4 to n0.0
+2.040709401 net   conn=1 deliver 98B 3fa35bf4 to n0.0
+2.042101306 net   conn=2 deliver 120B a0b7b320 to n1.0
+2.042101306 n1.0  | EV kv.ok id=g1-2 val=c0-2
+2.042101306 n1.0  | EV kv.inv id=c1-3 op=put key=k0 val=c1-3
+2.045696484 net   conn=2 deliver 107B ff7facfa to n0.0
+2.047219664 net   conn=1 deliver 120B a0b7b320 to n1.0
+2.047219664 n1.0  | EV kv.ok id=g0-3 val=c0-2
+2.047219664 n1.0  | EV kv.inv id=g0-4 op=get key=k0
+2.048122828 net   conn=2 deliver 118B 82190a70 to n1.0
+2.048122828 n1.0  | EV kv.ok id=c1-3
+2.048122828 n1.0  | EV ack scope=nutsdb id=c1-3
+2.048122828 n1.0  | EV kv.inv id=c1-4 op=put key=k0 val=c1-4
+2.051635224 net   conn=2 deliver 107B f11bc559 to n0.0
+2.054829169 net   conn=2 deliver 118B 82190a70 to n1.0
+2.054829169 n1.0  | EV kv.ok id=c1-4
+2.054829169 n1.0  | EV ack scope=nutsdb id=c1-4
+2.054829169 n1.0  | EV kv.inv id=g1-5 op=get key=k1
+2.054842400 net   conn=1 deliver 98B a0b1f599 to n0.0
+2.058325585 net   conn=1 deliver 120B 4b3789a1 to n1.0
+2.058325585 n1.0  | EV kv.ok id=g0-4 val=c1-4
+2.058325585 n1.0  | EV kv.inv id=g0-5 op=get key=k0
+2.060648635 net   conn=2 deliver 98B 3fa35bf4 to n0.0
+2.062071124 net   conn=2 deliver 120B a0b7b320 to n1.0
+2.062071124 n1.0  | EV kv.ok id=g1-5 val=c0-2
+2.062071124 n1.0  | EV kv.inv id=g1-6 op=get key=k1
+2.064050511 net   conn=2 deliver 98B 3fa35bf4 to n0.0
+2.065830801 net   conn=1 deliver 98B a0b1f599 to n0.0
+2.066386726 net   conn=2 deliver 120B a0b7b320 to n1.0
+2.066386726 n1.0  | EV kv.ok id=g1-6 val=c0-2
+19.004555349 n0.0  | EV effect scope=nutsdb id=c0-0
+19.004555349 n0.0  | EV effect scope=nutsdb id=c0-1
+19.004555349 n0.0  | EV effect scope=nutsdb id=c0-2
+19.004555349 n0.0  | EV effect scope=nutsdb id=c1-0
+19.004555349 n0.0  | EV effect scope=nutsdb id=c1-1
+19.004555349 n0.0  | EV effect scope=nutsdb id=c1-3
+19.004555349 n0.0  | EV effect scope=nutsdb id=c1-4
+19.028545692 n1.0  exit 0
+20.000000000 n0.0  exit 137

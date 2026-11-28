@@ -1,0 +1,627 @@
+// Package host runs N GOOS=wasip1 Go programs as wazero instances in one
+// process, deterministically: virtual time, seeded randomness, a simulated
+// TCP network with seeded faults, and a seeded scheduler that decides which
+// instance runs next. Exactly one instance executes at any moment; an
+// instance only yields when it blocks in poll_oneoff (i.e. when every
+// goroutine in that guest is parked), so a guest run is a pure function of
+// the values the host returns from its imports.
+//
+// What must stay true of this package: SPEC.md in this directory (and
+// SPEC-*.md for its parts).
+package host
+
+import (
+	"container/heap"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"math/rand/v2"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/experimental"
+
+	"go.escoza.com/mangosim/disk"
+	"go.escoza.com/mangosim/trace"
+)
+
+type Result struct {
+	Trace     []byte         // the run's full trace text, every traced line in order
+	TraceHash string         // hex sha256 of Trace
+	Final     map[int]string // last FINAL line per node
+	Diverged  bool           // false only when every node prints a FINAL line and all match node 0's
+	Steps     int            // scheduler steps (instance resumptions)
+	Events    int            // scheduler events popped from the queue and fired
+	Wall      time.Duration  // total, including Compile
+	Compile   time.Duration  // wazero compile (near zero when cached in-process)
+	VirtEnd   time.Duration  // virtual ns on the sim clock at the end of the run
+	Disks     []*disk.FS     // final per-node disks
+	// GuestMem is the largest linear memory (bytes) among the guests still
+	// running at the end of the run. Linear memory never shrinks, so this is
+	// their peak.
+	GuestMem uint64
+	// FastCalls and FastBytes count the run's mangosim.sha256_block and
+	// mangosim.crc32_update calls and the bytes they hashed (only a guest
+	// built with the fastpath overlay makes any).
+	FastCalls, FastBytes int64
+	// Unsupported is set when the host ended a guest on an unimplemented
+	// call (Config.StrictUnsupported): the first such call of the run. It is
+	// out of band: nothing a guest prints or traces can set it.
+	Unsupported *Unsupported
+	// ArmedAt is when Config.Arm's fault window opened (-1: never, or no
+	// Arm); OpFaults are the op faults injected after it, in order.
+	ArmedAt  time.Duration
+	OpFaults []FaultEvent // op faults injected after arming, in op order (ArmedAt); nil = none
+	// PlanUntaken are Arm.Ops's disk-enospc events whose op could not take
+	// ENOSPC (the -fs profile or the op rules it out), each with its plan
+	// ID, in op order; they were dropped to OK. nil = none. A caller that
+	// replays an unedited plan refuses such a run (mangosim exec exits 2).
+	PlanUntaken []FaultEvent
+	// DiskModel names the disks' fault models (disk.Models, e.g.
+	// "fsync=posix torn=posix") and StrictTags is the union of the
+	// strictness tags their crashes raised (disk.StrictTags; nil = none).
+	// Both are metadata (D9): never traced, never part of a verdict.
+	DiskModel  string
+	StrictTags []string // sorted strictness tags of the disks' crashes; nil = none
+	// DiskFaults are the run's injected disk errors in op order (metadata,
+	// never traced): the node and op number a DiskPick needs.
+	DiskFaults []InjectedFault
+	// MemCapHit names the incarnations ("n0.3") whose memory.grow the
+	// Config.MemPages cap refused (at MemPages 0, the 4 GiB wasm32 limit;
+	// memgrow.go), or whose module's declared minimum was already past it
+	// (refused at instantiation; memcap.go), in exit order; nil = none.
+	// Metadata, never traced (H1, R15): the guest itself saw a failed grow.
+	MemCapHit []string
+	// PeakMemPages is the largest linear memory, in 64 KiB pages, that any
+	// guest instance of the run reached, exited incarnations included
+	// (their maximum, not the last one's); 0 = no instance was granted
+	// memory. Metadata, never traced.
+	PeakMemPages uint32
+}
+
+// ---- tracing ----
+
+// guestStr makes a guest-controlled string (a dial address, a path, a host
+// error that carries guest names) safe to put in a trace line: unchanged
+// when every rune is printable (strconv.IsPrint, so plain ASCII addresses
+// and paths stay byte-identical), else strconv.Quote'd, so a newline or any
+// other control character can never end the line and forge the next one.
+func guestStr(s string) string {
+	for _, r := range s {
+		if r == utf8.RuneError || !strconv.IsPrint(r) {
+			return strconv.Quote(s)
+		}
+	}
+	return s
+}
+
+// traceCrossFile traces the cross-file pick a crash applied or refused
+// (line: its disk.CrashReport.CrossFile), before its "disk crash:" line;
+// nothing when no pick was set (line ""), so a run without one traces as
+// before.
+func (s *Sim) traceCrossFile(who, line string) {
+	if line != "" {
+		s.tracef(who, trace.FmtCrossFile, line)
+	}
+}
+
+func (s *Sim) tracef(who string, f string, a ...any) {
+	fmt.Fprintf(&s.trace, "%d.%09d %-5s ", s.now/1e9, s.now%1e9, who)
+	fmt.Fprintf(&s.trace, f, a...)
+	s.trace.WriteByte('\n')
+}
+
+// runtimeConfig is the wazero runtime configuration for cfg.
+func runtimeConfig(cfg Config) wazero.RuntimeConfig {
+	rc := wazero.NewRuntimeConfig()
+	if cfg.Interpreter {
+		rc = wazero.NewRuntimeConfigInterpreter()
+	}
+	// No WithMemoryLimitPages for Config.MemPages: the per-instance
+	// allocator enforces it (memcap.go), because wazero's own limit fails
+	// memory.grow without telling anyone.
+	if cfg.preempt() {
+		// The termination checks are a call into Go at every wasm loop
+		// header. Besides noticing the closed module, that call is the only
+		// point where Go can preempt a spinning guest: Go's GC stop-the-world
+		// cannot interrupt a goroutine executing wazero machine code, so
+		// without the checks (Ctx nil: raftsim, mangosim sweep, bench) one
+		// busy-looping guest hangs the whole process at the next GC, not
+		// just its run.
+		rc = rc.WithCloseOnContextDone(true)
+	}
+	return rc
+}
+
+// moduleConfig is the per-guest module configuration: name, argv, env.
+func (s *Sim) moduleConfig(n *node) wazero.ModuleConfig {
+	if n.proc != nil {
+		return n.proc.moduleConfig()
+	}
+	args := []string{s.cfg.argv0()}
+	if s.cfg.Args != nil {
+		args = append(args, s.cfg.Args(n.id)...)
+	}
+	mc := wazero.NewModuleConfig().WithName(n.name).WithArgs(args...)
+	for _, kv := range s.cfg.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		mc = mc.WithEnv(k, v)
+	}
+	return mc
+}
+
+// closeLeftovers closes guest modules a run left open, so the pooled
+// runtime can reuse their names.
+func (s *Sim) closeLeftovers() {
+	for name := range s.byName {
+		if m := s.rt.Module(name); m != nil {
+			m.Close(s.ctx)
+		}
+	}
+	s.closeChildMods()
+}
+
+// Run executes one simulation of wasm with cfg.
+func Run(wasm []byte, cfg Config) (*Result, error) {
+	if cfg.Nodes == 0 {
+		cfg.Nodes = 3
+	}
+	if err := cfg.check(); err != nil {
+		return nil, err
+	}
+	fresh := Sim{
+		cfg:     cfg,
+		byName:  map[string]*node{},
+		lis:     map[string]*listener{},
+		udps:    map[string]*udpSock{},
+		udpLast: map[[2]int]int64{},
+		ctx:     context.Background(),
+		wall0:   time.Now(),
+		prof:    simProf{plast: time.Now()},
+		pcg:     map[*rand.Rand]*rand.PCG{},
+	}
+	fresh.schedRng = fresh.newRand(cfg.Seed, schedStream)
+	fresh.netRng = fresh.newRand(cfg.Seed, netStream)
+	fresh.schedChaosRng = fresh.newRand(cfg.Seed, schedChaosStream)
+	fresh.yieldRng = fresh.newRand(cfg.Seed, yieldStream)
+	fresh.initClockCharge()
+	fresh.initClockPhase()
+	fresh.initNetSched()
+	return fresh.run(wasm, nil)
+}
+
+// newRand creates a registered PCG stream.
+func (s *Sim) newRand(a, b uint64) *rand.Rand {
+	p := rand.NewPCG(a, b)
+	r := rand.New(p)
+	s.pcg[r] = p
+	return r
+}
+
+// run sets up a runtime for the Sim and either starts it from time 0
+// (from == nil) or continues a snapshot copy (snapshot.go).
+func (fresh Sim) run(wasm []byte, from *Snapshot) (*Result, error) {
+	if err := checkImports(wasm); err != nil {
+		return nil, err
+	}
+	wall := time.Now()
+	cfg := fresh.cfg
+	var s *Sim
+	comp := cfg.compiler()
+	var compile time.Duration
+	var m wazero.CompiledModule
+	finished := false // set just before the run returns normally (not by a panic)
+	if cfg.Fast {
+		// A pooled runtime: host modules and the compiled guest are reused
+		// across runs. The pooled Sim struct is reset in place, so the host
+		// functions (method values bound to it) see the new run.
+		tc := time.Now()
+		e, err := comp.get(wasm, cfg)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if e.sim.stopped || !finished {
+				// wazero closed a stopped run's running instance from
+				// another goroutine, or the run panicked half way (its
+				// guests and Sim are in an unknown state): never reuse
+				// that runtime.
+				e.rt.Close(bgCtx)
+				return
+			}
+			comp.put(e)
+		}()
+		compile = time.Since(tc)
+		s = e.sim
+		*s = fresh
+		s.rt, s.info, s.comp, m = e.rt, e.info, comp, e.mod
+		defer s.closeLeftovers()
+	} else {
+		s = &fresh
+		s.comp = comp
+		cctx := s.ctx
+		if cfg.GuestProf != nil {
+			cctx = experimental.WithFunctionListenerFactory(cctx, cfg.GuestProf)
+		}
+		rt, err := comp.newRuntime(s.ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		s.rt = rt
+		defer s.rt.Close(s.ctx)
+		if err := s.installHost(); err != nil {
+			return nil, err
+		}
+		comp.mu.Lock()
+		comp.compiles++
+		tc := time.Now()
+		m, err = s.rt.CompileModule(cctx, watchGrow(wasm))
+		compile = time.Since(tc)
+		comp.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+	s.mod = m
+	if cfg.WallLimit > 0 {
+		s.wch.wallEnd = wall.Add(cfg.WallLimit)
+	}
+	if cfg.Wakes != nil {
+		s.wk = newWakeRun()
+	}
+	if cfg.preempt() {
+		// Guest calls get the run's context: wazero closes the running
+		// instance when it is done (runtimeConfig).
+		s.ctx, s.done = cfg.Ctx, cfg.Ctx.Done()
+		if cfg.Watchdog > 0 {
+			defer s.armWatchdog()() // s.ctx and s.done become a child of Config.Ctx (watchdog.go)
+		}
+	}
+	if cfg.Prof != nil {
+		cfg.Prof.mu.Lock()
+		cfg.Prof.Compile += compile
+		cfg.Prof.mu.Unlock()
+		s.prof.plast = time.Now()
+	}
+
+	if from != nil {
+		s.restoreGuests(from)
+		s.loop()
+		r, err := s.result(wall, compile)
+		finished = true
+		return r, err
+	}
+	if s.cfg.Servers == 0 {
+		s.cfg.Servers = cfg.Nodes
+	}
+	s.leader = -1
+	s.initSupervisor()
+	s.clk.monoOff = make([]int64, cfg.Nodes)
+	s.clk.realOff = make([]int64, cfg.Nodes)
+	s.clk.compSkew = make([]int64, cfg.Nodes)
+	picks, _ := cfg.diskPicks() // checked by cfg.check
+	for i := 0; i < cfg.Nodes; i++ {
+		d := disk.New(cfg.Disk, s.newRand(cfg.Seed, diskStream(i)))
+		d.Clock = s.virtNow // Mode.FS periodic commits; read only when a profile has them
+		if picks != nil {
+			d.SetPicks(picks[i])
+		}
+		for _, f := range cfg.Files {
+			if e := d.Preload(f.Path, f.Data, f.Dir); e != disk.OK {
+				return nil, fmt.Errorf("host: preload %s: %w", f.Path, e)
+			}
+		}
+		s.disks = append(s.disks, d)
+	}
+	if err := s.armInit(); err != nil {
+		return nil, err
+	}
+	s.planFaults()
+	if cfg.Branch == nil || cfg.Branch.Keep {
+		s.planRandom()
+	}
+	s.scheduleFaults()
+	s.nodes = make([]*node, cfg.Nodes)
+	for i := 0; i < cfg.Nodes; i++ {
+		s.spawn(i, 0)
+	}
+	s.scheduleKills(0)
+	s.scheduleLiveness()
+	s.loop()
+	r, err := s.result(wall, compile)
+	finished = true
+	return r, err
+}
+
+// result finishes the run. A stopped run has no result (its trace is cut at
+// an arbitrary point), only the error.
+func (s *Sim) result(wall time.Time, compile time.Duration) (*Result, error) {
+	starved := s.stopWatchdog()
+	r := s.finish(wall, compile)
+	if s.stopped {
+		cause := context.Cause(s.ctx)
+		if s.wch.wallHit {
+			cause = fmt.Errorf("%w (%v)", ErrWallLimit, s.cfg.WallLimit)
+		}
+		return nil, fmt.Errorf("%w after %v of wall time (virtual %v, %d steps): %w%s", ErrStopped, time.Since(wall).Round(time.Millisecond), time.Duration(s.now), s.steps, cause, starved)
+	}
+	return r, nil
+}
+
+func (s *Sim) finish(wall time.Time, compile time.Duration) *Result {
+	cfg := s.cfg
+	s.acct(CatEnd)
+	var gmem uint64
+	for _, c := range s.procs.procs { // children first, as plain terminations (no cascade, nothing released)
+		if c.state != stDead {
+			if c.mod != nil {
+				gmem = max(gmem, uint64(c.mod.Memory().Size()))
+			}
+			c.proc.killed = true
+			s.terminate(c)
+		}
+	}
+	for _, n := range s.nodes {
+		if n.state != stDead {
+			if n.mod != nil {
+				gmem = max(gmem, uint64(n.mod.Memory().Size()))
+			}
+			s.terminate(n)
+		}
+	}
+	res := &Result{Trace: s.trace.Bytes(), Steps: s.steps, Events: s.events, VirtEnd: time.Duration(s.now), Disks: s.disks, FastCalls: s.fp.fastCalls, FastBytes: s.fp.fastBytes, Unsupported: s.unsup, ArmedAt: s.arm.armedAt(),
+		DiskModel: disk.Models(s.disks), StrictTags: disk.StrictTags(s.disks), DiskFaults: s.diskFaults}
+	if s.arm != nil {
+		res.OpFaults, res.PlanUntaken = s.arm.injected, s.arm.untaken
+	}
+	sum := sha256.Sum256(res.Trace)
+	res.GuestMem = gmem
+	res.MemCapHit, res.PeakMemPages = s.mem.memCapHit, uint32(s.mem.memPeak>>16)
+	res.TraceHash = hex.EncodeToString(sum[:])
+	res.Final, res.Diverged = finals(res.Trace, cfg.Nodes)
+	res.Wall = time.Since(wall)
+	res.Compile = compile
+	if cfg.Prof != nil {
+		s.acct(CatSched)
+		cfg.Prof.merge(s)
+	}
+	if cfg.Wakes != nil {
+		cfg.Wakes.merge(s.wk, res)
+	}
+	return res
+}
+
+func (s *Sim) planFaults() {
+	srv := s.cfg.Servers // Servers = Nodes unless set: the draws below are then as before
+	s.parts = append(s.parts, s.cfg.Net.Partitions...)
+	for i := 0; i < s.cfg.Net.RandPartitions; i++ {
+		w := s.cfg.Net.RandWindow
+		if w == 0 {
+			w = 1500 * time.Millisecond
+		}
+		from := time.Duration(s.netRng.Int64N(int64(w)))
+		dur := 100*time.Millisecond + time.Duration(s.netRng.Int64N(int64(time.Second)))
+		side := []int{s.netRng.IntN(srv)}
+		s.parts = append(s.parts, Partition{From: from, To: from + dur, Side: side})
+		s.tracef("sim", trace.FmtPlanPartition, side, from, from+dur)
+	}
+	killWin := s.cfg.RandKillWindow
+	if killWin == 0 {
+		killWin = 1200 * time.Millisecond
+	}
+	for i := 0; i < s.cfg.RandKills; i++ {
+		nd := 1 + s.netRng.IntN(srv-1)
+		at := 100*time.Millisecond + time.Duration(s.netRng.Int64N(int64(killWin)))
+		down := 50*time.Millisecond + time.Duration(s.netRng.Int64N(int64(500*time.Millisecond)))
+		s.cfg.Kills = append(s.cfg.Kills, Kill{Node: nd, At: at, RestartAt: at + down})
+		s.tracef("sim", trace.FmtPlanKill, nd, at, at+down)
+	}
+}
+
+// ---- scheduler ----
+
+func (s *Sim) loop() {
+	stop := int64(s.cfg.StopAt)
+	for {
+		if s.done != nil {
+			select {
+			case <-s.done:
+				// Config.Ctx is done. A guest that was running has been
+				// stopped by wazero and its step has returned; finish
+				// terminates the blocked ones.
+				s.stopped = true
+				return
+			default:
+			}
+		}
+		if !s.wch.wallEnd.IsZero() && time.Now().After(s.wch.wallEnd) {
+			// Config.WallLimit passed (wall clock, R12: a harness bound
+			// outside the trace). At a step boundary no guest is running;
+			// finish terminates the blocked ones.
+			s.stopped, s.wch.wallHit = true, true
+			return
+		}
+		if b := s.cfg.Branch; b != nil && !s.br.brDone && s.now >= int64(b.At) && !s.starting() {
+			s.br.brDone = true
+			if s.br.capture != nil && s.br.capture(s) {
+				return
+			}
+			s.applyBranch(b.Seed)
+		}
+		var runnable []*node
+		for _, n := range s.nodes {
+			if n.paused > s.now {
+				continue
+			}
+			if n.state == stStart || (n.state == stBlocked && s.ready(n)) {
+				runnable = append(runnable, n)
+			}
+		}
+		runnable = s.procRunnable(runnable)
+		if len(runnable) > 0 {
+			n := runnable[s.schedRng.IntN(len(runnable))]
+			s.step(n)
+			continue
+		}
+		next := int64(-1)
+		if len(s.evq) > 0 {
+			next = s.evq[0].at
+		}
+		for _, n := range s.nodes {
+			if n.paused > s.now && (n.state == stStart || n.state == stBlocked) {
+				if next < 0 || n.paused < next {
+					next = n.paused
+				}
+				continue
+			}
+			if n.state != stBlocked {
+				continue
+			}
+			for _, sb := range n.subs {
+				if sb.timed() && (next < 0 || sb.deadline < next) {
+					next = sb.deadline
+				}
+			}
+		}
+		next = s.procNext(next)
+		if next < 0 {
+			s.tracef("sim", trace.FmtQuiescent)
+			return
+		}
+		if next > stop {
+			s.now = stop
+			s.tracef("sim", trace.FmtStop)
+			return
+		}
+		advanced := false
+		if next > s.now {
+			s.now = next
+			advanced = true
+		}
+		fired := false
+		if len(s.evq) > 0 && s.evq[0].at <= s.now {
+			e := heap.Pop(&s.evq).(*event)
+			s.events++
+			s.acct(e.cat)
+			s.fire(e)
+			s.acct(CatSched)
+			fired = true
+		}
+		if s.wk != nil && advanced {
+			s.wakeAdvance(fired)
+		}
+	}
+}
+
+func (s *Sim) step(n *node) {
+	s.steps++
+	if s.cfg.TraceSched {
+		s.tracef(n.name, trace.FmtRun)
+	}
+	if n.state == stStart {
+		s.acct(CatInst)
+		if s.wk != nil {
+			s.wakeSegStart(n)
+		}
+	} else {
+		s.acct(guestCat(n))
+	}
+	if s.wch.wd != nil {
+		s.wch.wd.enter(s.steps, n)
+	}
+	n.resume <- false
+	<-n.yield
+	if s.wch.wd != nil {
+		s.wch.wd.leave()
+	}
+	s.guestOut(n)
+	s.acct(CatSched)
+}
+
+func (s *Sim) ready(n *node) bool {
+	for _, sb := range n.subs {
+		if s.subReady(n, sb) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Sim) subReady(n *node, sb sub) bool {
+	switch sb.tag {
+	case 0:
+		return sb.deadline <= s.now
+	case 1:
+		e := n.fds[sb.fd]
+		if e == nil {
+			return true
+		}
+		if e.f != nil {
+			return true
+		}
+		if e.p != nil {
+			return e.p.readable()
+		}
+		if e.l != nil {
+			return len(e.l.queue) > 0 || e.l.dead
+		}
+		if e.u != nil {
+			return len(e.u.q) > 0
+		}
+		return len(e.ep.rbuf) > 0 || e.ep.eof || e.ep.reset || e.ep.timedOut
+	case 2:
+		if e := n.fds[sb.fd]; e != nil && e.p != nil {
+			return e.p.writable()
+		}
+		return true
+	case subDisk, subSpin:
+		return sb.deadline <= s.now
+	case subProc:
+		p := n.kid(int(sb.fd))
+		return p == nil || p.done
+	}
+	return false
+}
+
+func fnv(b []byte) uint32 {
+	h := uint32(2166136261)
+	for _, c := range b {
+		h ^= uint32(c)
+		h *= 16777619
+	}
+	return h
+}
+
+// finals extracts the last FINAL line of each node and checks convergence.
+func finals(trace []byte, nodes int) (map[int]string, bool) {
+	out := map[int]string{}
+	for _, line := range strings.Split(string(trace), "\n") {
+		i := strings.Index(line, "| FINAL ")
+		if i < 0 {
+			continue
+		}
+		var id, inc int
+		f := strings.Fields(line)
+		if len(f) < 2 || strings.Contains(f[1], "/") {
+			continue // a child process ("n0.0/p4", proc.go) is not its node
+		}
+		fmt.Sscanf(f[1], "n%d.%d", &id, &inc)
+		out[id] = line[i+len("| FINAL "):]
+	}
+	if len(out) != nodes {
+		return out, true
+	}
+	for i := 1; i < nodes; i++ {
+		if out[i] != out[0] {
+			return out, true
+		}
+	}
+	return out, false
+}
+
+// virtNow is the sim clock in virtual ns (disk.FS.Clock).
+func (s *Sim) virtNow() int64 { return s.now }

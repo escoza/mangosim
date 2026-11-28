@@ -1,0 +1,21 @@
+{
+  "format": "mangosim-fault-plan",
+  "version": 1,
+  "target": "exec:TestTCPEcho",
+  "seed": 2,
+  "args": [
+    "MANGOSIM_FAULTS=net"
+  ],
+  "note": "shrunk from $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/trace.txt: 1 of 4 faults, 4 runs",
+  "faults": [
+    {
+      "id": 3,
+      "at": "1.124443618s",
+      "kind": "net-reset",
+      "nodes": [
+        0
+      ],
+      "op": 73
+    }
+  ]
+}

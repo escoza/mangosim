@@ -1,0 +1,56 @@
+# hugo.yaml: the docs site's Hugo configuration. build.sh copies this file, layouts/, assets/ and
+# static/ into its work dir beside the content tree gen.py writes, and runs Hugo there.
+baseURL: https://escoza.com/mangosim/
+title: mangosim
+languageCode: en
+theme: hextra
+enableRobotsTXT: true
+enableGitInfo: false            # the work dir has no git; gen.py writes lastmod from git log
+disableKinds: [taxonomy, term, rss]
+
+markup:
+  goldmark:
+    parser:
+      autoHeadingIDType: github # gen.py writes every heading's {#id} itself; this is the fallback
+      attribute:
+        title: true             # the {#id} gen.py appends to each heading
+    renderer:
+      unsafe: false             # raw HTML in the docs is dropped
+  highlight:
+    noClasses: false
+
+menu:
+  main:
+    # One entry into the docs: the sidebar already splits them into Get started, Guide, In depth, Concepts, Reference.
+    - {name: Docs, pageRef: /docs, weight: 10}
+    - {name: Search, weight: 40, params: {type: search}}
+    - {name: Theme, weight: 45, params: {type: theme-toggle}}   # light/dark switch in the top bar
+    - {name: GitHub, url: "https://github.com/escoza/mangosim", weight: 50, params: {icon: github}}
+
+params:
+  # The home page's meta description and the text a shared link shows; other pages use their own summary.
+  description: Run your Go tests and services under a deterministic simulator. A failing seed leaves a trace that mangosim replay re-runs to the same trace.
+  images: [og.png]              # the shared-link card (static/og.png, 1200x630)
+  release: v0.1.1               # the footer's "latest release"
+  commit: ""                    # build.sh sets HUGO_PARAMS_COMMIT to the public commit, if known
+  repoURL: https://github.com/escoza/mangosim
+  navbar:
+    displayTitle: true
+    displayLogo: false
+  theme: {default: system, displayToggle: true}
+  search:
+    enable: true
+    type: flexsearch
+    flexsearch:
+      index: content
+      js: lib/flexsearch.bundle.min.js   # build.sh fetches it, pinned; no CDN at build or view time
+  editURL:
+    enable: true                # each page's front matter carries its own editURL
+  displayUpdatedDate: true
+  footer:
+    displayPoweredBy: false
+    displayCopyright: false
+  page:
+    width: wide
+  highlight:
+    copy: {enable: true, display: hover}

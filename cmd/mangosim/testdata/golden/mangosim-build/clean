@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+mangosim: [./diag/testdata/fixtures/clean] builds for GOOS=wasip1 GOARCH=wasm
+--- stderr

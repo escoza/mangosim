@@ -1,0 +1,32 @@
+# Merged over x86_64 defconfig by build-kernel.sh. Every CONFIG_X=value line must survive
+# olddefconfig unchanged (the script checks), so the guest needs no modules.
+CONFIG_LOCALVERSION="-mangosim-e"
+# CONFIG_LOCALVERSION_AUTO is not set
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_RD_GZIP=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_VIRTIO=y
+CONFIG_VIRTIO_PCI=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_MD=y
+CONFIG_BLK_DEV_DM=y
+CONFIG_DM_LOG_WRITES=y
+CONFIG_DM_FLAKEY=y
+CONFIG_EXT4_FS=y
+CONFIG_XFS_FS=y
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_CONSOLE=y
+CONFIG_MAGIC_SYSRQ=y
+# Timer config of Debian's kernels (6.1.0-54 on the spot VM, 6.12.107+deb13 and 7.2.15+deb14 from
+# deb.debian.org: all HZ_250 + NO_HZ_FULL; x86_64 defconfig is HZ_1000 + NO_HZ_IDLE). HZ sets the
+# timer-wheel granularity a 30 s timer (dirty expire, xfs log worker) is rounded up to: 2.048 s at
+# HZ=250, 0.512 s at HZ=1000, which decides which side of the n30 mark it fires.
+CONFIG_HZ_250=y
+CONFIG_HZ=250
+CONFIG_NO_HZ_FULL=y
+CONFIG_VIRT_CPU_ACCOUNTING_GEN=y
+CONFIG_RCU_NOCB_CPU=y

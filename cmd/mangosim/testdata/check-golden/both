@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+mangosim: compile error: fx/both: undefined: missing at both/both.go:13:23: also fails for $HOST, so this is not a mangosim limit
+--- stderr

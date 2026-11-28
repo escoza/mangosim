@@ -1,0 +1,6 @@
+# Stable Go API (docs/compatibility.md). Regenerate: go test ./internal/codecheck -run TestAPISurface -update
+[all]
+const Prefix = "EV "
+func Event(kind string, kv ...any)
+func Format(kind string, kv ...any) string
+reaches:

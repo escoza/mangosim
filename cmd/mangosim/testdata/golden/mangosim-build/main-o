@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+mangosim: built $SCRATCH/mainudp.wasm with no host fast paths; sha256, crc32 not applied; net: simnet; syscall: Flock and the Unix names
+--- stderr

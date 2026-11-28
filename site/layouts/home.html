@@ -1,0 +1,87 @@
+{{- /* The landing page, escoza.com/mangosim/. Its text comes from README.md and its terminal output is
+the recorded run in docs/quickstart.md; nothing here states a number the docs do not record. */ -}}
+{{ define "main" }}
+{{- $d := "docs/" | relURL -}}
+{{- /* menu.js needs the sidebar container; on a phone it is the docs menu, on a desktop it is hidden. */ -}}
+{{ partial "sidebar.html" (dict "context" . "disableSidebar" true "displayPlaceholder" false) }}
+<main id="content" class="ms-home">
+  <section class="ms-hero">
+    <div class="ms-hero-text">
+      <p class="ms-eyebrow">escoza / mangosim &middot; Apache-2.0</p>
+      <div class="ms-rule" aria-hidden="true"></div>
+      <h1>Run your Go tests under a deterministic simulator</h1>
+      <p class="ms-lede">Run your existing Go tests under mangosim, unchanged, and a failing seed leaves a trace that <code>mangosim replay</code> re-runs to the same trace. It is also a simulator for ordinary Go code (a service, a library, a few nodes talking over TCP): the same seed gives the same run, with the same binaries and options.</p>
+      <p class="ms-lede">Pointed at other projects, it has found 12 new bugs in 7 Go projects so far: bbolt, go-sqlite3, hashicorp/raft, nsq, nutsdb, pebble and rosedb.</p>
+      <p class="ms-actions"><a class="ms-btn ms-btn-primary" href="{{ $d }}quickstart/">Quickstart</a> <a class="ms-btn" href="https://github.com/escoza/mangosim">GitHub</a></p>
+    </div>
+    <figure class="ms-term" aria-label="Recorded output of the quickstart's planted-bug run">
+      <figcaption>From the <a href="{{ $d }}quickstart/#3-find-the-bug">quickstart</a>, one recorded run, trimmed</figcaption>
+<pre><code><span class="ms-cmd">MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:50 -j 2</span>
+mangosim: results in mangosim-out
+  httpretry-buggy          50 seeds 1:50  13 violating  0 inconclusive  0 errored  3.4s
+    seed 2: at-most-once: effect "c1-pay-2" applied 4 times (n0.0@1.412216504s, ...)
+      replay: cd /home/you/mangosim &amp;&amp; MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/2/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
+      view:   mangosim view mangosim-out/httpretry-buggy/fail/2/trace.txt</code></pre>
+    </figure>
+  </section>
+
+  <section class="ms-block">
+    <h2>First run</h2>
+    <p class="ms-note">You need Linux (amd64 or arm64) and Go 1.26 or newer. The example lives in the repository, so clone it:</p>
+<pre class="ms-code"><code>git clone https://github.com/escoza/mangosim && cd mangosim
+go install ./cmd/mangosim
+bin="$(go env GOBIN)"; export PATH="${bin:-$(go env GOPATH)/bin}:$PATH"
+mangosim test ./examples/httpretry -seeds 1:50 -j 2</code></pre>
+    <p class="ms-note">That runs an HTTP payment service with a retrying client on 50 seeds, each with a random partition and a client kill-and-restart. It should end with <code>0 violating</code>. <code>MANGOSIM_DEMO_BUG=1</code> turns on a planted bug, and the output gives a command that replays a failing seed. The <a href="{{ $d }}quickstart/">quickstart</a> walks through it with the output of every step.</p>
+    <p class="ms-note">To install without a checkout: <code>go install go.escoza.com/mangosim/cmd/mangosim@latest</code>, or a binary for Linux or macOS from the <a href="https://github.com/escoza/mangosim/releases/tag/{{ site.Params.release }}">{{ site.Params.release }} release</a>.</p>
+  </section>
+
+  <section class="ms-block ms-two">
+    <a class="ms-card" href="{{ $d }}guide/run-existing-tests/">
+      <span class="ms-card-label">I have Go tests</span>
+      <code>go test -exec 'mangosim exec'</code>
+      <span>Runs an ordinary <code>*_test.go</code> test, unchanged, once per seed, to find out whether it is flaky or depends on timing.</span>
+    </a>
+    <a class="ms-card" href="{{ $d }}guide/test-your-service/">
+      <span class="ms-card-label">I want to test a service under faults</span>
+      <code>mangosim test</code>
+      <span>Runs your service's nodes under partitions, kills and restarts, lost writes and disk errors, all drawn from the seed.</span>
+    </a>
+  </section>
+
+  <section class="ms-block ms-two">
+    <div>
+      <h2>What it finds</h2>
+      <ul>
+        <li><strong>Flaky tests in an existing suite</strong>, run once per seed (<a href="{{ $d }}exec/">exec</a>).</li>
+        <li><strong>Bugs that need a fault at the wrong moment.</strong> Network delays, drops, resets and partitions are drawn from the seed, and so are disk crash outcomes, injected errors and fsync latency (<a href="{{ $d }}concepts/#the-seed">concepts</a>).</li>
+        <li><strong>Broken invariants.</strong> At-most-once effects, lease and lock exclusivity, eventual convergence and linearizability for a KV history (<a href="{{ $d }}writing-tests/#emitting-events-and-invariants">writing tests</a>).</li>
+        <li><strong>Goroutine-order bugs</strong>, with the opt-in <code>sched</code> set (<a href="{{ $d }}concepts/#schedule-exploration">scheduler</a>).</li>
+        <li><strong>Seven small example services</strong>, each with one planted bug that mangosim finds from a named seed (<a href="{{ $d }}examples/">examples</a>).</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Limits</h2>
+      <ul>
+        <li><strong>Single thread.</strong> wasm is single-threaded, and there is no <code>-race</code> (<a href="{{ $d }}concepts/#limits-of-the-platform">limits</a>).</li>
+        <li><strong>No cgo</strong>, and no preemption of tight loops: a goroutine that spins never yields.</li>
+        <li><strong>Slower than native</strong>, by about 5x to 36x depending on the workload and the machine.</li>
+        <li><strong>A seed names one run of one guest binary under one mangosim binary with one set of options</strong>, not a source tree (<a href="{{ $d }}concepts/#what-a-seed-covers">replay</a>).</li>
+        <li><strong>Your host-side code is not deterministic</strong> (<a href="{{ $d }}concepts/#what-a-seed-does-not-cover">what is not</a>).</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="ms-block">
+    <h2>A real bug, step by step</h2>
+    <p><a href="{{ $d }}reproducing-695/">Reproducing hashicorp/raft #695</a> follows one upstream bug from a failing seed to its replayed trace. The <a href="{{ $d }}demo/">demo</a> shows three bugs that hide, found and replayed.</p>
+  </section>
+
+  <section class="ms-block ms-four">
+    <a href="{{ $d }}quickstart/"><strong>Get started</strong><span>Install, find a planted bug, replay it, view its trace.</span></a>
+    <a href="{{ $d }}guide/test-your-service/"><strong>Guide</strong><span>One task per chapter, nine chapters read in order.</span></a>
+    <a href="{{ $d }}cli/"><strong>Reference</strong><span>Every command and flag, mangosim exec in full, compatibility, the changelog.</span></a>
+    <a href="{{ $d }}developers/"><strong>Developers</strong><span>Build, lint, test, and what a pull request needs.</span></a>
+  </section>
+</main>
+{{ end }}

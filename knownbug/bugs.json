@@ -1,0 +1,13 @@
+[
+  {
+    "id": "raft-695",
+    "target": "raft",
+    "sig": {"class": "log matching"},
+    "canon": "^log matching: entry \\(index \\d+, term \\d+\\) stored as",
+    "status": "known",
+    "mask": "",
+    "rule": "",
+    "repro": {"seed": 109, "args": []},
+    "upstream": ""
+  }
+]

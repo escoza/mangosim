@@ -1,0 +1,27 @@
+# Data records (Code of Code B1, B4); see concretedeps_test.go. An edge to a type listed here is not counted.
+# One "pkg.Type  # why: reason" per line; the type passes shape rule S (shapeS).
+checker.KitEvent  # why: data record (one parsed trace event); Get/Who are accessors, no behaviour to swap
+coverage.Counts  # why: data record (distinct-key totals of a run); String only formats it
+disk.Mode  # why: data record (one disk's fault-model knobs); Check only validates its fields
+disk.Model  # why: data record (the disk model: an fs profile and a sync-error model); its methods only name and parse it
+host.DiskPick  # why: data record (one -faultpick); String and Event only format it
+host.FaultEvent  # why: data record (one fault in a plan); String only formats it
+host.FaultMix  # why: data record (fault weights); methods derive values from its fields
+host.ForkInfo  # why: data record (fork metadata); Equal/String compare and format
+host.Header  # why: data record (trace header); methods marshal and diff it
+host.InjectedFault  # why: data record (one injected disk error of a run); String and Pick only format it
+host.Plan  # why: data record (fault plan); methods clone, sort, validate and format it
+host.PlanGen  # why: data record (plan generator settings); methods are JSON marshalling
+host.SwarmChoice  # why: data record (one swarm draw); Has reads a field
+host.SwarmSpace  # why: data record (swarm knob space); has reads a field
+host.WatchdogError  # why: data record (one D4 watchdog stop: node, step, cpu share, trace tail); Error only formats it
+nightly.Config  # why: data record (nightly settings); Validate checks fields
+nightly.RunReport  # why: data record (one run report); Save writes it
+nightly.State  # why: data record (nightly progress); Save writes it
+probes/linux/probe.Fixture  # why: data record (one measured fixture); Validate only checks its fields
+shard.Meta  # why: data record (shard metadata); FaultCoverage derives from fields
+shard.SeedRange  # why: data record (a parsed -seeds a:b range); ForEachSeed walks it
+shrink.Knob  # why: data record (one shrink knob); AtDefault reads fields
+sim.Bounds  # why: data record (harness-side wall bounds; Apply only wraps a context); the targets hold one and hand it to the raft run
+stdoverlay.Build  # why: data record (overlay build result); Flags formats fields
+stdoverlay.File  # why: data record (one overlay file); Added reads a field

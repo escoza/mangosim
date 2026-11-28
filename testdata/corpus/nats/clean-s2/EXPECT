@@ -1,0 +1,7 @@
+# EXPECT: what the readers must say about this run; hand-written (see ../README.md)
+verdict clean
+seed 2
+client_ops 210
+analyse n=1 clean=1 viol=0 inconc=0 err=0 noops=0 zviol=0 usage=0 total=1 opsmin=210 opsmed=210
+report total seeds run=1  distinct=1  range=2..2
+report clean seeds=1  bad seeds (violations)=0 (0.00% of distinct)

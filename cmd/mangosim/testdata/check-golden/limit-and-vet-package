@@ -1,0 +1,5 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/limvet: mmap: undefined: syscall.Mmap at limvet/limvet.go:5:27 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+mangosim: fails natively only: fx/limvet: vet: fmt.Printf format %d has arg "s" of wrong type string at limvet/limvet_test.go:8:40: the $HOST build fails here and the wasip1 build does not report it, so it decides no exit code
+--- stderr

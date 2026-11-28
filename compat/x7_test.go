@@ -1,0 +1,319 @@
+package compat_test
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go.escoza.com/mangosim/compat"
+)
+
+// x7Pkg is the package of a module the X7 test builds. The census repos
+// import the modules' root packages, except goleveldb, whose storage package
+// is the one the entry patches.
+func x7Pkg(m *compat.Module) string {
+	switch m.Path {
+	case "github.com/syndtr/goleveldb":
+		return m.Path + "/leveldb/storage"
+	case "github.com/go-kit/log":
+		return m.Path + "/term"
+	case "go.etcd.io/etcd/client/pkg/v3":
+		return m.Path + "/fileutil"
+	case "github.com/coreos/go-systemd/v22":
+		return m.Path + "/journal"
+	case "github.com/dgraph-io/ristretto/v2":
+		return m.Path + "/z"
+	}
+	return m.Path
+}
+
+// x7Module writes a throwaway module that requires path@version and imports
+// pkg, with go.mod and go.sum resolved (this needs the module proxy or a
+// warm module cache, like the bbolt tests).
+func x7Module(t *testing.T, path, version, pkg string) string {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("downloads and builds third-party modules for wasip1")
+	}
+	dir := t.TempDir()
+	src := fmt.Sprintf("package main\n\nimport _ %q\n\nfunc main() {}\n", pkg)
+	for name, body := range map[string]string{
+		"go.mod":  fmt.Sprintf("module x7probe\n\ngo 1.24\n\nrequire %s %s\n", path, version),
+		"main.go": src,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goRun(t, dir, "mod", "tidy")
+	return dir
+}
+
+// pinned drops the any-version entries (golang.org/x/sys, which the build
+// lists of logrus and goleveldb hold too) from an applied list.
+func pinned(ms []*compat.Module) []*compat.Module {
+	var out []*compat.Module
+	for _, m := range ms {
+		if !m.AnyVersion {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func goRun(t *testing.T, dir string, args ...string) []byte {
+	t.Helper()
+	out, err := goTry(dir, nil, args...)
+	if err != nil {
+		t.Fatalf("go %v: %v\n%s", args, err, out)
+	}
+	return out
+}
+
+func goTry(dir string, env []string, args ...string) ([]byte, error) {
+	cmd := exec.Command(goCmd, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), append([]string{"GOSUMDB=off"}, env...)...)
+	return cmd.CombinedOutput()
+}
+
+func wasip1(dir string, flags []string, pkg string) ([]byte, error) {
+	args := append(append([]string{"build", "-o", os.DevNull}, flags...), pkg)
+	return goTry(dir, []string{"GOOS=wasip1", "GOARCH=wasm"}, args...)
+}
+
+// upstreamBuilds are the X7 entries whose module builds for wasip1 as upstream
+// ships it and fails at run time instead: ristretto's z answers ENOSYS from
+// mmap, which TestRistrettoBadgerUnderHost shows.
+var upstreamBuilds = map[string]bool{"github.com/dgraph-io/ristretto/v2@v2.2.0": true}
+
+// Every X7 entry: the module version does not build for wasip1 as upstream
+// ships it (except upstreamBuilds, which must), compat.Prepare applies the entry (and only that one) to it
+// without touching the module's go.mod or go.sum, and with the overlay the
+// package builds, in both layouts.
+func TestX7EntriesBuild(t *testing.T) {
+	n := 0
+	for i := range compat.Modules {
+		m := &compat.Modules[i]
+		if m.Kind == "" || m.AnyVersion {
+			continue // an X2 entry, tested by the bbolt and raft tests; an any-version one, by xsys_test.go
+		}
+		n++
+		t.Run(m.Path+"@"+m.Version, func(t *testing.T) {
+			if len(m.Census) == 0 || m.Note == "" {
+				t.Errorf("entry names no census rows or has no note")
+			}
+			switch m.Kind {
+			case "stub", "route", "retag", "add":
+			default:
+				t.Errorf("Kind %q is not a scope rule", m.Kind)
+			}
+			dir := x7Module(t, m.Path, m.Version, x7Pkg(m))
+			pkg := x7Pkg(m)
+			out, err := wasip1(dir, nil, pkg)
+			switch builds := upstreamBuilds[m.Path+"@"+m.Version]; {
+			case builds && err != nil:
+				t.Fatalf("listed in upstreamBuilds but does not build for wasip1 without the overlay: %v\n%s", err, out)
+			case !builds && err == nil:
+				t.Fatalf("builds for wasip1 without the overlay, so the entry is unneeded:\n%s", out)
+			}
+			goModBefore, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
+			goSumBefore, _ := os.ReadFile(filepath.Join(dir, "go.sum"))
+			p := compat.Prepare(goCmd, dir, "", t.TempDir())
+			// Other entries may apply too: go-sockaddr v1.0.7's build list
+			// holds speakeasy v0.1.0, which has its own entry.
+			var ap []*compat.Module
+			for _, a := range pinned(p.Applied) {
+				if a.Path == m.Path {
+					ap = append(ap, a)
+				}
+			}
+			if p.Note != "" || len(ap) != 1 || ap[0] != m || len(p.Skipped) != 0 {
+				t.Fatalf("Prepare: note %q, applied %d, skipped %v", p.Note, len(p.Applied), p.Skipped)
+			}
+			if out, err := wasip1(dir, p.Flags(), pkg); err != nil {
+				t.Fatalf("does not build with the overlay: %v\n%s", err, out)
+			}
+			// mangosim build -o uses the VirtualRoot layout, where the package
+			// directory is not on disk: a package with an assembly file for
+			// wasip1 fails there (asm runs in it) and builds with copies.
+			if g := compat.PrepareGuest(goCmd, dir, "", t.TempDir()); g.Note != "" {
+				t.Fatalf("PrepareGuest: note %q", g.Note)
+			} else if out, err := wasip1(dir, g.Flags(), pkg); err != nil {
+				t.Fatalf("does not build with the guest overlay (VirtualRoot): %v\n%s", err, out)
+			}
+			goModAfter, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
+			goSumAfter, _ := os.ReadFile(filepath.Join(dir, "go.sum"))
+			if !bytes.Equal(goModBefore, goModAfter) || !bytes.Equal(goSumBefore, goSumAfter) {
+				t.Error("Prepare changed go.mod or go.sum")
+			}
+		})
+	}
+	if n != 17 {
+		t.Errorf("only %d X7 entries; want 17: sockaddr 2, logrus 5, goleveldb 2, speakeasy 2, go-kit/log 1, etcd fileutil 1, go-systemd journal 1, ristretto 1, pebble 1, procfs 1", n)
+	}
+}
+
+// A version of a module compat has an entry for, but not at that version, is
+// refused: Prepare (mangosim build) applies nothing and reports the version and
+// the supported ones for Explain, and the build fails as upstream's does.
+func TestX7UnpinnedVersionRefused(t *testing.T) {
+	const path, ver = "github.com/sirupsen/logrus", "v1.7.0"
+	dir := x7Module(t, path, ver, path)
+	// X2's strict Resolve does not fail on an X7 module at an unknown version
+	// (raft's build list holds logrus v1.6.0), it applies nothing for it.
+	found, err := compat.Resolve(goCmd, dir, "")
+	nfound := 0
+	for m := range found {
+		if !m.AnyVersion {
+			nfound++
+		}
+	}
+	if err != nil || nfound != 0 {
+		t.Errorf("Resolve: %v, %d found", err, nfound)
+	}
+	p := compat.Prepare(goCmd, dir, "", t.TempDir())
+	if len(pinned(p.Applied)) != 0 {
+		t.Errorf("Prepare applied %d entries to an unpinned version", len(p.Applied))
+	}
+	if len(p.Skipped) != 1 || p.Skipped[0].Version != ver {
+		t.Fatalf("skipped %v", p.Skipped)
+	}
+	msg := p.Explain(path)
+	if !strings.Contains(msg, ver) || !strings.Contains(msg, "v1.9.3") || !strings.Contains(msg, "not for") {
+		t.Errorf("Explain: %q", msg)
+	}
+	if out, err := wasip1(dir, p.Flags(), path); err == nil {
+		t.Errorf("the unpinned version builds with no overlay?\n%s", out)
+	}
+}
+
+// An upstream file that no longer matches the entry's pin is refused: no
+// overlay, and Explain says the entry was not applied and why.
+func TestX7PinMismatchRefused(t *testing.T) {
+	const path, ver = "github.com/sirupsen/logrus", "v1.9.3"
+	dir := x7Module(t, path, ver, path)
+	i := -1
+	for j := range compat.Modules {
+		if compat.Modules[j].Path == path && compat.Modules[j].Version == ver {
+			i = j
+		}
+	}
+	if i < 0 {
+		t.Fatal("no entry")
+	}
+	saved := compat.Modules[i]
+	t.Cleanup(func() { compat.Modules[i] = saved })
+	bad := saved
+	bad.Pin = map[string]string{"terminal_check_no_terminal.go": strings.Repeat("0", 64)}
+	compat.Modules[i] = bad
+	p := compat.Prepare(goCmd, dir, "", t.TempDir())
+	if len(p.Applied) != 0 || p.Flags() != nil || !strings.Contains(p.Note, "upstream sha256") {
+		t.Fatalf("Prepare: applied %d, note %q", len(p.Applied), p.Note)
+	}
+	if msg := p.Explain(path); !strings.Contains(msg, "not applied") || !strings.Contains(msg, "upstream sha256") {
+		t.Errorf("Explain: %q", msg)
+	}
+}
+
+// A vendored build: the go command ignores -modfile there but lets an overlay
+// edit the vendored files, so Prepare pins against the vendored bytes and
+// edits them in place.
+func TestX7Vendor(t *testing.T) {
+	const path, ver = "github.com/sirupsen/logrus", "v1.9.3"
+	dir := x7Module(t, path, ver, path)
+	goRun(t, dir, "mod", "vendor")
+	p := compat.Prepare(goCmd, dir, "", t.TempDir())
+	if p.Note != "" || len(pinned(p.Applied)) != 1 || p.Build.Modfile != "" || p.Build.Overlay == "" {
+		t.Fatalf("Prepare: %+v", p)
+	}
+	if out, err := wasip1(dir, p.Flags(), path); err != nil {
+		t.Fatalf("vendored build with the overlay: %v\n%s", err, out)
+	}
+	if _, err := wasip1(dir, nil, path); err == nil {
+		t.Error("the vendored module builds without the overlay")
+	}
+}
+
+// Explain needs no module: an applied entry, a skipped version, and a
+// package compat knows nothing about.
+func TestExplain(t *testing.T) {
+	m := &compat.Modules[len(compat.Modules)-1]
+	p := compat.Prep{Applied: []*compat.Module{m}, Skipped: []compat.Skipped{{Path: "github.com/sirupsen/logrus", Version: "v1.7.0", Supported: "v1.9.3"}}}
+	if s := p.Explain(m.Path + "/sub"); !strings.Contains(s, "is applied") || !strings.Contains(s, m.Kind) {
+		t.Errorf("applied: %q", s)
+	}
+	if s := p.Explain("github.com/sirupsen/logrus/hooks/test"); !strings.Contains(s, "v1.7.0") {
+		t.Errorf("skipped: %q", s)
+	}
+	p.Skipped = append(p.Skipped, compat.Skipped{Path: "example.com/main", Supported: "v1.0.0", Main: true})
+	if s := p.Explain("example.com/main/pkg"); !strings.Contains(s, "module being built") || strings.Contains(s, "this build uses") {
+		t.Errorf("main module: %q", s)
+	}
+	if s := p.Explain("example.com/other"); s != "" {
+		t.Errorf("unknown package: %q", s)
+	}
+	if s := p.Explain("github.com/sirupsen/logrusx"); s != "" {
+		t.Errorf("prefix that is not a subpackage: %q", s)
+	}
+}
+
+func TestMergeOverlays(t *testing.T) {
+	d := t.TempDir()
+	w := func(name, body string) string {
+		p := filepath.Join(d, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a := w("a.json", `{"Replace":{"/x":"/a","/shared":"/s"}}`)
+	b := w("b.json", `{"Replace":{"/y":"/b","/shared":"/s"}}`)
+	c := w("c.json", `{"Replace":{"/x":"/other"}}`)
+	out := filepath.Join(d, "m.json")
+	if err := compat.MergeOverlays(out, a, b); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(out)
+	for _, want := range []string{`"/x": "/a"`, `"/y": "/b"`, `"/shared": "/s"`} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("merged overlay lacks %s:\n%s", want, got)
+		}
+	}
+	if err := compat.MergeOverlays(out, a, c); err == nil || !strings.Contains(err.Error(), "conflict") {
+		t.Errorf("conflicting overlays: %v", err)
+	}
+}
+
+// goleveldb's own storage tests, including the locking ones (a second opener
+// of a locked database in the same node must fail, a read-only one must
+// share), pass under the mangosim host on the simulated disk with the entry's
+// flock overlay.
+func TestX7GoleveldbStorageTests(t *testing.T) {
+	const path, ver = "github.com/syndtr/goleveldb", "v1.0.0"
+	pkg := path + "/leveldb/storage"
+	dir := x7Module(t, path, ver, pkg)
+	p := compat.Prepare(goCmd, dir, "", t.TempDir())
+	if p.Note != "" || len(pinned(p.Applied)) != 1 {
+		t.Fatalf("Prepare: %+v", p)
+	}
+	out := filepath.Join(t.TempDir(), "storage.test")
+	args := append(append([]string{"test", "-c", "-o", out}, p.Flags()...), pkg)
+	if b, err := goTry(dir, []string{"GOOS=wasip1", "GOARCH=wasm"}, args...); err != nil {
+		t.Fatalf("go %v: %v\n%s", args, err, b)
+	}
+	wasm, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := runTests(t, wasm, `^(TestFileStorage_.*|TestMemStorage.*)$`)
+	for _, want := range []string{"TestFileStorage_Locking", "TestFileStorage_ReadOnlyLocking", "TestFileStorage_Meta"} {
+		if !bytes.Contains(tr, []byte("--- PASS: "+want)) {
+			t.Errorf("%s did not pass:\n%s", want, tail(tr, 30))
+		}
+	}
+}

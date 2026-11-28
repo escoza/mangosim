@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+mangosim: compile error: fx/realerror: undefined: nope at realerror/realerror.go:5:23: also fails for $HOST, so this is not a mangosim limit
+mangosim: fails natively only: fx/nativeonly: compile error: cannot use "x" (untyped string constant) as int value in return statement at nativeonly/nativeonly_other.go:6:23: the $HOST build fails here and the wasip1 build does not report it, so it decides no exit code
+--- stderr

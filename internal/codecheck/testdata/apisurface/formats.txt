@@ -1,0 +1,110 @@
+# Stable file formats (docs/compatibility.md). Regenerate: go test ./internal/codecheck -run TestStableFormats -update
+const headerPrefix = "# mangosim-trace-header "
+const HeaderVersion = 1
+const PlanFormat = "mangosim-fault-plan"
+const PlanVersion = 1
+Header.Version json="version" type=int omitempty
+Header.GuestSHA256 json="guest_sha256" type=string
+Header.Host json="host" type=string
+Header.Go json="go" type=string
+Header.Seed json="seed" type=uint64
+Header.Args json="args" type=[]string
+Header.TraceSHA256 json="trace_sha256" type=string omitempty
+Header.Target json="target" type=string omitempty
+Header.Replay json="replay" type=string omitempty
+Header.UDP json="udp" type=string omitempty
+Header.Plan json="plan" type=*Plan omitempty
+Header.Env json="env" type=[]string omitempty
+Header.Exec json="exec" type=map[string]string omitempty
+Header.Fork json="fork" type=*ForkInfo omitempty
+Header.Swarm json="swarm" type=*SwarmChoice omitempty
+Header.Liveness json="liveness" type=*LivenessSpec omitempty
+Header.Supervisor json="supervisor" type=*SupervisorSpec omitempty
+Header.Sched json="sched" type=string omitempty
+Header.Yield json="yield" type=uint32 omitempty
+Header.Disk json="disk" type=string omitempty
+Plan.Format json="format" type=string
+Plan.Version json="version" type=int
+Plan.Target json="target" type=string omitempty
+Plan.Seed json="seed" type=uint64
+Plan.Args json="args" type=[]string omitempty
+Plan.Gen json="generator" type=*PlanGen omitempty
+Plan.Derived json="derived" type=bool omitempty
+Plan.Note json="note" type=string omitempty
+Plan.Faults json="faults" type=[]FaultEvent
+Plan.Liveness json="liveness" type=*LivenessSpec omitempty
+Plan.Supervisor json="supervisor" type=*SupervisorSpec omitempty
+ForkInfo.Base json="base" type=uint64
+ForkInfo.At json="at" type=string
+ForkInfo.Seed json="seed" type=uint64
+SwarmChoice.Modes json="modes" type=[]string omitempty
+SwarmChoice.EIO json="eio" type=float64 omitempty
+SwarmChoice.ENOSPC json="enospc" type=float64 omitempty
+SwarmChoice.LostFsync json="lostfsync" type=float64 omitempty
+SwarmChoice.Drop json="drop" type=float64 omitempty
+SwarmChoice.FsyncLat json="fsynclat" type=time.Duration omitempty
+SwarmChoice.FsyncErr json="fsyncerr" type=disk.FsyncErrMode omitempty
+SwarmChoice.TornProfile json="tornprofile" type=disk.TornProfileMode omitempty
+SwarmChoice.Sched json="sched" type=string omitempty
+SwarmChoice.Faults json="faults" type=int
+SwarmChoice.Servers json="servers" type=int
+SwarmChoice.Clients json="clients" type=int
+SwarmChoice.Mix json="mix" type=FaultMix
+LivenessSpec.At json="at" type=Dur
+LivenessSpec.Bound json="bound" type=Dur
+LivenessSpec.Core json="core" type=[]int omitempty
+SupervisorSpec.Delay json="delay" type=Dur
+SupervisorSpec.Max json="max" type=int
+SupervisorSpec.Interval json="interval" type=Dur omitempty
+PlanGen: custom MarshalJSON
+PlanGen: custom UnmarshalJSON
+PlanGen: wire form planGenJSON
+PlanGen.Faults json="faults" type=int
+PlanGen.Servers json="servers" type=int
+PlanGen.From json="-" type=Dur
+PlanGen.To json="-" type=Dur
+PlanGen.Mix json="mix" type=FaultMix
+FaultEvent.ID json="id" type=int
+FaultEvent.At json="at" type=Dur
+FaultEvent.Kind json="kind" type=string
+FaultEvent.Nodes json="nodes" type=[]int omitempty
+FaultEvent.Dur json="dur" type=Dur omitempty
+FaultEvent.Durs json="durs" type=[]Dur omitempty
+FaultEvent.OneWay json="oneway" type=bool omitempty
+FaultEvent.Mono json="mono" type=Dur omitempty
+FaultEvent.Real json="real" type=Dur omitempty
+FaultEvent.Factor json="factor" type=int omitempty
+FaultEvent.Op json="op" type=int omitempty
+FaultEvent.Path json="path" type=string omitempty
+FaultEvent.From json="from" type=int64 omitempty
+FaultEvent.To json="to" type=int64 omitempty
+FaultEvent.Path2 json="path2" type=string omitempty
+disk.FsyncErrMode: MarshalText (a JSON string)
+disk.FsyncErrMode: UnmarshalText (from a JSON string)
+disk.FsyncErrMode: type uint8
+disk.TornProfileMode: MarshalText (a JSON string)
+disk.TornProfileMode: UnmarshalText (from a JSON string)
+disk.TornProfileMode: type uint8
+FaultMix.Partition json="Partition" type=int
+FaultMix.OneWay json="OneWay" type=int
+FaultMix.IsolateLeader json="IsolateLeader" type=int
+FaultMix.Kill json="Kill" type=int
+FaultMix.PowerLoss json="PowerLoss" type=int
+FaultMix.PowerLossAll json="PowerLossAll" type=int
+FaultMix.Pause json="Pause" type=int
+FaultMix.ClockStep json="ClockStep" type=int
+FaultMix.SlowDisk json="SlowDisk" type=int
+FaultMix.DiskFull json="DiskFull" type=int
+FaultMix.BadRange json="BadRange" type=int
+FaultMix.FSReadonly json="FSReadonly" type=int
+FaultMix.FSShutdown json="FSShutdown" type=int
+FaultMix.SlowIO json="SlowIO" type=int omitempty
+FaultMix.CrossFile json="CrossFile" type=int omitempty
+Dur: custom MarshalJSON
+Dur: custom UnmarshalJSON
+Dur: type time.Duration
+planGenJSON.Faults json="faults" type=int
+planGenJSON.Servers json="servers" type=int
+planGenJSON.From json="from" type=Dur
+planGenJSON.To json="to" type=Dur
+planGenJSON.Mix json="mix" type=FaultMix

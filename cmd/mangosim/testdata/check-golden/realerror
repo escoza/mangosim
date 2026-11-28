@@ -1,0 +1,4 @@
+exit 1
+--- stdout
+mangosim: compile error: fx/realerror: undefined: nope at realerror/realerror.go:5:23: also fails for $HOST, so this is not a mangosim limit
+--- stderr

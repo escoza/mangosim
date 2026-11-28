@@ -1,0 +1,74 @@
+# Stable Go API (docs/compatibility.md). Regenerate: go test ./internal/codecheck -run TestAPISurface -update
+[all]
+const ReplayClean ReplayStatus = 0
+const ReplayDiffers ReplayStatus = 3
+const ReplayInconclusive ReplayStatus = 4
+const ReplayRefused ReplayStatus = 2
+const ReplayViolates ReplayStatus = 1
+embed Result *host.Result
+field Failure.Replay string
+field Failure.Seed uint64
+field Failure.Trace string
+field Failure.Violations []checker.Violation
+field Line.At time.Duration
+field Line.Inc int
+field Line.Node int
+field Line.Text string
+field Options.A uint64
+field Options.B uint64
+field Options.Jobs int
+field Options.Out string
+field Report.Dir string
+field Report.Errors []SeedError
+field Report.Failures []Failure
+field Report.FaultRuns int
+field Report.FaultSeeds map[string]int
+field Report.Inconclusive []Failure
+field Report.Runs int
+field Report.Scenario string
+field Report.Wall time.Duration
+field Result.Seed uint64
+field Scenario.Args func(id int) []string
+field Scenario.Check []Check
+field Scenario.Faults bool
+field Scenario.Guest string
+field Scenario.Kills int
+field Scenario.Kit *checker.KitConfig
+field Scenario.Name string
+field Scenario.Nodes int
+field Scenario.Partitions int
+field Scenario.Servers int
+field Scenario.Stop time.Duration
+field Scenario.Timeout time.Duration
+field Scenario.Tune func(c *host.Config)
+field SeedError.Err string
+field SeedError.Seed uint64
+func (*Result) Lines(prefix string) []Line
+func (ReplayStatus) ExitCode() int
+func (ReplayStatus) String() string
+func AtMostOnce(prefix string) Check
+func Build(guest string) ([]byte, error)
+func CacheDir() (string, error)
+func Converge(r *Result) []string
+func EnvOptions() (Options, error)
+func Run(t TB, s Scenario)
+func Sweep(s Scenario, o Options) (*Report, error)
+method TB.Errorf(format string, args ...any)
+method TB.Helper()
+method TB.Logf(format string, args ...any)
+method TB.Name() string
+type Check func(r *Result) []string
+type Failure struct
+type Line struct
+type Options struct
+type ReplayStatus int
+type Report struct
+type Result struct
+type Scenario struct
+type SeedError struct
+type TB interface
+reaches:
+Failure.Violations -> checker.Violation
+Result.Result -> host.Result
+Scenario.Kit -> checker.KitConfig
+Scenario.Tune -> host.Config

@@ -1,0 +1,29 @@
+exit 2
+--- stdout
+--- stderr
+usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] <trace>
+       mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]
+       mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]
+       mangosim replay <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
+  -at duration
+    	experimental: with -from: the branch point, virtual time (the first scheduler point at or after it, once every node has booted)
+  -branch A:B
+    	experimental: with -from: fork the seeds A:B from the branch point, each re-seeded, and write each as a fork trace (-out). Forks are not seeds
+  -cache string
+    	persistent wazero compilation cache dir
+  -from FILE
+    	experimental: resume the raft trace FILE from a mid-run state: run its seed to -at, snapshot, and check the resumed run reproduces the rest of the trace
+  -no-relax-check
+    	experimental: do not replay a violating raft trace with the realistic torn rule (-tornprofile ordered in place of posix) to tag it survives, strict-only (likely model artefact; confirm with a causal A/B) or n/a
+  -out DIR
+    	experimental: with -from -branch: the DIR for the fork traces
+  -rate
+    	experimental: with -from -branch: print the snapshot cost and the fork rate
+  -sched
+    	experimental: with -from: trace scheduler steps in the resumed part only (the comparison then ignores the run lines)
+  -stop duration
+    	experimental: with -from: stop the resumed part at this virtual time (the comparison covers the trace before it)
+  -strict-host
+    	refuse (exit 2) a trace written by a different host build or Go toolchain, instead of replaying with a warning
+  -wasm string
+    	guest module (default: raft.wasm near the trace, in the working directory, or /raft.wasm)

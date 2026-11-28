@@ -1,0 +1,5 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/limext: mmap: undefined: syscall.Mmap at limext/limext.go:5:27 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+mangosim: fails natively only: fx/limext_test: compile error: cannot use "x" (untyped string constant) as int value in variable declaration at limext/limext_ext_linux_test.go:3:13: the $HOST build fails here and the wasip1 build does not report it, so it decides no exit code
+--- stderr

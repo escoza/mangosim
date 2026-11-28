@@ -1,0 +1,9 @@
+# EXPECT: what the readers must say about this run; hand-written (see ../README.md)
+verdict inconclusive
+seed 1
+client_ops 88
+analyse n=1 clean=0 viol=0 inconc=1 err=0 noops=0 zviol=0 usage=0 total=1 opsmin=88 opsmed=88
+report clean seeds=0  bad seeds (violations)=0 (0.00% of distinct)
+report inconclusive seeds (no violation, a check could not decide; NOT bad)=1
+report convergence unchecked  lowest=1
+report stream unavailable (no quorum)  lowest=1

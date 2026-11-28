@@ -1,0 +1,315 @@
+0 defaults Servers=5
+0 zero Servers=5 Faults=6 FS=ext4 FsyncErr=linux
+1 defaults Servers=5 Faults=0 Torn=false FS=posix FsyncErr=posix
+1 zero Servers=5
+2 defaults Faults=2
+2 zero Servers=3 Faults=2 FS=ext4 FsyncErr=linux
+3 defaults Faults=2 Torn=false FS=posix FsyncErr=posix
+3 zero Servers=3 Faults=2
+4 defaults Bugs=nosync
+4 zero Servers=3 Faults=6 Bugs=nosync FS=ext4 FsyncErr=linux
+5 defaults Faults=0 Bugs=nosync Torn=false FS=posix FsyncErr=posix
+5 zero Servers=3 Bugs=nosync
+6 defaults Torn=false
+6 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+7 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+7 zero Servers=3
+8 defaults LostFsync=0.1
+8 zero Servers=3 Faults=6 LostFsync=0.1 FS=ext4 FsyncErr=linux
+9 defaults Faults=0 Torn=false LostFsync=0.1 FS=posix FsyncErr=posix
+9 zero Servers=3 LostFsync=0.1
+10 defaults EIO=0.01
+10 zero Servers=3 Faults=6 FS=ext4 EIO=0.01 FsyncErr=linux
+11 defaults Faults=0 Torn=false FS=posix EIO=0.01 FsyncErr=posix
+11 zero Servers=3 EIO=0.01
+12 defaults ENOSPC=0.01
+12 zero Servers=3 Faults=6 FS=ext4 ENOSPC=0.01 FsyncErr=linux
+13 defaults Faults=0 Torn=false FS=posix ENOSPC=0.01 FsyncErr=posix
+13 zero Servers=3 ENOSPC=0.01
+14 defaults FsyncLat=1ms
+14 zero Servers=3 Faults=6 FS=ext4 FsyncLat=1ms FsyncErr=linux
+15 defaults Faults=0 Torn=false FS=posix FsyncLat=1ms FsyncErr=posix
+15 zero Servers=3 FsyncLat=1ms
+16 defaults FsyncErr=posix
+16 zero Servers=3 Faults=6 FS=ext4
+17 defaults Faults=0 Torn=false FS=posix
+17 zero Servers=3 FsyncErr=linux
+18 defaults TornProfile=ordered
+18 zero error resolve: -tornprofile ordered needs -torn: with -torn=false no crash tears
+19 defaults Faults=0 FS=posix FsyncErr=posix TornProfile=ordered
+19 zero error resolve: -tornprofile ordered needs -torn: with -torn=false no crash tears
+20 defaults Drop=0.01
+20 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Drop=0.01
+21 defaults Faults=0 Torn=false FS=posix FsyncErr=posix Drop=0.01
+21 zero Servers=3 Drop=0.01
+22 defaults PartDrops=true
+22 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux PartDrops=true
+23 defaults Faults=0 Torn=false FS=posix FsyncErr=posix PartDrops=true
+23 zero Servers=3 PartDrops=true
+24 defaults NetClose=linux
+24 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux NetClose=linux
+25 defaults Faults=0 Torn=false FS=posix FsyncErr=posix NetClose=linux
+25 zero Servers=3 NetClose=linux
+26 defaults PowerLoss=silent
+26 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux PowerLoss=silent
+27 defaults Faults=0 Torn=false FS=posix FsyncErr=posix PowerLoss=silent
+27 zero Servers=3 PowerLoss=silent
+28 defaults PowerLoss=silent KeepAlive=40s
+28 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux PowerLoss=silent KeepAlive=40s
+29 defaults Faults=0 Torn=false FS=posix FsyncErr=posix PowerLoss=silent KeepAlive=40s
+29 zero Servers=3 PowerLoss=silent KeepAlive=40s
+30 defaults ClockCharge=1µs
+30 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux ClockCharge=1µs
+31 defaults Faults=0 Torn=false FS=posix FsyncErr=posix ClockCharge=1µs
+31 zero Servers=3 ClockCharge=1µs
+32 defaults ClockPhase=seed
+32 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux ClockPhase=seed
+33 defaults Faults=0 Torn=false FS=posix FsyncErr=posix ClockPhase=seed
+33 zero Servers=3 ClockPhase=seed
+34 defaults ReadLat=1ms
+34 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux ReadLat=1ms
+35 defaults Faults=0 Torn=false FS=posix FsyncErr=posix ReadLat=1ms
+35 zero Servers=3 ReadLat=1ms
+36 defaults WriteLat=1ms
+36 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux WriteLat=1ms
+37 defaults Faults=0 Torn=false FS=posix FsyncErr=posix WriteLat=1ms
+37 zero Servers=3 WriteLat=1ms
+38 defaults OpLat=1ms
+38 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux OpLat=1ms
+39 defaults Faults=0 Torn=false FS=posix FsyncErr=posix OpLat=1ms
+39 zero Servers=3 OpLat=1ms
+40 defaults SpinYield=50ms
+40 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux SpinYield=50ms
+41 defaults Faults=0 Torn=false FS=posix FsyncErr=posix SpinYield=50ms
+41 zero Servers=3 SpinYield=50ms
+42 defaults Sched=fifo
+42 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Sched=fifo
+43 defaults Faults=0 Torn=false FS=posix FsyncErr=posix Sched=fifo
+43 zero Servers=3 Sched=fifo
+44 defaults Yield=10
+44 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Yield=10
+45 defaults Faults=0 Torn=false FS=posix FsyncErr=posix Yield=10
+45 zero Servers=3 Yield=10
+46 defaults GetPut=true
+46 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux GetPut=true
+47 defaults Faults=0 Torn=false FS=posix FsyncErr=posix GetPut=true
+47 zero Servers=3 GetPut=true
+48 defaults Ext4=true
+48 zero Servers=3 Faults=6 Ext4=true FS=ext4 FsyncErr=linux
+49 defaults Faults=0 Torn=false Ext4=true FS=posix FsyncErr=posix
+49 zero Servers=3 Ext4=true
+50 defaults FS=xfs
+50 zero Servers=3 Faults=6 FS=xfs FsyncErr=linux
+51 defaults Faults=0 Torn=false FS=xfs FsyncErr=posix
+51 zero Servers=3 FS=xfs
+52 defaults ReadMode=log
+52 zero Servers=3 Faults=6 FS=ext4 ReadMode=log FsyncErr=linux
+53 defaults Faults=0 Torn=false FS=posix ReadMode=log FsyncErr=posix
+53 zero Servers=3 ReadMode=log
+54 defaults Mix={Partition:1 OneWay:0 IsolateLeader:0 Kill:0 PowerLoss:0 PowerLossAll:0 Pause:0 ClockStep:0 SlowDisk:0 DiskFull:0 BadRange:0 FSReadonly:0 FSShutdown:0 SlowIO:0 CrossFile:0} MixSpec=partition=1
+54 zero Servers=3 Faults=6 FS=ext4 Mix={Partition:1 OneWay:0 IsolateLeader:0 Kill:0 PowerLoss:0 PowerLossAll:0 Pause:0 ClockStep:0 SlowDisk:0 DiskFull:0 BadRange:0 FSReadonly:0 FSShutdown:0 SlowIO:0 CrossFile:0} MixSpec=partition=1 FsyncErr=linux
+55 defaults Faults=0 Torn=false FS=posix Mix={Partition:1 OneWay:0 IsolateLeader:0 Kill:0 PowerLoss:0 PowerLossAll:0 Pause:0 ClockStep:0 SlowDisk:0 DiskFull:0 BadRange:0 FSReadonly:0 FSShutdown:0 SlowIO:0 CrossFile:0} MixSpec=partition=1 FsyncErr=posix
+55 zero Servers=3 Mix={Partition:1 OneWay:0 IsolateLeader:0 Kill:0 PowerLoss:0 PowerLossAll:0 Pause:0 ClockStep:0 SlowDisk:0 DiskFull:0 BadRange:0 FSReadonly:0 FSShutdown:0 SlowIO:0 CrossFile:0} MixSpec=partition=1
+56 defaults ExtraArgs=[-x]
+56 zero Servers=3 Faults=6 FS=ext4 ExtraArgs=[-x] FsyncErr=linux
+57 defaults Faults=0 Torn=false FS=posix ExtraArgs=[-x] FsyncErr=posix
+57 zero Servers=3 ExtraArgs=[-x]
+58 defaults StopAt=30s
+58 zero Servers=3 Faults=6 FS=ext4 StopAt=30s FsyncErr=linux
+59 defaults Faults=0 Torn=false FS=posix StopAt=30s FsyncErr=posix
+59 zero Servers=3 StopAt=30s
+60 defaults GOGC=400
+60 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux GOGC=400
+61 defaults Faults=0 Torn=false FS=posix FsyncErr=posix GOGC=400
+61 zero Servers=3 GOGC=400
+62 defaults MemMiB=64
+62 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux MemMiB=64
+63 defaults Faults=0 Torn=false FS=posix FsyncErr=posix MemMiB=64
+63 zero Servers=3 MemMiB=64
+64 defaults Liveness=true
+64 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Liveness=true
+65 defaults Faults=0 Torn=false FS=posix FsyncErr=posix Liveness=true
+65 zero Servers=3 Liveness=true
+66 defaults Liveness=true LivenessAt=15s
+66 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Liveness=true LivenessAt=15s
+67 defaults Faults=0 Torn=false FS=posix FsyncErr=posix Liveness=true LivenessAt=15s
+67 zero Servers=3 Liveness=true LivenessAt=15s
+68 defaults Liveness=true LivenessBound=8s
+68 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Liveness=true LivenessBound=8s
+69 defaults Faults=0 Torn=false FS=posix FsyncErr=posix Liveness=true LivenessBound=8s
+69 zero Servers=3 Liveness=true LivenessBound=8s
+70 defaults RestartOnExit=true
+70 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux RestartOnExit=true
+71 defaults Faults=0 Torn=false FS=posix FsyncErr=posix RestartOnExit=true
+71 zero Servers=3 RestartOnExit=true
+72 defaults RestartOnExit=true RestartDelay=1s
+72 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux RestartOnExit=true RestartDelay=1s
+73 defaults Faults=0 Torn=false FS=posix FsyncErr=posix RestartOnExit=true RestartDelay=1s
+73 zero Servers=3 RestartOnExit=true RestartDelay=1s
+74 defaults RestartOnExit=true RestartMax=2
+74 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux RestartOnExit=true RestartMax=2
+75 defaults Faults=0 Torn=false FS=posix FsyncErr=posix RestartOnExit=true RestartMax=2
+75 zero Servers=3 RestartOnExit=true RestartMax=2
+76 defaults RestartOnExit=true RestartInterval=2s
+76 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux RestartOnExit=true RestartInterval=2s
+77 defaults Faults=0 Torn=false FS=posix FsyncErr=posix RestartOnExit=true RestartInterval=2s
+77 zero Servers=3 RestartOnExit=true RestartInterval=2s
+78 defaults Swarm=true
+78 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Swarm=true
+79 defaults Faults=0 Torn=false FS=posix FsyncErr=posix Swarm=true
+79 zero Servers=3 Swarm=true
+80 defaults Swarm=true SwarmModes=[fsyncerr]
+80 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Swarm=true SwarmModes=[fsyncerr]
+81 defaults Faults=0 Torn=false FS=posix FsyncErr=posix Swarm=true SwarmModes=[fsyncerr]
+81 zero Servers=3 Swarm=true SwarmModes=[fsyncerr]
+82 defaults Picks=[{Node:1 Op:3 Errno:disk errno 0}]
+82 zero Servers=3 Faults=6 FS=ext4 Picks=[{Node:1 Op:3 Errno:disk errno 0}] FsyncErr=linux
+83 defaults Faults=0 Torn=false FS=posix Picks=[{Node:1 Op:3 Errno:disk errno 0}] FsyncErr=posix
+83 zero Servers=3 Picks=[{Node:1 Op:3 Errno:disk errno 0}]
+84 defaults 
+84 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+85 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+85 zero Servers=3
+86 defaults 
+86 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+87 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+87 zero Servers=3
+88 defaults 
+88 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+89 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+89 zero Servers=3
+90 defaults 
+90 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+91 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+91 zero Servers=3
+92 defaults 
+92 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+93 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+93 zero Servers=3
+94 defaults 
+94 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+95 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+95 zero Servers=3
+96 defaults 
+96 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+97 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+97 zero Servers=3
+98 defaults 
+98 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+99 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+99 zero Servers=3
+100 defaults 
+100 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+101 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+101 zero Servers=3
+102 defaults 
+102 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+103 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+103 zero Servers=3
+104 defaults 
+104 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+105 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+105 zero Servers=3
+106 defaults 
+106 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+107 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+107 zero Servers=3
+108 defaults 
+108 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+109 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+109 zero Servers=3
+110 defaults 
+110 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+111 defaults Faults=0 Torn=false FS=posix FsyncErr=posix
+111 zero Servers=3
+112 defaults Servers=5 Faults=2 Bugs=nosync LostFsync=0.1 Ext4=true FS=xfs Mix={Partition:1 OneWay:0 IsolateLeader:0 Kill:0 PowerLoss:0 PowerLossAll:0 Pause:0 ClockStep:0 SlowDisk:0 DiskFull:0 BadRange:0 FSReadonly:0 FSShutdown:0 SlowIO:0 CrossFile:0} MixSpec=partition=1 ReadMode=log StopAt=30s ExtraArgs=[-x] Picks=[{Node:1 Op:3 Errno:disk errno 0}] EIO=0.01 ENOSPC=0.01 FsyncLat=1ms FsyncErr=posix TornProfile=ordered Drop=0.01 PartDrops=true NetClose=linux PowerLoss=silent KeepAlive=40s ClockCharge=1µs ClockPhase=seed SpinYield=50ms ReadLat=1ms WriteLat=1ms OpLat=1ms Sched=fifo Yield=10 GetPut=true GOGC=400 MemMiB=64 Swarm=true SwarmModes=[fsyncerr] Liveness=true LivenessAt=15s LivenessBound=8s RestartOnExit=true RestartDelay=1s RestartMax=2 RestartInterval=2s
+112 zero error resolve: -tornprofile ordered needs -torn: with -torn=false no crash tears
+113 defaults Servers=5 Faults=2 Bugs=nosync LostFsync=0.1 Ext4=true FS=xfs Mix={Partition:1 OneWay:0 IsolateLeader:0 Kill:0 PowerLoss:0 PowerLossAll:0 Pause:0 ClockStep:0 SlowDisk:0 DiskFull:0 BadRange:0 FSReadonly:0 FSShutdown:0 SlowIO:0 CrossFile:0} MixSpec=partition=1 ReadMode=log StopAt=30s ExtraArgs=[-x] Picks=[{Node:1 Op:3 Errno:disk errno 0}] EIO=0.01 ENOSPC=0.01 FsyncLat=1ms FsyncErr=posix TornProfile=ordered Drop=0.01 PartDrops=true NetClose=linux PowerLoss=silent KeepAlive=40s ClockCharge=1µs ClockPhase=seed SpinYield=50ms ReadLat=1ms WriteLat=1ms OpLat=1ms Sched=fifo Yield=10 GetPut=true GOGC=400 MemMiB=64 Liveness=true LivenessAt=15s LivenessBound=8s RestartOnExit=true RestartDelay=1s RestartMax=2 RestartInterval=2s
+113 zero error resolve: -tornprofile ordered needs -torn: with -torn=false no crash tears
+114 defaults 
+114 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+115 defaults 
+115 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+116 defaults StopAt=1m0s
+116 zero Servers=3 Faults=6 FS=ext4 StopAt=1m0s FsyncErr=linux
+117 defaults StopAt=1.5s
+117 zero Servers=3 Faults=6 FS=ext4 StopAt=1.5s FsyncErr=linux
+118 defaults 
+118 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+119 defaults Servers=-1
+119 zero Servers=-1 Faults=6 FS=ext4 FsyncErr=linux
+120 defaults Faults=0
+120 zero Servers=3 FS=ext4 FsyncErr=linux
+121 defaults Faults=-1
+121 zero Servers=3 Faults=-1 FS=ext4 FsyncErr=linux
+122 defaults LostFsync=1e-05 EIO=0.000123 ENOSPC=1 Drop=0.1
+122 zero Servers=3 Faults=6 LostFsync=1e-05 FS=ext4 EIO=0.000123 ENOSPC=1 FsyncErr=linux Drop=0.1
+123 defaults 
+123 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+124 defaults 
+124 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+125 defaults FsyncLat=1.5ms ClockCharge=1ns SpinYield=1s
+125 zero Servers=3 Faults=6 FS=ext4 FsyncLat=1.5ms FsyncErr=linux ClockCharge=1ns SpinYield=1s
+126 defaults PowerLoss=silent KeepAlive=-1ns
+126 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux PowerLoss=silent KeepAlive=-1ns
+127 defaults error resolve: -keepalive needs -netpower silent
+127 zero error resolve: -keepalive needs -netpower silent
+128 defaults 
+128 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+129 defaults ReadMode=barrier
+129 zero Servers=3 Faults=6 FS=ext4 ReadMode=barrier FsyncErr=linux
+130 defaults 
+130 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+131 defaults Sched=pct:3
+131 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Sched=pct:3
+132 defaults Yield=100
+132 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Yield=100
+133 defaults Bugs=nosync,leaseread GOGC=off
+133 zero Servers=3 Faults=6 Bugs=nosync,leaseread FS=ext4 FsyncErr=linux GOGC=off
+134 defaults Swarm=true SwarmModes=[fsyncerr tornprofile]
+134 zero error resolve: -swarm-modes tornprofile needs -torn: with -torn=false no crash tears
+135 defaults 
+135 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+136 defaults Liveness=true LivenessAt=15s LivenessBound=8s
+136 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Liveness=true LivenessAt=15s LivenessBound=8s
+137 defaults 
+137 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+138 defaults StopAt=30s Liveness=true LivenessAt=40s
+138 zero Servers=3 Faults=6 FS=ext4 StopAt=30s FsyncErr=linux Liveness=true LivenessAt=40s
+139 defaults Liveness=true
+139 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux Liveness=true
+140 defaults RestartOnExit=true RestartDelay=2s RestartMax=3
+140 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux RestartOnExit=true RestartDelay=2s RestartMax=3
+141 defaults 
+141 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+142 defaults RestartOnExit=true
+142 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux RestartOnExit=true
+143 defaults error resolve: -tornprofile ordered needs -torn: with -torn=false no crash tears
+143 zero error resolve: -tornprofile ordered needs -torn: with -torn=false no crash tears
+144 defaults TornProfile=writeback
+144 zero error resolve: -tornprofile writeback needs -torn: with -torn=false no crash tears
+145 defaults Picks=[{Node:1 Op:2 Errno:disk errno 51} {Node:1 Op:12 Errno:disk errno 0} {Node:3 Op:9 Errno:disk errno 29}]
+145 zero Servers=3 Faults=6 FS=ext4 Picks=[{Node:1 Op:2 Errno:disk errno 51} {Node:1 Op:12 Errno:disk errno 0} {Node:3 Op:9 Errno:disk errno 29}] FsyncErr=linux
+146 defaults FS=posix
+146 zero Servers=3 Faults=6 FsyncErr=linux
+147 defaults 
+147 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+148 defaults FS=xfs
+148 zero Servers=3 Faults=6 FS=xfs FsyncErr=linux
+149 defaults FS=posix FsyncErr=posix
+149 zero Servers=3 Faults=6
+150 defaults FS=xfs FsyncErr=posix
+150 zero Servers=3 Faults=6 FS=xfs
+151 defaults ExtraArgs=[-clients 2 -note=a b]
+151 zero Servers=3 Faults=6 FS=ext4 ExtraArgs=[-clients 2 -note=a b] FsyncErr=linux
+152 defaults 
+152 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+153 defaults Mix={Partition:3 OneWay:0 IsolateLeader:0 Kill:1 PowerLoss:0 PowerLossAll:0 Pause:0 ClockStep:0 SlowDisk:2 DiskFull:0 BadRange:0 FSReadonly:0 FSShutdown:0 SlowIO:0 CrossFile:0} MixSpec=partition=3,kill=1,slowdisk=2
+153 zero Servers=3 Faults=6 FS=ext4 Mix={Partition:3 OneWay:0 IsolateLeader:0 Kill:1 PowerLoss:0 PowerLossAll:0 Pause:0 ClockStep:0 SlowDisk:2 DiskFull:0 BadRange:0 FSReadonly:0 FSShutdown:0 SlowIO:0 CrossFile:0} MixSpec=partition=3,kill=1,slowdisk=2 FsyncErr=linux
+154 defaults Ext4=true PartDrops=true GetPut=true
+154 zero Servers=3 Faults=6 Ext4=true FS=ext4 FsyncErr=linux PartDrops=true GetPut=true
+155 defaults NetClose=linux ClockPhase=seed
+155 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux NetClose=linux ClockPhase=seed
+156 defaults 
+156 zero Servers=3 Faults=6 FS=ext4 FsyncErr=linux
+pairs 4851 sha256 011ee37415099e643cb23944fd7d38d7b04f69ef04839f1023699b13f23b96f0

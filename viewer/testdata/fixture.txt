@@ -1,0 +1,34 @@
+0.000000000 sim   plan partition [0] 1.500000000s..2.500000000s
+0.000000000 sim   plan kill n1 at 3s restart 3.5s
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n2.0  spawn
+0.000000000 n3.0  spawn
+0.000000000 n0.0  listen n0:7000 fd=7
+0.100000000 n0.0  dial n1:7000 conn=1 fd=12 syn@110ms
+0.110000000 net   conn=1 SYN arrived at n1:7000
+0.110000000 n1.0  accept conn=1 fd=12
+0.110000000 net   conn=1 deliver 71B 3920cea4 to n1.0
+0.120000000 net   conn=1 deliver 53B 9d2c4795 to n0.0
+0.400000000 n0.0  | LEADER 2
+0.400000000 n0.0  | APPEND 6 2 0 11111111
+0.500000000 n0.0  | APPEND 7 2 0 aaaaaaaa
+0.500000000 n2.0  | APPEND 7 2 0 bbbbbbbb
+0.510000000 n0.0  | APPEND 8 2 0 cccccccc
+0.510000000 n2.0  | APPEND 8 2 0 dddddddd
+0.600000000 n0.0  | APPLY 7 2 aaaaaaaa
+0.600000000 n2.0  | APPLY 7 2 bbbbbbbb
+0.700000000 n1.0  | LEADER 2
+0.800000000 n3.0  | H inv 1 0 put k0 1.1 n0
+0.900000000 n3.0  | H ok 1 7
+1.000000000 n3.0  | H inv 2 1 get k0 log n1
+1.200000000 n3.0  | H fail 2 notleader n1
+1.300000000 net   drop seg n0->n1 (retransmit after 200ms)
+1.400000000 net   held seg n1->n0 by partition until 2.5s
+2.000000000 sim   isolate-leader n0 oneway=false until 2.4s
+2.100000000 n2.0  PAUSE until 2.6s
+3.000000000 n1.0  KILL
+3.000000000 n1.0  exit 137
+3.500000000 n1.1  spawn
+4.000000000 n0.0  | raft: [WARN]  raft: heartbeat timeout reached
+5.000000000 sim   stop

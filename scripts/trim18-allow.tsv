@@ -1,0 +1,80 @@
+# trim18-allow.tsv: the allow list of sweep12h_test.sh test 18. One entry per line: an exact path
+# relative to the module root (a path in the repo-level tool directory keeps its repo path), a TAB, then the WHOLE failing logical line with leading and trailing whitespace stripped
+# (backslash continuations joined with one space). Compared for equality, path and text: a line
+# that changes at all un-matches its entry and fails the guard, and an entry no failing line uses
+# is stale and fails it too. Lines starting with # are comments. This file is skipped by the scan
+# (it quotes the lines it excuses).
+
+# Guest builds left unflagged on purpose: crossbox.sh's raft-notrim lane (built untrimmed to
+# detect layout-sensitive seeds), census.sh's compile census (output discarded, no artefact
+# is run or hashed) and its header comment describing it.
+lab/probes/gvisornet/census.sh	#   plain  GOOS=wasip1 GOARCH=wasm go build <pkg>
+lab/probes/gvisornet/census.sh	if e=$(GOOS=wasip1 GOARCH=wasm go build "$p" 2>&1); then pr=ok; pass=$((pass+1)); else pr=FAIL; fail=$((fail+1)); fi
+scripts/crossbox.sh	GOOS=wasip1 GOARCH=wasm go build -modfile=targets/raft/modfiles/raft-4c8f61a.mod -o "$OUT/raft-notrim.wasm" ./raftguest || true
+
+# A flagged guest build and an unflagged host build on one logical line: premerge.sh's pin-gate
+# copy of the CI gate line, fanout.py's --cmd docstring example (backslash continuations
+# joined), worker.Dockerfile's warm-cache RUN (guests through gb(), defined there with both
+# flags; the rest are host builds and echo prose).
+.claude/bin/premerge.sh	GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false -modfile="$mf" -o "$t/r.wasm" ./raftguest && go build -o "$t/'"$NAMES_BIN"'" ./'"$NAMES_CMD"' || exit 12
+cloud/fanout.py	python3 -I fanout.py --seeds 1:600 --chunk 100 --ref "$SHA"      --bundle-url "$BUNDLE" --result-url 'file:///out/{job}.result.tar.zst'      --cmd 'go build -o /tmp/mangosim ./cmd/mangosim && GOOS=wasip1 GOARCH=wasm        go build -trimpath -buildvcs=false -modfile=targets/raft/modfiles/raft-4c8f61a.mod -o /tmp/raft.wasm        ./raftguest && /tmp/mangosim raftsim -wasm /tmp/raft.wasm -sweep {a}:{b} -j $PAR        -hashes $OUT/hashes'
+cloud/worker.Dockerfile	RUN set -u;      gb() { GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false "$@"; };      go build ./... || echo "warn: go build ./... failed";      go vet ./... || echo "warn: go vet ./... failed";      gb -o /tmp/guest.wasm ./guest || echo "warn: guest build failed";      for mf in targets/raft/modfiles/raft-*.mod; do gb -modfile="$mf" -o /tmp/raft.wasm ./raftguest || echo "warn: raftguest $mf failed"; done;      go build -o /tmp/mangosim ./cmd/mangosim &&          /tmp/mangosim build -o /tmp/std-guest.wasm ./guest &&          /tmp/mangosim build -o /tmp/std-raft.wasm -modfile=targets/raft/modfiles/raft-4c8f61a.mod ./raftguest || echo "warn: mangosim build (STD=1 path) failed";      rm -rf /tmp/*.wasm /tmp/mangosim;      du -sh /root/.cache/go-build /go/pkg/mod
+
+# Host builds (no GOOS: mangosim, raftsim, natsim and probe binaries, the native guest baseline).
+# They keep their plain argv: -buildvcs=false on a host binary drops its vcs revision, which
+# host.HostVersion writes into every trace header.
+adapters/badger/build.sh	( cd ../.. && "$GO" build -o "$BIN/mangosim" ./cmd/mangosim )
+adapters/bbolt/build.sh	(cd ../.. && $GO build -o "$tmp/mangosim" ./cmd/mangosim)
+adapters/memberlist/build.sh	(cd ../.. && $GO build -o "$tmp/mangosim" ./cmd/mangosim)
+adapters/nats/nb1vs8659.sh	go build -o natsim ./cmd/natsim
+adapters/nsq/build.sh	( cd ../.. && "$GO" build -o "$BIN/mangosim" ./cmd/mangosim )
+adapters/paxi/build.sh	(cd ../.. && $GO build -o "$tmp/mangosim" ./cmd/mangosim)
+adapters/pebble/build.sh	(cd ../.. && $GO build -o "$tmp/mangosim" ./cmd/mangosim)
+adapters/pebble/verify.sh	go build -o "$T/mangosim" ./cmd/mangosim || exit 1
+bench.sh	$GO build -o "$out/guest-native" ./guest
+bench.sh	$GO build -o "$out/mangosim" ./cmd/mangosim
+fastpath/fastbench/artifacts.sh	go build -o "$d/mangosim" ./cmd/mangosim
+fastpath/fastbench/artifacts.sh	go build -o "$d/fastbench" ./fastpath/fastbench
+hashcheck-fastpath.sh	go build -o "$out/mangosim" ./cmd/mangosim
+hashcheck-fastpath.sh	go build -o "$out/fastimports" ./lab/cmd/fastimports
+hashcheck-fastpath.sh	(cd "$basedir" && go build -o "$out/base-mangosim" ./cmd/mangosim &&
+hashcheck.sh	go build -o "$out/mangosim" ./cmd/mangosim
+probes/linux/disk/rerun-e1.sh	go build -o "$S/mangosim" ./cmd/mangosim || exit 1
+lab/probes/native/build-kvspeed.sh	(cd "$here" && "$GO" build -trimpath -o "$OUT/lockhost" ./lockhost)
+lab/probes/native/build-speed.sh	(cd "$here" && "$GO" build -trimpath -o "$OUT/nowloop" ./nowloop && "$GO" build -trimpath $OV -o "$OUT/nowloop-fake" ./nowloop    && "$GO" build -trimpath -o "$OUT/ipcbench" ./ipcbench)
+probes/wakeprobe/run.sh	go build -trimpath -o "$O/wake-native" ./probes/wakeprobe
+scripts/crossbox.sh	go build -o "$BIN/mangosim" ./cmd/mangosim &&
+scripts/crossbox.sh	(cd adapters/nats && go build -o "$BIN/natsim" ./cmd/natsim) || { echo "crossbox: host build failed" >&2; exit 3; }
+lab/scripts/pilot-a1/pilot-a1.sh	go build -o natsim ./cmd/natsim
+lab/scripts/pilot-a2/run.sh	go build -o "$out/raftsim" ./cmd/raftsim
+lab/scripts/pilot-c1/run.sh	go build -o "$out/raftsim" ./cmd/raftsim || return 1
+scripts/pingate.sh	go build -o "$w/mangosim" ./cmd/mangosim || { echo "build failed (raftsim)"; exit 1; }
+scripts/storefault-sweep.sh	[ -x "$B/mangosim" ] || go build -o "$B/mangosim" ./cmd/mangosim
+scripts/sweep_lib.sh	( cd adapters/nats && MASK=${MASKBUILD:-none} ./build.sh && go build -o "$bindir/natsim" ./cmd/natsim ) || exit 1
+scripts/sweep_lib.sh	( cd "$PKG" && bash ./build.sh "$wasm" && go build -o "$bindir/$KIND" "./cmd/$KIND" ) || exit 1
+scripts/sweep_lib.sh	go build -o "$bindir/mangosim" ./cmd/mangosim || exit 1 )
+
+hashcheck.sh	(cd "$basedir" && go build -o "$out/base-mangosim" ./cmd/mangosim)
+hashcheck.sh	(cd "$basedir" && go build -o "$out/base-raftsim" ./cmd/raftsim)
+hashcheck-fastpath.sh	(cd "$basedir" && go build -o "$out/base-raftsim" ./cmd/raftsim) || die "base build failed (cmd/raftsim)"
+# pingate_test.sh invokes the fake toolchain's build to exercise fakego's -o basename
+# dispatch directly: the fake go never compiles anything, so the flags would say nothing.
+scripts/pingate_test.sh	"$FBIN/go" build -o "$TDIR/mangosim" ./cmd/mangosim || { echo "  the fake build failed"; return 1; }
+
+# Comment prose that names `go build` (no build recipe to copy).
+.claude/bin/dispatch-test.sh	# Review 957 B4: one tree of more processes than cancel has rounds (a real gate: go build workers, test binaries, heavy, its
+Dockerfile	# (go build ./cmd/mangosim) replays the trace:
+adapters/badger/build.sh	# a plain `go build` guest cannot open a database (mmap returns ENOSYS).
+adapters/bbolt/build.sh	# registry). A plain `go build` for wasip1 does not apply it and fails.
+adapters/memberlist/build.sh	# the simulated interface). A plain `go build` for wasip1 does not apply it.
+adapters/nats/build.sh	# go build -overlay cannot replace files under GOMODCACHE, so the module is
+adapters/nsq/build.sh	# needs; a plain `go build` guest has no syscall.Flock under wasip1).
+adapters/paxi/build.sh	# plain `go build` guest stays on Go's in-guest fake network and never reaches a
+adapters/pebble/build.sh	# (compat/X7.md). A plain `go build` for wasip1 does not apply them and fails.
+hashcheck.sh	# mode: the baseline guest is a plain go build, so sched alone. STD=1: it
+lab/probes/gvisornet/build-raftgv.sh	#   OUT_DIR/raft-gvisor.wasm  same sources, net_wasip1.go swapped by `go build
+lab/probes/gvisornet/raftgv/net_gvisor.go.txt	// build-raftgv.sh hands it to `go build -overlay` in place of
+lab/probes/nats/build.sh	# go build -overlay cannot replace files under GOMODCACHE, so copy the
+scripts/crossbox.sh	# The host binaries are built with plain `go build` (as CI and hashcheck.sh do); their bytes are recorded,
+scripts/sweep_lib.sh	# (mmap), which a plain go build does not (ENOSYS at open). -fs ext4: the real-Linux crash profile (posix is stricter
+scripts/sweep_lib.sh	# go build does not; nutsdb). build.sh takes the output path; WASM must be absolute.

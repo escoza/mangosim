@@ -1,0 +1,2 @@
+# Exported identifiers in no pilot spec's ## Covers (Code of Code B3); see specs_test.go.
+# One dir:Name per line, sorted. Only shrinks.

@@ -1,0 +1,15 @@
+0.000000000 sim   plan slow-disk n0 x74 at 7.011390032s for 1.288426454s
+0.000000000 sim   plan power-loss n0 at 10.86646113s restart 11.293110514s
+0.000000000 sim   plan kill n0 at 8.921906418s restart 10.881200717s
+0.000000000 sim   plan kill n0 at 7.079596747s restart 8.593498124s
+0.000000000 n0.0  | SERVER up sync true seg 65536
+7.079596747 n0.0  KILL
+7.079596747 n0.0  exit 137
+8.593498124 n0.1  | SERVER up sync true seg 65536
+8.921906418 n0.1  KILL
+8.921906418 n0.1  exit 137
+10.881200717 n0.2  | SERVER up sync true seg 65536
+19.008712245 n1.0  | CLIENT dump journal=896
+19.019726407 n1.0  | CLIENT DONE puts 896 acked 896 gets 418
+19.019726407 n1.0  exit 0
+20.000000000 n0.2  exit 137

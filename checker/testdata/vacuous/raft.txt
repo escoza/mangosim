@@ -1,0 +1,455 @@
+# mangosim-trace-header {"guest_sha256":"ede4b9350ed5e6d3147310bdaa1387c0f5fb0248f27d8235d1ef2931d0fbe903","host":"exe:8d3700a07874","go":"go1.27.3","seed":1,"args":["-wasm","/var/tmp/mangosim/mangosim/w/raft.wasm","-seed","1","-faults","0","-trace","/var/tmp/mangosim/mangosim/w/tr/raft.txt"],"trace_sha256":"35b3b2e5a6063d95ec161b64a97626ff62f77b89cba4c7c5fdad08728f52e69a"}
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n2.0  spawn
+0.000000000 n3.0  spawn
+0.000000000 n0.0  | STORE records=0 bytes=0 discarded=0 first=0 last=0
+0.000000000 n0.0  listen n0:7000 fd=7
+0.000000000 n0.0  | APPEND 1 1 5 a143852e
+0.000000000 n0.0  | BOOTSTRAP
+0.000000000 n0.0  | raft: [INFO]  raft: initial configuration: index=1 servers="[{Suffrage:Voter ID:n0 Address:n0:7000} {Suffrage:Voter ID:n1 Address:n1:7000} {Suffrage:Voter ID:n2 Address:n2:7000}]"
+0.000000000 n0.0  listen n0:8080 fd=11
+0.000000000 n0.0  | raft: [INFO]  raft: entering follower state: follower="Node at n0:7000 [Follower]" leader-address= leader-id=
+0.000000000 n1.0  | STORE records=0 bytes=0 discarded=0 first=0 last=0
+0.000000000 n1.0  listen n1:7000 fd=7
+0.000000000 n1.0  | APPEND 1 1 5 a143852e
+0.000000000 n1.0  | BOOTSTRAP
+0.000000000 n1.0  | raft: [INFO]  raft: initial configuration: index=1 servers="[{Suffrage:Voter ID:n0 Address:n0:7000} {Suffrage:Voter ID:n1 Address:n1:7000} {Suffrage:Voter ID:n2 Address:n2:7000}]"
+0.000000000 n1.0  listen n1:8080 fd=11
+0.000000000 n1.0  | raft: [INFO]  raft: entering follower state: follower="Node at n1:7000 [Follower]" leader-address= leader-id=
+0.000000000 n2.0  | STORE records=0 bytes=0 discarded=0 first=0 last=0
+0.000000000 n2.0  listen n2:7000 fd=7
+0.000000000 n2.0  | APPEND 1 1 5 a143852e
+0.000000000 n2.0  | BOOTSTRAP
+0.000000000 n2.0  | raft: [INFO]  raft: initial configuration: index=1 servers="[{Suffrage:Voter ID:n0 Address:n0:7000} {Suffrage:Voter ID:n1 Address:n1:7000} {Suffrage:Voter ID:n2 Address:n2:7000}]"
+0.000000000 n2.0  listen n2:8080 fd=11
+0.000000000 n2.0  | raft: [INFO]  raft: entering follower state: follower="Node at n2:7000 [Follower]" leader-address= leader-id=
+0.436132867 n0.0  | raft: [WARN]  raft: heartbeat timeout reached, starting election: last-leader-addr= last-leader-id=
+0.436132867 n0.0  | raft: [INFO]  raft: entering candidate state: node="Node at n0:7000 [Candidate]" term=2
+0.436132867 n0.0  dial n1:7000 conn=1 fd=12 syn@444.057226ms
+0.436132867 n0.0  dial n2:7000 conn=2 fd=13 syn@441.632072ms
+0.441632072 net   conn=2 SYN arrived at n2:7000
+0.441632072 n2.0  accept conn=2 fd=12
+0.441632072 net   conn=2 deliver 71B 3920cea4 to n2.0
+0.444057226 net   conn=1 SYN arrived at n1:7000
+0.444057226 n1.0  accept conn=1 fd=12
+0.444302236 net   conn=1 deliver 71B 3920cea4 to n1.0
+0.451101053 net   conn=2 deliver 53B 0191da3d to n0.0
+0.451101053 n0.0  | raft: [INFO]  raft: pre-vote successful, starting election: term=2 tally=2 refused=0 votesNeeded=2
+0.451101053 n0.0  dial n1:7000 conn=3 fd=14 syn@452.760034ms
+0.452354421 net   conn=1 deliver 53B 9d2c4795 to n0.0
+0.452760034 net   conn=3 SYN arrived at n1:7000
+0.452760034 n1.0  accept conn=3 fd=13
+0.455105867 net   conn=2 deliver 109B 0ae34cf9 to n2.0
+0.457865427 net   conn=3 deliver 109B 0ae34cf9 to n1.0
+0.463512880 net   conn=2 deliver 60B 6ae983b6 to n0.0
+0.463512880 n0.0  | raft: [INFO]  raft: election won: term=2 tally=2
+0.463512880 n0.0  | LEADER 2
+0.463512880 n0.0  | raft: [INFO]  raft: entering leader state: leader="Node at n0:7000 [Leader]"
+0.463512880 n0.0  | raft: [INFO]  raft: added peer, starting replication: peer=n1
+0.463512880 n0.0  | raft: [INFO]  raft: added peer, starting replication: peer=n2
+0.463512880 n0.0  | APPEND 2 2 1 811c9dc5
+0.464191783 net   conn=3 deliver 60B ca3ebcae to n0.0
+0.470804752 net   conn=2 deliver 179B 28c01f72 to n2.0
+0.470804752 n2.0  | APPEND 2 2 1 811c9dc5
+0.479935555 net   conn=2 deliver 78B ec3ce204 to n0.0
+0.479935555 n0.0  | raft: [INFO]  raft: pipelining replication: peer="{Voter n2 n2:7000}"
+0.511182090 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+0.513701261 net   conn=2 deliver 114B ce3480ba to n2.0
+0.520208011 net   conn=3 deliver 78B 9aadcdc6 to n0.0
+0.522734528 net   conn=2 deliver 78B 43f50a1d to n0.0
+0.536550297 net   conn=2 deliver 114B ce3480ba to n2.0
+0.542942346 n0.0  dial n2:7000 conn=4 fd=15 syn@548.876795ms
+0.544579802 net   conn=1 deliver 179B 28c01f72 to n1.0
+0.544579802 n1.0  | APPEND 2 2 1 811c9dc5
+0.545056082 net   conn=2 deliver 78B 43f50a1d to n0.0
+0.548876795 net   conn=4 SYN arrived at n2:7000
+0.548876795 n2.0  accept conn=4 fd=13
+0.550989941 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+0.552969624 net   conn=1 deliver 78B 9aadcdc6 to n0.0
+0.552969624 n0.0  | raft: [INFO]  raft: pipelining replication: peer="{Voter n1 n1:7000}"
+0.559347763 net   conn=4 deliver 78B 43f50a1d to n0.0
+0.567584940 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+0.573924195 net   conn=3 deliver 78B 44238403 to n0.0
+0.575993624 net   conn=2 deliver 114B ce3480ba to n2.0
+0.580693355 net   conn=2 deliver 78B 43f50a1d to n0.0
+0.581070708 net   conn=1 deliver 114B ce3480ba to n1.0
+0.616154804 net   conn=2 deliver 114B ce3480ba to n2.0
+0.622559919 net   conn=1 deliver 114B ce3480ba to n1.0
+0.624624233 net   conn=2 deliver 78B 43f50a1d to n0.0
+0.627076582 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+0.627076582 net   drop seg n2->n0 (retransmit after 200ms)
+0.629710721 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+0.635056229 net   conn=3 deliver 78B 44238403 to n0.0
+0.648836252 net   conn=2 deliver 114B ce3480ba to n2.0
+0.663902415 net   conn=1 deliver 78B 44238403 to n0.0
+0.663902415 net   conn=1 deliver 78B 44238403 to n0.0
+0.683811058 net   conn=2 deliver 114B ce3480ba to n2.0
+0.697168704 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+0.697966251 net   conn=1 deliver 114B ce3480ba to n1.0
+0.701457230 net   conn=1 deliver 78B 44238403 to n0.0
+0.706608526 net   conn=3 deliver 78B 44238403 to n0.0
+0.727023179 net   conn=1 deliver 114B ce3480ba to n1.0
+0.730034589 net   conn=2 deliver 78B 43f50a1d to n0.0
+0.730034589 net   conn=2 deliver 78B 43f50a1d to n0.0
+0.734343010 net   conn=1 deliver 78B 44238403 to n0.0
+0.753710737 net   conn=1 deliver 114B ce3480ba to n1.0
+0.761747768 net   conn=2 deliver 114B ce3480ba to n2.0
+0.762581016 net   conn=1 deliver 78B 44238403 to n0.0
+0.770835179 net   conn=2 deliver 78B 43f50a1d to n0.0
+0.778617993 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+0.782132222 net   conn=3 deliver 78B 44238403 to n0.0
+0.786747904 net   conn=1 deliver 114B ce3480ba to n1.0
+0.793276623 net   conn=2 deliver 114B ce3480ba to n2.0
+0.796258278 net   conn=1 deliver 78B 44238403 to n0.0
+0.799926691 net   conn=2 deliver 78B 43f50a1d to n0.0
+0.819108889 net   drop seg n0->n2 (retransmit after 200ms)
+0.829627456 net   conn=1 deliver 114B ce3480ba to n1.0
+0.831514036 net   conn=1 deliver 78B 44238403 to n0.0
+0.834743563 net   conn=4 deliver 78B 43f50a1d to n0.0
+0.852282024 net   conn=1 deliver 114B ce3480ba to n1.0
+0.853395229 net   conn=1 deliver 78B 44238403 to n0.0
+0.879931656 net   conn=1 deliver 114B ce3480ba to n1.0
+0.882196597 net   conn=1 deliver 78B 44238403 to n0.0
+0.905665726 net   conn=1 deliver 114B ce3480ba to n1.0
+0.911510769 net   conn=1 deliver 78B 44238403 to n0.0
+0.915253869 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+0.938696750 net   conn=1 deliver 114B ce3480ba to n1.0
+0.942443539 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+0.948194561 net   conn=3 deliver 78B 44238403 to n0.0
+0.964415331 net   conn=1 deliver 114B ce3480ba to n1.0
+1.005132447 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.009285461 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+1.012664217 net   conn=3 deliver 78B 44238403 to n0.0
+1.024335782 net   conn=1 deliver 78B 44238403 to n0.0
+1.024335782 net   conn=1 deliver 78B 44238403 to n0.0
+1.024819824 net   conn=2 deliver 114B ce3480ba to n2.0
+1.024819824 net   conn=2 deliver 114B ce3480ba to n2.0
+1.034781762 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.034781762 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.056030544 net   conn=1 deliver 114B ce3480ba to n1.0
+1.059809058 net   conn=1 deliver 78B 44238403 to n0.0
+1.063016490 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.064531620 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.074520174 net   conn=2 deliver 114B ce3480ba to n2.0
+1.079939413 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+1.081419345 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.083578570 net   conn=1 deliver 114B ce3480ba to n1.0
+1.086729276 net   conn=3 deliver 78B 44238403 to n0.0
+1.088821180 net   conn=1 deliver 78B 44238403 to n0.0
+1.105032518 net   conn=1 deliver 114B ce3480ba to n1.0
+1.112206626 net   conn=2 deliver 114B ce3480ba to n2.0
+1.113661473 net   conn=1 deliver 78B 44238403 to n0.0
+1.120616684 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.127157398 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.128828643 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.134016014 net   conn=1 deliver 114B ce3480ba to n1.0
+1.137385398 net   conn=2 deliver 114B ce3480ba to n2.0
+1.139812691 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+1.140862409 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.141334666 net   conn=1 deliver 78B 44238403 to n0.0
+1.146073674 net   conn=3 deliver 78B 44238403 to n0.0
+1.167772060 net   conn=2 deliver 114B ce3480ba to n2.0
+1.171014681 net   conn=1 deliver 114B ce3480ba to n1.0
+1.175360826 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.177794762 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.180023511 net   conn=1 deliver 78B 44238403 to n0.0
+1.184659899 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.184663927 net   conn=2 deliver 114B ce3480ba to n2.0
+1.194452245 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.200574771 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+1.202553732 net   conn=3 deliver 78B 44238403 to n0.0
+1.204830427 net   conn=2 deliver 114B ce3480ba to n2.0
+1.213731371 net   conn=1 deliver 114B ce3480ba to n1.0
+1.218304990 net   conn=1 deliver 78B 44238403 to n0.0
+1.228432687 net   conn=1 deliver 114B ce3480ba to n1.0
+1.230706443 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.233344277 net   conn=1 deliver 78B 44238403 to n0.0
+1.236887416 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.251022120 net   conn=2 deliver 114B ce3480ba to n2.0
+1.264682005 net   conn=1 deliver 114B ce3480ba to n1.0
+1.272416261 net   conn=1 deliver 78B 44238403 to n0.0
+1.279616667 net   drop seg n0->n1 (retransmit after 200ms)
+1.293577193 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.293577193 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.293777885 net   conn=1 deliver 114B ce3480ba to n1.0
+1.320389205 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.320402314 net   conn=1 deliver 114B ce3480ba to n1.0
+1.323637433 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.329193580 net   conn=2 deliver 114B ce3480ba to n2.0
+1.338655005 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.363908047 net   conn=2 deliver 114B ce3480ba to n2.0
+1.369847063 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.383055522 net   conn=1 deliver 78B 44238403 to n0.0
+1.383055522 net   conn=1 deliver 78B 44238403 to n0.0
+1.398060467 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.399182003 net   conn=2 deliver 114B ce3480ba to n2.0
+1.401240698 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.423343273 net   conn=1 deliver 114B ce3480ba to n1.0
+1.426863120 net   conn=2 deliver 114B ce3480ba to n2.0
+1.429904743 net   conn=1 deliver 78B 44238403 to n0.0
+1.450899818 net   conn=1 deliver 114B ce3480ba to n1.0
+1.459654101 net   conn=1 deliver 78B 44238403 to n0.0
+1.470348887 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.479293166 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.481792231 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.481792231 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.489311846 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+1.489311846 net   drop seg n1->n0 (retransmit after 200ms)
+1.492887497 net   conn=1 deliver 114B ce3480ba to n1.0
+1.502428412 net   conn=1 deliver 78B 44238403 to n0.0
+1.525485432 net   conn=2 deliver 114B ce3480ba to n2.0
+1.526742828 net   conn=1 deliver 114B ce3480ba to n1.0
+1.528379704 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.531923977 net   conn=1 deliver 78B 44238403 to n0.0
+1.532378436 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.537585607 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.538328550 net   conn=2 deliver 114B ce3480ba to n2.0
+1.548092979 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.567137578 net   conn=2 deliver 114B ce3480ba to n2.0
+1.568138376 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.589731250 net   conn=2 deliver 114B ce3480ba to n2.0
+1.598004864 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.598579652 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.603423798 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.620622040 net   conn=2 deliver 114B ce3480ba to n2.0
+1.624316484 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.631235849 net   conn=1 deliver 114B ce3480ba to n1.0
+1.631235849 net   conn=1 deliver 114B ce3480ba to n1.0
+1.635886827 net   conn=1 deliver 78B 44238403 to n0.0
+1.640340374 net   conn=1 deliver 78B 44238403 to n0.0
+1.647929783 net   conn=2 deliver 114B ce3480ba to n2.0
+1.652620380 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.665091930 net   conn=1 deliver 114B ce3480ba to n1.0
+1.667410672 net   conn=1 deliver 78B 44238403 to n0.0
+1.669135691 net   conn=2 deliver 114B ce3480ba to n2.0
+1.671653439 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.673710957 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.674026503 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.694492293 net   conn=3 deliver 78B 44238403 to n0.0
+1.696477747 net   conn=2 deliver 114B ce3480ba to n2.0
+1.700118152 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.702048707 net   conn=1 deliver 114B ce3480ba to n1.0
+1.707834293 net   conn=1 deliver 78B 44238403 to n0.0
+1.714928125 net   conn=2 deliver 114B ce3480ba to n2.0
+1.720071921 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.725627583 net   conn=1 deliver 114B ce3480ba to n1.0
+1.730344323 net   conn=1 deliver 78B 44238403 to n0.0
+1.735190952 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.740959558 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.751414463 net   conn=1 deliver 114B ce3480ba to n1.0
+1.754780797 net   conn=1 deliver 78B 44238403 to n0.0
+1.775343501 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+1.778081629 net   conn=1 deliver 114B ce3480ba to n1.0
+1.778906432 net   conn=3 deliver 78B 44238403 to n0.0
+1.785966932 net   conn=1 deliver 78B 44238403 to n0.0
+1.792938559 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.795776455 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.803526072 net   conn=1 deliver 114B ce3480ba to n1.0
+1.822170413 net   conn=1 deliver 114B ce3480ba to n1.0
+1.827680229 net   conn=2 deliver 114B ce3480ba to n2.0
+1.827680229 net   conn=2 deliver 114B ce3480ba to n2.0
+1.835375765 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.835375765 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.846327283 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.854057700 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.866845227 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+1.871231363 net   conn=3 deliver 78B 44238403 to n0.0
+1.877354471 net   conn=2 deliver 114B ce3480ba to n2.0
+1.886690288 net   conn=2 deliver 78B 43f50a1d to n0.0
+1.887325536 net   conn=1 deliver 78B 44238403 to n0.0
+1.887325536 net   conn=1 deliver 78B 44238403 to n0.0
+1.913333125 net   drop seg n0->n2 (retransmit after 200ms)
+1.918856318 net   conn=1 deliver 114B ce3480ba to n1.0
+1.921219036 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+1.923216098 net   conn=1 deliver 78B 44238403 to n0.0
+1.928306674 net   conn=4 deliver 78B 43f50a1d to n0.0
+1.928791634 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+1.930534869 net   conn=3 deliver 78B 44238403 to n0.0
+1.947125080 net   conn=1 deliver 114B ce3480ba to n1.0
+1.952930777 net   conn=1 deliver 78B 44238403 to n0.0
+1.976239352 net   conn=1 deliver 114B ce3480ba to n1.0
+1.984079661 net   conn=1 deliver 78B 44238403 to n0.0
+1.998322033 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+1.999694031 net   conn=3 deliver 78B 44238403 to n0.0
+2.001363884 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+2.003000000 n3.0  | H inv 1 2 get k0 barrier n0
+2.003000000 n3.0  dial n0:8080 conn=5 fd=4 syn@2.005190614s
+2.005190614 net   conn=5 SYN arrived at n0:8080
+2.005190614 n0.0  accept conn=5 fd=16
+2.007638004 net   conn=4 deliver 78B 43f50a1d to n0.0
+2.009125074 net   conn=1 deliver 114B ce3480ba to n1.0
+2.009400582 net   conn=5 deliver 109B a4edd2d6 to n0.0
+2.010760366 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+2.018433524 net   conn=1 deliver 78B 44238403 to n0.0
+2.018433524 n0.0  | APPEND 3 2 4 811c9dc5
+2.018439478 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+2.020262080 net   conn=4 deliver 78B 43f50a1d to n0.0
+2.022679267 net   conn=3 deliver 78B 44238403 to n0.0
+2.023000000 n3.0  | H inv 2 0 get k0 log n1
+2.023000000 n3.0  dial n1:8080 conn=6 fd=5 syn@2.025572578s
+2.023070934 net   conn=1 deliver 179B fdb5de7f to n1.0
+2.023070934 n1.0  | APPEND 3 2 4 811c9dc5
+2.025572578 net   conn=6 SYN arrived at n1:8080
+2.025572578 n1.0  accept conn=6 fd=14
+2.025572578 net   conn=6 deliver 105B 74a70406 to n1.0
+2.026000000 n3.0  | H inv 3 1 put k1 1.1 n0
+2.026000000 n3.0  dial n0:8080 conn=7 fd=6 syn@2.03164326s
+2.027814317 net   conn=6 deliver 146B 86571b0a to n3.0
+2.027814317 n3.0  | H fail 2 notleader n0
+2.031623906 net   conn=1 deliver 78B 44238403 to n0.0
+2.031643260 net   conn=7 SYN arrived at n0:8080
+2.031643260 n0.0  accept conn=7 fd=17
+2.031643260 net   conn=7 deliver 148B 9cdc28ca to n0.0
+2.031643260 n0.0  | APPEND 4 2 0 88c3f363
+2.033461335 net   conn=5 deliver 122B 729ce823 to n3.0
+2.033461335 n3.0  | H ok 1 0 -
+2.036841590 net   conn=1 deliver 187B a74f2772 to n1.0
+2.036841590 n1.0  | APPEND 4 2 0 88c3f363
+2.040602552 net   conn=1 deliver 78B 9da7c060 to n0.0
+2.040602552 n0.0  | APPLY 4 2 88c3f363
+2.048814317 n3.0  | H inv 4 0 put k0 0.1 n0
+2.050524758 net   conn=7 deliver 120B 40fae456 to n3.0
+2.050524758 n3.0  | H ok 3 4
+2.054705927 net   conn=5 deliver 148B 280c077a to n0.0
+2.054705927 n0.0  | APPEND 5 2 0 9ad7d83b
+2.056619206 net   conn=1 deliver 187B e2f6a78f to n1.0
+2.056619206 n1.0  | APPEND 5 2 0 9ad7d83b
+2.056619206 n1.0  | APPLY 4 2 88c3f363
+2.059461335 n3.0  | H inv 5 2 get k1 log n0
+2.061524758 n3.0  | H inv 6 1 put k0 1.2 n0
+2.061524758 n3.0  dial n0:8080 conn=8 fd=7 syn@2.064194141s
+2.064194141 net   conn=8 SYN arrived at n0:8080
+2.064194141 n0.0  accept conn=8 fd=18
+2.064194141 net   conn=8 deliver 148B 91a3ddb8 to n0.0
+2.064194141 n0.0  | APPEND 6 2 0 8352d8f5
+2.065658520 net   conn=1 deliver 78B cc8a710d to n0.0
+2.065658520 n0.0  | APPLY 5 2 9ad7d83b
+2.066593653 net   conn=7 deliver 105B 6d6457e6 to n0.0
+2.066593653 n0.0  | APPEND 7 2 0 2948179a
+2.070465560 net   conn=1 deliver 187B 1908f27f to n1.0
+2.070465560 n1.0  | APPEND 6 2 0 8352d8f5
+2.073267842 net   conn=5 deliver 120B 41fae5e9 to n3.0
+2.073267842 n3.0  | H ok 4 5
+2.075972247 net   conn=1 deliver 184B b51f2674 to n1.0
+2.075972247 n1.0  | APPEND 7 2 0 2948179a
+2.075972247 n1.0  | APPLY 5 2 9ad7d83b
+2.080302319 net   conn=1 deliver 78B e75a46da to n0.0
+2.080302319 n0.0  | APPLY 6 2 8352d8f5
+2.080302319 net   conn=1 deliver 78B 0140bc67 to n0.0
+2.080302319 n0.0  | APPLY 7 2 2948179a
+2.081036953 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+2.084221154 net   conn=4 deliver 78B 43f50a1d to n0.0
+2.086316418 net   conn=8 deliver 120B 3efae130 to n3.0
+2.086316418 n3.0  | H ok 6 6
+2.086576297 net   conn=7 deliver 124B 88fd0ded to n3.0
+2.086576297 n3.0  | H ok 5 7 1.1
+2.088316418 n3.0  | H inv 7 1 get k0 barrier n0
+2.088797686 net   conn=7 FIN to n0.0
+2.089267842 n3.0  | H inv 8 0 put k0 0.2 n0
+2.090450817 net   conn=8 deliver 109B a4edd2d6 to n0.0
+2.091605395 net   conn=7 FIN to n3.0
+2.094221414 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+2.094501339 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+2.096914848 net   conn=5 deliver 148B 20cfeb97 to n0.0
+2.096914848 n0.0  | APPEND 8 2 0 9bd7d9ce
+2.098720889 net   conn=3 deliver 78B 1bbbecb4 to n0.0
+2.098720889 n0.0  | APPEND 9 2 4 811c9dc5
+2.099576297 n3.0  | H inv 9 2 put k0 2.1 n0
+2.099576297 n3.0  dial n0:8080 conn=9 fd=8 syn@2.109178919s
+2.103539430 net   conn=4 deliver 78B 43f50a1d to n0.0
+2.105720317 net   conn=1 deliver 187B 4fcde088 to n1.0
+2.105720317 n1.0  | APPEND 8 2 0 9bd7d9ce
+2.105720317 n1.0  | APPLY 6 2 8352d8f5
+2.105720317 n1.0  | APPLY 7 2 2948179a
+2.105720317 net   conn=1 deliver 179B 965e7915 to n1.0
+2.105720317 n1.0  | APPEND 9 2 4 811c9dc5
+2.109178919 net   conn=9 SYN arrived at n0:8080
+2.109178919 n0.0  accept conn=9 fd=19
+2.109178919 net   conn=9 deliver 148B 20274464 to n0.0
+2.109178919 n0.0  | APPEND 10 2 0 45c69671
+2.111239797 net   conn=1 deliver 78B 1bbbecb4 to n0.0
+2.111239797 n0.0  | APPLY 8 2 9bd7d9ce
+2.111642395 net   conn=1 deliver 78B be50c3c1 to n0.0
+2.112894334 net   conn=1 deliver 187B 4033fcb3 to n1.0
+2.112894334 n1.0  | APPEND 10 2 0 45c69671
+2.116041887 net   conn=5 deliver 120B 4cfaf73a to n3.0
+2.116041887 n3.0  | H ok 8 8
+2.116884616 net   conn=8 deliver 124B d45f079e to n3.0
+2.116884616 n3.0  | H ok 7 0 0.2
+2.118962219 net   conn=2 deliver 114B ce3480ba to n2.0
+2.118962219 net   conn=2 deliver 114B ce3480ba to n2.0
+2.121041887 n3.0  | H inv 10 0 put k0 0.3 n0
+2.121148555 net   conn=2 deliver 78B 43f50a1d to n0.0
+2.121148555 net   conn=2 deliver 78B 43f50a1d to n0.0
+2.122560241 net   conn=1 deliver 78B 9fcc634e to n0.0
+2.122560241 n0.0  | APPLY 10 2 45c69671
+2.124099361 net   conn=8 deliver 148B 85d9f674 to n0.0
+2.124099361 n0.0  | APPEND 11 2 0 9cd7db61
+2.129022857 net   conn=9 deliver 121B aa3a55c0 to n3.0
+2.129022857 n3.0  | H ok 9 10
+2.129163860 net   conn=2 deliver 679B d71929ed to n2.0
+2.129163860 n2.0  | APPEND 3 2 4 811c9dc5
+2.129163860 n2.0  | APPEND 4 2 0 88c3f363
+2.129163860 n2.0  | APPEND 5 2 0 9ad7d83b
+2.129163860 n2.0  | APPEND 6 2 0 8352d8f5
+2.129163860 n2.0  | APPEND 7 2 0 2948179a
+2.129163860 n2.0  | APPEND 8 2 0 9bd7d9ce
+2.129163860 n2.0  | APPEND 9 2 4 811c9dc5
+2.129163860 n2.0  | APPEND 10 2 0 45c69671
+2.129163860 n2.0  | APPLY 4 2 88c3f363
+2.129163860 n2.0  | APPLY 5 2 9ad7d83b
+2.129163860 n2.0  | APPLY 6 2 8352d8f5
+2.129163860 n2.0  | APPLY 7 2 2948179a
+2.129163860 n2.0  | APPLY 8 2 9bd7d9ce
+2.131460563 net   conn=1 deliver 187B b06aab46 to n1.0
+2.131460563 n1.0  | APPEND 11 2 0 9cd7db61
+2.131460563 n1.0  | APPLY 8 2 9bd7d9ce
+2.131460563 n1.0  | APPLY 10 2 45c69671
+2.132640727 net   conn=2 deliver 187B b06aab46 to n2.0
+2.132640727 n2.0  | APPEND 11 2 0 9cd7db61
+2.132640727 n2.0  | APPLY 10 2 45c69671
+2.134163967 net   conn=2 deliver 78B 43f50a1d to n0.0
+2.134398738 net   conn=2 deliver 78B ab43dfa5 to n0.0
+2.134398738 n0.0  | APPLY 11 2 9cd7db61
+2.135754817 net   conn=1 deliver 78B d15745ab to n0.0
+2.135949672 net   conn=8 deliver 121B ab3a5753 to n3.0
+2.135949672 n3.0  | H ok 10 11
+2.138022857 n3.0  | H inv 11 2 get k0 barrier n0
+2.139884616 n3.0  | H inv 12 1 put k0 1.3 n0
+2.140933221 net   conn=5 deliver 148B 8af758cb to n0.0
+2.140933221 n0.0  | APPEND 12 2 0 8252d762
+2.141348804 net   conn=8 FIN to n0.0
+2.143750621 net   conn=1 deliver 187B 553f8c21 to n1.0
+2.143750621 n1.0  | APPEND 12 2 0 8252d762
+2.143750621 n1.0  | APPLY 11 2 9cd7db61
+2.146090109 net   conn=9 deliver 109B a4edd2d6 to n0.0
+2.147044225 net   conn=2 deliver 187B 553f8c21 to n2.0
+2.147044225 n2.0  | APPEND 12 2 0 8252d762
+2.147044225 n2.0  | APPLY 11 2 9cd7db61
+2.148236388 net   conn=2 deliver 78B 09c16012 to n0.0
+2.148236388 n0.0  | APPLY 12 2 8252d762
+2.148236388 n0.0  | APPEND 13 2 4 811c9dc5
+2.150507675 net   conn=8 FIN to n3.0
+2.151005505 net   conn=2 deliver 179B 6b88c8e1 to n2.0
+2.151005505 n2.0  | APPEND 13 2 4 811c9dc5
+2.151005505 n2.0  | APPLY 12 2 8252d762
+2.151792582 net   conn=5 deliver 121B ac3a58e6 to n3.0
+2.151792582 n3.0  | H ok 12 12
+2.153026846 net   conn=1 deliver 179B 6b88c8e1 to n1.0
+2.153026846 n1.0  | APPEND 13 2 4 811c9dc5
+2.153026846 n1.0  | APPLY 12 2 8252d762
+2.153073167 net   conn=1 deliver 78B 235194c8 to n0.0
+2.153375669 net   conn=3 deliver 114B 2ce4a8b4 to n1.0
+2.154304316 net   conn=4 deliver 114B 2ce4a8b4 to n2.0
+2.156481757 net   conn=3 deliver 78B 57629d42 to n0.0
+2.156676489 net   conn=2 deliver 78B 9c4cd2fb to n0.0
+2.158528224 net   conn=1 deliver 78B 6c821cd5 to n0.0
+2.159949672 n3.0  | H inv 13 0 get k0 log n0
+2.161131310 net   conn=4 deliver 78B 5b93f2d8 to n0.0
+2.161258976 net   conn=9 deliver 124B 3a3b6af2 to n3.0
+2.161258976 n3.0  | H ok 11 0 1.3
+20.000000000 n0.0  exit 137
+20.000000000 n1.0  exit 137
+20.000000000 n2.0  exit 137
+20.000000000 n3.0  exit 137

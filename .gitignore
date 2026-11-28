@@ -1,0 +1,11 @@
+.build/
+continuous/out/
+/cmd/mangosim/mangosim
+# the mangosim env compat module cache (cmd/mangosim/env_compat.go) at the module
+# root; it self-ignores via .mangosim/.gitignore once written, this pins it
+# before that (a run interrupted between the mkdir and the write, or an
+# older mangosim, would leave every copy untracked)
+/.mangosim/
+# the default out dir of mangosim test and exec (-out); an untracked one marks
+# a later go install vcs.modified=true, and that build's replay refuses
+mangosim-out/

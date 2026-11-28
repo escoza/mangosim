@@ -1,0 +1,146 @@
+== power silent
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+1.000000000 n0.0  KILL (power loss)
+1.000000000 n0.0  exit 137
+1.000000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+100.000000000 sim   stop
+100.000000000 n1.0  exit 137
+== power reset
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+1.000000000 n0.0  KILL (power loss)
+1.000000000 n0.0  exit 137
+1.000000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+1.001000000 net   conn=1 RST to n1.0
+1.001000000 n1.0  | FINAL reset n=0 t=1
+1.001000000 n1.0  exit 0
+1.002000000 sim   quiescent: nothing left to do
+== write to powered-off
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.057543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+1.000000000 n0.0  KILL (power loss)
+1.000000000 n0.0  exit 137
+1.000000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+926.604137712 net   conn=1 retransmit timeout at n1.0
+926.604137712 n1.0  | FINAL timedout n=0 w1=ok t=927
+926.604137712 n1.0  exit 0
+926.605137712 sim   quiescent: nothing left to do
+== dial powered-off
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+1.000000000 n0.0  KILL (power loss)
+1.000000000 n0.0  exit 137
+1.000000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+2.000000000 n1.0  dial n0:9000 conn=1 fd=4 syn@2.004077493s
+2.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 1)
+3.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 2)
+4.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 3)
+5.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 4)
+6.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 5)
+7.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 6)
+9.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 7)
+13.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 8)
+21.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 9)
+37.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 10)
+69.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 11)
+133.004077493 net   conn=1 SYN timeout at n1.0
+133.004077493 n1.0  | FINAL timedout n=0 t=133
+133.004077493 n1.0  exit 0
+133.005077493 net   conn=1 RST to n0.0
+133.005077493 sim   quiescent: nothing left to do
+== dial-write SYN give-up
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+1.000000000 n0.0  KILL (power loss)
+1.000000000 n0.0  exit 137
+1.000000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+2.000000000 n1.0  dial n0:9000 conn=1 fd=4 syn@2.004077493s
+2.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 1)
+3.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 2)
+4.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 3)
+5.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 4)
+6.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 5)
+7.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 6)
+9.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 7)
+13.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 8)
+21.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 9)
+37.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 10)
+69.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 11)
+133.004077493 net   conn=1 SYN timeout at n1.0
+133.004077493 n1.0  | FINAL w=ok timedout n=0 t=133
+163.004077493 n1.0  exit 0
+163.005077493 net   conn=1 RST to n0.0
+163.005077493 sim   quiescent: nothing left to do
+== dial not listening yet
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.500000000 n0.0  listen n0:9000 fd=4
+1.000000000 n0.0  KILL (power loss)
+1.000000000 n0.0  exit 137
+1.000000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+2.000000000 n1.0  dial n0:9000 conn=1 fd=4 syn@2.004077493s
+2.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 1)
+3.000000000 n0.1  spawn
+3.004077493 net   conn=1 refused at arrival
+3.004077493 net   conn=1 RST to n1.0
+3.004077493 n1.0  | FINAL reset n=0 t=3
+3.004077493 n1.0  exit 0
+3.005077493 net   conn=1 RST to n0.0
+3.500000000 n0.1  listen n0:9000 fd=4
+3.500000000 sim   quiescent: nothing left to do
+3.500000000 n0.1  exit 137
+== SYN stops with client close
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+1.000000000 n0.0  KILL (power loss)
+1.000000000 n0.0  exit 137
+1.000000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+2.000000000 n1.0  dial n0:9000 conn=1 fd=4 syn@2.004077493s
+2.000000000 n1.0  | FINAL closed
+2.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 1)
+3.000000000 n0.1  spawn
+3.000000000 n0.1  listen n0:9000 fd=4
+3.004077493 net   conn=1 SYN retransmit stopped: n1.0 closed
+12.000000000 n1.0  exit 0
+12.000000000 sim   quiescent: nothing left to do
+12.000000000 n0.1  exit 137
+== SYN retransmit partitioned
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+1.000000000 n0.0  KILL (power loss)
+1.000000000 n0.0  exit 137
+1.000000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
+2.000000000 n1.0  dial n0:9000 conn=1 fd=4 syn@2.004077493s
+2.004077493 net   conn=1 SYN to powered-off n0.0 lost (send 1)
+3.000000000 n0.1  spawn
+3.000000000 n0.1  listen n0:9000 fd=4
+3.004077493 net   conn=1 SYN lost to partition (send 2)
+4.004077493 net   conn=1 SYN lost to partition (send 3)
+5.004077493 net   conn=1 SYN arrived at n0:9000
+5.004077493 n0.1  accept conn=1 fd=5
+5.007543237 net   conn=1 deliver 5B 4f9f2cab to n1.0
+5.007543237 n1.0  | FINAL ok n=5 t=5
+5.007543237 n1.0  exit 0
+5.008543237 net   conn=1 RST to n0.1
+5.008543237 sim   quiescent: nothing left to do
+5.008543237 n0.1  exit 137

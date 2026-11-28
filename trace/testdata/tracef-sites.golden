@@ -1,0 +1,146 @@
+(*Sim).applyBranch	0	"sim"	"branch seed=%d"	seed
+(*Sim).armCheck	0	"sim"	"faults armed"	-
+(*Sim).armCheck	1	"sim"	"faults disarmed"	-
+(*Sim).closeLinux	0	"net"	"conn=%d close by %s: RST (unread %dB)"	ep.conn, ep.owner.name, len(ep.rbuf)
+(*Sim).closeLinux	1	"net"	"conn=%d close by %s: FIN"	ep.conn, ep.owner.name
+(*Sim).countSpin	0	n.name	"spinyield %v"	s.cfg.SpinYield
+(*Sim).deliverRST	0	"net"	"conn=%d RST to %s"	p.conn, p.owner.name
+(*Sim).dial	0	n.name	"dial %s refused"	guestStr(addr)
+(*Sim).dial	1	n.name	"dial %s conn=%d fd=%d syn@%v"	guestStr(addr), cid, fd, time.Duration(at)
+(*Sim).dieKilled	0	n.name	"KILL (after fsync)"	-
+(*Sim).dieKilled	1	n.name	"KILL (after disk op)"	-
+(*Sim).execUnsupported	0	n.name	"exec %s: %s: ENOEXEC"	guestStr(argv0), guestStr(why)
+(*Sim).execUnsupported	1	n.name	"unsupported exec: %s: %s: the host ends the guest"	guestStr(argv0), guestStr(why)
+(*Sim).fdClose	0	n.name	"close listener %s"	e.l.key
+(*Sim).fdClose	1	n.name	"close udp %s"	e.u.key
+(*Sim).fire	0	"net"	"conn=%d deliver %dB %08x to %s"	ep.conn, len(e.buf), e.h, p.owner.name
+(*Sim).fire	1	"net"	"conn=%d FIN to %s"	e.a.conn, e.b.owner.name
+(*Sim).fireClock	0	n.name	"CLOCK STEP mono+%v real%+v"	c.Mono, c.Real
+(*Sim).fireCrossFile	0	name	"CROSS-FILE %s"	trace.CrossFileRefused(a, b, trace.CrossANothing)
+(*Sim).fireCrossFile	1	name	"CROSS-FILE %s"	trace.CrossFileRefused(a, b, trace.CrossBUnlink)
+(*Sim).fireCrossFile	2	name	"CROSS-FILE %s"	trace.CrossFileRefused(a, b, trace.CrossBNothing)
+(*Sim).fireCrossFile	3	name	"CROSS-FILE %s"	trace.CrossFileArmed(a, b)
+(*Sim).fireDisk	0	name	"DISK FULL until %s"	until
+(*Sim).fireDisk	1	name	"DISK FULL cleared"	-
+(*Sim).fireDisk	2	name	"FS READ-ONLY until %s"	until
+(*Sim).fireDisk	3	name	"FS READ-ONLY cleared"	-
+(*Sim).fireDisk	4	name	"FS SHUTDOWN until %s"	until
+(*Sim).fireDisk	5	name	"FS SHUTDOWN cleared"	-
+(*Sim).fireDisk	6	name	"BAD RANGE %s cleared"	rng(ino)
+(*Sim).fireDisk	7	name	"BAD RANGE path=%s: no such regular file, ignored"	guestStr(f.Path)
+(*Sim).fireDisk	8	name	"BAD RANGE %s until %s"	rng(in.Ino), until
+(*Sim).fireIsolate	0	"sim"	"isolate-leader: no leader known"	-
+(*Sim).fireIsolate	1	"sim"	"isolate-leader n%d oneway=%v until %v"	s.leader, p.OneWay, p.To
+(*Sim).fireLiveness	0	"sim"	"LIVENESS core=%s%s at %v bound %v"	strings.Join(names, ","), client, l.spec.At, l.spec.Bound
+(*Sim).fireLiveness	1	"sim"	"LIVENESS restart n%d"	id
+(*Sim).fireLiveness	2	"sim"	"LIVENESS unpause n%d"	id
+(*Sim).fireLiveness	3	"sim"	"LIVENESS hold pause n%d until %v"	id, time.Duration(stop)
+(*Sim).fireLiveness	4	"sim"	"LIVENESS end slow-disk %d n%d"	i, nd
+(*Sim).fireLiveness	5	"sim"	"LIVENESS hold slow-disk %d n%d until %v"	i, nd, time.Duration(stop)
+(*Sim).fireLiveness	6	"sim"	"LIVENESS end slow-io %d n%d"	i, nd
+(*Sim).fireLiveness	7	"sim"	"LIVENESS hold slow-io %d n%d until %v"	i, nd, time.Duration(stop)
+(*Sim).fireLiveness	8	"sim"	"LIVENESS end %s %d n%d"	f.Kind, i, f.Node
+(*Sim).firePause	0	n.name	"PAUSE until %v"	time.Duration(n.paused)
+(*Sim).fireSlow	0	s.nodes[sd.Node].name	"SLOW DISK x%d until %v"	sd.Factor, time.Duration(s.dfw.slowEnd[i])
+(*Sim).fireSlowIO	0	s.nodes[sd.Node].name	"SLOW IO x%d until %v"	sd.Factor, time.Duration(s.dfw.slowIOEnd[i])
+(*Sim).fireTimer	0	"net"	"conn=%d %s timeout at %s"	ep.conn, what, ep.owner.name
+(*Sim).fireTimer	1	"net"	"conn=%d %s lost to partition (tick %d)"	ep.conn, what, k
+(*Sim).fireTimer	2	"net"	"conn=%d %s answered by RST from %s%s"	ep.conn, what, from, ep.peer.owner.name
+(*Sim).heldAtArrival	0	"net"	"conn=%d DROP %s n%d->n%d (behind a retransmit given up)"	ep.conn, segName(e.kind), from, to
+(*Sim).heldAtArrival	1	"net"	"conn=%d DROP %s n%d->n%d (held %d times by partitions)"	ep.conn, segName(e.kind), from, to, e.held
+(*Sim).heldAtArrival	2	"net"	"held %s n%d->n%d by partition (in flight) until %v"	segName(e.kind), from, to, time.Duration(heal)
+(*Sim).heldAtArrival	3	"net"	"held %s n%d->n%d behind an in-flight hold until %v"	segName(e.kind), from, to, time.Duration(ep.heldTo)
+(*Sim).kill	0	n.name	"KILL (power loss, process down)"	-
+(*Sim).kill	1	n.name	"disk crash: %v"	rep
+(*Sim).kill	2	n.name	"disk crash: %v"	rep
+(*Sim).kill	3	n.name	"KILL (power loss)"	-
+(*Sim).kill	4	n.name	"KILL (deferred: fsync in progress)"	-
+(*Sim).kill	5	n.name	"KILL (deferred: disk op)"	-
+(*Sim).kill	6	n.name	"KILL"	-
+(*Sim).latencyOp	0	"net"	"drop %s n%d->n%d (retransmit after %v)"	what, from, to, c.RTO
+(*Sim).latencyOp	1	"net"	"held %s n%d->n%d by partition until %v"	what, from, to, time.Duration(heal)
+(*Sim).liveClear	0	"sim"	"LIVENESS clear at %v (core links clear)"	time.Duration(clear)
+(*Sim).livePartition	0	"sim"	"LIVENESS drop partition id=%d %v"	i, p.Side
+(*Sim).livePartition	1	"sim"	"LIVENESS heal partition id=%d %v"	i, p.Side
+(*Sim).livePartition	2	"sim"	"LIVENESS heal partition id=%d %v, hold %v until %v"	i, p.Side, side, stop
+(*Sim).livePartition	3	"sim"	"LIVENESS hold partition id=%d %v until %v"	i, p.Side, stop
+(*Sim).livePending	0	"sim"	"LIVENESS %s n%d at %v"	what, node, time.Duration(e.at)
+(*Sim).loop	0	"sim"	"quiescent: nothing left to do"	-
+(*Sim).loop	1	"sim"	"stop"	-
+(*Sim).mangosimPipe	0	n.name	"pipe fd=%d,%d"	r, w
+(*Sim).nosys	0	who	"unsupported %s%s returns ENOSYS"	prefix, name
+(*Sim).nosys	1	who	"unsupported %s%s is not implemented: the host ends the guest"	prefix, name
+(*Sim).partDrop	0	"net"	"conn=%d DROP %dB n%d->n%d (%s)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, why
+(*Sim).partDrop	1	"net"	"conn=%d resend %dB n%d->n%d due %v (behind the resend chain)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, time.Duration(ep.retxAt)
+(*Sim).partDrop	2	"net"	"conn=%d resend %dB n%d->n%d due %v (RTO)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, time.Duration(t)
+(*Sim).partDropTick	0	"net"	"conn=%d resend %dB n%d->n%d still cut, next due %v (RTO backoff %d)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, time.Duration(t), ep.retxN
+(*Sim).pathLink	0	n.name	"link %s %s: EXDEV (no hard links)"	guestStr(op), guestStr(np)
+(*Sim).planFaults	0	"sim"	"plan partition %v %v..%v"	side, from, from + dur
+(*Sim).planFaults	1	"sim"	"plan kill n%d at %v restart %v"	nd, at, at + down
+(*Sim).procTerminate	0	c.name	"KILL signal %d"	sig
+(*Sim).procTerminate	1	c.name	"exit %d"	128 + sig
+(*Sim).resolveExe	0	n.name	"exec %s: not found"	guestStr(req.argv0)
+(*Sim).restartHeld	0	"sim"	"LIVENESS cancel restart n%d at %v"	id, time.Duration(s.now)
+(*Sim).retxLost	0	"net"	"conn=%d DROP %dB n%d->n%d (RTO resend across partition: %s gives up)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, ep.owner.name
+(*Sim).retxPurged	0	"net"	"conn=%d DROP %dB n%d->n%d (RTO resend of a gone socket: %s)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, ep.owner.name
+(*Sim).rstAborted	0	"net"	"conn=%d %s to aborted socket: %s powered off, no RST"	to.conn, what, gone.owner.name
+(*Sim).rstAborted	1	"net"	"conn=%d %s to aborted socket: RST to %s lost to partition"	to.conn, what, to.owner.name
+(*Sim).rstAborted	2	"net"	"conn=%d %s to aborted socket: RST to %s at %v"	to.conn, what, to.owner.name, time.Duration(at)
+(*Sim).rstDataAfterClose	0	"net"	"conn=%d data after close: RST to %s"	to.conn, to.owner.name
+(*Sim).send	0	"net"	"conn=%d LOST %dB n%d->n%d (reset after %v)"	ep.conn, len(data), ep.owner.id, p.owner.id, s.cfg.Net.RTO
+(*Sim).send	1	"net"	"conn=%d RESET fault"	ep.conn
+(*Sim).sockAccept	0	n.name	"accept conn=%d fd=%d"	ep.conn, fd
+(*Sim).sockListen	0	n.name	"listen %s fd=%d"	key, fd
+(*Sim).spawn	0	n.name	"spawn"	-
+(*Sim).spawnProc	0	n.name	"exec %s: EAGAIN (process limit)"	guestStr(req.argv0)
+(*Sim).spawnProc	1	c.name	"spawn by %s: %s"	n.name, guestStr(strings.Join(argv, " "))
+(*Sim).step	0	n.name	"run"	-
+(*Sim).superviseExit	0	"sim"	"SUPERVISOR restart n%d inc=%d after %v exit=%d"	n.id, n.inc, time.Duration(sp.Delay), code
+(*Sim).synArrive	0	"net"	"conn=%d refused at arrival"	cid
+(*Sim).synArrive	1	"net"	"conn=%d SYN arrived at %s"	cid, l.key
+(*Sim).synToPoweredOff	0	"net"	"conn=%d SYN retransmit stopped: %s %s"	c.conn, c.owner.name, why
+(*Sim).synToPoweredOff	1	"net"	"conn=%d SYN lost to partition (send %d)"	c.conn, e.idx + 1
+(*Sim).synToPoweredOff	2	"net"	"conn=%d SYN to powered-off %s lost (send %d)"	c.conn, srv.owner.name, e.idx + 1
+(*Sim).syncDone	0	n.name	"disk: fsync ino=%d LOST"	in.Ino
+(*Sim).syncDone	1	n.name	"disk: fsync ino=%d EIO (pending errseq)"	in.Ino
+(*Sim).traceCrossFile	0	who	"CROSS-FILE %s"	line
+(*Sim).udpArrive	0	"net"	"udp DROP %dB to %s (no socket)"	len(e.buf) - udpHdr, e.addr
+(*Sim).udpArrive	1	"net"	"udp DROP %dB to %s (partition)"	len(e.buf) - udpHdr, e.addr
+(*Sim).udpArrive	2	"net"	"udp DROP %dB to %s (queue full)"	len(e.buf) - udpHdr, e.addr
+(*Sim).udpArrive	3	"net"	"udp deliver %dB %08x to %s"	len(e.buf) - udpHdr, e.h, u.owner.name
+(*Sim).udpBind	0	n.name	"udp bind %s fd=%d"	key, fd
+(*Sim).udpWrite	0	n.name	"udp %s -> %d.%d.%d.%d:%d unreachable"	u.key, dip[0], dip[1], dip[2], dip[3], dport
+(*Sim).udpWrite	1	"net"	"udp DROP %dB n%d:%d->n%d:%d (partition)"	len(payload), n.id, u.port, dst, dport
+(*Sim).udpWrite	2	"net"	"udp LOST %dB n%d:%d->n%d:%d"	len(payload), n.id, u.port, dst, dport
+(*Sim).udpWrite	3	"net"	"udp REORDER %dB n%d:%d->n%d:%d (skips the FIFO)"	len(payload), n.id, u.port, dst, dport
+(*Sim).udpWrite	4	n.name	"udp %s -> n%d:%d %dB %08x"	u.key, dst, dport, len(payload), h
+(*Sim).udpWrite	5	"net"	"udp DUP %dB n%d:%d->n%d:%d"	len(payload), n.id, u.port, dst, dport
+(*Sim).unreachable	0	n.name	"dial %s unreachable"	guestStr(addr)
+(*Sim).unreachable	1	n.name	"dial %s unreachable: outside the simulation, the host ends the guest"	guestStr(addr)
+(*Sim).xsysGetrlimit	0	n.name	"xsys: getrlimit %d = EINVAL"	r
+(*Sim).xsysGetrlimit	1	n.name	"xsys: getrlimit %d = %s %s"	r, rlimText(l[0]), rlimText(l[1])
+(*Sim).xsysIoctl	0	n.name	"xsys: ioctl %d %s = %s"	fd, name, res
+(*Sim).xsysSetrlimit	0	n.name	"xsys: setrlimit %d = EINVAL"	r
+(*Sim).xsysSetrlimit	1	n.name	"xsys: setrlimit %d %s %s = %s"	r, rlimText(l[0]), rlimText(l[1]), res
+(*Sim).xsysUname	0	n.name	"xsys: uname"	-
+(*netSched).latency	0	"net"	"pctcp change j=%d seg=%d at=%v demote n%d->n%d"	ns.next, ns.seg, time.Duration(ns.changes[ns.next - 1]), from, to
+(*node).derr	0	n.name	"disk: EIO %s"	op
+(*node).derr	1	n.name	"disk: ENOSPC %s"	op
+(*node).derr	2	n.name	"disk: EROFS %s"	op
+(*node).exited	0	n.name	"exit %d"	code
+(*node).flushOut	0	n.name	"| %s"	n.outBuf
+(*node).main	0	n.name	"error %s"	guestStr(err.Error())
+(*node).mainRestore	0	n.name	"error %s"	guestStr(err.Error())
+(*node).writeOut	0	n.name	"| %s"	n.outBuf[:i]
+applyDiskState	0	"sim"	"plan %s %v%s at %v for %v"	e.Kind, e.Nodes, where, at, d
+var faultKinds	0	"sim"	"plan partition %v %v..%v"	e.Nodes, at, at + d
+var faultKinds	1	"sim"	"plan one-way partition n%d->* %v..%v"	e.Nodes[0], at, at + d
+var faultKinds	2	"sim"	"plan isolate-leader oneway=%v %v..%v"	e.OneWay, at, at + d
+var faultKinds	3	"sim"	"plan kill n%d at %v restart %v"	e.Nodes[0], at, restartAt(at, d)
+var faultKinds	4	"sim"	"plan power-loss n%d at %v restart %v"	e.Nodes[0], at, restartAt(at, d)
+var faultKinds	5	"sim"	"plan power-loss ALL at %v"	at
+var faultKinds	6	"sim"	"plan pause n%d at %v for %v"	e.Nodes[0], at, d
+var faultKinds	7	"sim"	"plan clock-step n%d at %v mono+%v real%+v"	e.Nodes[0], at, e.Mono.D(), e.Real.D()
+var faultKinds	8	"sim"	"plan slow-disk n%d x%d at %v for %v"	e.Nodes[0], e.Factor, at, d
+var faultKinds	9	"sim"	"plan slow-io n%d x%d at %v for %v"	e.Nodes[0], e.Factor, at, d
+var faultKinds	10	"sim"	"plan cross-file n%d a=%s b=%s at %v"	e.Nodes[0], guestStr(e.Path), guestStr(e.Path2), at

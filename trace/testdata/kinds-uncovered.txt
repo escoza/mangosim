@@ -1,0 +1,4 @@
+# Host tracef kinds no line of host/testdata/tracekinds/*.golden covers yet
+# (trace TestTraceKindsCovered).
+# A ratchet: one Go-quoted format per line, sorted. Delete a line when a
+# run covers its kind; a kind no short run can reach keeps a "# why:" line.

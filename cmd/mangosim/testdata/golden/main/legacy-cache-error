@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+stat /dev/null/x: not a directory

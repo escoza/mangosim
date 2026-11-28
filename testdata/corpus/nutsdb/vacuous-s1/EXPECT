@@ -1,0 +1,10 @@
+# EXPECT: what the readers must say about this run; hand-written (see ../README.md)
+verdict errored
+seed 1
+violations 0
+client_ops 0
+analyse n=1 clean=0 viol=0 inconc=0 err=1 noops=0 zviol=0 usage=0 total=1 opsmin=- opsmed=-
+report errored seeds (run failed, no verdict; NOT bad)=1
+report ERRORED=1 (100.00% of distinct)  of which VACUOUS (the run's own error says vacuous: no workload ran)=1
+report WARNING: 1 of 1 seeds errored
+report chunks flagged RC2=0

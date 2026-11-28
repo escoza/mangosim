@@ -1,0 +1,6 @@
+id	file	old	new
+whowidth-4	trace/trace.go	const whoWidth = 5	const whoWidth = 4
+bar-one-off	trace/trace.go	end := n + max(0, whoWidth-len(who)) + 1	end := n + max(0, whoWidth-len(who)-1) + 1
+hostword-drop	trace/trace.go	"disk": true, "disk:": true,	"disk": true,
+who-le-sh	trace/trace.go	if n <= 0 {	if n < 0 {
+fracwidth-ge	trace/trace.go	if len(frac) != timeFrac {	if len(frac) > timeFrac {

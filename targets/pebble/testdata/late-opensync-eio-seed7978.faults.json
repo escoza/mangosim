@@ -1,0 +1,90 @@
+{
+  "format": "mangosim-fault-plan",
+  "version": 1,
+  "target": "pebble",
+  "seed": 7978,
+  "args": [
+    "-servers",
+    "1",
+    "-faults",
+    "4",
+    "-eio",
+    "5e-05",
+    "-fsyncerr",
+    "linux",
+    "-tornprofile",
+    "ordered",
+    "-fs",
+    "xfs",
+    "-mix",
+    "kill=3,power=3,slowdisk=1,clock=1",
+    "-restart-on-exit",
+    "-restart-max",
+    "3"
+  ],
+  "generator": {
+    "faults": 4,
+    "servers": 1,
+    "from": "2s",
+    "to": "13s",
+    "mix": {
+      "Partition": 0,
+      "OneWay": 0,
+      "IsolateLeader": 0,
+      "Kill": 3,
+      "PowerLoss": 3,
+      "PowerLossAll": 0,
+      "Pause": 0,
+      "ClockStep": 1,
+      "SlowDisk": 1,
+      "DiskFull": 0,
+      "BadRange": 0,
+      "FSReadonly": 0,
+      "FSShutdown": 0
+    }
+  },
+  "faults": [
+    {
+      "id": 3,
+      "at": "2.061808473s",
+      "kind": "clock-step",
+      "nodes": [
+        0
+      ],
+      "mono": "988.436194ms",
+      "real": "55m7.923284925s"
+    },
+    {
+      "id": 2,
+      "at": "2.107980526s",
+      "kind": "slow-disk",
+      "nodes": [
+        0
+      ],
+      "dur": "3.873278516s",
+      "factor": 50
+    },
+    {
+      "id": 0,
+      "at": "3.127572229s",
+      "kind": "kill",
+      "nodes": [
+        0
+      ],
+      "dur": "1.31051448s"
+    },
+    {
+      "id": 1,
+      "at": "7.1409001s",
+      "kind": "power-loss",
+      "nodes": [
+        0
+      ],
+      "dur": "1.130787414s"
+    }
+  ],
+  "supervisor": {
+    "delay": "500ms",
+    "max": 3
+  }
+}

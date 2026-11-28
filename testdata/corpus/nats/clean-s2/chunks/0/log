@@ -1,0 +1,2 @@
+seed=2 trace_sha256=ac2026f14c15258338bc3df8d71bd004b30e4403a3cb3b3bcf52b081ad071050 virt=1m2.648359422s faults=clock-step,kill,pause acked=200 (dup 0) attempts=210 puberr=10 delivered=203 (redelivered 3) cacks=200 final last=200 msgs=200 gaps=0 done=true latched=0 latched_missing=0 fatal=0: ok
+TOTAL seeds=1:12 map[clean:9 inconclusive:1 violating:2] kinds=map[clock-step:6 isolate-leader:7 kill:2 oneway:3 partition:5 pause:7 power-loss:6 power-loss-all:1] wall=10s (j=4) options=[-faults 4 -sync always -fs ext4 -eio 0.0002 -partdrop] settled=0

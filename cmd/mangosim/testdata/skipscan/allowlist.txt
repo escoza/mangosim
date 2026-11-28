@@ -1,0 +1,13 @@
+func a(env []string) {
+	kvs, err := stdEnvPairs(nil, "fastpath,net", "", "")
+	if err != nil {
+		t.Skip("writes the standard library overlay")
+	}
+	_ = kvs
+}
+
+func b() {
+	if _, err := stdoverlay.Write("", nil); err != nil {
+		t.Skip("builds a guest")
+	}
+}

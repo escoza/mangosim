@@ -1,0 +1,1 @@
+{"seed":1,"ok":false,"trace_sha256":"51814d99e1fcf202bb04d76806a67a594f1f223ffefa8b5e0a507d7b0fac5e92","violations":0,"inconclusive":["convergence unchecked","stream unavailable (no quorum)"],"virt_end":"55s","faults":["kill","partition","pause","power-loss"],"client_ops":88,"target":"nats","image":"","guest_sha256":"","host":"","go":"","options":null}

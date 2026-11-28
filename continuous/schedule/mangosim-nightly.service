@@ -1,0 +1,21 @@
+# Example only: nothing installs this. To use it on the nightly box:
+#   sudo cp mangosim-nightly.service mangosim-nightly.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now mangosim-nightly.timer
+# Edit User, WorkingDirectory and the paths first. WorkingDirectory is mangosim/ of a
+# checkout, with `go build -o mangosim ./cmd/mangosim` already done (go build, not go run).
+[Unit]
+Description=mangosim nightly (hashicorp-raft)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mangosim
+WorkingDirectory=/srv/mangosim/code/mangosim
+ExecStart=/srv/mangosim/code/mangosim/mangosim nightly -config continuous/hashicorp-raft.yaml -j 6
+# Be a good neighbour: lowest priority, and a hard stop a little after the 2 h window.
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h30min
+# Exit 1 means "ran, needs a human" (see continuous/README.md), so it is not a unit failure.
+SuccessExitStatus=1

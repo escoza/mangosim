@@ -1,0 +1,29 @@
+id	file	old	new
+guestwin-host	shard/faults.go	if ln.Kind == trace.Guest {	if ln.Kind == trace.Guest || ln.Kind == trace.Host {
+firstwin-never	shard/faults.go	if !c.Window {\n\t\t\t\tc.From, c.Window = time.Duration(ln.Pre.T), true	if c.Window {\n\t\t\t\tc.From, c.Window = time.Duration(ln.Pre.T), true
+node-cond	shard/faults.go	node := strings.HasPrefix(who, "n") && who != "net"	node := strings.HasPrefix(who, "n") && who == "net"
+kill-plain-drop	shard/faults.go	case node && (msg == "KILL" || msg == "KILL (deferred: fsync in progress)"):	case node && msg == "KILL (deferred: fsync in progress)":
+partition-and	shard/faults.go	if seen[FaultHeld] || seen[FaultDropped] {	if seen[FaultHeld] && seen[FaultDropped] {
+destr-drop-pl	shard/faults.go	if seen[FaultMsgLost] || seen[FaultKill] || seen[FaultPowerLoss] {	if seen[FaultMsgLost] || seen[FaultKill] {
+inconc-drop	shard/faults.go	if len(m.Bad) > 0 || len(m.Inconclusive) > 0 {	if len(m.Bad) > 0 {
+dmin-06	shard/faults.go	const DestructiveMin = 0.5	const DestructiveMin = 0.6
+thresh-le	shard/faults.go	if float64(d) < DestructiveMin*float64(n) {	if float64(d) <= DestructiveMin*float64(n) {
+place-geq	shard/faults.go	if c(FaultOutsidePrefix+FaultKill)+c(FaultOutsidePrefix+FaultMsgLost) > 0 {	if c(FaultOutsidePrefix+FaultKill)+c(FaultOutsidePrefix+FaultMsgLost) >= 0 {
+hintdef-gt	shard/faults.go	if len(hint) == 0 {	if len(hint) > 0 {
+nowhy-geq	shard/faults.go	\tif noWin > 0 {\n\t\twhy = append	\tif noWin >= 0 {\n\t\twhy = append
+noline-geq	shard/faults.go	\tif noWin > 0 {\n\t\tfmt.Fprintf	\tif noWin >= 0 {\n\t\tfmt.Fprintf
+out-geq	shard/faults.go	if len(out) > 0 {	if len(out) >= 0 {
+pausecount-geq	shard/faults.go	if c(e.k) > 0 {	if c(e.k) >= 0 {
+outsidev-geq	shard/faults.go	if v := c(FaultOutsidePrefix + e.k); v > 0 {	if v := c(FaultOutsidePrefix + e.k); v >= 0 {
+pause-prefix	shard/faults.go	strings.HasPrefix(msg, "PAUSE until")	strings.HasPrefix(msg, "PAUSE until!")
+clock-prefix	shard/faults.go	strings.HasPrefix(msg, "CLOCK STEP")	strings.HasPrefix(msg, "CLOCK STEP!")
+slowdisk-prefix	shard/faults.go	strings.HasPrefix(msg, "SLOW DISK")	strings.HasPrefix(msg, "SLOW DISK!")
+workseeds-geq	shard/faults.go	if w := m.Work; w != nil && w.Seeds > 0 {	if w := m.Work; w != nil && w.Seeds >= 0 {
+held-swap	shard/faults.go	add(FaultHeld)	add(FaultDropped)
+kill-deferred-drop	shard/faults.go	case node && (msg == "KILL" || msg == "KILL (deferred: fsync in progress)"):	case node && msg == "KILL":
+pl-plain-drop	shard/faults.go	case node && (msg == "KILL (power loss)" || msg == "KILL (power loss, process down)"):	case node && msg == "KILL (power loss)":
+pl-down-drop	shard/faults.go	case node && (msg == "KILL (power loss)" || msg == "KILL (power loss, process down)"):	case node && msg == "KILL (power loss, process down)":
+vac-gzraw	shard/faults_diff_test.go	if !strings.HasSuffix(p, ".gz") {	if true {
+child-always-no	shard/faults.go	t, ok := trace.ParseTime(f[0])\n\treturn t, ok	t, _ := trace.ParseTime(f[0])\n\treturn t, false
+child-any-slash	shard/faults.go	if _, _, ok := trace.ParseWho(name); !ok {	if _, _, ok := trace.ParseWho(name); !ok && false {
+child-no-bar	shard/faults.go	if len(f) < 3 || f[2] != "|" {	if len(f) < 3 {

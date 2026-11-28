@@ -1,0 +1,8 @@
+# mangosim-trace-header {"guest_sha256":"68f223c39824dd022d273b6e996e93dec2cf3ae115d83f13a52b9b143e9dd243","host":"exe:11b7f688b2e9","go":"go1.27.3","seed":1,"args":["-test.paniconexit0","-test.timeout=10m0s","-test.count=1","-test.v=true","-test.run=^TestFail$"],"trace_sha256":"e18068391c257af590dc65ccd5496f5b4f32fd8bef70e5ff4363b3881b865ad2","target":"exec:TestFail","replay":"mangosim replay /tmp/out-execnone/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/classify/TestFail/1/trace.txt","env":["PWD=/cache/work/mangosim/cmd/mangosim/testdata/exec/classify","TMPDIR=/tmp"],"exec":{"compat":"none","dir":"/cache/work/mangosim/cmd/mangosim/testdata/exec/classify","faults":"none","mount_sha256":"c4c25ddc5729c5be312c2cd79d4422866f719fe6d142849a15015b0dc6a23e86","test":"TestFail","timeout":"1m0s","virtual_limit":"1h0m0s","wasm":"/tmp/out-execnone/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/classify/test-68f223c39824.wasm","watchdog":"0s","zoneinfo_guest":"/usr/local/go/lib/time/zoneinfo.zip","zoneinfo_sha256":"b2d18a7c8fa8142097a48c99609fb3c92db5ee98bc740294e57eab8ae9f94779","zoneinfo_src":"/usr/local/go/lib/time/zoneinfo.zip"}}
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | === RUN   TestFail
+0.000000000 n0.0  |     classify_test.go:28: deliberate failure
+0.000000000 n0.0  | --- FAIL: TestFail (0.00s)
+0.000000000 n0.0  | FAIL
+0.000000000 n0.0  exit 1
+0.000000000 sim   quiescent: nothing left to do

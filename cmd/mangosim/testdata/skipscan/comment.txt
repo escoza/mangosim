@@ -1,0 +1,4 @@
+func a() {
+	// t.Skip("a comment makes no decision")
+	stdoverlay.Check("z", nil) // t.SkipNow() in a trailing comment neither
+}

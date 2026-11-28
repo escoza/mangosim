@@ -1,0 +1,70 @@
+id	file	old	new
+M01-ext4-no-commitEnd	disk/writeback.go	orderedPull: true, commitEnd: true}	orderedPull: true}
+M02-xfs-commitEnd	disk/writeback.go	flight: 4 * time.Second, ioendCut: true}	flight: 4 * time.Second, ioendCut: true, commitEnd: true}
+M03-commitAll-any-profile	disk/writeback.go	if p.commitEnd {	if p.commitEnd || true {
+M04-commitAll-clean-files	disk/writeback.go	if !in.Dir && len(in.data) > len(in.dur) {	if !in.Dir {
+M05-commitSize-first-only-guard	disk/writeback.go	\tin.commitSize = min(int64(len(in.data)), (int64(len(in.dur))+pg-1)/pg*pg)	\tif in.commitSize == 0 {\n\tin.commitSize = min(int64(len(in.data)), (int64(len(in.dur))+pg-1)/pg*pg)\n\t\t\t\t}
+M06-commitSize-no-data-cap	disk/writeback.go	\tin.commitSize = min(int64(len(in.data)), (int64(len(in.dur))+pg-1)/pg*pg)	\tin.commitSize = (int64(len(in.dur))+pg-1)/pg*pg
+M07-commitSize-floor	disk/writeback.go	\tin.commitSize = min(int64(len(in.data)), (int64(len(in.dur))+pg-1)/pg*pg)	\tin.commitSize = min(int64(len(in.data)), int64(len(in.dur))/pg*pg)
+M08-commitSize-data-end	disk/writeback.go	\tin.commitSize = min(int64(len(in.data)), (int64(len(in.dur))+pg-1)/pg*pg)	\tin.commitSize = min(int64(len(in.data)), int64(len(in.data))+0*pg)
+M09-syncCommit-never-set	disk/writeback.go	in.syncCommit = in.syncCommit || (in.syncAt != 0	in.syncCommit = in.syncCommit || (false
+M10-syncCommit-always-set	disk/writeback.go	in.syncCommit = in.syncCommit || (in.syncAt != 0	in.syncCommit = true || (in.syncAt != 0
+M11-syncOnly-ext4-only	disk/writeback.go	return (p.commitEnd || p.ioendCut) && in.syncAt	return p.commitEnd && in.syncAt
+M12-syncOnly-xfs-only	disk/writeback.go	return (p.commitEnd || p.ioendCut) && in.syncAt	return p.ioendCut && in.syncAt
+M13-syncOnly-no-syncAt	disk/writeback.go	&& in.syncAt != 0 && !in.syncCommit	&& !in.syncCommit
+M14-syncOnly-no-syncCommit	disk/writeback.go	&& in.syncAt != 0 && !in.syncCommit\n}	&& in.syncAt != 0\n}
+M15-syncOnly-wbFlight-back	disk/writeback.go	&& in.syncAt != 0 && !in.syncCommit\n}	&& in.syncAt != 0 && !in.syncCommit && !fs.wbFlight(in, now)\n}
+M16-ownFlight-no-rule2	disk/writeback.go	return fs.wbFlight(in, now) || in.syncAt != 0	return fs.wbFlight(in, now)
+M17-wbFlight-strict-edge	disk/writeback.go	in.wbAt-now <= int64(fs.prof().flight)	in.wbAt-now < int64(fs.prof().flight)
+M18-truncate-keeps-commitSize	disk/data.go	\tin.commitSize = 0 // the size the next commit	\t_ = 0 // the size the next commit
+M19-Sync-keeps-syncCommit	disk/persist.go	in.syncAt, in.syncCommit = 0, false	in.syncAt = 0
+M20-persist-keeps-commitSize	disk/persist.go	\n\tin.wbAt, in.dirtyAt, in.syncAt, in.pullAt, in.commitSize = 0, 0, 0, 0, 0	\n\tin.wbAt, in.dirtyAt, in.syncAt, in.pullAt = 0, 0, 0, 0
+M21-persist-keeps-syncCommit	disk/disk.go	= 0, 0, 0, 0, 0\n\tin.syncCommit = false\n	= 0, 0, 0, 0, 0\n
+M22-crash-keeps-commitSize	disk/disk.go	\n\t\tin.wbAt, in.dirtyAt, in.syncAt, in.pullAt, in.commitSize = 0, 0, 0, 0, 0	\n\t\tin.wbAt, in.dirtyAt, in.syncAt, in.pullAt = 0, 0, 0, 0
+M23-crash-keeps-syncCommit	disk/disk.go	= 0, 0, 0, 0, 0\n\t\tin.syncCommit = false\n	= 0, 0, 0, 0, 0\n
+M24-tear-trunc-too	disk/crash.go	if !trunc && fs.syncOnly(in, now) {	if fs.syncOnly(in, now) {
+M25-tear-never-synced	disk/crash.go	if !trunc && fs.syncOnly(in, now) {	if false && fs.syncOnly(in, now) {
+M26-tearSynced-adjusted-k	disk/crash.go	fs.tearSynced(in, k0, n,	fs.tearSynced(in, k+0*k0, n,
+M27-tearSynced-kk-dropped	disk/crash.go	size, kk = fs.tearSynced(	size, _ = fs.tearSynced(
+M29-full-arm-never	disk/crash.go	\tcase k == n-1:\n	\tcase k == n-1 && false:\n
+M30-full-arm-uncapped	disk/crash.go	\t\tsize = min(limit, csize)\n\tcase k > 0	\t\tsize = csize\n\tcase k > 0
+M31-commit-arm-on-k0	disk/crash.go	case k > 0 && in.commitSize > dsize, zero:	case in.commitSize > dsize, zero:
+M32-commit-arm-never	disk/crash.go	case k > 0 && in.commitSize > dsize, zero:	case false, zero:
+M33-commit-arm-uncapped	disk/crash.go	size = min(limit, in.commitSize)	size = in.commitSize
+M34-commit-arm-ignores-size	disk/crash.go	case k > 0 && in.commitSize > dsize, zero:	case k > 0, zero:
+M35-kk-none	disk/crash.go	kk < len(app) && app[kk]*ss < size; kk++	kk < len(app) && app[kk]*ss < 0; kk++
+M36-kk-all	disk/crash.go	kk < len(app) && app[kk]*ss < size; kk++	kk < len(app) && app[kk]*ss < size+1<<40; kk++
+M37-clone-no-commitSize	disk/clone.go	, commitSize: in.commitSize,	,
+M38-clone-no-syncCommit	disk/clone.go	, syncCommit: in.syncCommit}	}
+R1-01-zero-never	disk/crash.go	zero := coin && in.commitSize > dsize	zero := false && coin && in.commitSize > dsize
+R1-02-coin-never-set	disk/crash.go	coin = true	coin = false
+R1-03-coin-always	disk/crash.go	coin := false // the sizeAhead	coin := true // the sizeAhead
+R1-04-zero-no-commit	disk/crash.go	zero := coin && in.commitSize > dsize	zero := coin
+R1-05-size-arm-on-coin	disk/crash.go	case k > 0 && in.commitSize > dsize, zero:	case k > 0 && in.commitSize > dsize, coin:
+R1-06-zero-return-dropped	disk/crash.go	if zero {\n\t\treturn size, 0	if false {\n\t\treturn size, 0
+R1-07-zero-past-page	disk/crash.go	return size, 0	return min(limit, csize), 0
+R1-08-zero-part-page	disk/crash.go	return size, 0	return size, min(1, len(app))
+R1-09-zero-not-on-k0	disk/crash.go	zero := coin && in.commitSize > dsize	zero := coin && k > 0 && in.commitSize > dsize
+R1-10-zero-arm-not-in-size	disk/crash.go	case k > 0 && in.commitSize > dsize, zero:	case k > 0 && in.commitSize > dsize:
+R2-01-append-arm-dropped	disk/data.go	\tfs.sizeRaised(in, old, end)\n	\n
+R2-02-arm-any-profile	disk/data.go	if !fs.prof().commitEnd || end <= old {	if end <= old {
+R2-03-arm-on-equal-end	disk/data.go	if !fs.prof().commitEnd || end <= old {	if !fs.prof().commitEnd || end < old {
+R2-04-arm-aligned-too	disk/data.go	old < (int64(len(in.dur))+pg-1)/pg*pg {	old <= (int64(len(in.dur))+pg-1)/pg*pg {
+R2-05-arm-any-append	disk/data.go	if pg := fs.pageSize(); old < (	if pg := fs.pageSize(); true || old < (
+R2-06-arm-floor-page	disk/data.go	old < (int64(len(in.dur))+pg-1)/pg*pg {	old < int64(len(in.dur))/pg*pg {
+R2-07-arm-never	disk/data.go	\t\tfs.armCommit()\n\t}\n}	\t\t_ = 0\n\t}\n}
+R2-08-flight-commit-dropped	disk/writeback.go	 || fs.wbFlight(in, at)\n	\n
+R2-09-flight-commit-now	disk/writeback.go	|| fs.wbFlight(in, at)\n	|| fs.wbFlight(in, fs.now())\n
+R2-10-syncAt-any-time	disk/writeback.go	(in.syncAt != 0 && in.syncAt <= max(at, 1))	(in.syncAt != 0)
+R2-11-syncAt-strict	disk/writeback.go	in.syncAt <= max(at, 1)	in.syncAt < max(at, 1)
+R2-12-syncAt-zero-at	disk/writeback.go	in.syncAt <= max(at, 1)	in.syncAt <= at
+R4-01-xfs-no-syncCommit	disk/writeback.go	if p := fs.prof(); p.commitEnd || p.ioendCut {	if p := fs.prof(); p.commitEnd {
+R4-02-ext4-no-syncCommit	disk/writeback.go	if p := fs.prof(); p.commitEnd || p.ioendCut {	if p := fs.prof(); p.ioendCut {
+R4-03-wbflight-needs-fsync	disk/writeback.go	|| fs.wbFlight(in, at)\n	|| (fs.wbFlight(in, at) && in.syncAt != 0)\n
+R5-01-xfs-flight-leg-dropped	disk/writeback.go	|| fs.wbFlight(in, at)\n	|| (fs.wbFlight(in, at) && p.commitEnd)\n
+R5-02-xfs-syncAt-any-time	disk/writeback.go	(in.syncAt != 0 && in.syncAt <= max(at, 1))	(in.syncAt != 0 && (p.ioendCut || in.syncAt <= max(at, 1)))
+R5-03-xfs-syncAt-leg-dropped	disk/writeback.go	(in.syncAt != 0 && in.syncAt <= max(at, 1))	(in.syncAt != 0 && p.commitEnd && in.syncAt <= max(at, 1))
+R5-04-ext4-flight-leg-dropped	disk/writeback.go	|| fs.wbFlight(in, at)\n	|| (fs.wbFlight(in, at) && p.ioendCut)\n
+R5-05-ext4-syncAt-leg-dropped	disk/writeback.go	(in.syncAt != 0 && in.syncAt <= max(at, 1))	(in.syncAt != 0 && p.ioendCut && in.syncAt <= max(at, 1))
+R5-06-ext4-syncAt-any-time	disk/writeback.go	(in.syncAt != 0 && in.syncAt <= max(at, 1))	(in.syncAt != 0 && (p.commitEnd || in.syncAt <= max(at, 1)))
+R5-07-flight-leg-any-writeback	disk/writeback.go	|| fs.wbFlight(in, at)\n	|| in.wbAt != 0\n

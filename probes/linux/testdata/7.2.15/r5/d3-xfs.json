@@ -1,0 +1,278 @@
+{
+ "row": "D3",
+ "fs": "xfs",
+ "kernel": "7.2.15-mangosim-e",
+ "mkfs": "mkfs.xfs -q -f \u003c512M image\u003e",
+ "mount": "rw,relatime,inode64,logbufs=8,logbsize=32k,noquota",
+ "tool": "mkfs.xfs version 6.1.0; Library version: 1.02.185 (2022-05-18)",
+ "date": "2026-11-05",
+ "env": {
+  "fs.xfs.xfssyncd_centisecs": "3000",
+  "fua.dm": "1",
+  "kernel.hz": "250",
+  "kernel.no_hz": "full",
+  "proc_mounts": "/dev/mapper/\u003clw\u003e \u003cwork\u003e/live xfs rw,relatime,inode64,logbufs=8,logbsize=32k,noquota 0 0",
+  "uname_v": "#2 SMP PREEMPT_DYNAMIC Thu Nov  5 11:36:17 UTC 2026",
+  "vm.dirty_background_bytes": "0",
+  "vm.dirty_background_ratio": "10",
+  "vm.dirty_bytes": "0",
+  "vm.dirty_expire_centisecs": "3000",
+  "vm.dirty_ratio": "20",
+  "vm.dirty_writeback_centisecs": "500",
+  "write_cache.data_loop": "write back",
+  "write_cache.dm": "write back",
+  "write_cache.log_loop": "write back",
+  "xfs_info": "meta-data=/dev/mapper/\u003clw\u003e      isize=512    agcount=4, agsize=32768 blks\n         =                       sectsz=512   attr=2, projid32bit=1\n         =                       crc=1        finobt=1, sparse=1, rmapbt=0\n         =                       reflink=1    bigtime=1 inobtcount=1 nrext64=0\ndata     =                       bsize=4096   blocks=131072, imaxpct=25\n         =                       sunit=0      swidth=0 blks\nnaming   =version 2              bsize=4096   ascii-ci=0, ftype=1\nlog      =internal log           bsize=4096   blocks=16384, version=2\n         =                       sectsz=512   sunit=0 blks, lazy-count=1\nrealtime =none                   extsz=4096   blocks=0, rtextents=0"
+ },
+ "obs": [
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "18",
+    "mark": "n0",
+    "n_s": "0",
+    "variant": "append_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "1018",
+    "mark": "n1",
+    "n_s": "1",
+    "variant": "append_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "5018",
+    "mark": "n5",
+    "n_s": "5",
+    "variant": "append_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "10021",
+    "mark": "n10",
+    "n_s": "10",
+    "variant": "append_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "30023",
+    "mark": "n30",
+    "n_s": "30",
+    "variant": "append_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "kv": {
+    "elapsed_ms": "45018",
+    "mark": "n45",
+    "n_s": "45",
+    "variant": "append_nofsync"
+   }
+  },
+  {
+   "id": "d2",
+   "status": "OK"
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "entries": "35",
+    "variant": "append_nofsync"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "file": "present",
+    "mark": "n0",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "file": "present",
+    "mark": "n1",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "file": "present",
+    "mark": "n5",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "file": "present",
+    "mark": "n10",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "file": "present",
+    "mark": "n30",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "file": "present",
+    "mark": "f9",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "file": "present",
+    "mark": "n45",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "empty",
+    "file": "present",
+    "mark": "f19",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "0",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "prefix",
+    "file": "present",
+    "mark": "f25",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "163840",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "prefix",
+    "file": "present",
+    "mark": "f28",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "163840",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "prefix",
+    "file": "present",
+    "mark": "f31",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "163840",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "kv": {
+    "base_dir": "yes",
+    "content": "prefix",
+    "file": "present",
+    "mark": "f33",
+    "mount": "ok",
+    "nd_dir": "no",
+    "size": "163840",
+    "state": "flushed",
+    "variant": "append_nofsync",
+    "zero_chunks": "-"
+   }
+  },
+  {
+   "id": "d2r",
+   "status": "OK"
+  }
+ ]
+}

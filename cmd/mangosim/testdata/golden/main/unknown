@@ -1,0 +1,17 @@
+exit 2
+--- stdout
+--- stderr
+mangosim: unknown command "nosuch"
+
+usage: mangosim <command> [args]    (mangosim <command> -h for a command's flags)
+
+commands:
+  test     run your go tests as seed sweeps (sim.Run): summary, fault coverage, replay commands
+  exec     go test -exec runner: GOOS=wasip1 GOARCH=wasm go test -exec 'mangosim exec' ./... (seeds, classes, report; mangosim exec -h)
+  env      print the shell lines that make the stock go command build with mangosim's stdlib overlays: eval "$(mangosim env)" && go test -exec 'mangosim exec' ./...
+  replay   replay a failing trace (raft or sim.Run) byte for byte; exit 0 clean, 1 violates, 2 refused, 3 differs
+  view     render a trace as one self-contained HTML file
+  build    build a guest for wasip1; on failure list each failing package with its class and fix
+
+more: mangosim help -all   (experimental commands and the no-command kv mode)
+docs: https://github.com/escoza/mangosim/blob/main/docs/README.md

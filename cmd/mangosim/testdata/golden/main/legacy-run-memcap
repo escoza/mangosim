@@ -1,0 +1,11 @@
+exit 2
+--- stdout
+seed=1 trace_sha256=1d31951112ddaa59e90e4d9c9db1f5323fc51b2b2ac164ec2eb4612cf05de0e9 lines=10 steps=3 events=0 virt=0s wall=WALL compile=WALL diverged=true
+  n0 FINAL 
+  n1 FINAL 
+  n2 FINAL 
+--- stderr
+memory cap: n2.0
+memory cap: n1.0
+memory cap: n0.0
+mangosim: the guest memory cap (-mem 6 MiB; 0 = the 4 GiB wasm limit) ended a guest; a host bound, not the guest, so this is not a result (exit 2)

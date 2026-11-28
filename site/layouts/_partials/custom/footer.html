@@ -1,0 +1,9 @@
+{{- /* One line: licence, links, the commit this build came from and the latest release. */ -}}
+<div class="ms-footer">
+  <span class="ms-wordmark"><span class="ms-escoza">escoza</span><span class="ms-slash">/</span><span class="ms-dot" aria-hidden="true"></span><span class="ms-name">mangosim</span></span>
+  <span>Apache-2.0</span>
+  <a href="{{ site.Params.repoURL }}">GitHub</a>
+  <a href="{{ "docs/changelog/" | relURL }}">Changelog</a>
+  <a href="{{ "docs/security/" | relURL }}">Security policy</a>
+  <span>{{ with site.Params.commit }}built from <a href="{{ site.Params.repoURL }}/commit/{{ . }}"><code>{{ substr . 0 12 }}</code></a> on main; {{ end }}latest release <a href="{{ site.Params.repoURL }}/releases/tag/{{ site.Params.release }}">{{ site.Params.release }}</a></span>
+</div>

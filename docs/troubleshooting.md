@@ -1,0 +1,409 @@
+# Troubleshooting
+
+Messages below are copied from runs on Go 1.27.3, Linux/amd64. Your paths will differ. For what runs under mangosim and what does not, start with [compatibility](compatibility.md).
+
+## The guest does not build for wasip1
+
+`mangosim build` builds a package (default `./...`) for `GOOS=wasip1 GOARCH=wasm`, the guest target. When that fails it lists every failing package, not only the first, with the failure class, the file and line, the import chain that pulls it in, a one-line fix, and a link to the section below. Exit codes: 0 builds, 1 diagnosed failures, 2 mangosim itself failed (no `go` tool, unreadable `go list` output, bad flags). `-v` adds the raw `go build` output at the end.
+
+```
+$ mangosim build ./badguest
+mangosim: 1 package fails to build for GOOS=wasip1 GOARCH=wasm
+
+[mmap] example.com/mine/badguest
+  at:  badguest/main.go:7:17
+  msg: undefined: syscall.Mmap
+  msg: undefined: syscall.PROT_READ
+  msg: undefined: syscall.MAP_SHARED
+  fix: wasip1 has no mmap; use plain file reads and writes or memory, or guard the mmap code with //go:build !wasip1
+  doc: https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+compat: an overlay entry for go.etcd.io/bbolt exists (v1.5.0) but was not applied: -compat=false was given (first failing package: go.etcd.io/bbolt/internal/common)
+compat: no overlay was applied: -compat=false was given
+```
+
+`sim.Run` (so `go test` and `mangosim test`) prints the same report when the guest build fails, instead of the compiler's output alone. `mangosim test -v` (or `MANGOSIM_BUILD_VERBOSE=1`) keeps the raw output underneath:
+
+```
+--- FAIL: TestBadGuest (0.12s)
+    bad_test.go:11: mangosim: scenario "TestBadGuest": building guest "./guest" for wasip1: exit status 1
+        mangosim: 1 package fails to build for GOOS=wasip1 GOARCH=wasm
+
+        [mmap] go.escoza.com/mangosim/diag/testdata/testbad/guest
+          at:  guest/main.go:7:17
+          msg: undefined: syscall.Mmap
+          ...
+          doc: https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+
+        (raw compiler output: set MANGOSIM_BUILD_VERBOSE=1, or run `mangosim build -v ./guest`)
+```
+
+How it works: `go list -e -deps -json` gives the load errors ("build constraints exclude all Go files") and the import graph; `go build` then compiles every package that loaded cleanly (with `-gcflags=-e`, all errors), because it compiles nothing while any package has a load error. A package that fails is blamed once per class. The class comes from the message (`undefined: syscall.Mmap` is mmap, `undefined: syscall.Flock` is flock, any other `undefined: syscall.X` or `unix.X` is syscall), then from a short table of modules whose failure is documented, then from whether `go list` with cgo on shows cgo files in the package. Everything else is `other`. A root package or pattern that go cannot find is `pattern`, with go's message and no wasip1 advice. `go list` and `go build` run with stdout and stderr apart, so `go: downloading ...` lines on a cold module cache are kept (shown with `-v`) and never mixed into the JSON; the first run on a fresh machine gives the same report as the second. Packages that compile are scanned for `import "os/exec"` and for `net.ListenUDP`, `DialUDP`, `ListenMulticastUDP`, `ListenPacket` and `net.Dial("udp...")`; those are the two classes that build and fail at run time, so they are warnings, not failures.
+
+### mmap
+
+`syscall.Mmap` (and `PROT_*`, `MAP_*`, `Madvise`) do not exist on wasip1, and libraries that depend on mmap have no wasip1 files. bbolt v1.5.0 shows as `undefined array length MaxAllocSize or missing type constraint` in `go.etcd.io/bbolt/internal/common` (the compiler stops there, so the rest of its OS layer is never reached). `raft-boltdb` and `raft-wal` (which use bbolt) fail the same way. An mmap emulation that copies the file into a byte slice is neither coherent with later writes nor durable; an emulation of that kind is not a substitute. mangosim supports mmap through its host-side mapping registry instead (`host/MMAP.md`): your own code uses `go.escoza.com/mangosim/mmap` (`Map`, `Unmap`, `Sync`), and bbolt v1.5.0, boltdb/bolt v1.3.1 (and so raft-boltdb/v2) build through the `compat` overlay: `flags=$(go run ./compat/mkoverlay -modfile <your.mod> -o /tmp/ov)`, then `GOOS=wasip1 GOARCH=wasm go build $flags ...`. Other mmap libraries still need a store without mmap behind your own interface, or an overlay entry in `compat`.
+
+### flock
+
+`syscall.Flock` and `LOCK_EX`/`LOCK_NB` do not exist in stock wasip1 Go (`undefined: syscall.Flock`, for example in etcd's `fileutil/lock_flock.go`). mangosim's `syscall` standard-library overlay set, which is in the default `-std` of `mangosim build -o` and `mangosim env`, adds them: `syscall.Flock` is the per-node flock table with Linux `flock(2)` semantics (`host/MMAP.md#flock`; a conflicting lock without `LOCK_NB` waits in virtual time, with it the call returns `syscall.EWOULDBLOCK`), so unmodified libraries that lock files (etcd `fileutil` of any version, gofrs/flock, nsq's dirlock) build. `mangosim/mmap.Flock` stays for code that wants to be explicit. The same set adds `EWOULDBLOCK`, `ForkLock`, `O_DIRECT`, `MSG_PEEK`, `MSG_DONTWAIT` and `RawSockaddrUnix` (compile-only), and `syscall.Statfs` and `syscall.UnixRights` as stubs the host sees: they return ENOSYS with an `unsupported syscall: statfs returns ENOSYS` trace line, and under `mangosim exec` the host ends the test at the call, which classifies `unsupported(syscall: statfs)` rather than fail. A binary built with `-std fastpath,net,exec` (without the set) still fails to compile on these names. `mangosim build` without `-o` does not apply the overlay sets, so its check still lists these failures.
+
+### cgo
+
+Cross-compiling turns cgo off, so a file with `import "C"` is dropped. A package that is only cgo then reports `build constraints exclude all Go files`; a package with one cgo file and plain files that call into it reports `undefined: <helper>` (the report says which cgo files were dropped). cgo itself cannot work on wasm: with `CGO_ENABLED=1` the toolchain stops at `# runtime/cgo` / `cgo: unknown ptrSize for $GOARCH "wasm"`. Use a pure-Go library, or keep the cgo file behind `//go:build cgo` with a pure-Go fallback.
+
+### noport
+
+Not cgo: a package that is pure Go (or C transpiled to Go) but has files only for other operating systems. Every package under `modernc.org/` is listed here. `modernc.org/sqlite` v1.61.1 depends on `modernc.org/libc` and `modernc.org/memory`, which ship files only for linux, darwin, the BSDs, illumos and windows. v1.61.1 reports `build constraints exclude all Go files` for `libc/errno`, `limits`, `pthread`, `signal`, `stdio`, `sys/types`, `time` and `unistd`, and `undefined: pageSizeLog` in `modernc.org/memory`. `CGO_ENABLED` does not matter. For SQLite, switch to `github.com/ncruces/go-sqlite3` v0.36.0 or later (pure Go, builds for wasip1 unchanged; see [compat/X4.md](../compat/X4.md) for the build tag, journal mode and disk model).
+
+### pattern
+
+Not a wasip1 problem: `go list` could not find the package you named (a typo, a directory that does not exist, `./...` at a `go.work` root, an import with no module providing it). The message is go's own, unchanged; fix the path or `go.mod`. Exit code 1.
+
+### syscall
+
+Any other `undefined: syscall.<Name>` (epoll, `Sysinfo`, ...): only the calls WASI preview 1 offers exist, plus what the `syscall` set adds. Guard the call with a build tag or find a pure-Go path.
+
+`undefined: unix.<Name>` means the `golang.org/x/sys/unix` overlay does not cover that symbol: the supported list, with which calls are real, emulated or host stubs, is [host/MMAP.md](../host/MMAP.md#xsysunix-overlay-compat-any-version) (summary in [compat/X7.md](../compat/X7.md#xsysunix-what-a-guest-gets)). A symbol that is in the list but ends a `mangosim exec` test as `unsupported(xsys: <name>)` is a host stub, not a missing symbol. The overlay applies to `mangosim build` and, through `eval "$(mangosim env)"`, to `go test -exec 'mangosim exec'`. It is not applied in workspace mode, when a `go.work` is in use; `mangosim env` then prints on stderr `# mangosim env: compat overlay not applied: workspace mode (/path/to/go.work), which -modfile cannot be combined with`. `GOWORK=off` restores it when the module builds on its own.
+
+### udp
+
+Compiles for wasip1 and does not fail when it runs; it just never delivers. The standard `net` package on wasip1 is an in-process fake (`net/net_fake.go`: "Fake networking for js/wasm and wasip1/wasm"), so a UDP socket is not connected to the simulator and packets never reach another node. In a one-node run, `net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127,0,0,1)})` returns no error, and so does `WriteToUDP` to another address; the packet goes nowhere. The failure is silent, and every seed would see total packet loss. The simulator has UDP, but only through `simnet.ListenPacket`, a `net.PacketConn` the guest opens itself; the standard `net` calls stay a fake, so these checks still apply to them:
+
+- `mangosim build` prints UDP findings as warnings and still exits 0.
+- `mangosim test` (and `sim.Run`) print them too, in the summary and in `mangosim-out/<scenario>/build-warnings.txt`, even when the guest builds.
+- A guest whose **own module** calls UDP APIs (`net.ListenUDP`, `DialUDP`, `ListenMulticastUDP`, `ListenPacket`, `net.Dial("udp...")`) is **refused**: the sweep returns an error. Run it anyway with `mangosim test -allow-udp`, `Scenario.AllowUDP` or `MANGOSIM_ALLOW_UDP=1`.
+- UDP found only in a dependency is a warning, never a refusal (hashicorp/raft pulls in go-metrics, whose statsd sink dials UDP when configured).
+- Traces of a guest that uses UDP carry `"udp":"guest"` or `"udp":"deps"` in the trace header, so a finding from such a run can be discounted as possibly an artifact of the loss.
+
+Use TCP through `simnet`, or put UDP behind your own transport interface (memberlist's `Transport`, a statsd client's writer, ...) and give the simulated build an implementation on `simnet.ListenPacket`; `adapters/memberlist/guest/transport.go` is a complete one. Datagram semantics there: on a quiet network every datagram arrives once, whole and in order per node pair; a datagram crossing a partition is lost (held partitions too), `Net.DropProb` and `Net.LossProb` lose it without a retransmission delay, `Net.UDPReorderProb` lets it overtake others, `Net.UDPDupProb` delivers it twice, an unbound port drops silently, and addresses are `10.0.0.(X+1):port` for node `X`.
+
+### exec
+
+Warning, not a failure: `os/exec` compiles for wasip1 and, in a build without mangosim's standard-library `exec` overlay, fails when it runs, usually as `exec: "echo": executable file not found in $PATH`. Build with the overlay (`eval "$(mangosim env)"` before `go test -exec 'mangosim exec'`; `mangosim build -o` applies it by default) and `exec.Command` runs a wasm child of the same node, including your own test binary as a helper process (`exec.Command(os.Args[0], "-test.run=TestHelperProcess")`).
+
+A test binary that is itself not a wasm module (a native one, because the build lacked `GOOS=wasip1 GOARCH=wasm`) is refused first, with exit 2 and `not a wasm module; build with GOOS=wasip1 GOARCH=wasm, for example eval "$(mangosim env)"`, and no warning. A file that cannot be read keeps its own error.
+
+What still cannot run is a program that is not a wasm module: a shell script from `testdata/`, or any other file on the simulated disk that is not wasm. `mangosim exec` classifies such a test `unsupported(exec: ./testdata/hello.sh)` (the host refuses the spawn and ends the guest; the name is the path the test passed). `git` and `docker` are not on the simulated disk at all, so running them fails with `executable file not found in $PATH`. Put the call behind an interface and stub it, or run that test natively. A test that runs `exec.LookPath("git")` and skips when it is missing still skips: the name is not on the simulated disk, so `LookPath` returns the stock `exec.ErrNotFound`.
+
+A test that finds its fixtures with `runtime.Caller(0)` (or `go/build`, or `os.Executable`) fails under `eval "$(mangosim env)"`: `go test` builds with `-trimpath`, so the file name is module-relative (`example.com/mod/pkg/x_test.go`), not a directory on disk, and `filepath.Dir` of it does not exist. Open fixtures with a path relative to the package, such as `os.ReadFile("testdata/case.json")`: `go test` runs a test in its package directory, `mangosim exec` does too, and the directory is copied onto the simulated disk. (The alternative is to build without `-trimpath`: put `-trimpath=false` in `GOFLAGS` after `eval "$(mangosim env)"`. Then the binary holds your checkout's path, `mangosim exec` warns, and the trace differs from another checkout's.)
+
+If the `mangosim exec` report says `std overlay: none` with a hint, the test binary was built by a plain `go test` without the overlay.
+
+### arch
+
+A name the package uses is declared only in files for a list of processor types (`alloc_amd64.go`, `alloc_arm64.go`, or a `//go:build amd64 || arm64` line), and wasm is not in the list, so the wasip1 build leaves those files out and the compiler reports `undefined: <name>` (or `undefined array length <name>`). The native build takes the files in, which is how `mangosim check` tells this from a real compile error. Add a file for wasm, often a copy of the 64-bit one (wasm is 64-bit), or keep the package out of the simulated build.
+
+### oshelper
+
+A name the package uses is declared only in files for a list of operating systems (`terminal_linux.go`, `//go:build unix`), and wasip1 is not one of them; or every file of a package is such a file, so the import reports `build constraints exclude all Go files`. The native build takes the files in. Add a file for wasip1, often a copy of the generic or unix one, or keep the package out of the simulated build.
+
+### vet
+
+`go test` runs go vet on each package after it compiles and fails on a finding, with or without mangosim; `go test -c` prints the findings under a `# [<pkg>]` header. This is not a mangosim limit: a finding in the wasip1 build is a `mangosim: vet:` line, which exits 1 unless a limit makes it 3. A finding only the native build reaches (in a test file the wasip1 build leaves out, or in a package that does not compile for wasip1, since vet runs only after a package compiles) is a `mangosim: fails natively only:` line and decides no exit code. Fix the code it points at, or give `go test` `-vet=off`.
+
+### other
+
+The message did not match a known class. The usual cause is a package with no wasip1 files; check its build tags and its issue tracker.
+
+### Examples from the libraries
+
+Run from a module that imports them (the module in `diag/testdata/extmod` does). The paths are your module cache. By default `mangosim build` applies the compat overlay, and both bbolt and raftwal then build (exit 0; raftwal prints only the `[udp]` warning below). The two examples pass `-compat=false` to show what the libraries do without the overlay, and a failing build ends with `compat:` lines that say the overlay was not applied.
+
+```
+$ mangosim build -compat=false ./bbolt
+mangosim: 1 package fails to build for GOOS=wasip1 GOARCH=wasm
+
+[mmap] go.etcd.io/bbolt/internal/common
+  at:  /home/user/go/pkg/mod/go.etcd.io/bbolt@v1.5.0/internal/common/unsafe.go:26:12
+  msg: undefined array length MaxAllocSize or missing type constraint
+  via: extfixtures/bbolt -> go.etcd.io/bbolt
+  fix: bbolt needs mmap and flock, which wasip1 lacks; use a store without mmap (a file-based or in-memory log and stable store) in the simulated build
+  doc: https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+```
+
+```
+$ mangosim build -compat=false ./raftwal
+mangosim: 2 packages fail to build for GOOS=wasip1 GOARCH=wasm
+
+[flock] go.etcd.io/etcd/client/pkg/v3/fileutil
+  at:  /home/user/go/pkg/mod/go.etcd.io/etcd/client/pkg/v3@v3.6.4/fileutil/lock_flock.go:30:19
+  msg: undefined: syscall.Flock
+  msg: undefined: syscall.LOCK_EX
+  msg: undefined: syscall.LOCK_NB
+  ... and 3 more
+  via: extfixtures/raftwal -> github.com/hashicorp/raft-wal -> github.com/hashicorp/raft-wal/fs
+  fix: wasip1 has no flock; a simulated node is one process, so drop the lock or guard it with //go:build !wasip1
+  doc: https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#flock
+
+[mmap] go.etcd.io/bbolt/internal/common
+  at:  /home/user/go/pkg/mod/go.etcd.io/bbolt@v1.5.0/internal/common/unsafe.go:26:12
+  msg: undefined array length MaxAllocSize or missing type constraint
+  via: extfixtures/raftwal -> github.com/hashicorp/raft-wal -> github.com/hashicorp/raft-wal/metadb -> go.etcd.io/bbolt
+  fix: bbolt needs mmap and flock, which wasip1 lacks; use a store without mmap (a file-based or in-memory log and stable store) in the simulated build
+  doc: https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+
+mangosim: 1 warning: builds, but fails or does nothing useful when run
+
+[udp] github.com/hashicorp/go-metrics
+  at:  /home/user/go/pkg/mod/github.com/hashicorp/go-metrics@v0.7.0/statsd.go:191:14
+  msg: calls net.Dial
+  via: extfixtures/raftwal -> github.com/hashicorp/raft-wal -> github.com/hashicorp/raft
+  fix: builds and does not fail, but Go's wasip1 net is an in-process fake: UDP packets from net.ListenUDP, DialUDP or net.Dial never reach another node; open the socket with simnet.ListenPacket (go.escoza.com/mangosim/simnet) behind a transport interface, or use TCP
+  doc: https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#udp
+compat: an overlay entry for go.etcd.io/bbolt exists (v1.5.0) but was not applied: -compat=false was given (first failing package: go.etcd.io/bbolt/internal/common)
+compat: an overlay entry for go.etcd.io/etcd/client/pkg/v3 exists (v3.6.4, v3.6.12) but was not applied: -compat=false was given (first failing package: go.etcd.io/etcd/client/pkg/v3/fileutil)
+compat: no overlay was applied: -compat=false was given
+```
+
+`mangosim build ./sqlite` lists nine packages (eight under `modernc.org/libc` and `modernc.org/memory`), all `[noport]`, ending with the one fix line shown in the noport section.
+
+To see the raw compiler output without mangosim, build the guest yourself:
+
+```
+GOOS=wasip1 GOARCH=wasm go build -o /dev/null ./guest
+```
+
+The line starting with `# ` names the package that failed. It can be a dependency of yours, not your own code.
+
+If the guest compiles but fails at run time, the usual causes are:
+
+- `os/exec`: `exec: "echo": executable file not found in $PATH`. The binary was built without the `exec` overlay (`eval "$(mangosim env)"`), or the program is not a wasm module (see [exec](#exec)).
+- DNS and untied dials: `lookup example.com on [::1]:53: write udp ...: write: Connection reset by peer`, and the same for `net.Dial("tcp", "n0:8080")`. The standard `net` dialer does not reach the simulator. Use `simnet.Net{}.Dial` and node names `n0`, `n1`...; see [writing-tests.md](writing-tests.md#porting-a-service-the-dialer-and-listener-seam).
+- A node that exits by itself shows up as `crashed (exit N)` when N is not 0 or 137. `panic` exits with 2.
+
+## `go test -exec 'mangosim exec'` stops at a compiler error
+
+`go test` builds the test binary for wasip1 before `mangosim exec` runs, so a mangosim limit (a package with no wasip1 files, `syscall.Mmap`) reaches you as compiler text and `FAIL`, exit 1, the same as a typo. `mangosim check` (experimental) tells the two apart before the tests run. It builds the test binaries with the environment `mangosim env` prints for the directory, whether or not the shell evaluated it, so a passing check leaves the build cache warm for the `go test` that follows. Only when that build fails does it diagnose the failure and build the same packages natively:
+
+```
+$ mangosim check ./...
+mangosim: unsupported: example.com/mine/store: mmap: undefined: syscall.Mmap at store/map.go:10:17 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+$ echo $?
+3
+```
+
+Exit 0: the test binaries build for wasip1. Exit 3: a wasip1 failure that the native build does not report at its file:line with its message, a mangosim limit, even beside a compile error; each line names the package, the [class](#the-guest-does-not-build-for-wasip1), the first message, whether the code is your module's or a dependency's, and the section to read. Exit 1: every wasip1 failure is a native error too at the same file:line and with the same message, a compile error (`mangosim: compile error: <pkg>: <message>: also fails for linux/amd64, so this is not a mangosim limit`), a go vet finding (`mangosim: vet:`, see [vet](#vet)), or a package or pattern that was not found (`mangosim check ./typo`). Each message of a failure is judged by its own file:line and message, never by its package, so a package can hold a limit and an error at once. A native error no wasip1 failure is gets a `mangosim: fails natively only:` line and decides no exit code. Exit 2: mangosim could not tell (no `go` tool, a build that failed without naming a package, unless every wasip1 failure is a pattern not found, a native build that fails in a failing package with no error line to compare or that stops early there at a `syntax error` or `too many errors` or never compiles it (a compile error in a package it imports, or `[setup failed]` on its package or on every target that imports it), an interrupt, bad flags); 2 wins over 3, and 3 over 1. `MANGOSIM_UNSUPPORTED_OK` does not change the code: it excuses tests that ran, and a build that failed ran none. `-v` adds the grouped report and the raw output of both builds, `-x` prints the environment and the commands first, and `-tags` and `-modfile` go to both builds.
+
+## `go test -exec 'mangosim exec'` refuses: the mangosim env of this shell is for another module
+
+```
+$ cd /src/b && go test -count=1 -exec 'mangosim exec' .
+mangosim exec: the mangosim env of this shell is for /src/a/go.mod, not for /src/b/go.mod: rerun eval "$(mangosim env)"
+FAIL	xsysmod	0.010s
+FAIL
+```
+
+This shell ran `eval "$(mangosim env)"` in one module (`/src/a`, module path `xsysmod`) and `go test` in another (`/src/b`, module path `example.com/b`). The output is from such a run, with the two directories shortened to `/src/a` and `/src/b`. The `GOFLAGS` the eval exported carry the first module's `-modfile` and overlays, so `go test` builds the second module's package as a package of the first one: that is why the `FAIL` line names `xsysmod`, the path of the module the eval was made in, and the run would say nothing about the module you meant to test. `mangosim exec` refuses the binary before any seed runs or any file is written (its exit 2, which `go test` reports as `FAIL` and exit 1).
+
+The fix is in the message: rerun `eval "$(mangosim env)"` in the module you test, in this shell or a new one. The eval replaces what the earlier one exported. A test of a package outside the main module is not refused from any module's shell: a standard-library package (`go test -exec 'mangosim exec' unicode/utf16`), or a dependency's. When the second path is a directory followed by `(no go.mod above it)`, `go test` ran in a directory outside every module, so no eval was made for it.
+
+A shell whose `GOFLAGS` carry the `-modfile` of a mangosim env but not the variable `MANGOSIM_ENV_GOMOD`, which names the module that `-modfile` is for, is refused the same way, with this line (the path is the `-modfile`'s, here the one an eval in `/src/a` exports):
+
+```
+mangosim exec: the GOFLAGS of this shell carry the -modfile /src/a/.mangosim/compat-<key>/mangosim.mod of a mangosim env, but not the module it is for (MANGOSIM_ENV_GOMOD is unset or empty): rerun eval "$(mangosim env)"
+```
+
+The eval was made by a mangosim older than the variable (a shell left open across an upgrade), or `GOFLAGS` were copied to another shell without it. The fix is the same: rerun `eval "$(mangosim env)"` in the module you test.
+
+`mangosim replay` and `mangosim shrink` run a recorded binary, not one built in this shell, and are not refused this way.
+
+## A replay is refused
+
+```
+mangosim: refusing to replay .../fail/11/trace.txt (seed 11): the build differs from the one that wrote it
+      guest_sha256: trace has 81a9814b..., this build has 6a801ed9...
+```
+
+This is by design: the seed is a key for one (guest, host, Go) triple (see [concepts](concepts.md#what-a-seed-covers)). The message names which field differs:
+
+- **guest_sha256**: you changed your service, a dependency, or the `simnet` package since the trace was written. That is expected after a bug fix, and it is how you know the old seed no longer applies. To replay the old failure, check out the old commit.
+- **host** (a warning, not a refusal, unless you pass `-strict-host`): the replay runs anyway and says whether the trace still came out identical. If it does not, the message reads "trace DIFFERS ... host changed from X to Y, so this may be a mangosim behaviour change, not your bug ... NOT REPRODUCED" and `mangosim replay` exits 3; replay with the mangosim that wrote the trace to tell the two apart. For a `go test` run, the test binary changed. Editing the test file, changing a flag in `Scenario`, or updating any package the test imports changes it. For `raftsim` or `mangosim sweep` traces, the `mangosim` or `raftsim` binary is a different git revision or is `+dirty` (any uncommitted change, including an untracked file, when built with vcs stamping on). `go run` does not stamp a revision; use `go build`/`go install`.
+- **go**: a different Go toolchain version built the host. Also a warning, handled like host.
+
+When the host changed and the trace is still identical, the report says "trace identical (the system did the same thing); violations above come from this mangosim's checks and were not compared with the recording", and never "reproduced" or "as recorded": the checks run in the host and the trace header records no verdict, so a changed `Scenario.Check` (or a mangosim with different built-in checks) can report a violation the recording never had. Exit codes are unchanged (1 if this run violates). Replay with the mangosim that wrote the trace for a verdict that is comparable. `mangosim exec` traces (`exec:` target, `mangosim exec-shrink`) still refuse a host or Go difference: their replay is not changed by `-strict-host` or its absence.
+
+`go test` can only exit 0 or 1, so a refused `go test` replay exits 1 like a reproduced failure; the message says which ("replay REFUSED" or "replay REPRODUCED the failure"). `mangosim replay <trace>` tells them apart by exit code, for raft traces and for `sim.Run` traces (it runs the trace's go test command for you): 0 reproduced with no violations, 1 reproduced with violations (the normal result for a failing seed), 2 refused or could not run, 3 DIFFERS.
+
+If you see `trace has no "# mangosim-trace-header" header line (the trace was written by an older mangosim, before traces had a header)`, the file is a trace from an old tool and cannot be checked against a build.
+
+A `mangosim exec` trace replays from any checkout of the same module, if the test binary was built with `-trimpath` (what `mangosim env` sets; the trace header then has `guest_dir`). `mangosim replay` looks for the package directory in the module around the working directory, then the one around the trace file, at the recorded module-relative path, and takes the time zone database from the current `$ZONEINFO` or `$GOROOT` (time reads `$ZONEINFO` as a zip with stored (uncompressed) entries only, so a `$ZONEINFO` that names a readable file time cannot read as a zip database — not a zip archive, bytes before or after it, an archive comment, a compressed entry, a zip64 entry, a local header that disagrees with the central directory — would leave the guest with no zones: `mangosim exec` refuses it (`is not a zip time zone database`, or the matching entry message), and replay skips it and tries the recorded database). When the header records a time zone database (`zoneinfo_sha256`) and a file named `zoneinfo` sits next to the trace, that file is tried first, before the current `$ZONEINFO` or `$GOROOT`: so `mangosim replay -wasm <bundle>/test.wasm <bundle>/trace.txt` on a report bundle's own files takes the bundle's database, as `mangosim replay <bundle>` does. The mount hash still decides for every candidate, so an edited `zoneinfo` is refused like any other changed database. `mangosim shrink -exec` and `mangosim report` refuse a bundle's `trace.txt` (exit 2, nothing written): its header names no test binary. It refuses with `package ... is not in the current checkout` when there is none, and with `... changed since the run` when the files differ (the mount hash). A trace from a binary built without `-trimpath` still needs its recorded directory.
+
+```
+mangosim replay: refusing to replay .../classify/rep/trace.txt: it is inside the package directory .../classify, which mangosim exec copies onto the simulated disk, so its own files change the mount; move it (a bundle: its whole directory) outside .../classify or under a mangosim-out directory; tried:
+```
+
+A bundle (or a trace) copied into the package directory becomes part of that directory's snapshot, so the mount it is checked against is never the recorded one. Move the bundle's whole directory out of the package directory, or under a `mangosim-out` directory, which the snapshot skips. Remove it from the package directory too: while it is there, every later `mangosim exec` run mounts it, and those runs' traces replay on no other checkout.
+
+## The first run is slow
+
+Two caches are involved.
+
+1. **Go's build cache** holds the compiled standard library for wasip1. On a machine that has never built for wasip1 the first guest build is much slower than the next ones, which come from the cache. It is the same effect as the first `go build` of any project.
+2. **The wazero compile.** The simulator compiles the guest's wasm to machine code once per process. For a small guest such as `httpretry` a `go test` process that runs one seed spends most of its time on this step and the guest build. `sim.Run` compiles once per test process and reuses it for every seed in that process, but a new `go test` process compiles again.
+
+What to do:
+
+- Run many seeds per process (a larger `-seeds` range) rather than many processes with one seed each.
+- `sim.Run` keeps the compiled guest in a persistent cache, so only the first `go test` process pays the compile. The default is `<os.UserCacheDir()>/mangosim/wazero` (`~/.cache/mangosim/wazero` on Linux). Set `MANGOSIM_CACHE=dir` (or `mangosim test -cache dir`) to move it, or `MANGOSIM_CACHE=off` to turn it off. For `mangosim replay` and `raftsim` there is `-cache DIR`, which cuts a single raft replay from about 6 s to about 1.5 s.
+
+## A run hangs or times out
+
+wasm has no preemption. A goroutine that loops without ever calling anything that yields (`for !flag.Load() {}`) takes the whole node, and so the simulator, with it. Worse, it can hang the **whole process**: Go's garbage collector must stop every goroutine ("stop the world"), and it cannot interrupt one that is executing wazero's machine code, so the next GC waits forever.
+
+`sim.Run` (and `sim.Sweep`) compile the guest with wazero's termination checks: every wasm loop calls into Go, which both lets the GC interrupt it and lets `Scenario.Timeout` (default 60 s of wall time) stop it. A seed that runs past the timeout is stopped, even if it spins before its first yield, and listed as errored:
+
+```
+seed 1 errored: timeout: seed 1 did not finish within 3s of wall time and was stopped (a guest spinning without yielding?): host: run stopped before it finished after 3.008s of wall time (virtual 0s, 1 steps): context deadline exceeded
+```
+
+That is a guest that spins at once, `Timeout: 3 * time.Second`, seeds 1:2 at `-j 2`: `go test` exited 1 after 5 s. Things to know:
+
+- A timeout says nothing about your invariants. It is listed as errored, never as clean or violating.
+- The checks cost guest speed: 1.5-1.9x (the kv example 1.52x, raft 1.87x). This cost applies only to `sim.Run` and `sim.Sweep`.
+- Without the checks a busy-looping guest still hangs the process. That covers `Timeout: -1` (which turns them off), `raftsim`, `mangosim sweep` and `mangosim bench`. Stop those with `timeout` or Ctrl-C.
+- `mangosim sweep` stops a seed after `-seed-timeout` of wall time (default 10m0s, `0` = off) and records it as errored with a reason starting `wall limit:`; the sweep goes on. The check runs between scheduler steps, so it is free but a guest that does not yield is not bounded by it. With `-seed-timeout-preempt` the limit is enforced with the termination checks above (1.5-1.9x slower), so it stops a spinning guest too; its reason then starts with `timeout:`.
+
+Finding the loop: it is a loop with no function call that parks, in any code the node runs, including a library. Add a `time.Sleep(0)`, a channel receive or a `runtime.Gosched()` in the loop, or restructure it to wait on a channel or `sync.Cond`.
+
+A loop that polls `time.Now()` or waits for a TTL or deadline to pass (`for time.Since(start) < ttl {}`) never ends, because virtual time is frozen while a node runs. Set `MANGOSIM_CLOCK_CHARGE=1us` (`mangosim exec`; `-clockcharge 1us` for `mangosim` and raftsim; `c.ClockCharge = time.Microsecond` in `Tune` for `sim.Run`, which is `host.Config.ClockCharge`): every clock read then advances that node's own clock by a seeded amount of about 1 us on average, so the loop reaches its deadline. It is off by default, per node, and recorded in the trace header, so replays use it; see [concepts](concepts.md#virtual-time).
+
+## A test with many sleeping goroutines dies with `invalid runtime symbol table`
+
+A test that starts tens of thousands of goroutines, each in `time.Sleep` (a goroutine-pool load test that submits 100000 tasks, each sleeping 10 ms), can end under `mangosim exec` with a Go runtime crash instead of a test result:
+
+```
+fatal error: invalid runtime symbol table
+
+runtime stack:
+runtime.throw({0xa2eb, 0x1c})
+...
+runtime.resetForSleep(0x106f81c0, 0x0)
+runtime.park_m(0x106f81c0)
+runtime.mcall(0x3a02a8)
+runtime: g 0: unexpected return pc for internal/runtime/atomic.(*Uint64).Store called from 0x3a02a800
+```
+
+The crash is a Go runtime bug on wasm, not a bug in your test, and it also happens under a plain wasm runtime (we reproduced it on stock wazero with no mangosim). When the memory profiler samples an allocation made while a goroutine parks, the stack unwinder can read that goroutine's address as a code address. It only does so when the live heap is roughly 256-400 MB, so that goroutine structs sit at addresses that look like code.
+
+What brings a test into that range here is virtual time. Under `mangosim exec`, virtual time does not move while a node runs, so no sleep can expire while the test is still starting goroutines. Every sleeper stays alive: a 100000-iteration loop of 10 ms sleepers had a peak of 100000 live sleepers (34864 under plain wazero, where real time drains them as the loop runs), and the heap grows into the range above.
+
+Two workarounds, each 3 of 3 seeds passing on the test that crashed:
+
+- `MANGOSIM_CLOCK_CHARGE=1us`: every clock read advances the node's clock a little, so sleeps expire while the loop runs and fewer goroutines are alive at once. See [virtual time](concepts.md#virtual-time).
+- `runtime.MemProfileRate = 0` in the test package's `init`, which turns the memory profiler off, so nothing samples the allocation:
+
+```go
+func init() { runtime.MemProfileRate = 0 }
+```
+
+`GODEBUG=memprofilerate=0` does not help: `mangosim exec` does not pass `GODEBUG` (or any other variable of your shell) to the guest.
+
+## go test kills the run: ran too long
+
+`go test -exec 'mangosim exec'` without `-timeout 0` can end like this, with no `mangosim exec:` summary and no `report.md`:
+
+```
+SIGQUIT: quit
+goroutine 0 gp=... [idle]:
+...
+*** Test killed with quit: ran too long (1m2s).
+FAIL	go.escoza.com/mangosim/examples/flaky	62.110s
+```
+
+That is not a mangosim crash. `go test` gives the whole package run one limit, `-timeout` (10 minutes by default), and kills the `-exec` program one minute after it with SIGQUIT, which prints the goroutines of `mangosim exec`'s own process. `mangosim exec` runs every test once per seed inside that limit, so a large package or a long `MANGOSIM_SEEDS` range passes it (that run was `MANGOSIM_SEEDS=1:3000` with `-timeout 2s`). The seeds that finished are lost, because the report is written after the last seed. Add `-timeout 0`, as `mangosim test` does:
+
+```
+MANGOSIM_SEEDS=1:3000 go test -count=1 -timeout 0 -exec 'mangosim exec' -run '^TestFetch$' ./examples/flaky
+```
+
+`MANGOSIM_TIMEOUT` (default `60s`) still bounds each seed, so a seed that hangs is stopped and classed `timeout`.
+
+## Non-determinism reports
+
+The check: the replay re-runs the seed and compares the new trace with the one in the file. If they differ you get:
+
+```
+mangosim: replay of seed 1 DIFFERS from .../mangosim-out/TestNondet/fail/1/trace.txt (trace sha256 70719390..., file says ba3ba6ac...): the run is not deterministic
+```
+
+(exit 1, like every failed `go test`). The build matched (the header check passed) and yet the run changed, so something other than the seed influences it. Check these, in this order:
+
+1. **Host-side code that depends on the world.** `Scenario.Args`, `Tune`, and anything they call run on the host. The message above came from `Args` that passed `time.Now().UnixNano()` to the guest. Wall-clock time, `os.Getenv`, a global counter, or a map iteration used to build `Args` all change the guest's input. Make them functions of `id` only.
+2. **State shared between runs in one process.** Runs of different seeds in the same `go test` process share your test package's globals. A cache or counter updated by `Args`, `Tune` or a check carries from one seed to the next, so the same seed can give different results depending on what ran before it.
+3. **The guest reads something the simulator does not own.** Everything it can see through WASI is virtual: clocks, randomness, network, disk. Files outside `/` and the environment are not available. If a guest still varies, it is probably shared host state as in point 2.
+4. **`WallClockLeak`** in `host.Config` makes the clock follow real time. It exists for benchmarks and breaks determinism; do not set it in `Tune`.
+
+A non-reproducing failure found in the sweep (the same seed passes on re-run) is the same signal. Do not trust a replay that "DIFFERS"; fix the cause first. The project's own check is that the same seed gives the same trace hash across processes, `GOMAXPROCS` values and machines; to test yours, run the same seed twice in separate processes and compare `trace_sha256` in the headers of the two trace files (lines after the first, `tail -n +2 trace.txt | sha256sum`).
+
+## Other
+
+- **`go: updates to go.mod needed; to update it: go mod tidy`**: run `go mod tidy` after adding the `replace` for `mangosim`.
+- **`[setup failed]` with `missing go.sum entry`** (for example for `github.com/tetratelabs/wazero`): the test directory's `go.sum` lacks the module; run `go mod tidy` there.
+- **`signal: killed` in a many-seed `mangosim exec` run**: most likely the kernel's out-of-memory killer. Lower `MANGOSIM_J` (parallel runs, each with its own simulated guest); see [exec](exec.md#the-settings-you-will-use).
+- **`mangosim: go test failed (exit N) before any scenario sweep finished`**: `go test` itself failed before any scenario's sweep wrote its `shard.json` (a sweep that started and was cut short, by a kill or a timeout, lands here too): a compile error, a Go older than `go.mod` asks for (`go: go.mod requires go >= ...`), a bad `go test` flag, or a test that failed first. Its output is above this line.
+- **`mangosim: no scenario sweeps ran (a test must call sim.Run)`**: `go test` passed, and the package you named has no test that reaches `sim.Run`.
+- **Results from an earlier sweep in the summary.** `mangosim test` lists every scenario directory in `mangosim-out` that finished during this run's window. A leftover from a previous run of another scenario can appear; delete `mangosim-out` to start clean.
+
+## `mangosim exec` shows `net: in-guest fake, no faults`
+
+This is a note about one test binary, not an error. The report header (`report.md`, the line after the title) says `net: simnet` when the binary's standard `net` package reaches the simulated network and `net: in-guest fake, no faults` when it does not. mangosim reads it off the compiled program: it prints `simnet` exactly when the wasm imports `mangosim.sock_name`, the host socket call that the `net` overlay's `net` package adds, and only a program that uses stock `net.Listen`/`net.Dial` TCP links that code in. Without the import, `net` talks to Go's own fake network on wasip1, nothing reaches the host, and no `MANGOSIM_FAULTS=net` fault (partition, message loss) has anything to land on. Only sockets from `simnet` reach the host in that case.
+
+The `std overlay:` line below it tells the two causes apart:
+
+- `std overlay: none`: the test binary was built by a plain `go test`, without the overlay. If the program uses stock `net`, this is the problem. Build with it: `eval "$(mangosim env)" && go test -exec 'mangosim exec' ./...` (`mangosim env -std none` prints `GOOS`, `GOARCH` and `GOFLAGS` with no standard-library overlay, plus the compat overlay's flags unless you also pass `-compat none`; `mangosim build -o x.wasm -std fastpath,net pkg` for a guest). A toolchain whose `net` files the overlay does not know is refused with the file and its sha256; one where a pinned file does not exist (a Go that moved or dropped it) is refused the same way, naming the file, and `mangosim env` then adds a line naming the Go versions the overlays know. Use `-std fastpath` or `-std none` there. Any other read error (a permission error, a directory) keeps its own text.
+- `std overlay: fastpath,syscall` or another list without `net`: the overlay is applied, and the program simply does not use stock `net` TCP: it has no network (as `examples/flaky`, which prints this line even under `eval "$(mangosim env)"`), or it talks only through `simnet`. The line is then correct and there is nothing to fix.
+
+If you asked for network faults and the line says `in-guest fake, no faults`, treat the run as having covered no stock-`net` faults, whatever the exit code says.
+
+## A test passes natively but `stable-fail`s under `mangosim exec`
+
+Suspect a comparison at an exact time boundary before you suspect the test. Natively `time.Sleep(d)` returns a little after its deadline (scheduler overshoot), so `time.Now()` is strictly after `start.Add(d)`. Under mangosim the virtual clock is exactly on the sleep's deadline when the sleep returns, so `time.Now().After(start.Add(d))` is false, and a strict "the sleep overshot" check fails on every seed. `TestSleepOvershoots` in [examples/boundary](../examples/boundary) is an 8-line test of this, run both ways in the shell `eval "$(mangosim env)"` set up:
+
+```sh
+$ env -u GOOS -u GOARCH -u GOFLAGS go test -count=3 -run '^TestSleep' ./examples/boundary
+ok  	go.escoza.com/mangosim/examples/boundary	0.607s
+$ MANGOSIM_SEEDS=1:5 go test -count=1 -exec 'mangosim exec' -run '^TestSleep' ./examples/boundary
+=== RUN   TestSleepOvershoots
+    boundary_test.go:22: time.Sleep(100ms) returned at exactly start+100ms
+--- FAIL: TestSleepOvershoots (0.10s)
+mangosim exec: go.escoza.com/mangosim/examples/boundary: 2 tests x seeds 1:5 (faults none): 1 stable-fail, 1 stable-pass
+mangosim exec:   stable-fail   TestSleepOvershoots failing seeds [1 2 3 4 5]
+mangosim exec:     replay: mangosim replay /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/boundary/TestSleepOvershoots/1/trace.txt
+mangosim exec: unsupported: 0
+mangosim exec: report /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/boundary/report.md
+FAIL
+FAIL	go.escoza.com/mangosim/examples/boundary	4.496s
+```
+
+The first command runs the tests natively: it unsets the three variables that decide what `go test` builds, `GOOS`, `GOARCH` and `GOFLAGS` (which `mangosim env` set to the overlay flags plus `-trimpath`). The other variables `mangosim env` exports (`MANGOSIM_ENV_USER_GOFLAGS`, `MANGOSIM_ENV_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS_FILE`, `MANGOSIM_ENV_GOMOD` and, when the toolchain lives in the module cache, `GOROOT`, `GOTOOLCHAIN`, `PATH` and three more `MANGOSIM_ENV_` variables that record what those replaced) do not need unsetting: a native build ignores the `MANGOSIM_ENV_` ones, and the shadow toolchain the others point at builds native binaries too. The second command exits 1 on every seed.
+
+The fix is in the test: compare inclusively (`!now.Before(start.Add(d))`, true when the clock is exactly on the deadline) or move the boundary inside a margin (`now.After(start.Add(d - time.Millisecond))`). `TestSleepDeadlineMet` beside it is the fixed form, and passes natively and under mangosim.
+
+## A `sched` guest fails with an unknown import `mangosim.sched_seed`
+
+The guest was built with the `sched` stdlib overlay set (`mangosim env -std ...,sched`), which imports `mangosim.sched_seed` from the host to seed its goroutine order, and the `mangosim` binary running it is older than that import, so it does not define it. The failure is wazero's unknown-import error at instantiation, before any guest code runs, and it is intended: running such a guest on a host that cannot seed it would silently give FIFO order. Rebuild `mangosim` from the same commit as the overlay, or rebuild the guest without the set (`-std fastpath,net,exec`). To see which variant a binary is, read `sched:` in the `mangosim exec` report (`random` or `none`; the `std overlay:` line lists `sched` too), or `"sched"` in a trace header (absent without the set).
+
+A related surprise: with the set on, a fork (`-from ... -at`) shows the base run's goroutine order for up to 4096 picks after the branch point, because the guest only refreshes its seed from the host every 4096 picks. The runs still diverge afterwards; this is not a failed branch.
+
+## `mangosim exec` ends with `NO VERDICT (exit 3)`
+
+When no test failed but some test could not be judged, `mangosim exec` exits 3 and ends with one line in place of a bare `FAIL`:
+
+```
+mangosim exec: <package>: NO VERDICT (exit 3): 0 failed, 1 unsupported (TestSymlink: fs: path_symlink is not implemented (the host ended the guest)); see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#unsupported-call
+FAIL	<package>	0.512s
+```
+
+The second line is `go test`'s own: it fails the package on any non-zero exit, so `go test -exec 'mangosim exec'` exits 1 and `go test -json` reports `fail`. Run the test binary directly (`mangosim exec <pkg>.test`) to see the 3. The counts are tests. A term that is zero is left out, except `0 failed`, and so is a class that `MANGOSIM_UNSUPPORTED_OK=1` or `MANGOSIM_INCONCLUSIVE_OK=1` excuses; a flaky test that `MANGOSIM_FLAKY_OK=1` excuses is not counted as failed. The link names the first of the three sections below whose count is not zero. Exits 1 and 2 keep the bare `FAIL`.
+
+### unsupported-call
+
+A test called something mangosim does not implement (the line names the first such test and the call), and mangosim ended the run there rather than return an error the test would never see natively. With no test run at all (a package that imports a known-unsupported client), the entry reads `no test run: <why>`. Look the call up in [compatibility](compatibility.md); `MANGOSIM_UNSUPPORTED_OK=1` excuses these tests for the exit code.
+
+### inconclusive
+
+A test ended without a verdict: it exited 0 before `--- PASS`, or the guest neither exited nor reached the virtual limit, or the guest ran out of its 4 GiB wasm32 linear memory (reason `memory cap: n0.0`; the output shows `fatal error: out of memory`). Natively a test has no such ceiling, so the out-of-memory exit is not counted as its failure; a test that printed `--- FAIL` before it (its own or a subtest's) is still a fail. Under `go test -json` a test that called `t.Error` or `t.Fatal` first is a fail and one that only logged is inconclusive; plain `go test` and `go test -v` output does not mark `t.Error` lines, so there a seed that logged anything before running out is a fail (rerun with `-json` for the precise class). The test's line in the summary above gives the reason. `MANGOSIM_INCONCLUSIVE_OK=1` excuses it.
+
+### skipped-tests
+
+A test called `t.Skip`. Natively a skip passes; under mangosim it is no verdict, because a test that skips on wasip1 (for example on a failing `os.Executable`) tested nothing. A test counts as skipped only when every seed that did not pass skipped: if another seed hit an unsupported call, the line counts the test under `unsupported` and names that call; any other mix counts as `inconclusive`. When every test that did not pass skipped, the line says `(every test that did not pass called t.Skip)`. `MANGOSIM_INCONCLUSIVE_OK=1` excuses skips too.

@@ -1,0 +1,7 @@
+# Merged after config.fragment by build-kernel.sh NETCFG=1 (kernels-net/): what the one-way-cut TCP
+# probe (probes/linux/net/tcpgap) needs: network namespaces, a veth pair, and tc netem on the
+# veth's egress to cut one direction. x86_64 defconfig already has TCP/IP and NET_SCHED.
+CONFIG_NET_NS=y
+CONFIG_VETH=y
+CONFIG_NET_SCHED=y
+CONFIG_NET_SCH_NETEM=y

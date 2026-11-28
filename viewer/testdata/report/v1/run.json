@@ -1,0 +1,54 @@
+{
+  "format": "mangosim-report/1",
+  "kind": "exec",
+  "repo": "https://example.com/kv.git",
+  "commit": "4c8f61a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6",
+  "dirty": true,
+  "pkg": "./store",
+  "test": "TestAppendOrder",
+  "seed": "18446744073709551615",
+  "class": "linearizability",
+  "reason": "read of key a returned 1 after a write of 2 was acknowledged",
+  "output": {
+    "head": "--- FAIL: TestAppendOrder\n    store_test.go:41: stale read\n",
+    "tail": "FAIL\n",
+    "omitted_lines": "12"
+  },
+  "tool": {
+    "host": "host-7",
+    "module_version": "v0.1.0",
+    "install_version": "v0.1.0",
+    "go": "go1.25.0",
+    "os": "linux",
+    "arch": "amd64"
+  },
+  "hashes": {
+    "guest": "1111111111111111111111111111111111111111111111111111111111111111",
+    "mount": "2222222222222222222222222222222222222222222222222222222222222222",
+    "trace": "3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  "args": [
+    {"key": "-test.run", "value": "^TestAppendOrder$"},
+    {"key": "-test.v", "value": "true"}
+  ],
+  "exec": [
+    {"key": "faults", "value": "1"},
+    {"key": "seed", "value": "18446744073709551615"}
+  ],
+  "env": [
+    {"key": "HOME", "value": ""},
+    {"key": "MANGOSIM", "value": "1"}
+  ],
+  "files": [
+    {"name": "trace.txt", "sha256": "be967e55a56440d2347170a0d5ba6bbbbe8d9adaa3ab297f64676a36315b0c2b", "size": "149"},
+    {"name": "test.wasm", "sha256": "93a44bbb96c751218e4c00d479e4c14358122a389acca16205b1e4d0dc5f9476", "size": "8"}
+  ],
+  "trace": {
+    "bytes": "149",
+    "lines": "4",
+    "head_bytes": "149",
+    "tail_bytes": "0",
+    "omitted_lines": "0"
+  },
+  "analysis": "The stale read is on n0: its APPEND of 2 at 0.001250000 was not yet applied when the CHECK at 0.003750000 read key a, so the read returned 1 while n1 had seen 2.\nThe CHECK line and the two APPEND lines above are the evidence for this reading."
+}

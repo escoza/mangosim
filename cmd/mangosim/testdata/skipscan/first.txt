@@ -1,0 +1,11 @@
+func a(env []string) ([]string, error) {
+	kvs, err := stdEnvPairs(nil, "net", "", "")
+	if err != nil {
+		t.Skipf("no stdlib overlay for this toolchain: %v", err)
+	}
+	return kvs, err
+}
+
+func b() {
+	t.Skip("no producer call, so no violation here")
+}

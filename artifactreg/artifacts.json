@@ -1,0 +1,111 @@
+[
+  {
+    "id": "memberlist-2795-deadleave",
+    "target": "memberlist",
+    "trace": "targets/memberlist/testdata/deadleave-seed2795-faults4.txt.gz",
+    "seed": 2795,
+    "faults": 4,
+    "expect": "clean",
+    "cause": "checker-stricter",
+    "evidence": "the triage notes: the checker armed a leave on EVENT leave for both StateLeft and StateDead",
+    "fixed_by": "#432"
+  },
+  {
+    "id": "memberlist-8504-accuser",
+    "target": "memberlist",
+    "trace": "targets/memberlist/testdata/accuser-seed8504-faults4.txt.gz",
+    "seed": 8504,
+    "faults": 4,
+    "expect": "clean",
+    "cause": "checker-stricter",
+    "evidence": "the triage notes: accuser-origin",
+    "fixed_by": "#457",
+    "found_in": {"job": "sweep-ml2-1106", "seeds": 5000, "flagged": 2, "tally": "the sweep tally: 4998 ok, 2 violation, 0 inconclusive"}
+  },
+  {
+    "id": "memberlist-9747-accuser",
+    "target": "memberlist",
+    "trace": "targets/memberlist/testdata/accuser-seed9747-faults4.txt.gz",
+    "seed": 9747,
+    "faults": 4,
+    "expect": "clean",
+    "cause": "checker-stricter",
+    "evidence": "the triage notes: accuser-origin",
+    "fixed_by": "#457",
+    "found_in": {"job": "sweep-ml2-1106", "seeds": 5000, "flagged": 2, "tally": "the sweep tally: 4998 ok, 2 violation, 0 inconclusive"}
+  },
+  {
+    "id": "memberlist-101462-missedleave",
+    "target": "memberlist",
+    "trace": "targets/memberlist/testdata/missedleave-seed101462-faults4.txt.gz",
+    "seed": 101462,
+    "faults": 4,
+    "expect": "clean",
+    "cause": "checker-stricter",
+    "evidence": "the triage notes sections 2-4: node4's leave missed by restarted n0.1 converged 33.042 s after the heal, 42 ms past the checker's 33 s settle bound",
+    "fixed_by": "#658",
+    "found_in": {"job": "sw-memberlist-1112", "seeds": 3000, "flagged": 1, "tally": "the triage notes:24-25: chunk 4 log line 262, \"CLASS \"convergence\" x1 [101462]\" at line 303, the only violating seed of the chunk's 300 (1/3000)"}
+  },
+  {
+    "id": "pebble-1134-marker-move",
+    "target": "pebble",
+    "trace": "targets/pebble/testdata/marker-move-eio-seed1134.txt.gz",
+    "seed": 1134,
+    "faults": 4,
+    "expect": "clean",
+    "cause": "checker-stricter",
+    "evidence": "the triage notes bucket B: misclassified by the checker",
+    "fixed_by": "#440",
+    "found_in": {"job": "sweep-pebble-1106", "seeds": 2000, "flagged": 88, "tally": "the triage notes:7: 84 inconclusive + 4 violating"}
+  },
+  {
+    "id": "pebble-173-read-before-sync",
+    "target": "pebble",
+    "trace": "targets/pebble/testdata/read-before-sync-seed173.txt.gz",
+    "seed": 173,
+    "faults": 4,
+    "expect": "excused",
+    "reason": "read before WAL sync, lost at power loss",
+    "cause": "checker-stricter",
+    "evidence": "the triage notes: a get saw an unacked Sync put before its WAL fsync (pebble v2.1.7 commit.go:174-178, documented), and the power loss dropped it",
+    "fixed_by": "#648",
+    "found_in": {"job": "sweep-pebble-1111", "seeds": 8500, "flagged": 6, "tally": "the triage notes: kv linearizability 2 (173, 329), restart failure 1, 3 other"}
+  },
+  {
+    "id": "pebble-329-read-before-sync",
+    "target": "pebble",
+    "trace": "targets/pebble/testdata/read-before-sync-seed329.txt.gz",
+    "seed": 329,
+    "faults": 4,
+    "expect": "excused",
+    "reason": "read before WAL sync, lost at power loss",
+    "cause": "checker-stricter",
+    "evidence": "the triage notes: seed 329 is seed 173's shape (a get read the pending Sync put the power loss dropped)",
+    "fixed_by": "#648",
+    "found_in": {"job": "sweep-pebble-1111", "seeds": 8500, "flagged": 6, "tally": "the triage notes: kv linearizability 2 (173, 329), restart failure 1, 3 other"}
+  },
+  {
+    "id": "pebble-844682-read-before-sync-prekill",
+    "target": "pebble",
+    "trace": "targets/pebble/testdata/read-before-sync-prekill-seed844682.txt.gz",
+    "seed": 844682,
+    "faults": 8,
+    "expect": "excused",
+    "reason": "read before WAL sync, lost at power loss",
+    "cause": "checker-stricter",
+    "evidence": "the triage notes: gc0-228 read the unsynced c1-256.1, lost at n0.2's power loss; the pre-kill re-check dropped c2-102 (kv.info, in the dump) and charged three deletes refused before n0.2's listen line to that power loss",
+    "fixed_by": "#1095"
+  },
+  {
+    "id": "pebble-2478-late-wal-failstop",
+    "target": "pebble",
+    "trace": "targets/pebble/testdata/late-wal-eio-seed2478.txt.gz",
+    "seed": 2478,
+    "faults": 4,
+    "expect": "clean",
+    "cause": "checker-stricter",
+    "evidence": "the triage notes seed 2478: the injected EIO on the WAL write at 7.339s, pebble's async WAL writer surfaced it at the next commit 68ms later (past failStopWindow)",
+    "fixed_by": "#648",
+    "found_in": {"job": "sweep-pebble-1111", "seeds": 8500, "flagged": 6, "tally": "the triage notes: kv linearizability 2 (173, 329), restart failure 1, 3 other"}
+  }
+]

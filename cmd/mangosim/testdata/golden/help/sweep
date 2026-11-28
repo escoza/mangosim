@@ -1,0 +1,110 @@
+exit 2
+--- stdout
+--- stderr
+Usage of sweep:
+  -args string
+    	extra guest args
+  -bug string
+    	planted guest bugs: nosync,nostablesync,nodirsync,leaseread
+  -cache string
+    	persistent wazero compilation cache dir
+  -clockcharge duration
+    	mean virtual time charged to a node per clock read, e.g. 1us (guest time moves during compute; 0 = off)
+  -clockphase value
+    	realtime clock start: none (2026-01-01T00:00:00Z in every run) or seed (plus a per-seed phase in [0, 180 days); the monotonic clock is unchanged (default none)
+  -drop float
+    	per-segment probability of a hard network drop (the connection resets after the RTO)
+  -eio float
+    	per-op probability of an injected disk EIO
+  -enospc float
+    	per-op probability of an injected disk ENOSPC (writes, creates)
+  -ext4
+    	file fsync also commits directory ops
+  -fast
+    	fast instantiation (the slow path is the reference) (default true)
+  -faultpick value
+    	replace one disk op's outcome, n<node>:<op>=ok|eio|enospc (repeatable): ok suppresses the injected error the run's "disk fault" listing names n<node>:<op> (ops count from the disk's creation), eio or enospc forces one; the draws stay as without it (forcing enospc on a write that drew none takes one more), and a pick wins over a fault plan's op faults
+  -faults int
+    	random faults per run (default 6)
+  -fs value
+    	filesystem crash profile: posix (strict POSIX, stricter than Linux: a new name needs a dir fsync, un-fsynced data and names are never committed), ext4 (ext4 data=ordered (kernels 6.1, 6.18, 7.2, measured): file fsync commits new names; with no fsync names commit after 5.1 s, data after 5 (10 past the durable page), 30 or 35 s (zeros or empty in between; a commit within 5 s of the write leaves the file empty); on a full disk a create or a rename fails only into a full directory block), xfs (XFS (kernels 6.1, 6.18, 7.2, measured): file fsync commits new names; with no fsync names commit after 30 or 32 s, data after 30 or 60 s (empty in between); on a full disk a rename never fails and a write lands nothing past its allocated blocks) (default ext4)
+  -fsyncerr value
+    	failed-fsync model: posix (a retry can persist), linux (fsyncgate: the failed writeback is dropped, a retry returns OK and persists the size with zeros over it); btrfs is an alias of linux (default linux)
+  -fsynclat duration
+    	mean fsync latency in virtual time, e.g. 2ms
+  -getput
+    	client sends puts as GET: net/http retries a GET after a connection reset, which gives false linearizability violations under -drop/-partdrop
+  -gogc string
+    	guest GOGC: 100, 400, 800, off (default: none set, an empty guest environ; any non-empty environ, even 100, can change raft traces)
+  -j int
+    	parallel runs (default NCPU)
+  -keepalive duration
+    	with -netpower silent: the TCP keepalive that notices a dead peer, e.g. 40s (0 = Go's default, 150 s; -1 = never)
+  -liveness
+    	liveness phase: at -liveness-at heal a quorum core (plus the client), make every non-core fault permanent, and require the core to make progress within -liveness-bound
+  -liveness-at duration
+    	with -liveness, virtual time of the phase (0 = 14s)
+  -liveness-bound duration
+    	with -liveness, virtual time the core has to make progress (0 = 6s)
+  -lostfsync float
+    	probability an fsync is silently lost
+  -mem int
+    	cap each guest's linear memory, MiB (0 = wazero default 4 GiB)
+  -mix string
+    	fault weights, e.g. partition=3,oneway=2,leader=3,kill=2,power=3,powerall=1,pause=2,clock=2; also slowdisk, diskfull, badrange, fsro, fsshutdown, slowio, crossfile (default all but those)
+  -netclose value
+    	socket close model: posix (a kill or exit resets every connection, close() sends FIN), linux (a kill or exit closes as close(2): FIN, or RST with unread data; close() with unread data sends RST; data for a closed socket is answered with RST; a power loss still resets) (default posix)
+  -netpower value
+    	what a power loss does to the network: reset (the default: peers see the connections reset or closed at once), silent (the host sends nothing: reads block until their deadline or the keepalive, writes succeed and fail after 924.6 s, dials fail after 131 s; needs -stop past those timers) (default reset)
+  -no-relax-check
+    	do not replay each violating seed with the realistic torn rule (-tornprofile ordered in place of posix) to tag it survives, strict-only (likely model artefact; confirm with a causal A/B) or n/a
+  -oplat duration
+    	mean metadata-call latency in virtual time, e.g. 2ms (open, stat, readdir, truncate, rename, unlink, mkdir; 0 = off)
+  -out string
+    	result destination: a directory, or gs://bucket/prefix
+  -partdrop
+    	partitions drop segments (resent on Linux's RTO backoff) instead of holding them
+  -read string
+    	log | barrier | mix (default "mix")
+  -readlat duration
+    	mean disk-read latency in virtual time, e.g. 2ms (fd_read, fd_pread; 0 = off)
+  -restart-delay duration
+    	with -restart-on-exit, virtual time from the exit to the restart (0 = 500ms)
+  -restart-interval duration
+    	with -restart-on-exit, the fixed window of virtual time -restart-max restarts are counted in; an exit strictly after begin+interval opens a new window, an exit exactly at it still inside the old one, systemd's ratelimit_below boundary (0 = the whole run). Not fully systemd's StartLimitIntervalSec/StartLimitBurst: the first window opens at the first counted exit, not the unit's first start, and -restart-max counts restarts, while StartLimitBurst counts starts including the first
+  -restart-max int
+    	with -restart-on-exit, restarts per server over the run, or per -restart-interval window when it is set (0 = 1)
+  -restart-on-exit
+    	supervisor restart: a server whose guest exits by itself with a failure code (not 0, not 137) restarts -restart-delay later, at most -restart-max times per server, as systemd Restart=on-failure would
+  -schedmode string
+    	run-queue order of a guest built with the stdoverlay sched set: random (default), fifo (Go's own order) or pct:<d> (PCT with d change points, 0..16); -sched is the trace-steps flag
+  -seed-timeout duration
+    	wall time one seed may run before it is stopped and recorded as an errored seed ("wall limit:"); checked at scheduler steps, so a guest that does not yield is not bounded by it (see -seed-timeout-preempt); 0 = no limit (default 10m0s)
+  -seed-timeout-preempt
+    	enforce -seed-timeout with termination checks compiled into the guest: also stops a guest spinning without yielding, at about 1.5-1.9x the guest's run time
+  -seeds string
+    	seed range a:b (inclusive)
+  -servers int
+    	raft servers (3 or 5) (default 3)
+  -shard string
+    	image digest this shard runs under (sha256:...); stamped on every record
+  -spinyield duration
+    	virtual time a node blocks after every 1024 host calls without a real block, e.g. 50ms (a syscall spin cannot freeze time; 0 = off, max 1s)
+  -stop duration
+    	virtual run length (default 20s)
+  -swarm
+    	draw this seed's configuration (fault rates, mix, fault count, servers, clients) from the seed; the drawn flags are written to the trace header and the plan, so a replay needs no -swarm
+  -swarm-modes string
+    	with -swarm, also draw these opt-in modes: fsyncerr, tornprofile, persistent, sched (comma-separated)
+  -target string
+    	target to run: memberlist, nsq, pebble, raft (default "raft")
+  -torn
+    	torn writes on power loss (default true)
+  -tornprofile value
+    	torn-crash rule (needs -torn): posix (every dirty sector and the size on their own coins; lost sectors read as zeros), ordered (ext4 data=ordered, XFS, btrfs: appends persist as an in-order prefix, a replacing rename carries its data), writeback (ext4 data=writeback: posix, lost appended sectors hold garbage) (default posix)
+  -wasm string
+    	guest module (default "raft.wasm")
+  -writelat duration
+    	mean disk-write latency in virtual time, e.g. 2ms (fd_write, fd_pwrite; 0 = off)
+  -yield value
+    	EXPERIMENTAL: percent chance, 0-100, that a guest built with the stdoverlay yield set calls runtime.Gosched at each channel op, select, sync.Mutex/RWMutex lock or unlock and time.Now (0 = off; mangosim and mangosim sweep also read MANGOSIM_YIELD)

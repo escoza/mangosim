@@ -1,0 +1,6 @@
+# Dead functions: no main and no test of the module reaches them (deadcode -test ./...); see deadcode_test.go.
+# One "<directory>:<function>  # why: reason" per line. Only shrinks.
+lab/scripts/pilot-a2:Mut  # why: the pilot-A2 mutant gate: lab/scripts/pilot-a2/plant.py copies this file into the raft guest's copy of hashicorp/raft and plants the callers (pilotmut.Mut, pilotmut.Site) in the raft sources; nothing in this tree imports the package
+lab/scripts/pilot-a2:Site  # why: the pilot-A2 mutant gate: reached only from the callers plant.py plants in the raft sources, as Mut
+lab/scripts/pilot-a2:init#1  # why: the gate reads its mut=<id> argument there; reached only from the guest plant.py builds, as Mut
+lab/scripts/pilot-a2:once  # why: the marker printer behind Mut and Site; reached only from the guest plant.py builds, as Mut

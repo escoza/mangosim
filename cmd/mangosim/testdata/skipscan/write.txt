@@ -1,0 +1,5 @@
+func a(dir string) {
+	if _, err := stdoverlay.Write(dir, nil); err != nil {
+		t.Skipf("overlay write failed: %v", err)
+	}
+}

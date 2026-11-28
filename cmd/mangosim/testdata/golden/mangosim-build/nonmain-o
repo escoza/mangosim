@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+mangosim build: $SCRATCH/clean.wasm is not wasm: ./diag/testdata/fixtures/clean is not a main package (-o needs a command)

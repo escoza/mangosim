@@ -1,0 +1,45 @@
+# nav.tsv: the docs site sidebar, in order. gen.py builds ONLY the pages listed here (ia.md R1).
+# Columns, tab-separated: source (repo path, or - for a section label), slug (the URL under
+# /mangosim/docs/, . for the docs home), label (sidebar text when it differs from the page title, else -),
+# cut (headings of sections left off the site, separated by |, else -).
+# A slug that is the parent of other slugs is a page with children (examples, compatibility, developers), folded in the sidebar until opened; a folder
+# that is no page (guide/) only groups URLs.
+docs/README.md	.	-	Pages in docs/|Files outside docs/ that a user meets
+-	-	Get started	-
+docs/quickstart.md	quickstart	-	-
+docs/demo.md	demo	Demo: three bugs that hide	-
+examples/README.md	examples	Examples	-
+examples/boundary/README.md	examples/boundary	boundary	-
+examples/cachemutex/README.md	examples/cachemutex	cachemutex	-
+examples/flaky/README.md	examples/flaky	flaky	-
+docs/reproducing-695.md	reproducing-695	A real bug, step by step	-
+-	-	Guide (read in order)	-
+docs/guide/01-test-your-service.md	guide/test-your-service	1. Test your service	-
+docs/guide/02-run-existing-tests.md	guide/run-existing-tests	2. Run your existing tests	-
+docs/guide/03-faults.md	guide/faults	3. Faults	-
+docs/guide/04-reading-results.md	guide/reading-results	4. Reading the results	-
+docs/guide/05-replay.md	guide/replay	5. Replaying a failing seed	-
+docs/guide/06-shrink.md	guide/shrink	6. Shrinking a failing seed	-
+docs/guide/07-view.md	guide/view	7. Viewing a trace	-
+docs/guide/08-clean-sweeps.md	guide/clean-sweeps	8. Clean sweeps	-
+docs/guide/09-limits.md	guide/limits	9. What mangosim cannot tell you	-
+-	-	In depth	-
+docs/writing-tests.md	writing-tests	Writing tests in Go	-
+docs/troubleshooting.md	troubleshooting	-	-
+-	-	Concepts	-
+docs/concepts.md	concepts	Seeds, runs, traces and limits	-
+docs/grounding.md	grounding	The fault model, against Linux	What to change (input to E1)
+-	-	Reference	-
+docs/cli.md	cli	Command line	-
+docs/exec.md	exec	mangosim exec	-
+docs/compatibility.md	compatibility	Compatibility	-
+host/MMAP.md	compatibility/mmap	mmap and flock	-
+compat/X4.md	compatibility/sqlite	sqlite	-
+CHANGELOG.md	changelog	-	-
+-	-	Project	-
+CONTRIBUTING.md	developers	Developers	-
+docs/style.md	developers/style	Style guide	-
+docs/adding-a-target.md	developers/adding-a-target	Adding a target	-
+docs/codemap.md	developers/codemap	Code map	-
+SECURITY.md	security	Security policy	-
+CODE_OF_CONDUCT.md	code-of-conduct	Code of conduct	-

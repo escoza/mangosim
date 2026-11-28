@@ -1,0 +1,4 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/arch: arch: undefined array length maxAlloc or missing type constraint at arch/arch.go:5:11 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#arch
+--- stderr

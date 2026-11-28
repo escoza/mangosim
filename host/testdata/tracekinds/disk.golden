@@ -1,0 +1,327 @@
+== disk full
+0.000000000 sim   plan disk-full [0] at 350ms for 300ms
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | READY
+0.350000000 n0.0  DISK FULL until 650ms
+0.400000000 n0.0  disk: ENOSPC open new-3
+0.400000000 n0.0  disk: ENOSPC mkdir dir-3
+0.400000000 n0.0  disk: ENOSPC rename x x2
+0.500000000 n0.0  disk: ENOSPC open new-4
+0.500000000 n0.0  disk: ENOSPC mkdir dir-4
+0.500000000 n0.0  disk: ENOSPC rename x x2
+0.600000000 n0.0  disk: ENOSPC open new-5
+0.600000000 n0.0  disk: ENOSPC mkdir dir-5
+0.600000000 n0.0  disk: ENOSPC rename x x2
+0.650000000 n0.0  DISK FULL cleared
+1.500000000 sim   stop
+1.500000000 n0.0  exit 137
+== fs readonly
+0.000000000 sim   plan fs-readonly [0] at 350ms for 300ms
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | READY
+0.350000000 n0.0  FS READ-ONLY until 650ms
+0.400000000 n0.0  disk: EROFS write ino=2 off=0 len=8 landed=0
+0.400000000 n0.0  disk: EROFS truncate ino=2 size=8192
+0.400000000 n0.0  disk: EROFS fsync ino=2
+0.400000000 n0.0  disk: EROFS open data
+0.400000000 n0.0  disk: EROFS open new-3
+0.400000000 n0.0  disk: EROFS mkdir dir-3
+0.400000000 n0.0  disk: EROFS rename x x2
+0.500000000 n0.0  disk: EROFS write ino=2 off=0 len=8 landed=0
+0.500000000 n0.0  disk: EROFS truncate ino=2 size=8192
+0.500000000 n0.0  disk: EROFS fsync ino=2
+0.500000000 n0.0  disk: EROFS open data
+0.500000000 n0.0  disk: EROFS open new-4
+0.500000000 n0.0  disk: EROFS mkdir dir-4
+0.500000000 n0.0  disk: EROFS rename x x2
+0.600000000 n0.0  disk: EROFS write ino=2 off=0 len=8 landed=0
+0.600000000 n0.0  disk: EROFS truncate ino=2 size=8192
+0.600000000 n0.0  disk: EROFS fsync ino=2
+0.600000000 n0.0  disk: EROFS open data
+0.600000000 n0.0  disk: EROFS open new-5
+0.600000000 n0.0  disk: EROFS mkdir dir-5
+0.600000000 n0.0  disk: EROFS rename x x2
+0.650000000 n0.0  FS READ-ONLY cleared
+1.500000000 sim   stop
+1.500000000 n0.0  exit 137
+== fs shutdown
+0.000000000 sim   plan fs-shutdown [0] at 350ms for 300ms
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | READY
+0.350000000 n0.0  FS SHUTDOWN until 650ms
+0.400000000 n0.0  disk: EIO write ino=2 off=0 len=8 landed=0
+0.400000000 n0.0  disk: EIO truncate ino=2 size=8192
+0.400000000 n0.0  disk: EIO fsync ino=2
+0.400000000 n0.0  disk: EIO open data
+0.400000000 n0.0  disk: EIO stat data
+0.400000000 n0.0  disk: EIO open data
+0.400000000 n0.0  disk: EIO open new-3
+0.400000000 n0.0  disk: EIO mkdir dir-3
+0.400000000 n0.0  disk: EIO stat x2
+0.400000000 n0.0  disk: EIO rename x x2
+0.500000000 n0.0  disk: EIO write ino=2 off=0 len=8 landed=0
+0.500000000 n0.0  disk: EIO truncate ino=2 size=8192
+0.500000000 n0.0  disk: EIO fsync ino=2
+0.500000000 n0.0  disk: EIO open data
+0.500000000 n0.0  disk: EIO stat data
+0.500000000 n0.0  disk: EIO open data
+0.500000000 n0.0  disk: EIO open new-4
+0.500000000 n0.0  disk: EIO mkdir dir-4
+0.500000000 n0.0  disk: EIO stat x2
+0.500000000 n0.0  disk: EIO rename x x2
+0.600000000 n0.0  disk: EIO write ino=2 off=0 len=8 landed=0
+0.600000000 n0.0  disk: EIO truncate ino=2 size=8192
+0.600000000 n0.0  disk: EIO fsync ino=2
+0.600000000 n0.0  disk: EIO open data
+0.600000000 n0.0  disk: EIO stat data
+0.600000000 n0.0  disk: EIO open data
+0.600000000 n0.0  disk: EIO open new-5
+0.600000000 n0.0  disk: EIO mkdir dir-5
+0.600000000 n0.0  disk: EIO stat x2
+0.600000000 n0.0  disk: EIO rename x x2
+0.650000000 n0.0  FS SHUTDOWN cleared
+1.500000000 sim   stop
+1.500000000 n0.0  exit 137
+== bad range
+0.000000000 sim   plan power-loss n0 at 150ms restart 200ms
+0.000000000 sim   plan bad-range [0] path=data [0,0) at 220ms for 350ms
+0.000000000 sim   plan bad-range [0] path=missing [0,0) at 230ms for 10ms
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | READY
+0.150000000 n0.0  KILL (power loss)
+0.150000000 n0.0  exit 137
+0.150000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/4, files 2
+0.200000000 n0.1  spawn
+0.220000000 n0.1  BAD RANGE ino=2 [0,end) until 570ms
+0.230000000 n0.1  BAD RANGE path=missing: no such regular file, ignored
+0.300000000 n0.1  disk: EIO fsync ino=2
+0.300000000 n0.1  disk: EIO read ino=2 off=2048
+0.400000000 n0.1  disk: EIO fsync ino=2
+0.400000000 n0.1  disk: EIO read ino=2 off=2048
+0.500000000 n0.1  disk: EIO fsync ino=2
+0.500000000 n0.1  disk: EIO read ino=2 off=2048
+0.570000000 n0.1  BAD RANGE ino=2 [0,end) cleared
+1.500000000 sim   stop
+1.500000000 n0.1  exit 137
+== crossfile
+0.000000000 sim   plan cross-file n0 a= b= at 1.2s
+0.000000000 sim   plan power-loss n0 at 1.5s restart 1.8s
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | state b=absent a=0
+1.200000000 n0.0  CROSS-FILE "data/a","data/marker-2" armed
+1.500000000 n0.0  KILL (power loss)
+1.500000000 n0.0  exit 137
+1.500000000 n0.0  CROSS-FILE "data/a","data/marker-2": keep 15->40, b data none
+1.500000000 n0.0  disk crash: sectors kept 0/1, journal ops kept 40/40, files 41
+1.800000000 n0.1  spawn
+6.000000000 sim   stop
+6.000000000 n0.1  exit 137
+== killfsync
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  | RECOVER 0
+0.000000000 n0.0  listen n0:7000 fd=4
+0.000000000 n1.0  dial n0:7000 conn=1 fd=4 syn@7.924359ms
+0.007924359 net   conn=1 SYN arrived at n0:7000
+0.067142439 n0.0  accept conn=1 fd=8
+0.200000000 n0.0  KILL (deferred: fsync in progress)
+0.205317957 n0.0  KILL (after fsync)
+0.205317957 n0.0  exit 137
+0.206317957 net   conn=1 RST to n1.0
+0.206317957 n1.0  dial n0:7000 refused
+0.211317957 n1.0  dial n0:7000 refused
+0.214487326 net   conn=1 FIN to n0.0
+0.216317957 n1.0  dial n0:7000 refused
+0.221317957 n1.0  dial n0:7000 refused
+0.226317957 n1.0  dial n0:7000 refused
+0.231317957 n1.0  dial n0:7000 refused
+0.236317957 n1.0  dial n0:7000 refused
+0.241317957 n1.0  dial n0:7000 refused
+0.246317957 n1.0  dial n0:7000 refused
+0.251317957 n1.0  dial n0:7000 refused
+0.256317957 n1.0  dial n0:7000 refused
+0.260000000 n0.0  KILL (power loss, process down)
+0.260000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 1
+0.261317957 n1.0  dial n0:7000 refused
+0.266317957 n1.0  dial n0:7000 refused
+0.271317957 n1.0  dial n0:7000 refused
+0.276317957 n1.0  dial n0:7000 refused
+0.281317957 n1.0  dial n0:7000 refused
+0.286317957 n1.0  dial n0:7000 refused
+0.291317957 n1.0  dial n0:7000 refused
+0.296317957 n1.0  dial n0:7000 refused
+0.300000000 n0.1  spawn
+0.300000000 n0.1  listen n0:7000 fd=5
+0.301317957 n1.0  dial n0:7000 conn=2 fd=5 syn@306.817162ms
+0.306817162 net   conn=2 SYN arrived at n0:7000
+0.368547415 n0.1  accept conn=2 fd=9
+0.700000000 sim   stop
+0.700000000 n0.1  exit 137
+0.700000000 n1.0  exit 137
+== fsync errseq
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | ARM
+0.000000000 sim   faults armed
+0.000000000 n0.0  disk: EIO fsync ino=2
+0.000000000 n0.0  disk: fsync ino=2 EIO (pending errseq)
+0.000000000 n0.0  exit 0
+0.000000000 sim   quiescent: nothing left to do
+== fsync retry
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | ARM
+0.000000000 sim   faults armed
+0.000000000 n0.0  disk: EIO fsync ino=2
+0.900000000 sim   stop
+0.900000000 n0.0  exit 137
+== write-wait kill
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  | RECOVER 0
+0.000000000 n0.0  listen n0:7000 fd=4
+0.000000000 n1.0  dial n0:7000 conn=1 fd=4 syn@7.924359ms
+0.007924359 net   conn=1 SYN arrived at n0:7000
+0.017043869 n0.0  accept conn=1 fd=8
+0.253950886 n0.0  KILL (deferred: disk op)
+0.257950886 n0.0  KILL (after disk op)
+0.257950886 n0.0  exit 137
+0.258950886 net   conn=1 RST to n1.0
+0.258950886 n1.0  dial n0:7000 refused
+0.263950886 n1.0  dial n0:7000 refused
+0.267120255 net   conn=1 FIN to n0.0
+0.268950886 n1.0  dial n0:7000 refused
+0.273950886 n1.0  dial n0:7000 refused
+0.278950886 n1.0  dial n0:7000 refused
+0.283950886 n1.0  dial n0:7000 refused
+0.288950886 n1.0  dial n0:7000 refused
+0.293950886 n1.0  dial n0:7000 refused
+0.298950886 n1.0  dial n0:7000 refused
+0.303950886 n1.0  dial n0:7000 refused
+0.308950886 n1.0  dial n0:7000 refused
+0.313950886 n1.0  dial n0:7000 refused
+0.318950886 n1.0  dial n0:7000 refused
+0.323950886 n1.0  dial n0:7000 refused
+0.328950886 n1.0  dial n0:7000 refused
+0.333950886 n1.0  dial n0:7000 refused
+0.338950886 n1.0  dial n0:7000 refused
+0.343950886 n1.0  dial n0:7000 refused
+0.348950886 n1.0  dial n0:7000 refused
+0.353950886 n1.0  dial n0:7000 refused
+0.358950886 n1.0  dial n0:7000 refused
+0.363950886 n1.0  dial n0:7000 refused
+0.368950886 n1.0  dial n0:7000 refused
+0.373950886 n1.0  dial n0:7000 refused
+0.378950886 n1.0  dial n0:7000 refused
+0.383950886 n1.0  dial n0:7000 refused
+0.388950886 n1.0  dial n0:7000 refused
+0.393950886 n1.0  dial n0:7000 refused
+0.398950886 n1.0  dial n0:7000 refused
+0.403950886 n1.0  dial n0:7000 refused
+0.408950886 n1.0  dial n0:7000 refused
+0.413950886 n1.0  dial n0:7000 refused
+0.418950886 n1.0  dial n0:7000 refused
+0.423950886 n1.0  dial n0:7000 refused
+0.428950886 n1.0  dial n0:7000 refused
+0.433950886 n1.0  dial n0:7000 refused
+0.438950886 n1.0  dial n0:7000 refused
+0.443950886 n1.0  dial n0:7000 refused
+0.448950886 n1.0  dial n0:7000 refused
+0.453950886 n1.0  dial n0:7000 refused
+0.458950886 n1.0  dial n0:7000 refused
+0.463950886 n1.0  dial n0:7000 refused
+0.468950886 n1.0  dial n0:7000 refused
+0.473950886 n1.0  dial n0:7000 refused
+0.478950886 n1.0  dial n0:7000 refused
+0.483950886 n1.0  dial n0:7000 refused
+0.488950886 n1.0  dial n0:7000 refused
+0.493950886 n1.0  dial n0:7000 refused
+0.498950886 n1.0  dial n0:7000 refused
+0.503950886 n1.0  dial n0:7000 refused
+0.508950886 n1.0  dial n0:7000 refused
+0.513950886 n1.0  dial n0:7000 refused
+0.518950886 n1.0  dial n0:7000 refused
+0.523950886 n1.0  dial n0:7000 refused
+0.528950886 n1.0  dial n0:7000 refused
+0.533950886 n1.0  dial n0:7000 refused
+0.538950886 n1.0  dial n0:7000 refused
+0.543950886 n1.0  dial n0:7000 refused
+0.548950886 n1.0  dial n0:7000 refused
+0.553950886 n1.0  dial n0:7000 refused
+0.558950886 n1.0  dial n0:7000 refused
+0.563950886 n1.0  dial n0:7000 refused
+0.568950886 n1.0  dial n0:7000 refused
+0.573950886 n1.0  dial n0:7000 refused
+0.578950886 n1.0  dial n0:7000 refused
+0.583950886 n1.0  dial n0:7000 refused
+0.588950886 n1.0  dial n0:7000 refused
+0.593950886 n1.0  dial n0:7000 refused
+0.598950886 n1.0  dial n0:7000 refused
+0.603950886 n1.0  dial n0:7000 refused
+0.608950886 n1.0  dial n0:7000 refused
+0.613950886 n1.0  dial n0:7000 refused
+0.618950886 n1.0  dial n0:7000 refused
+0.623950886 n1.0  dial n0:7000 refused
+0.628950886 n1.0  dial n0:7000 refused
+0.633950886 n1.0  dial n0:7000 refused
+0.638950886 n1.0  dial n0:7000 refused
+0.643950886 n1.0  dial n0:7000 refused
+0.648950886 n1.0  dial n0:7000 refused
+0.653950886 n1.0  dial n0:7000 refused
+0.658950886 n1.0  dial n0:7000 refused
+0.663950886 n1.0  dial n0:7000 refused
+0.668950886 n1.0  dial n0:7000 refused
+0.673950886 n1.0  dial n0:7000 refused
+0.678950886 n1.0  dial n0:7000 refused
+0.683950886 n1.0  dial n0:7000 refused
+0.688950886 n1.0  dial n0:7000 refused
+0.693950886 n1.0  dial n0:7000 refused
+0.698950886 n1.0  dial n0:7000 refused
+0.700000000 sim   stop
+0.700000000 n1.0  exit 137
+== slow io, power-loss all
+0.000000000 sim   plan slow-io n0 x5 at 300ms for 300ms
+0.000000000 sim   plan power-loss ALL at 900ms
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | READY
+0.300000000 n0.0  SLOW IO x5 until 600ms
+0.900000000 n0.0  KILL (power loss)
+0.900000000 n0.0  exit 137
+0.900000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/28, files 2
+1.000000000 n0.1  spawn
+1.500000000 sim   stop
+1.500000000 n0.1  exit 137
+== lost fsync
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  | RECOVER 0
+0.000000000 n0.0  listen n0:7000 fd=4
+0.000000000 n1.0  dial n0:7000 conn=1 fd=4 syn@7.924359ms
+0.007924359 net   conn=1 SYN arrived at n0:7000
+0.017043869 n0.0  disk: fsync ino=1 LOST
+0.039970880 n0.0  disk: fsync ino=2 LOST
+0.052301036 n0.0  disk: fsync ino=3 LOST
+0.052301036 n0.0  accept conn=1 fd=8
+0.074671544 n0.0  disk: fsync ino=3 LOST
+0.107304473 n0.0  disk: fsync ino=3 LOST
+0.141192118 n0.0  disk: fsync ino=3 LOST
+0.177134443 n0.0  disk: fsync ino=3 LOST
+0.211466229 n0.0  disk: fsync ino=3 LOST
+0.238292762 n0.0  disk: fsync ino=3 LOST
+0.260260147 n0.0  disk: fsync ino=3 LOST
+0.281742357 n0.0  disk: fsync ino=3 LOST
+0.303257453 n0.0  disk: fsync ino=3 LOST
+0.330505864 n0.0  disk: fsync ino=3 LOST
+0.359572588 n0.0  disk: fsync ino=3 LOST
+0.380222973 n0.0  disk: fsync ino=3 LOST
+0.415704844 n0.0  disk: fsync ino=3 LOST
+0.436332147 n0.0  disk: fsync ino=3 LOST
+0.476321903 n0.0  disk: fsync ino=3 LOST
+0.509372143 n0.0  disk: fsync ino=3 LOST
+0.544080362 n0.0  disk: fsync ino=3 LOST
+0.564286114 n0.0  disk: fsync ino=3 LOST
+0.593690056 n0.0  disk: fsync ino=3 LOST
+0.614230711 n0.0  disk: fsync ino=3 LOST
+0.649734155 n0.0  disk: fsync ino=3 LOST
+0.682364266 n0.0  disk: fsync ino=3 LOST
+0.700000000 sim   stop
+0.700000000 n0.0  exit 137
+0.700000000 n1.0  exit 137

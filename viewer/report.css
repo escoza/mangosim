@@ -1,0 +1,12 @@
+body { font: 14px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 70em; padding: 1em; color: #1b1b1b; background: #fff; }
+h1 { font-size: 1.4em; }
+h2 { font-size: 1.1em; margin-top: 1.6em; border-bottom: 1px solid #ccc; }
+nav a { margin-right: 1em; }
+table { border-collapse: collapse; }
+td, th { text-align: left; vertical-align: top; padding: 0.15em 0.8em 0.15em 0; }
+.pre { background: #f4f4f4; padding: 0.7em; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+code, .pre, .mono { font-family: ui-monospace, monospace; font-size: 13px; }
+.warn { color: #8a3b00; }
+.fail { color: #a00000; font-weight: 600; }
+footer { margin-top: 2em; }
+[hidden] { display: none; }

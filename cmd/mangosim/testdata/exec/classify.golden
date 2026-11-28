@@ -1,0 +1,7 @@
+TestPass stable-pass 1=pass 2=pass | 
+TestFail stable-fail 1=fail 2=fail | 
+TestSkip inconclusive 1=inconclusive 2=inconclusive | t.Skip: classify_test.go:30: deliberately skipped
+TestBusy timeout 1=timeout 2=timeout | wall timeout 3s (MANGOSIM_TIMEOUT): the guest did not finish
+TestExec stable-fail 1=fail 2=fail | 
+TestNetwork stable-fail 1=fail 2=fail | 
+TestPanic stable-fail 1=fail 2=fail | 

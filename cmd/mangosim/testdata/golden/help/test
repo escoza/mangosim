@@ -1,0 +1,19 @@
+exit 2
+--- stdout
+--- stderr
+usage: mangosim test [packages] [-seeds a:b] [-j N] [-out DIR] [-cache DIR] [-run RE] [-timeout D] [-v] [-allow-udp]   (packages default ./...)
+  -allow-udp
+    	experimental: run guests whose own code calls UDP APIs (net.ListenUDP and friends reach no other node: total packet loss; simnet.ListenPacket is the simulated UDP)
+  -cache string
+    	persistent wazero compile cache dir (default <user cache dir>/mangosim/wazero; "off" for none)
+  -j int
+    	parallel runs (default NCPU)
+  -out string
+    	output directory (default "mangosim-out")
+  -run string
+    	only tests matching this regexp (go test -run)
+  -seeds string
+    	seed range a:b (inclusive) (default "1:100")
+  -timeout string
+    	go test -timeout (0 = none; a big sweep outlives go test's 10m default) (default "0")
+  -v	go test -v

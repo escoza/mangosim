@@ -1,0 +1,5 @@
+exit 3
+--- stdout
+mangosim: unsupported: fx/intu/u: mmap: undefined: syscall.Mmap at intu/u/u.go:7:27 (your module): not a test failure; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#mmap
+mangosim: fails natively only: fx/intu/e: compile error: no required module provides package nonexist.example/x; to add it: at intu/e/x_linux_test.go:3:8: the $HOST build fails here and the wasip1 build does not report it, so it decides no exit code
+--- stderr

@@ -1,0 +1,195 @@
+# stdoverlay: pinned standard-library overlays (`stdoverlay/`)
+
+Status: pilot spec (Code of Code section D, an experiment). Read this before
+changing `stdoverlay/` or any file under `stdoverlay/_overlay/`; update it in
+the same PR as any behaviour change. The package comment (`stdoverlay.go:1-22`)
+is the short reference; this file states what must stay true.
+
+## Purpose
+
+A wasip1 guest is built with the stock Go toolchain. Where the standard library
+cannot do what the simulator needs (SHA-256 and CRC-32 on the host, TCP sockets
+on the host loopback, child processes, seed-driven goroutine order, the dozen
+Unix names `syscall` lacks), `stdoverlay` replaces **whole upstream files**
+through `go build -overlay`. The replacements are named **sets**. Every upstream
+file a set replaces, or relies on without replacing, is pinned by sha256, so a
+Go release that edits any of them is refused instead of silently mis-patched.
+
+## Interface
+
+- `Set` (`stdoverlay.go:58`: `Name`, `Desc`, `Files`, `Deps`, `Imports`,
+  `Detect`, `Fix`), `File` (`:50`, `Rel`, `Pins`; `Added()` `:72` is true for
+  a file with no pin; `Hashes()` its accepted sha256s), `Pin` (`:64`, `SHA256`,
+  `Go`: the releases whose file has that hash), `Set.Identify()`.
+- The sets: `Fastpath` (`stdoverlay.go:116`), `Net` (`:159`), `Exec`
+  (`exec.go`), `Sched` (`sched.go`), `Syscall` (`syscall.go`); the registry
+  `Sets` (`:188`) and `Lookup` (`:191`).
+- `Source(s, rel)` (`:201`): the embedded replacement source,
+  `_overlay/<set>/<rel>`.
+- `Write(Options, out, sets...) (Build, error)` (`:288`), `WriteFor` (`:328`),
+  `Check(goroot, version, sets...)` (`:299`), `Options` (`:220`, `Go`, `Dir`,
+  `Env`, `Shadow`, `Edit`), `GoEnv` (`:233`) and `Options.GoEnv()` (`:240`),
+  `Build` (`:209`) with `Flags()` (`:217`), `Sum` (`:265`), and the sentinel
+  `ErrUnknownToolchain` (Check's unknown-version refusal of invariant 1 wraps
+  it as an `unknownToolchain` whose `Error` is the refusal text itself, so the
+  text stays byte-identical — the golden and build tests pin it — with none of
+  the sentinel's words in it; `UnknownVersionPhrase` is the clause of that
+  text a caller that sees only text, a subprocess's stderr, matches on. The
+  added-exists refusal of invariant 2 and read errors other than a pinned file
+  being absent do not carry the sentinel), and `KnownGoVersions()` (the
+  releases every set's pins name for each of its pinned files, oldest first).
+- `Key(GoEnv, sets...)` (`exec.go:118`) and `KeyFormat` (`exec.go:108`): the
+  cache-directory name for an overlay.
+
+Written layout: `out/files/<GOROOT/src path>` (the replacements),
+`out/overlay.json` (the `-overlay` JSON) and, for a shadow GOROOT,
+`out/goroot`.
+
+Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild`,
+`Key`) and `fastpath` (through `Options.Edit`).
+
+## Invariants
+
+1. **A toolchain file that is not a pinned version is refused.** `Check` hashes
+   every pinned file (`Files` that replace an upstream file, then `Deps`) of
+   every given set under `GOROOT/src` and fails, naming the file, the hash found
+   and the hashes known, with "build without the <Desc>" (`stdoverlay.go:312-322`).
+   That refusal wraps `ErrUnknownToolchain` (its text is the refusal itself,
+   without the sentinel's words), so a caller that builds without the
+   overlay skips only a version no set pins and fails on every other overlay
+   error. A pinned file that does not exist (a Go that moved or dropped it)
+   is such a version too and carries it; the added-exists refusal (invariant 2)
+   and every other read error (a directory, a permission error) do not. A caller that sees only the refusal's text matches
+   `UnknownVersionPhrase`. A `File` lists every accepted hash as a `Pin` that names the releases with it; a new Go release needs a re-read of the
+   replacement, then a new hash. Tests: `TestPins` (the running toolchain),
+   `TestPinsGoroots` (other toolchains, with `STDOVERLAY_GOROOTS`),
+   `TestWriteRefuses` case "pin".
+2. **An added file must not exist upstream.** A `Files` entry with no hash
+   (`syscall/mangosim_wasip1.go`, `runtime/mangosim_sched_*.go`) is refused if the
+   toolchain already has it (`stdoverlay.go:301-310`). Tests: `TestWriteRefuses`
+   cases "added-exists", `TestSyscallAddedFileRefused`.
+3. **`Write` refuses before it writes.** No sets; two sets replacing the same
+   file; a file one set replaces and another pins as an unchanged `Dep`;
+   a failed pin check; a missing source or a failing `Fix` or `Edit` are all
+   errors with `out` untouched (`stdoverlay.go:330-349`, sources and edits are
+   computed first, `:359-372`). Only an I/O error after every check passed can
+   leave a partial `out`. A refused rewrite of an existing `out` keeps the old
+   one. Test: `TestWriteRefuses`.
+4. **The order of sets never changes the overlay.** No file belongs to two sets
+   (invariant 3), so `Write`'s output depends only on the set of sets. Tests:
+   `TestWriteMerges`, `TestKey` (the key ignores order too).
+5. **Fix fails closed.** `fixSched` inserts the hook snippet into `runqget` only
+   if upstream has exactly one `func runqget(pp *p)` with an end and exactly one
+   anchor line in its body (`sched.go:63`); `fixExec` renames `lookPath` to
+   `LookPath` in `os/exec/lp_wasm.go` only when upstream defines `LookPath` and
+   the source has exactly one `lookPath` (`exec.go:78`). Anything else is an
+   error, not a guess. Tests: `TestFixSchedFailsClosed`, `TestFixSchedInserts`,
+   `TestFixExec`.
+6. **A set's pinned sources compile.** Each set builds a wasip1 program on the
+   running toolchain with its overlay. Tests: `TestExecBuilds`, `TestSchedBuilds`,
+   `TestSyscallBuilds`. `TestPins` also requires that the sources call exactly the set's
+   `Imports`.
+7. **The registry is complete and ordered.** `Sets` lists every `Set` value and
+   every `_overlay/<name>` directory exactly once, names unique and non-empty,
+   in the order fastpath, net, exec, sched, syscall (`stdoverlay.go:188`). Test:
+   `TestSetsTable`. `cmd/mangosim` iterates this order.
+8. **A wasm can be told to have a set only by an import that set alone makes.**
+   `Identify()` returns `Detect` if set, else `Imports`; every such import is
+   called by that set's replacements and by nothing else in the repository.
+   Test: `TestIdentifyUnique`. Sets whose imports are shared use a marker
+   (`mangosim.syscall_set`, called by the overlay's init; `mangosim.sock_name`;
+   `mangosim.sha256_block`).
+9. **The overlay cache key covers everything the overlay depends on.**
+   `Key` hashes `KeyFormat`, GOROOT, GOVERSION and each set's name, pins and
+   replacement sources, with the sets sorted by name (`exec.go:118`). Code that
+   changes what `Write` writes for the same inputs (a `Fix`, the layout, a
+   generated file) must bump `KeyFormat` (now `stdoverlay/2`), or an old cache
+   directory is reused for a different overlay. Test: `TestKey`.
+10. **A GOROOT under GOMODCACHE gets a shadow GOROOT.** The go command refuses
+    an overlay of files under GOMODCACHE, so `Write` builds `out/goroot` of
+    symlinks with real directories only on the paths to replaced files and sets
+    `GOROOT` and `GOTOOLCHAIN=local` in `Build.Env` (`stdoverlay.go:388-403`,
+    `shadow` `:436`). `-trimpath` output is byte-identical with and without it
+    (`fastpath` `TestShadowGorootSameBytes`). `Options.Shadow` forces it for
+    tests. Tests: `TestUnder`, `TestWriteMerges`.
+11. **A set's Deps never include a file another set replaces.** The Syscall set
+    must not pin `syscall/syscall_wasip1.go` (Exec replaces it); the failure is
+    the "relies on unchanged (a Dep)" error of invariant 3.
+12. **Guests see Linux's errno text; errno values and `errors.Is` are
+    upstream's.** The Syscall set replaces `syscall/tables_wasip1.go` with
+    upstream's file in which only the `errorstr` strings differ: each is the
+    text of the same-named errno in the running toolchain's
+    `syscall/zerrors_linux_amd64.go` (`errors` table), except `ENOTCAPABLE`,
+    which Linux lacks and which keeps its wasip1 text. The Errno constants,
+    `errnoErr` and `Errno.Is` (in `syscall_wasip1.go`, untouched or the Exec
+    set's copy) are unchanged. Tests: `TestSyscallErrnoTable` (every other
+    declaration equal to upstream's, each string equal to Linux's, the
+    Linux-only errnos listed), `host` `TestSyscallErrnoText` (a guest's
+    `Error()`, an ENOSPC `*os.PathError`, `errors.Is`). The compat x/sys overlay's
+    ENODATA and EREMOTEIO (0x1000+N, outside `errorstr`) print as
+    `errno 4157`-style text (compat/_overlay/.../unix/mangosim_wasip1.go), not
+    Linux's; nothing returns them today.
+
+13. **Guests see Linux's 4096-byte page size; the runtime keeps wasm's.**
+    With the Syscall set, `syscall.Getpagesize`, and through it
+    `os.Getpagesize` and the compat x/sys overlay's `unix.Getpagesize`,
+    return 4096 on wasip1. The set's `Fix` (`fixSyscall`, `syscall.go`)
+    replaces exactly one whole line of upstream `runtime/runtime.go`, the
+    one-line `syscall_Getpagesize`, with the snippet
+    `_overlay/syscall/runtime/runtime.go`; the line missing, twice, or
+    changed is an error naming the set (as invariant 5). `physPageSize`,
+    which the runtime grows linear memory by, stays 64 KiB, and a non-wasip1
+    build with the overlay gets upstream's value. Tests:
+    `TestFixSyscallFailsClosed`, `TestFixSyscallReplaces` (the running
+    toolchain and `STDOVERLAY_GOROOTS`), `host` `TestSyscallPagesize`
+    (a guest's os and syscall values, then a 32 MiB allocation),
+    `adapters/bbolt` `TestDBPageSize4096` (the DB's meta pages).
+
+## Determinism and trace obligations
+
+- `stdoverlay` runs at build time and touches no simulator stream. It changes
+  what code the guest runs, so a change to any `_overlay` source, a pinned hash
+  that admits another upstream version, or a `Fix` changes guest binaries and so
+  possibly traces. Hashcheck and the golden tests of `cmd/mangosim` and `fastpath`
+  are the guard; a source change needs them re-run and `Key` already changes
+  with the source.
+- The Sched set draws from its own wyrand state seeded through
+  `mangosim.sched_seed` (stream key 4 in `host/SPEC-sched.md`); the overlay source
+  `_overlay/sched/runtime/mangosim_sched_wasip1.go` is the guest half, and its
+  draw order is part of the trace contract of `host/SPEC-sched.md`.
+- The Syscall set's errno table (invariant 12) changes the text of every
+  error a guest prints from a `syscall.Errno`, so a trace with such a line
+  differs from the plain build's there, and only there (`host`
+  `TestSyscallSameTraces` compares the kv guest's traces modulo errno text).
+  The set's page size (invariant 13) changes what a guest that reads
+  `Getpagesize` does (bbolt's and boltdb's DB page size, so their file
+  offsets, I/O sizes and traces); a guest that never reads it is unchanged.
+  Guests built without the set (the raft pin guest, `hashcheck.sh` without
+  `STD=1`, `adapters/nutsdb/build.sh`) are unaffected. `adapters/nats/build.sh`
+  and the patched guests of `adapters/nats/nb1vs8659.sh` use the set (`STD`,
+  default `syscall`). `hashcheck.sh`'s sched lane builds with the baseline
+  guest's sets plus `sched`, so it compares like with like.
+- Some files under `_overlay/fastpath` mention `README.md` by name and are
+  covered by hash pins and a golden file; do not edit them for documentation
+  (the same applies to `compat/_overlay`, which cites `host/MMAP.md`).
+
+## Non-goals
+
+- No patching of upstream files line by line, except the one marked insertion of
+  `Sched` (`fixSched`), the rename of `fixExec` and the one-line replacement
+  of `Syscall` (`fixSyscall`; `runtime/runtime.go` differs between pinned
+  versions, so a whole file would need one source per version). Everything
+  else is a whole file.
+- No automatic support of a new Go release: a new pin is a human re-read.
+- No overlays of third-party modules: that is `compat`.
+- No host side: the `mangosim.*` imports are implemented in `host`
+  (`host/SPEC-sched.md`, `host/SPEC-mmap.md`, `fastpath`, `host/loopback.go`,
+  `host/proc.go`).
+
+## Covers
+
+- `File`, `File.Added`, `File.Hashes`, `Pin`, `Set`, `Set.Identify`
+- `Fastpath`, `Net`, `Exec`, `Sched`, `Syscall`, `Sets`, `Lookup`, `Source`
+- `Build`, `Build.Flags`, `Options`, `GoEnv`, `Options.GoEnv`, `Sum`
+- `Write`, `WriteFor`, `Check`, `ErrUnknownToolchain`, `UnknownVersionPhrase`, `KnownGoVersions`
+- `Key`, `KeyFormat`

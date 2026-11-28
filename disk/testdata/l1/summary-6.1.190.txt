@@ -1,0 +1,10 @@
+20:56:27 6.1.190 r1 ext4 l1 rc=0 host_wall_s=39.898713811 guest_uptime_end=38.28
+20:56:33 6.1.190 r1 xfs l1 rc=0 host_wall_s=45.223950862 guest_uptime_end=43.71
+20:57:03 6.1.190 r2 ext4 l1 rc=0 host_wall_s=35.328340791 guest_uptime_end=34.18
+20:57:15 6.1.190 r2 xfs l1 rc=0 host_wall_s=42.821033288 guest_uptime_end=41.71
+20:57:39 6.1.190 r3 ext4 l1 rc=0 host_wall_s=35.787900870 guest_uptime_end=34.80
+20:57:58 6.1.190 r3 xfs l1 rc=0 host_wall_s=42.828354233 guest_uptime_end=41.71
+20:58:15 6.1.190 r4 ext4 l1 rc=0 host_wall_s=35.830574553 guest_uptime_end=34.91
+20:58:41 6.1.190 r4 xfs l1 rc=0 host_wall_s=42.333194689 guest_uptime_end=41.16
+20:58:50 6.1.190 r5 ext4 l1 rc=0 host_wall_s=35.037559863 guest_uptime_end=33.97
+20:59:25 6.1.190 r5 xfs l1 rc=0 host_wall_s=44.209095457 guest_uptime_end=43.24

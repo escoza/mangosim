@@ -1,0 +1,99 @@
+== held maxHeld times
+0.010500000 net   held seg n0->n1 by partition (in flight) until 19.5ms
+0.020500000 net   held seg n0->n1 by partition (in flight) until 29.5ms
+0.030500000 net   held seg n0->n1 by partition (in flight) until 39.5ms
+0.040500000 net   held seg n0->n1 by partition (in flight) until 49.5ms
+0.050500000 net   held seg n0->n1 by partition (in flight) until 59.5ms
+0.060500000 net   held seg n0->n1 by partition (in flight) until 69.5ms
+0.070500000 net   held seg n0->n1 by partition (in flight) until 79.5ms
+0.080500000 net   held seg n0->n1 by partition (in flight) until 89.5ms
+0.090500000 net   held seg n0->n1 by partition (in flight) until 99.5ms
+0.100500000 net   held seg n0->n1 by partition (in flight) until 109.5ms
+0.110500000 net   held seg n0->n1 by partition (in flight) until 119.5ms
+0.120500000 net   held seg n0->n1 by partition (in flight) until 129.5ms
+0.130500000 net   held seg n0->n1 by partition (in flight) until 139.5ms
+0.140500000 net   held seg n0->n1 by partition (in flight) until 149.5ms
+0.150500000 net   held seg n0->n1 by partition (in flight) until 159.5ms
+0.160500000 net   held seg n0->n1 by partition (in flight) until 169.5ms
+0.170500000 net   held seg n0->n1 by partition (in flight) until 179.5ms
+0.180500000 net   held seg n0->n1 by partition (in flight) until 189.5ms
+0.190500000 net   held seg n0->n1 by partition (in flight) until 199.5ms
+0.200500000 net   held seg n0->n1 by partition (in flight) until 209.5ms
+0.210500000 net   held seg n0->n1 by partition (in flight) until 219.5ms
+0.220500000 net   held seg n0->n1 by partition (in flight) until 229.5ms
+0.230500000 net   held seg n0->n1 by partition (in flight) until 239.5ms
+0.240500000 net   held seg n0->n1 by partition (in flight) until 249.5ms
+0.250500000 net   held seg n0->n1 by partition (in flight) until 259.5ms
+0.260500000 net   held seg n0->n1 by partition (in flight) until 269.5ms
+0.270500000 net   held seg n0->n1 by partition (in flight) until 279.5ms
+0.280500000 net   held seg n0->n1 by partition (in flight) until 289.5ms
+0.290500000 net   held seg n0->n1 by partition (in flight) until 299.5ms
+0.300500000 net   held seg n0->n1 by partition (in flight) until 309.5ms
+0.310500000 net   held seg n0->n1 by partition (in flight) until 319.5ms
+0.320500000 net   held seg n0->n1 by partition (in flight) until 329.5ms
+0.330500000 net   held seg n0->n1 by partition (in flight) until 339.5ms
+0.340500000 net   held seg n0->n1 by partition (in flight) until 349.5ms
+0.350500000 net   held seg n0->n1 by partition (in flight) until 359.5ms
+0.360500000 net   held seg n0->n1 by partition (in flight) until 369.5ms
+0.370500000 net   held seg n0->n1 by partition (in flight) until 379.5ms
+0.380500000 net   held seg n0->n1 by partition (in flight) until 389.5ms
+0.390500000 net   held seg n0->n1 by partition (in flight) until 399.5ms
+0.400500000 net   held seg n0->n1 by partition (in flight) until 409.5ms
+0.410500000 net   held seg n0->n1 by partition (in flight) until 419.5ms
+0.420500000 net   held seg n0->n1 by partition (in flight) until 429.5ms
+0.430500000 net   held seg n0->n1 by partition (in flight) until 439.5ms
+0.440500000 net   held seg n0->n1 by partition (in flight) until 449.5ms
+0.450500000 net   held seg n0->n1 by partition (in flight) until 459.5ms
+0.460500000 net   held seg n0->n1 by partition (in flight) until 469.5ms
+0.470500000 net   held seg n0->n1 by partition (in flight) until 479.5ms
+0.480500000 net   held seg n0->n1 by partition (in flight) until 489.5ms
+0.490500000 net   held seg n0->n1 by partition (in flight) until 499.5ms
+0.500500000 net   held seg n0->n1 by partition (in flight) until 509.5ms
+0.510500000 net   held seg n0->n1 by partition (in flight) until 519.5ms
+0.520500000 net   held seg n0->n1 by partition (in flight) until 529.5ms
+0.530500000 net   held seg n0->n1 by partition (in flight) until 539.5ms
+0.540500000 net   held seg n0->n1 by partition (in flight) until 549.5ms
+0.550500000 net   held seg n0->n1 by partition (in flight) until 559.5ms
+0.560500000 net   held seg n0->n1 by partition (in flight) until 569.5ms
+0.570500000 net   held seg n0->n1 by partition (in flight) until 579.5ms
+0.580500000 net   held seg n0->n1 by partition (in flight) until 589.5ms
+0.590500000 net   held seg n0->n1 by partition (in flight) until 599.5ms
+0.600500000 net   held seg n0->n1 by partition (in flight) until 609.5ms
+0.610500000 net   held seg n0->n1 by partition (in flight) until 619.5ms
+0.620500000 net   held seg n0->n1 by partition (in flight) until 629.5ms
+0.630500000 net   held seg n0->n1 by partition (in flight) until 639.5ms
+0.640500000 net   held seg n0->n1 by partition (in flight) until 649.5ms
+0.650500000 net   conn=1 DROP seg n0->n1 (held 64 times by partitions)
+== resend of a gone socket
+0.010500000 net   conn=1 DROP 1B n0->n1 (partition, in flight)
+0.010500000 net   conn=1 resend 1B n0->n1 due 210.5ms (RTO)
+0.100500000 net   held seg n0->n1 behind an in-flight hold until 210.5ms
+0.150000000 net   conn=1 RST to n0.0
+0.210500000 net   conn=1 DROP 1B n0->n1 (RTO resend of a gone socket: n0.0)
+0.210500000 net   conn=1 DROP seg n0->n1 (behind a retransmit given up)
+== resend chain
+0.020000000 net   conn=1 DROP 1B n0->n1 (partition)
+0.020000000 net   conn=1 resend 1B n0->n1 due 220ms (RTO)
+0.220000000 net   conn=1 resend 1B n0->n1 still cut, next due 620ms (RTO backoff 1)
+0.620000000 net   conn=1 resend 1B n0->n1 still cut, next due 1.42s (RTO backoff 2)
+1.000000000 net   conn=1 DROP 1B n0->n1 (partition)
+1.000000000 net   conn=1 resend 1B n0->n1 due 1.42s (behind the resend chain)
+1.420000000 net   conn=1 resend 1B n0->n1 still cut, next due 3.02s (RTO backoff 3)
+== isolate-leader
+1.000000000 sim   isolate-leader n1 oneway=true until 2s
+== udp arrival drops
+0.005000000 net   udp DROP 3B to n0:9001 (no socket)
+0.005000000 net   udp DROP 3B to n0:9000 (partition)
+0.005000000 net   udp DROP 3B to n0:9000 (queue full)
+== pctcp change point
+0.533804663 net   pctcp change j=1 seg=2 at=533.804663ms demote n0->n1
+== process limit
+0.000000000 n0.0  exec /bin/tool.wasm: EAGAIN (process limit)
+== xsys calls
+0.000000000 n0.0  xsys: setrlimit 7 1024 1048576 = ok
+0.000000000 n0.0  xsys: setrlimit 16 = EINVAL
+0.000000000 n0.0  xsys: getrlimit 7 = 1024 1048576
+0.000000000 n0.0  xsys: getrlimit 16 = EINVAL
+0.000000000 n0.0  xsys: uname
+0.000000000 n0.0  xsys: ioctl 1 TCGETS = ENOTTY
+0.000000000 n0.0  xsys: ioctl 9 TIOCGWINSZ = EBADF

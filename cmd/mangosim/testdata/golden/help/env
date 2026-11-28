@@ -1,0 +1,13 @@
+exit 2
+--- stdout
+--- stderr
+usage: mangosim env [-std fastpath,net,exec,syscall] [-dir D] [-compat all|none] [-modfile F]   (then: eval "$(mangosim env)" && go test -timeout 0 -exec 'mangosim exec' ./...)
+sets: fastpath (sha256 and crc32 on the host), net (net.Listen and net.Dial TCP through the simulated network), exec (os/exec runs child guests), syscall (syscall.Flock and the Unix names wasip1 lacks), sched (seeded goroutine run order; not in the default); none for no overlay
+  -compat string
+    	experimental: module compat overlay: all (every patched module of the build list) or none (default "all")
+  -dir string
+    	write the overlay here (default: <user cache dir>/mangosim/std-<key>, the key covering the toolchain and the sets)
+  -modfile string
+    	experimental: base modfile of the compat overlay (default: GOFLAGS' -modfile, else go.mod)
+  -std string
+    	standard-library overlay sets (comma-separated; none for no overlay) (default "fastpath,net,exec,syscall")

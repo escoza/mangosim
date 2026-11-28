@@ -1,0 +1,118 @@
+name: mangosim exec
+description: >-
+  Run a Go module's tests under the mangosim deterministic simulator over a seed
+  range, upload the reports, traces and replay commands, and fail the job
+  when a test fails or flakes under simulation.
+author: mangosim (internal)
+
+inputs:
+  packages:
+    description: Package patterns for go test (space separated).
+    default: ./...
+  seeds:
+    description: >-
+      Seed range per test, lo:hi (MANGOSIM_SEEDS). Empty keeps mangosim's default
+      (1:5).
+    default: ''
+  schedmode:
+    description: >-
+      Goroutine order (MANGOSIM_SCHED): random, fifo or pct:D. Empty keeps the
+      default. A non-empty value adds the sched set to std.
+    default: ''
+  std:
+    description: >-
+      Standard-library overlay sets for mangosim env -std, comma separated, or
+      none. Empty keeps mangosim's default.
+    default: ''
+  fail-on:
+    description: >-
+      Exit policy: comma-separated per-test rollups that fail the job.
+      Choose from stable-fail, flaky (alias flaky-under-sim), fault-fail,
+      timeout, watchdog, inconclusive, unsupported. A test with rollup internal (a
+      failure of mangosim, not of the test) always fails the job, listed or not,
+      and so does a rollup this action does not know. A go test that fails
+      with no failing test in any report (a build or runner error) always
+      fails the job.
+    default: stable-fail,flaky
+  working-directory:
+    description: Directory of the module under test, relative to the workspace.
+    default: .
+  go-version-file:
+    description: >-
+      File that names the Go version for actions/setup-go, relative to the
+      workspace. Empty means go.mod in working-directory.
+    default: ''
+  mangosim-path:
+    description: >-
+      Directory of the module to build mangosim from. Empty means the
+      directory above this action, the module this action ships in.
+    default: ''
+  mangosim-ref:
+    description: >-
+      Git ref of the checkout at mangosim-path to build mangosim from, in a separate
+      worktree. Empty builds the checked-out tree as it is.
+    default: ''
+  artifact-name:
+    description: Name of the uploaded artefact.
+    default: mangosim-repro
+
+outputs:
+  failed:
+    description: '"true" when the exit policy failed the job.'
+    value: ${{ steps.collect.outputs.failed }}
+  artifact-dir:
+    description: Directory holding the files that were uploaded.
+    value: ${{ steps.collect.outputs.artifact-dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go (version from go.mod)
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      with:
+        go-version-file: ${{ inputs.go-version-file || format('{0}/go.mod', inputs.working-directory) }}
+        cache: false
+
+    - name: Install mangosim
+      shell: bash
+      run: bash "${{ github.action_path }}/install.sh"
+      env:
+        INPUT_MANGOSIM_PATH: ${{ inputs.mangosim-path }}
+        INPUT_MANGOSIM_REF: ${{ inputs.mangosim-ref }}
+
+    - name: Run go test -exec "mangosim exec"
+      id: run
+      shell: bash
+      run: bash "${{ github.action_path }}/run.sh"
+      env:
+        INPUT_PACKAGES: ${{ inputs.packages }}
+        INPUT_SEEDS: ${{ inputs.seeds }}
+        INPUT_SCHEDMODE: ${{ inputs.schedmode }}
+        INPUT_STD: ${{ inputs.std }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+
+    - name: Collect reports, write REPRO.md and the step summary
+      id: collect
+      if: always()
+      shell: bash
+      run: bash "${{ github.action_path }}/collect.sh"
+      env:
+        RUN_RC: ${{ steps.run.outputs.rc }}
+        RUN_MODROOT: ${{ steps.run.outputs.modroot }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+
+    - name: Upload reports, traces and REPRO.md
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.collect.outputs.artifact-dir }}
+        if-no-files-found: ignore
+
+    - name: Apply the exit policy
+      if: always()
+      shell: bash
+      run: bash "${{ github.action_path }}/enforce.sh"
+      env:
+        FAILED: ${{ steps.collect.outputs.failed }}
+        REASON: ${{ steps.collect.outputs.reason }}

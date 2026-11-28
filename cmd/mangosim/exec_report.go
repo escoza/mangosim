@@ -1,0 +1,825 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"go.escoza.com/mangosim/diag"
+	"go.escoza.com/mangosim/disk"
+	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/viewer"
+)
+
+// ---- report, exit codes and replay ----
+
+// report rolls up every test, prints the shown seed's output of each test
+// that is not a stable pass (every test with -test.v), writes the report and
+// prints the summary and the verdict line: the exit code.
+func (x *execPlan) report(tests []string, recs [][]execRecord, stdout io.Writer) (int, error) {
+	rep := x.rep
+	counts := map[string]int{}
+	for ti, test := range tests {
+		t := rollTest(test, recs[ti])
+		counts[t.Rollup]++
+		if rep.Hint == "" && !hasExecSet(x.imp) {
+			for _, r := range recs[ti] {
+				if r.Class != clsPass && looksLikeNoExec(r.out) {
+					rep.Hint = noExecHint
+					break
+				}
+			}
+		}
+		rep.Tests = append(rep.Tests, t)
+		if x.verbose || t.Rollup != rollStablePass {
+			if i := shownSeed(recs[ti]); i >= 0 {
+				for _, l := range trimFooter(recs[ti][i].out) {
+					fmt.Fprintln(stdout, l)
+				}
+			}
+		}
+	}
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		rep.Counts = append(rep.Counts, [2]any{k, counts[k]})
+	}
+	rep.Exit = execExit(rep, x.o)
+	if err := writeExecReport(x.o.out, rep); err != nil {
+		return 0, err
+	}
+	printExecSummary(stdout, rep, x.o)
+	printVerdict(stdout, rep, x.o)
+	return rep.Exit, nil
+}
+
+// rollTest is one test's report entry: its roll-up, the fault-surfaced tag
+// of a fault-fail, the failing seeds, and a replay command (a failing
+// seed's, else the first seed's that has one).
+func rollTest(test string, recs []execRecord) execTest {
+	t := execTest{Name: displayName(test), Seeds: recs}
+	t.Rollup, t.Reason = rollup(recs)
+	if t.Rollup == rollFaultFail {
+		t.Tag = faultSurfacedTag(recs)
+	}
+	for _, r := range recs {
+		if r.Class == clsFail || r.Class == clsFaultFail {
+			t.Failing = append(t.Failing, r.Seed)
+			if t.Replay == "" {
+				t.Replay = r.Replay
+			}
+		}
+	}
+	if t.Replay == "" {
+		for _, r := range recs {
+			if r.Replay != "" {
+				t.Replay = r.Replay
+				break
+			}
+		}
+	}
+	return t
+}
+
+// shownSeed is the index of the seed whose output mangosim exec prints for a
+// test: the first seed of the class that decides the test's roll-up, in the
+// same rank as rollup (internal, a fail, a fault-fail, a timeout, a
+// watchdog, an inconclusive, an unsupported seed), else the first seed of
+// any other class but pass, else the first seed; -1 for no seeds.
+// go test -json (test2json) reads only that output, so a test that
+// fails at any seed must show a --- FAIL, not the lowest seed's --- PASS.
+func shownSeed(recs []execRecord) int {
+	for _, c := range []string{clsInternal, clsFail, clsFaultFail, clsTimeout, clsWatchdog, clsInconclusive, clsUnsupported} {
+		for i, r := range recs {
+			if r.Class == c {
+				return i
+			}
+		}
+	}
+	for i, r := range recs {
+		if r.Class != clsPass {
+			return i
+		}
+	}
+	if len(recs) == 0 {
+		return -1
+	}
+	return 0
+}
+
+func displayName(test string) string {
+	if test == "" {
+		return "(whole binary)"
+	}
+	return test
+}
+
+// execExit is the run's exit code: exitOf over exitCounts, so every class
+// that any seed of the run has is judged, not only each test's roll-up. A
+// MANGOSIM_*_OK excuse covers only seeds of its own class: a test with an
+// inconclusive and an unsupported seed needs both excuses, and a flaky
+// test's timeout, watchdog, inconclusive or unsupported seed is not excused
+// by MANGOSIM_FLAKY_OK. It takes the report, not roll-up counts, so no caller
+// can judge a run by its roll-ups alone.
+func execExit(rep *execReport, o *execOpts) int { return exitOf(exitCounts(rep), o) }
+
+// exitCounts is the input of exitOf for a run: one unsupported for a
+// package with no test run, and per test its roll-up plus seedExitClass of
+// each of its seeds. exitOf reads each count only through > 0, so a test
+// counted twice under one class changes nothing.
+func exitCounts(rep *execReport) map[string]int {
+	counts := map[string]int{}
+	if rep.Unsupported != "" {
+		counts[rollUnsupported]++
+	}
+	for _, t := range rep.Tests {
+		counts[t.Rollup]++
+		for _, r := range t.Seeds {
+			counts[seedExitClass(r.Class)]++
+		}
+	}
+	return counts
+}
+
+// seedExitClass is the class one seed adds to exitCounts beside its test's
+// roll-up: "" for pass and fail, whose meaning (stable-fail, flaky or
+// fault-fail) only the roll-up knows; the roll-up of that class alone for
+// every other class of execClasses; rollInconclusive for a class not in
+// execClasses (fail-closed: an unknown seed is never a pass).
+func seedExitClass(class string) string {
+	switch class {
+	case clsPass, clsFail:
+		return ""
+	case clsFaultFail:
+		return rollFaultFail
+	case clsTimeout:
+		return rollTimeout
+	case clsWatchdog:
+		return rollWatchdog
+	case clsInconclusive:
+		return rollInconclusive
+	case clsUnsupported:
+		return rollUnsupported
+	case clsInternal:
+		return rollInternal
+	}
+	return rollInconclusive
+}
+
+// exitOf is the honest exit code over class counts: nothing but stable-pass
+// is ever 0, except that MANGOSIM_FLAKY_OK, MANGOSIM_INCONCLUSIVE_OK and
+// MANGOSIM_UNSUPPORTED_OK excuse their own class. Unsupported and
+// inconclusive could not be evaluated, so both are exit 3. A watchdog hung
+// in a busy loop, which no excuse covers either. An internal error (a
+// failure of mangosim, not of the test) is exit 2 ahead of everything,
+// since no excuse covers it.
+func exitOf(counts map[string]int, o *execOpts) int {
+	if counts[rollInternal] > 0 {
+		return 2 // a failure of mangosim itself: no excuse applies
+	}
+	if counts[rollStableFail]+counts[rollFaultFail]+counts[rollTimeout]+counts[rollWatchdog] > 0 || (counts[rollFlaky] > 0 && !o.flakyOK) {
+		return 1
+	}
+	if counts[rollInconclusive] > 0 && !o.incOK {
+		return 3
+	}
+	if counts[rollUnsupported] > 0 && !o.unsOK {
+		return 3
+	}
+	return 0
+}
+
+// noVerdictLine is the verdict line of an exit-3 run: no test failed, and
+// the tests that kept the run from a verdict, by kind (noVerdictKind), with
+// the first unsupported test's call and a link to the limits page. Each
+// test counts once, so the line's terms can differ from the summary line's
+// roll-ups (a skip there is an inconclusive); the line leaves out the
+// classes an excuse covers (MANGOSIM_UNSUPPORTED_OK, MANGOSIM_INCONCLUSIVE_OK)
+// and every zero term but "0 failed". The anchor is the first of
+// unsupported-call, inconclusive and skipped-tests whose count is not zero;
+// the skip-only wording is added only when every test that is not a stable
+// pass is a skip (skippedTest). A package with no test run
+// (rep.Unsupported) is one unsupported entry.
+func noVerdictLine(rep *execReport, o *execOpts) string {
+	var uns, inc, skip int
+	first := ""
+	if rep.Unsupported != "" && !o.unsOK {
+		uns, first = 1, "no test run: "+rep.Unsupported
+	}
+	// onlySkips: every test that is not a stable pass skipped, excused or
+	// not; only then does the skip-only wording hold.
+	onlySkips := rep.Unsupported == ""
+	for _, t := range rep.Tests {
+		if t.Rollup != rollStablePass && !(t.Rollup == rollInconclusive && skippedTest(t)) {
+			onlySkips = false
+		}
+		switch kind, call := noVerdictKind(t, o); kind {
+		case rollUnsupported:
+			if uns == 0 {
+				first = t.Name + ": " + call
+			}
+			uns++
+		case termSkipped:
+			skip++
+		case rollInconclusive:
+			inc++
+		}
+	}
+	terms := []string{"0 failed"}
+	if uns > 0 {
+		terms = append(terms, fmt.Sprintf("%d unsupported (%s)", uns, first))
+	}
+	if inc > 0 {
+		terms = append(terms, fmt.Sprintf("%d inconclusive", inc))
+	}
+	if skip > 0 {
+		terms = append(terms, fmt.Sprintf("%d skipped", skip))
+	}
+	anchor := "inconclusive" // also the fail-closed anchor when no count is set
+	switch {
+	case uns > 0:
+		anchor = "unsupported-call"
+	case inc > 0:
+	case skip > 0:
+		anchor = "skipped-tests"
+		if onlySkips {
+			terms[len(terms)-1] += " (every test that did not pass called t.Skip)"
+		}
+	}
+	return fmt.Sprintf("mangosim exec: %s: NO VERDICT (exit 3): %s; see %s#%s", rep.Package, strings.Join(terms, ", "), diag.DocsURL, anchor)
+}
+
+// termSkipped is noVerdictKind's kind for a test that is a skip.
+const termSkipped = "skipped"
+
+// noVerdictKind is the one term of the NO VERDICT line that test t counts
+// under, read from the same classes as exitCounts (its roll-up and
+// seedExitClass of each seed). The line names no excused class and, per
+// test, only the class to fix first, so a test with an unexcused unsupported
+// seed and an unexcused inconclusive one counts as unsupported alone, and
+// once MANGOSIM_UNSUPPORTED_OK is set it counts as inconclusive (the run
+// still exits 3): rollUnsupported with the call to name when
+// the roll-up or a seed is unsupported and MANGOSIM_UNSUPPORTED_OK is unset;
+// else termSkipped or rollInconclusive when the roll-up or a seed is
+// inconclusive (an unknown class too) and MANGOSIM_INCONCLUSIVE_OK is
+// unset; else "". An unsupported seed wins over t's other no-verdict seeds,
+// in the line's anchor order, whatever t's roll-up: rollup ranks
+// inconclusive above unsupported, so a test with a skipping seed and an
+// unsupported one rolls up inconclusive, and the line must still name the
+// call rather than call the test a skip.
+func noVerdictKind(t execTest, o *execOpts) (kind, call string) {
+	if t.Rollup == rollUnsupported && !o.unsOK {
+		return rollUnsupported, t.Reason
+	}
+	inc := t.Rollup == rollInconclusive
+	for _, r := range t.Seeds {
+		if r.Class == clsUnsupported && !o.unsOK {
+			return rollUnsupported, r.Reason
+		}
+		inc = inc || seedExitClass(r.Class) == rollInconclusive
+	}
+	switch {
+	case !inc || o.incOK:
+		return "", ""
+	case skippedTest(t):
+		return termSkipped, ""
+	}
+	return rollInconclusive, ""
+}
+
+// skippedTest reports whether a test is a skip: it has a seed that is not a
+// pass, and every such seed is an inconclusive that called t.Skip. Any
+// other seed (unsupported, an unknown class, an inconclusive without the
+// skip) makes it no skip, so a skip never stands for another outcome.
+func skippedTest(t execTest) bool {
+	n := 0
+	for _, r := range t.Seeds {
+		if r.Class == clsPass {
+			continue
+		}
+		if r.Class != clsInconclusive || !r.Skipped {
+			return false
+		}
+		n++
+	}
+	return n > 0
+}
+
+// trimFooter drops the per-instance "PASS"/"FAIL"/"ok" footer: mangosim exec
+// prints one verdict line for the whole package at the end.
+func trimFooter(out []string) []string {
+	for len(out) > 0 {
+		l := strings.TrimPrefix(out[len(out)-1], execVerdictMarker)
+		if l == "PASS" || l == "FAIL" || l == "" {
+			out = out[:len(out)-1]
+			continue
+		}
+		break
+	}
+	return out
+}
+
+// execPackage is the module root around the package directory dir, the
+// package's import path and its directory relative to the module root ("."
+// for the root).
+func execPackage(dir string) (modRoot, pkg, pkgRel string) {
+	modRoot, modPath := findModule(dir)
+	pkg, pkgRel = modPath, "."
+	if rel, err := filepath.Rel(modRoot, dir); err == nil && rel != "." {
+		pkg = modPath + "/" + filepath.ToSlash(rel)
+		pkgRel = filepath.ToSlash(rel)
+	}
+	return modRoot, pkg, pkgRel
+}
+
+// findModule walks up from dir to the nearest go.mod and returns its
+// directory and the module path goModPath reads there. The directory's base
+// name stands in when there is no go.mod or no path can be read.
+func findModule(dir string) (root, path string) {
+	for d := dir; ; d = filepath.Dir(d) {
+		if b, err := os.ReadFile(filepath.Join(d, "go.mod")); err == nil {
+			if p := goModPath(string(b)); p != "" {
+				return d, p
+			}
+			return d, filepath.Base(d)
+		}
+		if filepath.Dir(d) == d {
+			return dir, filepath.Base(dir)
+		}
+	}
+}
+
+// goModPath is the module path a go.mod file declares, or "" when none can be
+// read. The first top-level `module` statement decides: `module path` with a
+// trailing // comment or a "..." or `...` quoted path, as
+// golang.org/x/mod/modfile.ModulePath reads it, and the block `module (` (or
+// `module(`) with the path on a line of its own. The lines of any other
+// `verb (` ... `)` block are arguments of that verb, never a module directive.
+// go rejects `module` with no or two paths, a path on the `(` line, a
+// block with two paths or no lone `)`, and a line up to the statement that
+// holds a rune its lexer rejects outside quotes; each reads as "".
+func goModPath(mod string) string {
+	lines := strings.Split(mod, "\n")
+	for i := 0; i < len(lines); i++ {
+		toks, ok := modTokens(lines[i])
+		switch {
+		case !ok:
+			return ""
+		case len(toks) == 0, len(toks) == 3 && toks[1] == "(" && toks[2] == ")":
+			// no statement, or `verb ( )`: an empty block
+		case len(toks) == 2 && toks[1] == "(":
+			body, end := modBlock(lines, i+1)
+			if end < 0 {
+				return ""
+			}
+			if toks[0] == "module" && len(body) > 0 {
+				if len(body) == 1 {
+					return pathOf(body[0])
+				}
+				return ""
+			}
+			i = end
+		case toks[0] == "module":
+			if len(toks) == 2 {
+				return pathOf(toks[1])
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// modBlock is the tokens of the lines of the block that starts at lines[i]
+// and the index of the line that closes it, -1 when none does. Only a `)`
+// alone on its line closes a block, as in golang.org/x/mod/modfile; a `)`
+// with more on its line closes nothing.
+func modBlock(lines []string, i int) (body []string, end int) {
+	for ; i < len(lines); i++ {
+		toks, ok := modTokens(lines[i])
+		switch {
+		case !ok:
+			return nil, -1
+		case len(toks) == 0:
+		case toks[0] != ")":
+			body = append(body, toks...)
+		case len(toks) == 1:
+			return body, i
+		default:
+			return nil, -1
+		}
+	}
+	return body, -1
+}
+
+// modTokenRE is one token of a go.mod line as golang.org/x/mod/modfile lexes
+// it: ( ) [ ] { } , stand alone; every other run without space, tab or CR is
+// one token.
+var modTokenRE = regexp.MustCompile(`[()\[\]{},]|[^ \t\r()\[\]{},]+`)
+
+// modTokens is the tokens of a go.mod line; a // comment ends it. ok is false
+// when a token that is not one quoted string holds a rune go's lexer rejects
+// outside quotes: one that fails modfile's isIdent,
+// !unicode.IsSpace(r) && unicode.IsPrint(r).
+func modTokens(l string) (toks []string, ok bool) {
+	if i := strings.Index(l, "//"); i >= 0 {
+		l = l[:i]
+	}
+	toks = modTokenRE.FindAllString(l, -1)
+	for _, t := range toks {
+		if strings.ContainsFunc(t, notIdent) && !modQuoted(t) {
+			return nil, false
+		}
+	}
+	return toks, true
+}
+
+// modQuoted reports whether tok is one "..." or `...` string. Those are the
+// only quotes modfile's lexer knows; to it a ' is a bare-token rune, so a Go
+// rune literal such as '\f' is a bare token.
+func modQuoted(tok string) bool {
+	if tok[0] != '"' && tok[0] != '`' {
+		return false
+	}
+	_, err := strconv.Unquote(tok)
+	return err == nil
+}
+
+// notIdent is a rune modfile's lexer takes for no part of a bare token.
+func notIdent(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }
+
+// pathOf is the path a module statement's one token names: the token, or
+// the string its "..." or `...` quotes hold; "" when the quotes do not close
+// or hold nothing.
+func pathOf(tok string) string {
+	if tok[0] != '"' && tok[0] != '`' {
+		return tok
+	}
+	u, err := strconv.Unquote(tok)
+	if err != nil || u == "" {
+		return ""
+	}
+	return u
+}
+
+// writeExecTrace stores a non-pass (test, seed) trace with its D1 header and
+// fills the record's trace path and replay command.
+func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed uint64, guestArgs, env []string, r *host.Result, rec *execRecord) error {
+	name := test
+	if name == "" {
+		name = "_whole"
+	}
+	d := filepath.Join(o.out, name, strconv.FormatUint(seed, 10))
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return err
+	}
+	p := filepath.Join(d, "trace.txt")
+	plan := o.plan
+	if o.arm != nil {
+		plan = opPlan(o, test, seed, r)
+	}
+	h := host.Header{GuestSHA256: rep.GuestSHA256, Host: host.HostVersion(), Go: goVersion(), Seed: seed, Args: guestArgs,
+		Target: "exec:" + displayName(test), Replay: "mangosim replay " + shellQuote(p), Env: env, Plan: plan,
+		Exec: map[string]string{"wasm": wasmCopy, "dir": rep.Dir, "mount_sha256": rep.MountSHA256, "zoneinfo_src": rep.zoneSrc, "zoneinfo_guest": rep.zoneGuest, "zoneinfo_sha256": rep.ZoneinfoSHA, "virtual_limit": o.vlimit.String(),
+			"timeout": o.timeout.String(), "watchdog": o.watchdog.String(), "faults": o.faults, "test": test},
+		Disk: execModel(o.profile).String()}
+	if rep.GuestDir != "" {
+		h.Exec["pkg"], h.Exec["pkg_rel"] = rep.Package, rep.pkgRel // where to find the package in another checkout
+		h.Exec["guest_dir"] = rep.GuestDir                         // only for a -trimpath build, so older headers stay as they were
+	}
+	if rep.Sched != "none" {
+		h.Sched = rep.Sched // metadata; absent for a default build
+	}
+	// Metadata too: what the test binary was built with. Replay and shrink
+	// rerun the recorded wasm copy and do not read them.
+	h.Exec["compat"] = rep.Compat
+	if rep.CompatStale {
+		h.Exec["compat_stale"] = "true"
+	}
+	if o.tune.Rate != "" {
+		h.Exec["fault_rate"] = o.tune.Rate
+	}
+	if o.tune.Min {
+		h.Exec["faults_min"] = "1"
+	}
+	if o.tune.Close != host.ClosePosixSim {
+		h.Exec["net_close"] = o.tune.Close.String()
+	}
+	if o.clockCharge > 0 {
+		h.Exec["clock_charge"] = o.clockCharge.String()
+	}
+	if o.readLat > 0 {
+		h.Exec["read_lat"] = o.readLat.String() // only when on, so older headers stay as they were
+	}
+	if o.writeLat > 0 {
+		h.Exec["write_lat"] = o.writeLat.String()
+	}
+	if o.opLat > 0 {
+		h.Exec["op_lat"] = o.opLat.String()
+	}
+	if o.clockPhase != host.ClockPhaseNone {
+		h.Exec["clock_phase"] = o.clockPhase.String() // only when on, so older headers stay as they were
+	}
+	if o.spinYield > 0 {
+		h.Exec["spinyield"] = o.spinYield.String()
+	}
+	if o.sched != "" && o.sched != host.SchedRandom {
+		h.Exec["sched"] = o.sched // only when not the default, so older headers stay as they were
+	}
+	if err := os.WriteFile(p, h.Marshal(r.Trace), 0o644); err != nil {
+		return err
+	}
+	rec.Trace, rec.Replay = p, h.Replay
+	if plan != nil {
+		f, err := writePlanFile(d, plan)
+		if err != nil {
+			return err
+		}
+		rec.FaultPlan = f
+		rec.PlanReplay = fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s MANGOSIM_OUT=%s%s mangosim exec %s %s", shellQuote(rep.Dir), shellQuote(f),
+			shellQuote(filepath.Join(d, "plan-replay")), replayEnvPrefix(h), shellQuote(wasmCopy), shellJoin(guestArgs))
+	}
+	return nil
+}
+
+// execReplayKnobs is every knob of mangosim exec that a trace header's exec
+// section records (writeExecTrace) and a plan file does not carry, in the
+// order execOptions reads them. The fault tune (MANGOSIM_FAULTS,
+// FAULT_RATE, FAULTS_MIN, NETCLOSE, SCHED) is not here: the plan file's args
+// carry it (opPlan), setFaults and setSched take it from there, and the
+// environment may only repeat it.
+var execReplayKnobs = []struct {
+	key string // the key of Header.Exec the knob is recorded under
+	env string // the MANGOSIM_ variable mangosim exec reads the knob from
+}{
+	{"timeout", "MANGOSIM_TIMEOUT"},
+	{"virtual_limit", "MANGOSIM_VIRTUAL_LIMIT"},
+	{"watchdog", "MANGOSIM_WATCHDOG"},
+	{"clock_charge", "MANGOSIM_CLOCK_CHARGE"},
+	{"clock_phase", "MANGOSIM_CLOCK_PHASE"},
+	{"read_lat", "MANGOSIM_READ_LAT"},
+	{"write_lat", "MANGOSIM_WRITE_LAT"},
+	{"op_lat", "MANGOSIM_OP_LAT"},
+	{"spinyield", "MANGOSIM_SPIN_YIELD"},
+}
+
+// replayEnvPrefix is the environment a plan replay line sets before
+// `mangosim exec`, so that the pasted command re-runs the recorded
+// configuration in a shell that inherits no MANGOSIM_ variable (P5):
+// MANGOSIM_WHOLE=1 when the header's test is the whole binary (Exec["test"]
+// recorded as ""; without it the line lists the tests and runs each alone),
+// then every knob of execReplayKnobs the header's exec section records, as
+// NAME=value assignments in that order, each after one space ("" when there
+// is none). mangosim exec reads these from the environment only, so a
+// line without them ran the defaults and recorded another trace. Both
+// printers of a plan replay line (writeExecTrace, shrinkExecCmd) take it from
+// the header they name. A recorded knob is printed whatever its value,
+// default or not: the helper then holds no default that could drift from
+// execOptions, and the line shows the limits the recorded run had. A
+// duration's µs (time.Duration.String) is printed as us, which
+// time.ParseDuration reads the same, so the line stays ASCII; then the value
+// goes through shellQuote.
+func replayEnvPrefix(h host.Header) string {
+	var b strings.Builder
+	if t, ok := h.Exec["test"]; ok && t == "" {
+		b.WriteString(" MANGOSIM_WHOLE=1")
+	}
+	for _, k := range execReplayKnobs {
+		if v := h.Exec[k.key]; v != "" {
+			b.WriteString(" " + k.env + "=" + shellQuote(strings.ReplaceAll(v, "µs", "us")))
+		}
+	}
+	return b.String()
+}
+
+func goVersion() string { return host.NewHeader(nil, 0, nil, disk.Strict).Go }
+
+// replayExec re-runs one recorded mangosim exec (test, seed): exit 0 when it
+// now passes, 1 when it reproduces a failing class, 2 when refused (the test
+// binary, host, Go toolchain or package directory differ), 3 when the trace
+// differs, there is no trace to compare (the replay hit the wall timeout), or
+// an identical trace reproduces an unsupported or inconclusive run (not a
+// failure; see replayExecExit).
+func replayExec(file string, h host.Header, body []byte, wasmPath string, stdout, stderr io.Writer) int {
+	return replayExecWith(h, body, func() (runOnce, error) {
+		x, err := loadExecRun(file, h, wasmPath)
+		if err != nil {
+			return nil, err
+		}
+		return x.run, nil
+	}, stdout, stderr)
+}
+
+// replayExecWith is replayExec past its seam: open is loadExecRun (a stub in
+// tests). Its refusal can name header text (a Header.Diff line, a recorded
+// path), so it prints through termSafeErr.
+func replayExecWith(h host.Header, body []byte, open func() (runOnce, error), stdout, stderr io.Writer) int {
+	run, err := open()
+	if err != nil {
+		fmt.Fprintf(stderr, "mangosim replay: %v\n", termSafeErr(err))
+		return 2
+	}
+	rc, _ := replayRun(h, body, "", run, stdout)
+	return rc
+}
+
+// mangosimInstallPath is the package `go install` fetches the released tool
+// from: the path the report page's reproduce block prints
+// (viewer/report.html; TestBuildHintMatchesPage).
+const mangosimInstallPath = "go.escoza.com/mangosim/cmd/mangosim"
+
+// buildHint is what replay <bundle-dir> prints after a refusal for a
+// different build (errBuildDiffers, RR2): how to get the build that recorded
+// the bundle, from its document's tool fields, as the report page states it.
+// A release prints the go install line; any other build names its revision
+// and Go toolchain.
+//
+// GOTOOLCHAIN takes a toolchain name, so the install line drops a
+// GOEXPERIMENT suffix from t.Go (toolchainName); the build line keeps it.
+func buildHint(t viewer.ReportTool) string {
+	if t.InstallVersion != "" {
+		return fmt.Sprintf("to replay it, install the recording toolchain:\n  GOTOOLCHAIN=%s go install %s@%s", toolchainName(t.Go), mangosimInstallPath, t.InstallVersion)
+	}
+	return fmt.Sprintf("to replay it, build mangosim at %s with %s", t.Host, t.Go)
+}
+
+// toolchainName is runtime.Version v without its GOEXPERIMENT suffix, the
+// one-token form ("go1.27.3-X:arenas,cgocheck2") or the older spaced one
+// ("go1.25.0 X:nodwarf5"): the name GOTOOLCHAIN takes.
+func toolchainName(v string) string {
+	for _, sep := range []string{"-X:", " X:"} {
+		if i := strings.Index(v, sep); i >= 0 {
+			v = v[:i]
+		}
+	}
+	return v
+}
+
+// osNote is the note replay <bundle-dir> prints before the run, and appends to
+// a "trace differs" line, when the bundle was recorded on another OS or
+// architecture than goos/goarch ("" when both match). The OS is not part of
+// the build check: the trace comparison decides (RR2).
+func osNote(t viewer.ReportTool, goos, goarch string) string {
+	if t.OS == goos && t.Arch == goarch {
+		return ""
+	}
+	return fmt.Sprintf("recorded on %s/%s; this machine is %s/%s", t.OS, t.Arch, goos, goarch)
+}
+
+// replayExecExit is the exit code of an identical replay whose run has class
+// cls, and a note to print: 0 for a pass, 1 (the failure reproduced) only for
+// a failing class, and 3 for anything else: the same unsupported or
+// inconclusive (t.Skip, no verdict) run again is not a failure, and an
+// unknown class is neither a reproduced failure nor a pass.
+func replayExecExit(cls string) (int, string) {
+	switch cls {
+	case clsPass:
+		return 0, ""
+	case clsFail, clsFaultFail, clsTimeout, clsWatchdog:
+		// A watchdog replay never gets here with a trace to compare (a
+		// watchdog stop leaves no Result), but the class ranks with the
+		// failures everywhere else, so it does here too.
+		return 1, ""
+	case clsInternal:
+		return 2, "internal error reproduced (a failure of mangosim, not of the test)"
+	case clsUnsupported, clsInconclusive:
+		return 3, cls + " reproduced (not a failure)"
+	}
+	return 3, fmt.Sprintf("class %q is not a known mangosim exec class: not counted as reproduced", cls)
+}
+
+// writeExecReport writes report.json and report.md into out. A report that
+// cannot be written is a runner error: the caller exits 2 (help: "2 runner
+// error"), not with the tests' code and the report path printed.
+func writeExecReport(out string, rep *execReport) error {
+	b, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		return fmt.Errorf("report: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "report.json"), append(b, '\n'), 0o644); err != nil {
+		return fmt.Errorf("report: %w", err)
+	}
+	var md strings.Builder
+	fmt.Fprintf(&md, "# mangosim exec: %s\n\nseeds %s, faults %s, wall timeout %s, guest %s, net: %s, exit %d\n\n", rep.Package, rep.Seeds, rep.Faults, rep.Timeout, rep.GuestSHA256[:12], rep.Net, rep.Exit)
+	fmt.Fprintf(&md, "std overlay: %s\n\nsched: %s\n\ncompat overlay: %s\n\n", rep.StdSets, rep.Sched, rep.Compat)
+	if rep.CompatStale {
+		fmt.Fprintf(&md, "warning: the mangosim env that built this test binary is stale (its base modfile changed since eval); rerun eval \"$(mangosim env)\" and go test again\n\n")
+	}
+	if rep.Hint != "" {
+		fmt.Fprintf(&md, "hint: %s\n\n", rep.Hint)
+	}
+	if rep.Unsupported != "" {
+		fmt.Fprintf(&md, "unsupported(%s): no test run\n", rep.Unsupported)
+	}
+	fmt.Fprintf(&md, "| test | class | failing seeds | reason | replay |\n|---|---|---|---|---|\n")
+	for _, t := range rep.Tests {
+		cls := t.Rollup
+		if t.Tag != "" {
+			cls += " (" + t.Tag + ")"
+		}
+		fmt.Fprintf(&md, "| %s | %s | %s | %s | %s |\n", t.Name, cls, seedList(t.Failing), strings.ReplaceAll(t.Reason, "|", "\\|"), t.Replay)
+	}
+	if err := os.WriteFile(filepath.Join(out, "report.md"), []byte(md.String()), 0o644); err != nil {
+		return fmt.Errorf("report: %w", err)
+	}
+	return nil
+}
+
+func seedList(s []uint64) string {
+	var b []string
+	for i, x := range s {
+		if i == 10 {
+			b = append(b, fmt.Sprintf("... (%d)", len(s)))
+			break
+		}
+		b = append(b, strconv.FormatUint(x, 10))
+	}
+	return strings.Join(b, " ")
+}
+
+func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
+	var cs []string
+	for _, c := range rep.Counts {
+		cs = append(cs, fmt.Sprintf("%v %v", c[1], c[0]))
+	}
+	fmt.Fprintf(w, "mangosim exec: %s: %d tests x seeds %s (faults %s): %s\n", rep.Package, len(rep.Tests), rep.Seeds, rep.Faults, strings.Join(cs, ", "))
+	if rep.Hint != "" {
+		fmt.Fprintf(w, "mangosim exec: hint: %s\n", rep.Hint)
+	}
+	if o.arm != nil {
+		none := 0
+		for _, t := range rep.Tests {
+			n := 0
+			for _, r := range t.Seeds {
+				n += r.FaultsInjected
+			}
+			if n == 0 {
+				none++
+			}
+		}
+		fmt.Fprintf(w, "mangosim exec: faults: %d of %d tests had no fault injected at any seed (their passes say nothing about faults)\n", none, len(rep.Tests))
+	}
+	for _, t := range rep.Tests {
+		if t.Rollup == rollStablePass {
+			continue
+		}
+		cls := t.Rollup
+		if t.Tag != "" {
+			cls += " (" + t.Tag + ")"
+		}
+		fmt.Fprintf(w, "mangosim exec:   %-13s %s", cls, t.Name)
+		if len(t.Failing) > 0 {
+			fmt.Fprintf(w, " failing seeds [%s]", seedList(t.Failing))
+		}
+		if t.Reason != "" {
+			fmt.Fprintf(w, ": %s", t.Reason)
+		}
+		fmt.Fprintln(w)
+		if t.Replay != "" {
+			fmt.Fprintf(w, "mangosim exec:     replay: %s\n", t.Replay)
+		}
+		for _, r := range t.Seeds {
+			if r.Class == clsFaultFail {
+				fmt.Fprintf(w, "mangosim exec:     seed %d fault plan %s (%s)\n", r.Seed, r.FaultPlan, r.FaultKinds)
+				fmt.Fprintf(w, "mangosim exec:     plan replay: %s\n", r.PlanReplay)
+				fmt.Fprintf(w, "mangosim exec:     shrink: mangosim shrink -exec %s\n", shellQuote(r.Trace))
+				break
+			}
+		}
+	}
+	var uns []string
+	for _, t := range rep.Tests {
+		if t.Rollup == rollUnsupported {
+			uns = append(uns, t.Name)
+		}
+	}
+	printUnsupported(w, uns)
+	fmt.Fprintf(w, "mangosim exec: report %s\n", filepath.Join(o.out, "report.md"))
+}
+
+// printUnsupported always prints the count of unsupported tests and their
+// names, up to 20.
+func printUnsupported(w io.Writer, names []string) {
+	shown := names
+	if len(shown) > 20 {
+		shown = shown[:20]
+	}
+	fmt.Fprintf(w, "mangosim exec: unsupported: %d", len(names))
+	if len(shown) > 0 {
+		fmt.Fprintf(w, " (%s", strings.Join(shown, ", "))
+		if len(names) > len(shown) {
+			fmt.Fprintf(w, ", ... and %d more", len(names)-len(shown))
+		}
+		fmt.Fprint(w, ")")
+	}
+	fmt.Fprintln(w)
+}

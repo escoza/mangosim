@@ -1,0 +1,609 @@
+package main
+
+// Fault injection for mangosim exec (spec 14 section 2.4, AC 4): MANGOSIM_FAULTS
+// profiles, MANGOSIM_PLAN replays, the faults-off baseline that turns a
+// failure into fault-fail, and the fault-surfaced tag.
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.escoza.com/mangosim/disk"
+	"go.escoza.com/mangosim/host"
+)
+
+// execProfile is one MANGOSIM_FAULTS rate set. Rates apply per op from the
+// moment the test's window opens (host.Arm: the testing package's
+// "=== RUN " line) until its "--- " result line, not during process init.
+type execProfile struct {
+	Disk disk.Mode      // disk fault rates (probabilities, fsync latency); zero = no disk faults
+	Net  host.NetConfig // the net model and fault rates (host.NetConfig); zero = no net faults
+	Doc  string         // one-line description of the profile, shown to the user
+	// Stable: the name is in the 0.x promise (docs/compatibility.md,
+	// Settings; TestStableFaultProfiles); its rates never are. mangosim exec -h
+	// starts the Doc of every other profile with "experimental: ".
+	Stable bool
+}
+
+var (
+	execDiskRates = disk.Mode{EIOProb: 0.01, ENOSPCProb: 0.005, FsyncLat: 2 * time.Millisecond}
+	execNetRates  = host.NetConfig{MinLat: time.Millisecond, MaxLat: 10 * time.Millisecond, SlowProb: 0.05, SlowLat: 80 * time.Millisecond,
+		DropProb: 0.05, RTO: 200 * time.Millisecond, ResetProb: 0.005, LossProb: 0.002}
+)
+
+// execProfiles are the MANGOSIM_FAULTS rate sets. "none" arms nothing.
+var execProfiles = map[string]execProfile{
+	"none": {Stable: true, Doc: "no faults (the default)"},
+	"disk": {Stable: true, Disk: execDiskRates, Doc: "per disk op after the test starts: EIO 1% (reads only of data not in the page cache), " +
+		"ENOSPC 0.5% (writes, growing truncates, creates; a failed write lands a seeded prefix), fsync latency 2ms mean; " +
+		"never on the package files (they are cached). No power loss or torn writes: they need a crash and a restart, which one test process does not have"},
+	"net": {Stable: true, Net: execNetRates, Doc: "per segment on host sockets (go.escoza.com/mangosim/simnet) after the test starts: latency 1-10ms, " +
+		"5% +80ms, 5% dropped and held until the 200ms retransmit, 0.5% reset, 0.2% lost (reset after RTO); " +
+		"applies to go.escoza.com/mangosim/simnet sockets and, in a test binary built with the stdlib net overlay (eval \"$(mangosim env)\"), to " +
+		"Go's own net.Listen/net.Dial TCP on loopback; without the overlay Go's in-guest fake network sees no faults"},
+	"all":     {Stable: true, Disk: execDiskRates, Net: execNetRates, Doc: "disk and net"},
+	"default": {Disk: execDiskRates, Net: execNetRates, Doc: "the same as all"},
+	"disk-linux": {Disk: execDiskRatesLinux, Doc: "disk, with Linux failed-fsync semantics (fsyncgate): " +
+		"a failed fsync drops the data it was writing, a retry returns OK, and each open file sees the error once"},
+	"all-linux": {Disk: execDiskRatesLinux, Net: execNetRates, Doc: "disk-linux and net"},
+}
+
+// execDiskRatesLinux is execDiskRates under disk.FsyncErrLinux.
+var execDiskRatesLinux = func() disk.Mode { m := execDiskRates; m.FsyncErr = disk.FsyncErrLinux; return m }()
+
+// execModel is the disk model of a mangosim exec run under profile p, what its
+// trace header records (Header.Disk): the FS profile is the run's
+// host.Config.Disk.FS (posix: no profile sets one), and the failed-fsync
+// model is the one the profile's arm switches in (disk.(*FS).SetMode copies
+// FsyncErr, never FS).
+func execModel(p execProfile) disk.Model {
+	return disk.Model{FS: disk.FSPosix, FsyncErr: p.Disk.FsyncErr}
+}
+
+// execLegacyModel is the disk model of an exec trace whose header records
+// none (written before WP4 PR2): strict, with the failed-fsync model its
+// profile name selected then (only disk-linux and all-linux chose linux).
+// It is frozen here rather than read from execProfiles, so a later change of
+// a profile's model cannot reinterpret an old trace.
+func execLegacyModel(faults string) disk.Model {
+	m := disk.Strict
+	if faults == "disk-linux" || faults == "all-linux" {
+		m.FsyncErr = disk.FsyncErrLinux
+	}
+	return m
+}
+
+// execReplayModel is the disk model a replay or shrink re-run of the exec
+// trace h runs: the header's (Header.DiskModel), or execLegacyModel of its
+// profile when the header records none. mangosim exec has no model flag, and
+// the profile name does not override a recorded model.
+func execReplayModel(h host.Header) (disk.Model, error) {
+	if h.Disk == "" {
+		return execLegacyModel(h.Exec["faults"]), nil
+	}
+	return h.DiskModel()
+}
+
+// profileHelp documents the profiles for execHelp.
+func profileHelp() string {
+	var b strings.Builder
+	for _, k := range []string{"none", "disk", "net", "all", "default", "disk-linux", "all-linux"} {
+		line := fmt.Sprintf("                            %-8s", k)
+		if len(k) > 8 {
+			b.WriteString(line + "\n")
+			line = strings.Repeat(" ", 36)
+		}
+		doc := execProfiles[k].Doc
+		if !execProfiles[k].Stable {
+			doc = experimentalFlag + doc
+		}
+		for _, w := range strings.Fields(doc) {
+			if len(line)+1+len(w) > 80 {
+				b.WriteString(line + "\n")
+				line = strings.Repeat(" ", 36)
+			}
+			line += " " + w
+		}
+		b.WriteString(line + "\n")
+	}
+	return b.String()
+}
+
+// execArmOn is the stdout line that opens the fault window: the testing
+// package prints it just before it calls the test function. execArmOff
+// closes it: the testing package's unindented "--- PASS/FAIL/SKIP:" line of a
+// finished top-level test (a subtest's is indented), which comes before any
+// TestMain code after m.Run. Both are guest-printed text: the host has no
+// separate signal for the start of a test, so a guest that prints such a
+// line itself (from init or TestMain) moves the window.
+const (
+	execArmOn  = "=== RUN "
+	execArmOff = "--- "
+)
+
+// faultTune is MANGOSIM_FAULT_RATE and MANGOSIM_FAULTS_MIN: the rate multiplier
+// (Rate, as written; "" is 1, unset) and the at-least-one-fault mode. Both
+// are recorded in a plan's Args and a trace's exec header, and replays use
+// them: the multiplier moves the slow-latency draws, which no plan lists.
+// Close is MANGOSIM_NETCLOSE (host.NetConfig.Close, D10), recorded and replayed
+// the same way; it is a model of the network, not a fault, so it applies to
+// the whole run (and to the faults-off baseline) and needs no profile.
+type faultTune struct {
+	// Rate is MANGOSIM_FAULT_RATE in parseRate's 'g' form (a plan's or header's
+	// as recorded).
+	Rate  string         // "" means 1 (unset)
+	Min   bool           // false: MANGOSIM_FAULTS_MIN unset or 0; true: at-least-one-fault mode
+	Close host.CloseMode // MANGOSIM_NETCLOSE; zero (ClosePosixSim) = posix
+}
+
+// parseRate parses a MANGOSIM_FAULT_RATE value: a finite number >= 0.
+func parseRate(s string) (float64, error) {
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0, fmt.Errorf("MANGOSIM_FAULT_RATE=%q: want a number >= 0", s)
+	}
+	return v, nil
+}
+
+// scaleProb is p times rate, clamped to a valid probability.
+func scaleProb(p, rate float64) float64 { return math.Min(1, math.Max(0, p*rate)) }
+
+// scaled is profile p with every probability multiplied by rate (clamped to
+// [0, 1]); latencies and the RTO are not rates and stay.
+func (p execProfile) scaled(rate float64) execProfile {
+	if rate == 1 {
+		return p
+	}
+	d, n := &p.Disk, &p.Net
+	d.EIOProb, d.ENOSPCProb, d.LostFsyncProb = scaleProb(d.EIOProb, rate), scaleProb(d.ENOSPCProb, rate), scaleProb(d.LostFsyncProb, rate)
+	n.SlowProb, n.DropProb, n.ResetProb, n.LossProb = scaleProb(n.SlowProb, rate), scaleProb(n.DropProb, rate), scaleProb(n.ResetProb, rate), scaleProb(n.LossProb, rate)
+	return p
+}
+
+// args are the plan Args entries of t (none when both are unset).
+func (t faultTune) args() []string {
+	var a []string
+	if t.Rate != "" {
+		a = append(a, "MANGOSIM_FAULT_RATE="+t.Rate)
+	}
+	if t.Min {
+		a = append(a, "MANGOSIM_FAULTS_MIN=1")
+	}
+	if t.Close != host.ClosePosixSim {
+		a = append(a, "MANGOSIM_NETCLOSE="+t.Close.String())
+	}
+	return a
+}
+
+// newArm is the host.Arm of profile p under t with op faults ops (nil: draw).
+func newArm(p execProfile, t faultTune, ops []host.FaultEvent) (*host.Arm, error) {
+	rate := 1.0
+	if t.Rate != "" {
+		var err error
+		if rate, err = parseRate(t.Rate); err != nil {
+			return nil, err
+		}
+	}
+	q := p.scaled(rate)
+	a := &host.Arm{On: execArmOn, Off: execArmOff, Disk: q.Disk, Net: q.Net, Ops: ops}
+	// The forced fault goes to a stream the profile (not the scaled rates)
+	// has: MANGOSIM_FAULT_RATE=0 MANGOSIM_FAULTS_MIN=1 is "exactly one fault".
+	a.MinDisk = t.Min && (p.Disk.EIOProb > 0 || p.Disk.ENOSPCProb > 0)
+	a.MinNet = t.Min && (p.Net.DropProb > 0 || p.Net.ResetProb > 0 || p.Net.LossProb > 0)
+	return a, nil
+}
+
+// mustArm is newArm for a tune already validated.
+func mustArm(p execProfile, t faultTune, ops []host.FaultEvent) *host.Arm {
+	a, err := newArm(p, t, ops)
+	if err != nil {
+		panic(err)
+	}
+	return a
+}
+
+// splitPlan splits a plan into its op faults (for host.Arm.Ops) and the
+// rest, a time-based D2 plan (for host.Config.Plan; nil when it has none).
+func splitPlan(p *host.Plan) (ops []host.FaultEvent, timed *host.Plan) {
+	ops = []host.FaultEvent{}
+	q := p.Clone()
+	q.Faults = nil
+	for _, e := range p.Faults {
+		if host.IsOpFault(e.Kind) {
+			ops = append(ops, e)
+		} else {
+			q.Faults = append(q.Faults, e)
+		}
+	}
+	if len(q.Faults) == 0 && q.Gen == nil {
+		return ops, nil
+	}
+	return ops, q
+}
+
+// planProfile is the MANGOSIM_FAULTS profile a plan was recorded under (its
+// Args); "none" when it names none.
+func planProfile(p *host.Plan) string {
+	for _, a := range p.Args {
+		if v, ok := strings.CutPrefix(a, "MANGOSIM_FAULTS="); ok {
+			return v
+		}
+	}
+	return "none"
+}
+
+// planTune is the MANGOSIM_FAULT_RATE, MANGOSIM_FAULTS_MIN and MANGOSIM_NETCLOSE a
+// plan was recorded under (its Args). An unknown MANGOSIM_NETCLOSE is left to
+// planCloseErr.
+func planTune(p *host.Plan) (t faultTune) {
+	for _, a := range p.Args {
+		if v, ok := strings.CutPrefix(a, "MANGOSIM_FAULT_RATE="); ok {
+			t.Rate = v
+		}
+		if a == "MANGOSIM_FAULTS_MIN=1" {
+			t.Min = true
+		}
+		if v, ok := strings.CutPrefix(a, "MANGOSIM_NETCLOSE="); ok {
+			t.Close, _ = host.ParseClose(v)
+		}
+	}
+	return t
+}
+
+// planCloseErr rejects a plan whose MANGOSIM_NETCLOSE this mangosim does not know.
+func planCloseErr(p *host.Plan) error {
+	for _, a := range p.Args {
+		if v, ok := strings.CutPrefix(a, "MANGOSIM_NETCLOSE="); ok {
+			if _, err := host.ParseClose(v); err != nil {
+				return fmt.Errorf("MANGOSIM_NETCLOSE in its args: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// parseNetClose parses MANGOSIM_NETCLOSE ("" is posix).
+func parseNetClose(s string) (host.CloseMode, error) {
+	if s == "" {
+		return host.ClosePosixSim, nil
+	}
+	m, err := host.ParseClose(s)
+	if err != nil {
+		return 0, fmt.Errorf("MANGOSIM_NETCLOSE=%q: want posix or linux", s)
+	}
+	return m, nil
+}
+
+// sameRate reports whether two MANGOSIM_FAULT_RATE strings are the same number
+// ("" is 1).
+func sameRate(a, b string) bool {
+	f := func(s string) float64 {
+		if s == "" {
+			return 1
+		}
+		v, _ := strconv.ParseFloat(s, 64)
+		return v
+	}
+	return f(a) == f(b)
+}
+
+// tuneFromEnv reads MANGOSIM_FAULT_RATE, MANGOSIM_FAULTS_MIN and MANGOSIM_NETCLOSE.
+func tuneFromEnv(rate, min, netclose string) (faultTune, error) {
+	t := faultTune{Rate: rate}
+	var err error
+	if t.Close, err = parseNetClose(netclose); err != nil {
+		return t, err
+	}
+	if rate != "" {
+		v, err := parseRate(rate)
+		if err != nil {
+			return t, err
+		}
+		t.Rate = strconv.FormatFloat(v, 'g', -1, 64)
+	}
+	switch min {
+	case "", "0":
+	case "1":
+		t.Min = true
+	default:
+		return t, fmt.Errorf("MANGOSIM_FAULTS_MIN=%q: want 1 (or 0/unset)", min)
+	}
+	return t, nil
+}
+
+// setFaults resolves MANGOSIM_FAULTS, MANGOSIM_FAULT_RATE, MANGOSIM_FAULTS_MIN and
+// MANGOSIM_PLAN into o. A plan file given as MANGOSIM_FAULTS is MANGOSIM_PLAN (the
+// earlier form). A plan carries the rate and min it was recorded under; the
+// environment may only repeat them. MANGOSIM_NETCLOSE (netclose) is the same,
+// and needs no profile.
+func (o *execOpts) setFaults(faults, planFile string, seedsSet bool, rate, min, netclose string) error {
+	if faults == "" {
+		faults = "none"
+	}
+	tune, err := tuneFromEnv(rate, min, netclose)
+	if err != nil {
+		return err
+	}
+	if _, ok := execProfiles[faults]; !ok && planFile == "" {
+		planFile, faults = faults, ""
+	}
+	if planFile == "" {
+		if faults == "none" && (tune.Rate != "" || tune.Min) {
+			return fmt.Errorf("MANGOSIM_FAULT_RATE and MANGOSIM_FAULTS_MIN need a MANGOSIM_FAULTS profile (it is none)")
+		}
+		o.faults, o.profile, o.tune = faults, execProfiles[faults], tune
+		if faults != "none" {
+			if o.arm, err = newArm(o.profile, tune, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	b, err := os.ReadFile(planFile)
+	if err != nil {
+		return fmt.Errorf("MANGOSIM_PLAN: %w (MANGOSIM_FAULTS is none|disk|net|all|default|disk-linux|all-linux)", err)
+	}
+	p, err := host.ParsePlan(b)
+	if err != nil {
+		return fmt.Errorf("MANGOSIM_PLAN=%s: %w", planFile, err)
+	}
+	if err := p.Validate(1); err != nil {
+		return fmt.Errorf("MANGOSIM_PLAN=%s: %w", planFile, err)
+	}
+	prof := planProfile(p)
+	if faults != "" && faults != "none" && faults != prof {
+		return fmt.Errorf("MANGOSIM_FAULTS=%s but the plan %s was recorded under %s; drop MANGOSIM_FAULTS", faults, planFile, prof)
+	}
+	pr, ok := execProfiles[prof]
+	if !ok {
+		return fmt.Errorf("MANGOSIM_PLAN=%s: unknown profile %q in its args", planFile, prof)
+	}
+	pt := planTune(p)
+	if _, err := newArm(pr, pt, nil); err != nil {
+		return fmt.Errorf("MANGOSIM_PLAN=%s: %w", planFile, err)
+	}
+	if err := planCloseErr(p); err != nil {
+		return fmt.Errorf("MANGOSIM_PLAN=%s: %w", planFile, err)
+	}
+	if tune.Close != host.ClosePosixSim && tune.Close != pt.Close {
+		return fmt.Errorf("MANGOSIM_NETCLOSE=%v differs from the plan %s (%v); drop it", tune.Close, planFile, pt.Close)
+	}
+	if (tune.Rate != "" && !sameRate(tune.Rate, pt.Rate)) || (tune.Min && !pt.Min) {
+		return fmt.Errorf("MANGOSIM_FAULT_RATE/MANGOSIM_FAULTS_MIN differ from the plan %s (rate %q, min %v); drop them", planFile, pt.Rate, pt.Min)
+	}
+	if abs, err := filepath.Abs(planFile); err == nil {
+		planFile = abs
+	}
+	o.faults, o.profile, o.planFile, o.tune = prof, pr, planFile, pt
+	o.fullPlan = p
+	ops, timed := splitPlan(p)
+	o.plan = timed
+	o.arm = mustArm(pr, pt, ops)
+	if !seedsSet {
+		o.lo, o.hi = p.Seed, p.Seed
+	}
+	return nil
+}
+
+// setSched resolves MANGOSIM_SCHED (env) into o.sched, after setFaults: a
+// MANGOSIM_PLAN recorded under a non-default mode (MANGOSIM_SCHED=<mode> in its
+// args) runs under that mode, and the environment may only repeat it.
+// "" and "random" are the same mode.
+func (o *execOpts) setSched(env string) error {
+	if _, _, err := host.ParseSched(env); err != nil {
+		return fmt.Errorf("MANGOSIM_SCHED: %v", err)
+	}
+	o.sched = env
+	if o.fullPlan == nil {
+		return nil
+	}
+	ps := ""
+	for _, a := range o.fullPlan.Args {
+		if v, ok := strings.CutPrefix(a, "MANGOSIM_SCHED="); ok {
+			ps = v
+		}
+	}
+	if _, _, err := host.ParseSched(ps); err != nil {
+		return fmt.Errorf("MANGOSIM_PLAN=%s: MANGOSIM_SCHED in its args: %v", o.planFile, err)
+	}
+	canon := func(s string) string {
+		if s == "" {
+			return host.SchedRandom
+		}
+		return s
+	}
+	if env != "" && canon(env) != canon(ps) {
+		return fmt.Errorf("MANGOSIM_SCHED=%s differs from the plan %s (%s); drop it", env, o.planFile, canon(ps))
+	}
+	if env == "" {
+		o.sched = ps
+	}
+	return nil
+}
+
+// schedArgs are the plan Args entry of a non-default MANGOSIM_SCHED.
+func (o *execOpts) schedArgs() []string {
+	if o.sched == "" || o.sched == host.SchedRandom {
+		return nil
+	}
+	return []string{"MANGOSIM_SCHED=" + o.sched}
+}
+
+// faultsLabel is the report's faults field.
+func (o *execOpts) faultsLabel() string {
+	s := o.faults
+	if o.planFile != "" {
+		s += " (plan " + o.planFile + ")"
+	}
+	return s
+}
+
+// opPlan is the replayable fault plan of one faulted run: every op fault it
+// injected plus the time-based faults it ran with.
+func opPlan(o *execOpts, test string, seed uint64, r *host.Result) *host.Plan {
+	p := &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Target: "exec:" + displayName(test), Seed: seed,
+		Args: append(append([]string{"MANGOSIM_FAULTS=" + o.faults}, o.tune.args()...), o.schedArgs()...)}
+	if o.plan != nil {
+		p.Faults = append(p.Faults, o.plan.Clone().Faults...)
+	}
+	n := len(p.Faults)
+	for i, e := range r.OpFaults {
+		e.ID = n + i
+		p.Faults = append(p.Faults, e)
+	}
+	return p
+}
+
+// injectedText is how an injected fault reads in a guest error message
+// (wasip1's syscall error strings, and the net package's).
+var injectedText = map[string][]string{
+	host.FDiskEIO:    {"I/O error", "input/output error"},
+	host.FDiskENOSPC: {"No space left on device", "no space left on device"},
+	host.FNetReset:   {"Connection reset by peer", "connection reset", "broken pipe"},
+	host.FNetLoss:    {"Connection reset by peer", "connection reset", "broken pipe"},
+}
+
+// faultSurfaced reports whether a failure is only the test's own error
+// check reporting an injected error: no panic, and the last t.Error/t.Fatal
+// line before the test's --- FAIL, or an indented continuation line of its
+// block (testify prints the error there), names an error the run injected. It is a
+// triage aid (the class stays fault-fail): an untagged fault-fail failed in
+// some other way under faults (wrong data, a panic, a hang), or the injected
+// error was only logged or not named by the test's message, so untagged is
+// not proof of corrupted state.
+func faultSurfaced(test string, out []string, faults []host.FaultEvent) bool {
+	kinds := map[string]bool{}
+	for _, f := range faults {
+		kinds[f.Kind] = true
+	}
+	end := len(out)
+	for i, l := range out {
+		l = strings.TrimPrefix(strings.TrimLeft(l, " "), execVerdictMarker)
+		if strings.HasPrefix(l, "panic: ") || strings.HasPrefix(l, "fatal error: ") {
+			return false
+		}
+		if test != "" && strings.HasPrefix(l, "--- FAIL: "+test+" ") && end == len(out) {
+			end = i
+		}
+	}
+	for i := end - 1; i >= 0; i-- {
+		l := strings.TrimPrefix(out[i], execVerdictMarker)
+		if !testLogLine.MatchString(l) {
+			continue
+		}
+		// The header line plus its continuation lines: testify's assert
+		// output prints the error on indented lines after the file.go:N:
+		// header ("Error:  Received unexpected error:" then the error).
+		// The block ends at the next header, the next === / --- line, or
+		// the test's --- FAIL (end), so another test's output is never read.
+		block := []string{l}
+		for _, c := range out[i+1 : end] {
+			c = strings.TrimPrefix(c, execVerdictMarker)
+			if !strings.HasPrefix(c, " ") && !strings.HasPrefix(c, "\t") {
+				break
+			}
+			if t := strings.TrimLeft(c, " \t"); testLogLine.MatchString(c) || strings.HasPrefix(t, "=== ") || strings.HasPrefix(t, "--- ") {
+				break
+			}
+			block = append(block, c)
+		}
+		for _, bl := range block {
+			for k := range kinds {
+				for _, t := range injectedText[k] {
+					if strings.Contains(bl, t) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// faultSummary is "2 disk-eio, 1 net-reset" for a record.
+func faultSummary(fs []host.FaultEvent) string {
+	c := map[string]int{}
+	for _, f := range fs {
+		c[f.Kind]++
+	}
+	var ks []string
+	for k := range c {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	var parts []string
+	for _, k := range ks {
+		parts = append(parts, fmt.Sprintf("%d %s", c[k], k))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// attribute decides a failing faulted (test, seed) against its faults-off
+// baseline: fault-fail when the baseline passes, a plain fail otherwise
+// (the failure is not the faults', or could not be checked). It never
+// turns a failure into a pass.
+func attribute(rec *execRecord, test string, out []string, faults []host.FaultEvent, base outcome) {
+	rec.Baseline = base.Class
+	switch base.Class {
+	case clsPass:
+		rec.Class = clsFaultFail
+		rec.Reason = fmt.Sprintf("fails under faults (%s injected), passes with faults off at this seed", faultSummary(faults))
+		if faultSurfaced(test, out, faults) {
+			rec.Tag = tagFaultSurfaced
+		}
+	case clsFail:
+		rec.Reason = "fails with faults off too: " + base.Reason
+	default:
+		rec.Reason = fmt.Sprintf("fails under faults (%s injected); the faults-off baseline was %s (%s), so the failure is not attributed to the faults", faultSummary(faults), base.Class, base.Reason)
+	}
+}
+
+// writePlanFile writes a record's fault plan next to its trace.
+func writePlanFile(dir string, p *host.Plan) (string, error) {
+	f := filepath.Join(dir, "faults.json")
+	return f, os.WriteFile(f, p.Marshal(), 0o644)
+}
+
+// shellQuote quotes s for a POSIX shell when it needs it. An s a terminal
+// would act on (termSafe(s) != s) is ANSI-C quoted instead (shellANSIC), so a
+// printed command holds no such byte raw and still runs the same argv (RR4):
+// shrink -exec's replay hint and report's PlanReplay print guest arguments,
+// the guest's own text, through this.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./=:,+@^") == "" {
+		return s
+	}
+	if termSafe(s) != s {
+		return shellANSIC(s)
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// shellQuotePath quotes a path mangosim prints as the positional argument of a
+// command line meant to be pasted (a fork's replay line, the -from refusal, a
+// view hint). A path whose first byte is `-` is relative, and gets "./" in
+// front, so the pasted command takes it for the argument and not for a flag;
+// then it goes through shellQuote. A path mangosim exec prints is absolute
+// (execOutDir refuses a relative MANGOSIM_OUT), so its lines need shellQuote
+// only, as does a value that is a flag's own (-exec TRACE, NAME=value).
+func shellQuotePath(p string) string {
+	if strings.HasPrefix(p, "-") {
+		p = "./" + p
+	}
+	return shellQuote(p)
+}
+
+func shellJoin(a []string) string {
+	q := make([]string, len(a))
+	for i, s := range a {
+		q[i] = shellQuote(s)
+	}
+	return strings.Join(q, " ")
+}

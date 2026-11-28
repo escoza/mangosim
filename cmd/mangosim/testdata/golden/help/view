@@ -1,0 +1,6 @@
+exit 2
+--- stdout
+--- stderr
+usage: mangosim view [-o out.html] trace.txt
+  -o string
+    	output file (default: the trace path with .html)

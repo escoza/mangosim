@@ -1,0 +1,56 @@
+{
+  "target": "raft",
+  "shard": "1-1-b6125631dc6dd0e2",
+  "seed_from": 1,
+  "seed_to": 1,
+  "runs": 1,
+  "bad_seeds": [
+    1
+  ],
+  "error_seeds": [],
+  "inconclusive_seeds": [],
+  "wall_seconds": 40.80477859,
+  "coverage": {
+    "events": 0,
+    "marks": 66,
+    "states": 87,
+    "faults": 44,
+    "seqs": 25,
+    "total": 222
+  },
+  "run_id": "b6125631dc6dd0e2",
+  "image": "sha256:69f91093a5c533ae5878c06311128e767e8cb2ea8029e1d093fec10b1c28cd54",
+  "guest_sha256": "69f91093a5c533ae5878c06311128e767e8cb2ea8029e1d093fec10b1c28cd54",
+  "host": "exe:b4be72adb5de",
+  "go": "go1.27.3",
+  "options": {
+    "servers": 3,
+    "faults": 6,
+    "mix": {
+      "Partition": 3,
+      "OneWay": 2,
+      "IsolateLeader": 3,
+      "Kill": 2,
+      "PowerLoss": 3,
+      "PowerLossAll": 1,
+      "Pause": 2,
+      "ClockStep": 2,
+      "SlowDisk": 0,
+      "DiskFull": 0,
+      "BadRange": 0,
+      "FSReadonly": 0,
+      "FSShutdown": 0
+    },
+    "bugs": "",
+    "torn": true,
+    "lostfsync": 0,
+    "ext4": false,
+    "read": "mix",
+    "stop": "20s",
+    "args": null,
+    "liveness": {
+      "at": "14s",
+      "bound": "6s"
+    }
+  }
+}

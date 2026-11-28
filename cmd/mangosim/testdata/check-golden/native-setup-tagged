@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+mangosim check: the native build's output cannot show whether a wasip1 failure fails natively too (it fails in the failure's package with no error line, or with a syntax error or too many errors, after which the compiler stops; or go compiled nothing of that package, because a package it imports, directly or not, fails natively, or a load error ended [setup failed] every target that imports it); the output is in mangosim check -v
