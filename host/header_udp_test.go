@@ -11,7 +11,7 @@ import (
 func TestHeaderUDPMark(t *testing.T) {
 	h := NewHeader([]byte("w"), 3, nil, disk.Strict)
 	h.UDP = "guest"
-	got, _, err := ParseTraceFile(h.Marshal([]byte("0.000000000 sim x\n")))
+	got, _, err := ReadTraceFile(h.Marshal([]byte("0.000000000 sim x\n")), TraceForRerun)
 	if err != nil || got.UDP != "guest" {
 		t.Fatalf("udp mark lost: %+v %v", got, err)
 	}

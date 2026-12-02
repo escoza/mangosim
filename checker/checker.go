@@ -13,7 +13,12 @@
 //   - no acknowledged write lost: the command applied at an acknowledged
 //     write's index is that write, and so is the entry there in every final
 //     log whose commit index covers it, or whose entry there has the ack's
-//     term or a later one;
+//     term or a later one; and not lost on every store at once: with a
+//     quorum of readable final logs, one of them holds the index or a
+//     snapshot covers it ("acked write lost everywhere");
+//   - leader completeness: an index that was applied is never stored at a
+//     term above every term the trace showed before that APPLY, with
+//     another entry ("leader completeness");
 //   - log matching between the end-of-run log dumps;
 //   - the generic invariant kit (kit.go, KIT.md) over the "EV" lines a guest
 //     writes with mangosim.Event: at-most-once effects, lease and fencing
@@ -122,9 +127,11 @@ type Report struct {
 	// or unknown op id, a put acknowledged without a usable index, a get
 	// without its value), a server line whose numbers or hashes do not
 	// parse (LEADER, APPEND, APPLY, CHAIN, DUMP, LOG), and a final DUMP
-	// block that is unfinished (no FSM line) or does not cover the
-	// first..last range it announces. Each entry names the line or the
-	// node. Non-empty: the affected checks are vacuous, so the run is
+	// block that is unfinished (no FSM line) or is not a log the checks
+	// can read, by dumpCovers's rule (an index above a snapshot the node
+	// applied to is missing, an index outside the announced first..last
+	// range, an impossible range). Each entry names the line or the node.
+	// Non-empty: the affected checks are vacuous, so the run is
 	// inconclusive, never a pass; also in Warnings.
 	Unreadable []string
 	// HostBound lists why a host bound, not the system under test, ended a
@@ -279,6 +286,16 @@ func (r *Report) Summary() string {
 // but differ at an earlier one (#721). Liveness violations ("liveness: no
 // core leader", "liveness: leader without commit", "liveness: client stuck")
 // are one class, "liveness": a healed quorum core made no progress in time.
+// "acked write lost everywhere" is its own class, not a form of "acked
+// write lost" (ClassIs does not match it): that one says a final log holds
+// another entry at the index, this one that no readable final log holds the
+// index and no snapshot covers it (checkAckedEverywhere).
+// "leader completeness" is its own class too: an index applied at term t
+// is stored at a term above its bound (the highest APPEND term before the
+// first APPLY) with another entry (checkLeaderCompleteness); "state
+// machine safety" is about APPLY lines only, "log matching" about one
+// (index, term) holding two entries, and neither sees a higher-term
+// entry at an applied index.
 //
 // The derivation is violation.Class, shared with NewViolation so a
 // Violation's class and Class of its text cannot drift apart.
@@ -484,6 +501,8 @@ func CheckWith(trace []byte, servers int, kit KitConfig) *Report {
 	latest, nodes := p.latestDumps()
 	p.checkLatestDumps(latest, nodes)
 	p.checkCommittedLost(checked)
+	p.checkAckedEverywhere(latest, nodes, servers)
+	p.checkLeaderCompleteness()
 	k := CheckKit(trace, kit)
 	if k.Events > 0 || len(k.Violations) > 0 {
 		rep.Kit = k
@@ -802,13 +821,17 @@ func (p *parsed) latestDumps() (map[int]*Dump, []int) {
 //     shape means a trace the guest did not write this way (an edited
 //     trace, a future guest change) — and the checks below must not read
 //     that prefix as the whole log.
-//   - incomplete: the block finished, but its LOG lines do not cover
-//     exactly the announced first..last range (a hole, an extra index or
-//     an impossible range). A hole in a finished block is a real store
-//     state, not a cut: store.Entries skips nil slots (raftguest/store)
-//     and x2store.Entries skips indices whose GetLog errors (an injected
-//     EIO), so the run is inconclusive on that store, never silent and
-//     never a violation by itself.
+//   - incomplete: the block finished, but its LOG lines are not a log the
+//     checks can read, by dumpCovers's rule: an index above the snapshot
+//     is missing (a hole the snapshot does not cover), an index outside
+//     the announced first..last range, or an impossible range. An index
+//     at or below snap may be missing (the snapshot covers it), provided
+//     snap <= applied: both guests keep that order, so a snap above
+//     applied covers nothing (dumpCovers). A hole above the snapshot in a
+//     finished block is a real store state, not a cut: store.Entries skips
+//     nil slots (raftguest/store) and x2store.Entries skips indices whose
+//     GetLog errors (an injected EIO), so the run is inconclusive on that
+//     store, never silent and never a violation by itself.
 func (p *parsed) checkLatestDumps(latest map[int]*Dump, nodes []int) {
 	rep := p.rep
 	for _, n := range nodes {
@@ -818,7 +841,14 @@ func (p *parsed) checkLatestDumps(latest map[int]*Dump, nodes []int) {
 			continue
 		}
 		if !dumpCovers(d) {
-			rep.Unreadable = append(rep.Unreadable, fmt.Sprintf("incomplete dump: n%d announced first=%d last=%d, its LOG lines hold %d indices", d.Node, d.First, d.Last, len(d.Log)))
+			// The rule the block broke: with snap <= applied (as both guests
+			// write) an index at or below snap may be missing; with snap >
+			// applied nothing is covered (dumpCovers), and the reason says so.
+			rule := fmt.Sprintf("every index above snap=%d must be held, and none outside the range", d.Snap)
+			if d.Snap > d.Applied {
+				rule = fmt.Sprintf("every index in first..last must be held: snap=%d is above applied=%d, a block the guest does not write", d.Snap, d.Applied)
+			}
+			rep.Unreadable = append(rep.Unreadable, fmt.Sprintf("incomplete dump: n%d announced first=%d last=%d snap=%d, its LOG lines hold %d indices (%s)", d.Node, d.First, d.Last, d.Snap, len(d.Log), rule))
 		}
 	}
 	for i := 0; i < len(nodes); i++ {
@@ -923,28 +953,321 @@ func lostIn(d *Dump, applies map[uint64]apply) []lostAt {
 	return out
 }
 
-// dumpCovers reports whether d.Log holds exactly one entry per index in
-// d.First..d.Last: the range the DUMP line announces. The guest derives
-// first and last from the entry slice its /dump walks, so a finished block
-// that does not cover its announced range is not a log shape the checks can
-// read: a hole is a real store state (store.Entries skips nil slots,
-// x2store.Entries skips GetLog errors), an extra index or an impossible
-// range (last < first, or entries with first=0 last=0) is a format
-// disagreement. An empty log announces first=0 last=0 and prints no LOG
-// line (log indexes start at 1, so index 0 is not part of any range).
+// dumpCovers reports whether d.Log is a log the checks can read: exactly
+// one entry per index the snapshot does not cover, and no index outside
+// the first..last range the DUMP line announces.
+//
+// The guest derives first and last from the entry slice its /dump walks
+// (the first and last entry's index; raftguest/server.go, etcdraft
+// main.go) and snap from the store's last snapshot index (0 = none). The
+// rule, each part fail closed:
+//
+//   - every index in max(first, snap+1)..last must be held. A missing one
+//     there is a real store state, not a cut (store.Entries skips nil
+//     slots, x2store.Entries skips indices whose GetLog errors on an
+//     injected EIO), and the checks must not read the rest as the log.
+//   - an index in first..snap may be missing. hashicorp/raft on a
+//     non-monotonic log store (the guests' stores) leaves that hole after
+//     InstallSnapshot: compactLogs deletes only up to
+//     min(snap, last-TrailingLogs), so the node's old suffix first..k
+//     stays, raft appends from snap+1, and the store holds first..k, a
+//     gap k+1..snap, then snap+1..last. The snapshot covers the gap, so
+//     it is not a lost entry.
+//   - snap >= last: every index in first..last may be missing, the same
+//     rule with an empty required range. A node that restored a snapshot
+//     and got nothing after it holds only its old suffix (first..k with
+//     k <= snap), all under the snapshot; raft produces that shape, so it
+//     is not refused as impossible.
+//   - snap > applied: no index is covered. Both guests keep
+//     snap <= applied (hashicorp/raft snapshots at the applied index, so
+//     last_snapshot_index <= applied_index; etcdraft sets applied = snap
+//     on restore and snapIdx = idx at an applied idx, adapters/etcdraft
+//     main.go), so snap > applied is a block the guest does not write,
+//     and its snap is not trusted to cover a hole: every index in
+//     first..last must be held, as with snap = 0. A full log needs no
+//     cover, so it stays readable.
+//   - snap = 0 is no snapshot: every index in first..last must be held.
+//   - an index outside first..last is a format disagreement, as are an
+//     impossible range (last < first, or entries with first=0 last=0) and
+//     an empty log announcing a nonzero range, whatever snap says (the
+//     guest derives first and last from a nonempty entry slice). An empty
+//     log announces first=0 last=0 and prints no LOG line (log indexes
+//     start at 1, so index 0 is not part of any range).
 func dumpCovers(d *Dump) bool {
 	if d.Last == 0 || d.Last < d.First {
 		return d.First == 0 && len(d.Log) == 0
 	}
-	if uint64(len(d.Log)) != d.Last-d.First+1 {
-		return false
+	if len(d.Log) == 0 {
+		return false // an empty log announcing a nonzero range, whatever snap says
+	}
+	// outside: an index the DUMP line did not announce.
+	for idx := range d.Log {
+		if idx < d.First || idx > d.Last {
+			return false
+		}
 	}
 	for idx := d.First; idx <= d.Last; idx++ {
+		if d.Snap > 0 && d.Snap <= d.Applied && idx <= d.Snap {
+			continue // at or below a snapshot the node applied to: covered, may be missing
+		}
 		if _, ok := d.Log[idx]; !ok {
 			return false
 		}
 	}
 	return true
+}
+
+// accounts reports whether the dump block d accounts for log index idx: it
+// holds an entry there (what the entry is, is checkAckedDumps's job), or the
+// node's snapshot covers idx, by dumpCovers's cover rule: a snapshot the node
+// applied to (snap > 0 and snap <= applied) at or above idx. A trailing-log
+// truncation alone (first > idx with snap < idx) is no account. It reads d
+// and idx only, like lostIn.
+func accounts(d *Dump, idx uint64) bool {
+	if _, ok := d.Log[idx]; ok {
+		return true
+	}
+	return d.Snap > 0 && d.Snap <= d.Applied && idx <= d.Snap
+}
+
+// anyAccounts reports whether any of the dumps accounts for idx.
+func anyAccounts(ds []*Dump, idx uint64) bool {
+	for _, d := range ds {
+		if accounts(d, idx) {
+			return true
+		}
+	}
+	return false
+}
+
+// finalDumps returns, in nodes order, the latest block per node that is final
+// evidence for the acked op o (readable: finished, an FSM line ended it;
+// whole, dumpCovers; and later than the ack, d.T > o.Ret: a dump older than
+// the ack states the store from before it), and held, the count of finished,
+// whole blocks whatever their time. A block older than the ack is held and
+// not readable. A latest block that is bad is not in latest (latestDumps).
+func finalDumps(o *Op, latest map[int]*Dump, nodes []int) (readable []*Dump, held int) {
+	for _, n := range nodes {
+		d := latest[n]
+		if d.FSM == "" || !dumpCovers(d) {
+			continue
+		}
+		held++
+		if d.T > o.Ret {
+			readable = append(readable, d)
+		}
+	}
+	return readable, held
+}
+
+// dumpRefs are the refs of the dumps, one per block: its node and the
+// virtual ns of its DUMP line.
+func dumpRefs(ds []*Dump) []ref {
+	refs := make([]ref, len(ds))
+	for i, d := range ds {
+		refs[i] = ref{d.Node, d.T}
+	}
+	return refs
+}
+
+// dumpText lists the dumps for the violation text, in order: "n0 last=0
+// snap=0, n1 last=0 snap=0".
+func dumpText(ds []*Dump) string {
+	parts := make([]string, len(ds))
+	for i, d := range ds {
+		parts[i] = fmt.Sprintf("n%d last=%d snap=%d", d.Node, d.Last, d.Snap)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// checkAckedEverywhere is the rule "acked write lost everywhere" (SPEC.md
+// invariant 8): an acknowledged write whose index no readable final dump
+// accounts for, when a quorum of readable final dumps exists. checkAckedDumps
+// judges each dump that holds the index and skips one that lacks it, so a
+// write lost on every store at once (the WAL never fsynced, then a power
+// loss on every node) was silent.
+//
+// Readable is finalDumps's: the node's latest block, finished, whole, and
+// later than the ack. An account is accounts's: the entry there, or a
+// snapshot that covers the index. The quorum is q = servers/2 + 1. Why a
+// quorum is enough: an ack means the entry was stored on a majority, any two
+// majorities share a node, and a correct node removes a committed entry only
+// by compaction up to its snapshot index, which then covers it. So in a
+// correct run every quorum of final dumps has a member that holds the index
+// or covers it (the guests have no membership change).
+//
+// Per op, the ops checkAckedWrites judges (an ok put with an index, past the
+// op, index and every-index gates, so a refused line on either side of the
+// join stays the gates' "not decided"):
+//
+//   - no finished, whole block at all (held == 0): nothing new; CheckWith's
+//     0/M warning or NoEvidence already says the run has no final evidence.
+//   - a readable dump accounts: silent.
+//   - none does, fewer than q readable: not judged. A latest block that is
+//     bad, unfinished or incomplete is in Unreadable already (the parse,
+//     checkLatestDumps). A node without a block, or one whose block is older
+//     than the ack, is not: a warning once per run, naming the fewest final
+//     logs one of these writes had. Every block older than the ack (held,
+//     none readable) is that state too, and the warning reads "only 0/M":
+//     CheckWith's 0/M warning counts blocks, not their time, so this rule's
+//     is the only line. A warning, not inconclusive: two nodes down at the
+//     end with a lagging third is a correct run (plan risk 4).
+//   - none does, at least q readable, log table tainted: the refused line
+//     may be the LOG line that held the entry, so Unreadable "... not
+//     decided", once per run (checkAckedDumps's undecided/told idiom).
+//   - none does, at least q readable: a violation per op, naming each
+//     readable dump (node, last index, snapshot index).
+//
+// Amnesia tag (amnesia.go): the refs are the honest nodes' dumps, those
+// with no amnesiac boot before them, when they are a quorum on their own: a
+// loss that two honest final logs show is not excused by a wiped node's.
+// Otherwise every readable dump, so the tag names the boots that may explain
+// it. The ack is no ref: the ack is a fact with or without a boot.
+//
+// Order: ops in p.order, dumps in nodes order; no map iteration (SPEC.md,
+// Determinism).
+func (p *parsed) checkAckedEverywhere(latest map[int]*Dump, nodes []int, servers int) {
+	q := servers/2 + 1
+	undecided, told := why(p.t.logged), false
+	unjudged, fewest := 0, 0 // acked writes under a quorum of final logs, and the fewest readable dumps one of them had
+	for _, id := range p.order {
+		o := p.ops[id]
+		if !o.Put || o.Status != "ok" || o.Index == 0 {
+			continue
+		}
+		if _, tainted := p.opTaint[o.ID]; tainted {
+			continue
+		}
+		if _, tainted := p.idxTaint[o.Index]; tainted {
+			continue
+		}
+		if p.anyIdx != "" {
+			continue
+		}
+		readable, held := finalDumps(o, latest, nodes)
+		if held == 0 || anyAccounts(readable, o.Index) {
+			continue
+		}
+		if len(readable) < q {
+			if len(latest) < servers || len(readable) < held {
+				if unjudged == 0 || len(readable) < fewest {
+					fewest = len(readable)
+				}
+				unjudged++
+			}
+			continue
+		}
+		if undecided != "" {
+			if !told {
+				told = true
+				p.rep.Unreadable = append(p.rep.Unreadable, fmt.Sprintf("acked write at index %d not decided: no final log holds it, and %s", o.Index, undecided))
+			}
+			continue
+		}
+		refs := dumpRefs(readable)
+		var honest []ref
+		for _, r := range refs {
+			if p.am.tagFor(r) == "" {
+				honest = append(honest, r)
+			}
+		}
+		if len(honest) >= q {
+			refs = honest
+		}
+		p.viol(refs, "acked write lost everywhere: %s=%s acknowledged at index %d, but none of %d final logs holds index %d and no snapshot covers it (%s)",
+			o.Key, o.Val, o.Index, len(readable), o.Index, dumpText(readable))
+	}
+	if unjudged > 0 {
+		p.rep.Warnings = append(p.rep.Warnings, fmt.Sprintf("%d acked writes not judged for total loss: only %d/%d final logs", unjudged, fewest, servers))
+	}
+}
+
+// checkLeaderCompleteness is the rule "leader completeness" (SPEC.md
+// invariant 8): an index that was applied is stored by some node at a
+// term above its bound B with another entry. The first APPEND at (index,
+// term) is a violation when the index was applied, term > B and the
+// stored entry differs from the applied one (another log type, or another
+// command hash). B is the highest APPEND term the trace shows before the
+// index's first APPLY (parsed.applyBound, set by parseEntry). Text:
+// "leader completeness: index 66 applied as (t2,ccc91951) by n1.0, then
+// stored as (t3,1/811c9dc5) by n2.1"; refs: the APPLY and the APPEND.
+//
+// Why term > B is sound. Let tc be the term whose leader first committed
+// the index. Committing needs an entry of term tc stored on a majority,
+// and a store prints APPEND inside StoreLogs, so an APPEND of term tc
+// precedes every APPLY of the index: B >= tc. Leader Completeness: every
+// leader of a term above tc holds the index's committed entry, so no
+// entry (index, t') with t' > tc is ever created. Hence t' > B is a
+// violation on any node, any restart. The spec's t' > t (the APPLY's
+// term) is false on a legal run: Figure 8 of the raft paper plus a stale
+// leader stores (i, t3) after (i, t2) was applied. term > B also means
+// the APPEND comes after the APPLY in the trace (every APPEND before the
+// APPLY has a term <= B), so the pass compares no times, and equal
+// timestamps cannot matter.
+//
+// The rule is keyed by index, not by node or incarnation: Leader
+// Completeness is a cluster property, and who is read for the text and
+// the amnesia tag only. The first APPLY of an index fixes its bound; a
+// restarted node's second APPLY of the same entry never moves it, and a
+// restarted node prints no APPEND for the entries it recovers (STORE).
+//
+// Fail closed: with the log table tainted a refused APPEND may be the
+// line that raises B; a refused APPLY at the index may be the first one
+// that fixes it; a refused line naming no index may be either. A
+// would-be violation is then Unreadable ("leader completeness at index N
+// not decided: ..."), once per run (lNotDecided): never silent, never a
+// violation.
+//
+// Order: the keys of p.appends sorted by (index, term), so one index's
+// violations come in term order and three nodes storing one entry give
+// one violation (the first APPEND per (index, term)); no map iteration
+// reaches a text (SPEC.md, Determinism).
+func (p *parsed) checkLeaderCompleteness() {
+	keys := make([][2]uint64, 0, len(p.appends))
+	for k := range p.appends {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i][0] != keys[j][0] {
+			return keys[i][0] < keys[j][0]
+		}
+		return keys[i][1] < keys[j][1]
+	})
+	told := false
+	for _, k := range keys {
+		ap, applied := p.applies[k[0]]
+		a := p.appends[k]
+		if !applied || k[1] <= p.applyBound[k[0]] || a.hash == "0/"+ap.hash {
+			continue
+		}
+		if w := p.lNotDecided(k[0]); w != "" {
+			if !told {
+				told = true
+				p.rep.Unreadable = append(p.rep.Unreadable, fmt.Sprintf("leader completeness at index %d not decided: %s", k[0], w))
+			}
+			continue
+		}
+		p.viol([]ref{whoRef(ap.who, ap.t), whoRef(a.who, a.t)}, "leader completeness: index %d applied as (t%d,%s) by %s, then stored as (t%d,%s) by %s",
+			k[0], ap.term, ap.hash, ap.who, a.term, a.hash, a.who)
+	}
+}
+
+// lNotDecided is why "leader completeness" cannot judge idx: the first of
+// a tainted log table (a refused APPEND may be the line that raises the
+// bound), a refused APPLY naming idx (it may be the first APPLY, the one
+// that fixes the bound) and a refused line naming no index (either);
+// "" = the rule can judge idx.
+func (p *parsed) lNotDecided(idx uint64) string {
+	if w := why(p.t.logged); w != "" {
+		return w
+	}
+	if l, tainted := p.idxTaint[idx]; tainted {
+		return "a refused line may be the missing fact: " + l
+	}
+	if p.anyIdx != "" {
+		return "a refused line may be the missing fact: " + p.anyIdx
+	}
+	return ""
 }
 
 // countClientOps sets rep.ClientOps (raft history ops with an outcome + the kit's client ops) and returns the

@@ -109,7 +109,7 @@ func TestLivenessRunReplaysFromPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, err := host.ParsePlan(p.Marshal())
+	q, _, err := host.ParsePlan(p.Marshal())
 	if err != nil {
 		t.Fatal(err)
 	}

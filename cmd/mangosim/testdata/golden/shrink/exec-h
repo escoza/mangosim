@@ -1,0 +1,13 @@
+exit 2
+--- stdout
+--- stderr
+usage: mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q] [-merge]
+  -budget int
+    	max runs, the original and the final replay check included (default 50)
+  -merge
+    	when no single fault can go, try merging two same-kind timed faults (op faults never merge; a merge marks the plan derived) (default true)
+  -o string
+    	write the minimal plan here (default shrunk.json next to the trace)
+  -q	do not log every run
+  -wasm string
+    	the test binary (default: the header's copy)

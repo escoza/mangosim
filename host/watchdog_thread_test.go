@@ -295,7 +295,7 @@ func TestWatchdogForkLockOnlyArmed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("snapshot armed=%v, fork armed=%v: %v", snapArm, forkArm, err)
 			}
-			if r, err := fc.run(sn.wasm, sn); err != nil || r == nil {
+			if r, err := fc.run(loadModule(sn.wasm), sn); err != nil || r == nil {
 				t.Fatalf("snapshot armed=%v, fork armed=%v: %v (result %v)", snapArm, forkArm, err, r != nil)
 			}
 			restored := 0

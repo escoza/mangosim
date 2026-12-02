@@ -109,7 +109,7 @@ func TestClassifyStopMatrix(t *testing.T) {
 		{"FAIL, no stop, no exit", tr(false, "| === RUN   TestX", "| --- FAIL: TestX (0.00s)"), clsInconclusive},
 		{"no verdict, no stop, no exit", tr(false, "| === RUN   TestX"), clsInconclusive},
 	} {
-		if o := classify("TestX", c.r, nil, "10m", "0s"); o.Class != c.class {
+		if o := classify(withErrMarks, "TestX", c.r, nil, "10m", "0s"); o.Class != c.class {
 			t.Errorf("%s: class %s (%s), want %s", c.name, o.Class, o.Reason, c.class)
 		}
 	}

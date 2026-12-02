@@ -76,7 +76,7 @@ func TestExecReplayLineQuoted(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if h, _, err := host.ParseTraceFile(raw); err != nil || h.Replay != rec.Replay {
+		if h, _, err := host.ReadTraceFile(raw, host.TraceForView); err != nil || h.Replay != rec.Replay {
 			t.Errorf("%q: header replay %q, record %q (%v)", sub, h.Replay, rec.Replay, err)
 		}
 		if termSafe(sub) != sub {
@@ -138,7 +138,7 @@ func TestForkReplayLineQuoted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, _, err := host.ParseTraceFile(raw)
+	h, _, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}

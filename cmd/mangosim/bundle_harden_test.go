@@ -31,7 +31,7 @@ func setFileRow(d *viewer.Report, name string, b []byte) {
 // TestLoadBundleHeaderTies (BH2, BH3): one row per bundleFiles row but the
 // document. The file is replaced and run.json's row updated to match, the
 // trace header left as it was: loadBundle refuses naming the header key, and
-// for trace.txt (whose tie is host.ParseTraceFile's, in takeTrace) naming
+// for trace.txt (whose tie is host.ReadTraceFile's, in takeTrace) naming
 // both sha256s of the parser's body refusal. A role with no forge here fails
 // the test. The control row of each loads. The test.wasm row also replays
 // with the header's host and Go set to this build: exit 2 with no toolchain
@@ -70,11 +70,11 @@ func TestLoadBundleHeaderTies(t *testing.T) {
 			h := synthHeader()
 			h.Host, h.Go = host.HostVersion(), runtime.Version()
 			dir, _ := synthBundle(t, h, body, []byte("PK zone database"))
-			if _, err := loadBundle(dir); err != nil {
+			if _, err := loadBundle(dir, host.TraceForView); err != nil {
 				t.Fatalf("control: the bundle does not load: %v", err)
 			}
 			fg(t, dir)
-			_, err := loadBundle(dir)
+			_, err := loadBundle(dir, host.TraceForView)
 			want := "bundle file " + f.name + " is damaged or was edited (the trace header's " + f.key + " is "
 			what := "; the file's sha256 is "
 			if f.role == roleTrace {
@@ -101,14 +101,14 @@ func TestLoadBundleHeaderTies(t *testing.T) {
 
 // TestBundleFilesTable (A3): every row has a cap; key and sum are set exactly
 // for the rows other than the document and trace.txt (whose tie to the
-// header is host.ParseTraceFile's); and each key is where the header keeps
+// header is host.ReadTraceFile's); and each key is where the header keeps
 // the value sum returns.
 func TestBundleFilesTable(t *testing.T) {
 	h := synthHeader()
 	h.Exec = mapCopy(h.Exec)
 	h.Exec["zoneinfo_sha256"] = "z-value"
 	rawb := h.Marshal(nil) // sets trace_sha256 to the empty body's
-	h, _, err := host.ParseTraceFile(rawb)
+	h, _, err := host.ReadTraceFile(rawb, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,12 +132,12 @@ func TestBundleFilesTable(t *testing.T) {
 	}
 }
 
-// watchLoad runs loadBundle(dir) and fails the test if it has not returned
+// watchLoad runs loadBundle(dir, host.TraceForView) and fails the test if it has not returned
 // within 5 s; unblock (nil = none) is then called so the reader can return.
 func watchLoad(t *testing.T, dir string, unblock func()) error {
 	t.Helper()
 	done := make(chan error, 1)
-	go func() { _, err := loadBundle(dir); done <- err }()
+	go func() { _, err := loadBundle(dir, host.TraceForView); done <- err }()
 	select {
 	case err := <-done:
 		return err
@@ -286,7 +286,7 @@ func TestLoadBundleOverCap(t *testing.T) {
 			}
 			var m0, m1 runtime.MemStats
 			runtime.ReadMemStats(&m0)
-			_, err := loadBundle(dir)
+			_, err := loadBundle(dir, host.TraceForView)
 			runtime.ReadMemStats(&m1)
 			want := fmt.Sprintf("bundle file %s is %d bytes; a bundle's %s holds at most %d", r.f.name, r.size, r.f.name, r.f.max)
 			if r.over {

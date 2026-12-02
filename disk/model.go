@@ -88,7 +88,10 @@ type Mode struct {
 	// like a full disk: on posix and ext4 a seeded block-rounded prefix, on
 	// xfs only the bytes in already-allocated blocks (enospcPrefix).
 	ENOSPCProb float64
-	// FsyncLat is the mean virtual time an fsync takes (see SyncBegin).
+	// FsyncLat is the mean virtual time an fsync takes (see SyncBegin),
+	// drawn per fsync. 0 = the profile's fixed device time with no draw:
+	// 1 ms under ext4 and xfs, none under posix (fsProfile.syncCost). An
+	// explicit value replaces that cost; it is never added to it.
 	FsyncLat time.Duration
 	// ReadLat is the mean virtual time a data read takes (fd_read, fd_pread;
 	// CallDelay). Off by default, changes no trace: zero draws nothing.

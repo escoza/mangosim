@@ -28,4 +28,20 @@ func TestClass(t *testing.T) {
 		ClassIs("log matching (final logs)", "log matching (stored entries)") || ClassIs("log matchingX", "log matching") {
 		t.Fatal("ClassIs")
 	}
+	// "acked write lost everywhere" is its own class: a match on "acked write lost" does not take it (it needs " (").
+	everywhere := "acked write lost everywhere: k0=0.1 acknowledged at index 5, but none of 3 final logs holds index 5 and no snapshot covers it (n0 last=0 snap=0)"
+	if got := Class(everywhere); got != "acked write lost everywhere" {
+		t.Errorf("Class = %q, want %q", got, "acked write lost everywhere")
+	}
+	if ClassIs("acked write lost everywhere", "acked write lost") || !ClassIs("acked write lost everywhere", "acked write lost everywhere") {
+		t.Fatal("ClassIs: acked write lost everywhere")
+	}
+	// "leader completeness" is its own class, before the amnesia tag; no other class's prefix.
+	leader := "leader completeness: index 66 applied as (t2,ccc91951) by n1.0, then stored as (t3,1/811c9dc5) by n2.1 [node-amnesia: n2.1 at 2.1s]"
+	if got := Class(leader); got != "leader completeness" {
+		t.Errorf("Class = %q, want %q", got, "leader completeness")
+	}
+	if !ClassIs("leader completeness", "leader completeness") || ClassIs("leader completeness", "state machine safety") || ClassIs("leader completeness", "log matching") {
+		t.Fatal("ClassIs: leader completeness")
+	}
 }

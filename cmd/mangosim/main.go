@@ -22,6 +22,7 @@
 //	mangosim knownbug [-masks TARGET | -json]    the known-bug registry (knownbug/bugs.json) as a table, mask names or JSON
 //	mangosim raftsim -wasm raft.wasm -seed 1 -trace t.txt   the raftsim command: one run, -sweep a:b or -replay t.txt
 //	mangosim shrink [-target raft] -wasm raft.wasm -seed 1 [-class "log matching"]   shrink a failing raft seed (or -plan) to a minimal fault plan
+//	mangosim version (or mangosim -version)        print one line: module version, vcs revision, go version, GOOS/GOARCH
 package main
 
 import (
@@ -66,6 +67,7 @@ var commands = []command{
 	{"knownbug", "print the known-bug registry: -masks TARGET (mask names, one per line) or -json", knownbugCmd, false},
 	{"targets", "print the target registry: one name per line or -json", targetsCmd, false},
 	{"bench", "scenario benchmarks, slowdown vs native, guest profile", benchCmd, false},
+	{"version", "print the version: module version, vcs revision, go version, platform (also: mangosim -version)", versionCmd, true},
 }
 
 // usage is the top-level help text. Short (all false: `mangosim -h`,
@@ -136,6 +138,9 @@ func main() {
 		}
 		if os.Args[1] == "help" {
 			os.Exit(helpCmd(os.Args[2:], os.Stdout, os.Stderr))
+		}
+		if os.Args[1] == "-version" || os.Args[1] == "--version" { // the flag package's two spellings of one flag
+			os.Exit(versionCmd(os.Args[2:], os.Stdout, os.Stderr))
 		}
 		if !strings.HasPrefix(os.Args[1], "-") {
 			fmt.Fprintf(os.Stderr, "mangosim: unknown command %q\n\n", os.Args[1])

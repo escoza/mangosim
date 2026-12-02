@@ -141,7 +141,7 @@ func TestArtifactsTargetHeader(t *testing.T) {
 	for _, tg := range All {
 		st := tg.Seed(sim.SeedSpec{Wasm: []byte("not a real guest"), O: sim.Defaults()})
 		files := st.Artifacts(7, &shard.Outcome{Trace: []byte("0.000000000 sim x\n")})
-		h, _, err := host.ParseTraceFile(files["trace.txt"])
+		h, _, err := host.ReadTraceFile(files["trace.txt"], host.TraceForView)
 		if err != nil {
 			t.Errorf("target %q: Artifacts trace: %v", tg.Name, err)
 			continue

@@ -97,8 +97,9 @@ func TestBackendContract(t *testing.T) {
 }
 
 func TestOpenObjectStubWithoutClient(t *testing.T) {
-	if _, err := Open("gs://bkt/p", nil); !errors.Is(err, ErrNoObjectClient) {
-		t.Fatalf("got %v, want ErrNoObjectClient", err)
+	const want = "shard: object storage client not linked in (cloud backends are not built yet); use a directory" // in words: no plan code (it said "W2")
+	if _, err := Open("gs://bkt/p", nil); !errors.Is(err, ErrNoObjectClient) || err.Error() != want {
+		t.Fatalf("got %v, want ErrNoObjectClient with the text %q", err, want)
 	}
 	if _, err := Open("gs:///p", &MemClient{}); err == nil {
 		t.Fatal("bucketless URL accepted")

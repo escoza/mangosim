@@ -14,7 +14,12 @@ DIR/content, and writes front matter there; the repo's own files are never chang
   - a fence opened with `sh doccheck` becomes `sh`, and whole-line HTML comments are dropped;
   - sections named in the nav's cut column are left out;
   - a relative link to a site page becomes its site URL with the anchor kept, and any other repo
-    path becomes a github.com blob (file) or tree (directory) URL.
+    path becomes a github.com blob (file) or tree (directory) URL;
+  - the description is the first prose paragraph, plain text cut at a word boundary to under 160
+    characters and never ending in a comma, a semicolon or a colon (headings, code fences, tables and
+    admonitions are skipped), or left out.
+A folder of slugs that is no page (guide/) gets a generated index page, /docs/guide/, that lists its
+pages in nav order; it is left out of the sidebar, which already lists them.
 A relative link to a path that does not exist, or an anchor that no heading has, is an error
 (rc 1), unless the pair is in KNOWN_DEAD; a KNOWN_DEAD pair no longer seen is an error too.
 --paths names the files that exist in the published repository, one per line (build.sh passes the
@@ -48,6 +53,12 @@ CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 INLINE_LINK = re.compile(r"(!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\()(<[^>]*>|[^)\s]+)((?:\s+\"[^\"]*\")?\))")
 REF_DEF = re.compile(r"^( {0,3}\[[^\]]+\]:[ \t]*)(\S+)(.*)$")
 COMMENT_LINE = re.compile(r"^\s*<!--.*-->\s*$")
+DESC_MAX = 159  # a description is under 160 characters
+# A line that opens a block which is not prose: a list item, a blockquote or admonition, an HTML comment
+# or tag, a table row, a shortcode, a link or footnote definition, a thematic break of * or _, indented code.
+NOT_PROSE = re.compile(r"^(?: {0,3}(?:[-+*]\s|\d{1,9}[.)]\s|>|<!--|\||\{\{|</?[A-Za-z]|\[[^\]]+\]:"
+                       r"|(?:\*+|_+)[ \t]*$)| {4}|\t)")
+UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")  # under a setext heading; --- alone is also a break
 
 
 def fail(msg):
@@ -107,6 +118,52 @@ def scan(lines):
         yield i, ("heading" if h else "text"), h
 
 
+def plain_prose(line):
+    """plain() for a prose line: what a code span holds is kept as written (plain() drops <...> as a tag),
+    and a reference link [text][ref] keeps its text."""
+    spans = []
+
+    def keep(m):
+        spans.append(m.group(2))
+        return "\x00%d\x00" % (len(spans) - 1)
+
+    line = re.sub(r"\[([^\]]*)\]\[[^\]]*\]", r"\1", line)
+    return re.sub("\x00(\\d+)\x00", lambda m: spans[int(m.group(1))], plain(CODE_SPAN.sub(keep, line)))
+
+
+def clip(text):
+    """text cut at its last word boundary within the first 160 characters, without the comma,
+    semicolon, colon or space that would end it; '' when it has none or the cut leaves nothing else."""
+    if len(text) <= DESC_MAX:
+        return text
+    cut = text[:DESC_MAX + 1].rfind(" ")
+    return text[:cut].rstrip(",;: ") if cut > 0 else ""
+
+
+def description(lines):
+    """The first prose paragraph of a page's kept (line, kind) pairs as plain text, or '' when the page
+    has none. Headings, fenced code, tables, admonitions and other blockquotes, lists, comments and
+    every other block that is not prose are skipped with the rest of their block, so a lazy
+    continuation line is not prose either; a paragraph ends at a blank line or at any of them."""
+    prose, skip = [], False
+    for line, kind in lines:
+        if kind == "text" and UNDERLINE.fullmatch(line):  # what was collected was a setext heading
+            prose = []
+            continue
+        if prose and (kind != "text" or not line.strip() or NOT_PROSE.match(line)):
+            break
+        if kind in ("fence", "code"):
+            continue
+        if not line.strip():
+            skip = False
+        elif not skip and kind != "heading" and not COMMENT_LINE.match(line):
+            if NOT_PROSE.match(line):
+                skip = True
+            else:
+                prose.append(line)
+    return clip(" ".join(plain_prose(" ".join(prose)).split()))
+
+
 def parse_nav(path):
     """Rows of the nav file: dicts with kind 'section' or 'page'."""
     rows = []
@@ -161,6 +218,7 @@ class Page:
         self.anchors = set()
         self.ids = {}
         kept = []
+        kinds = []
         cut_level = None
         found = set()
         slugger = Slugger()
@@ -183,12 +241,14 @@ class Page:
                 self.anchors.add(sid)
             if cut_level is None:
                 kept.append(i)
+                kinds.append(kind)
         missing = [c for c in row["cut"] if c not in found]
         if missing:
             raise ValueError("%s: cut heading not found: %s" % (self.src, ", ".join(missing)))
         if self.title is None:
             raise ValueError("%s: no `# ` title heading" % self.src)
         self.kept = kept
+        self.description = description(zip((self.lines[i] for i in kept), kinds))
 
 
 class Gen:
@@ -325,6 +385,8 @@ class Gen:
             path, url = files[r["src"]]
             fm = {"title": page.title, "weight": weight,
                   "editURL": "%s/edit/main/%s" % (self.repo, r["src"]), "source": r["src"]}
+            if page.description:
+                fm["description"] = page.description
             if r["label"]:
                 fm["linkTitle"] = r["label"]
             if r["slug"] == ".":
@@ -343,6 +405,20 @@ class Gen:
             if r["src"] in self.lastmod:
                 fm["lastmod"] = self.lastmod[r["src"]]
             written.append((path, fm, self.body(page)))
+        # A folder that is no page (guide/): an index page of its pages, in nav order, weighted right
+        # after the row before its first page (the section label); out of the sidebar, which lists them.
+        folders = sorted({s.rsplit("/", 1)[0] for s in slugs if "/" in s and s.rsplit("/", 1)[0] not in slugs})
+        for f in folders:
+            kids = [r for r in order if r["slug"].startswith(f + "/")]
+            items = []
+            for n, k in enumerate(kids, 1):
+                page = self.pages[k["src"]]
+                items.append("%d. [%s](%s)%s" % (n, page.title, url_of(k["slug"], self.base),
+                                                 "\n\n   " + page.description if page.description else ""))
+            written.append(("docs/%s.md" % f.replace("/", "--"),
+                            {"title": f.rsplit("/")[-1].capitalize(), "url": "/docs/%s/" % f,
+                             "weight": 10 * self.rows.index(kids[0]) + 1, "sidebar": {"exclude": True},
+                             "prev": False, "next": False}, "\n".join(items) + "\n"))
         for src, dest in sorted(KNOWN_DEAD - self.dead_seen):
             self.errors.append("KNOWN_DEAD entry no longer seen, remove it: %s: %s" % (src, dest))
         if self.errors:
@@ -354,7 +430,7 @@ class Gen:
                 f.write("---\n" + json.dumps(fm, indent=1, sort_keys=True) + "\n---\n\n" + body)
         with open(os.path.join(content, "_index.md"), "w", encoding="utf-8") as f:
             f.write('---\n{"title": "mangosim"}\n---\n')
-        print("gen: wrote %d pages to %s" % (len(order), content), file=sys.stderr)
+        print("gen: wrote %d pages to %s" % (len(order) + len(folders), content), file=sys.stderr)
         return True
 
 

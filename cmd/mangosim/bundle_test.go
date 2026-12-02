@@ -40,7 +40,7 @@ func synthBundle(t *testing.T, h host.Header, body []byte, zone []byte) (string,
 		data[roleZone] = zone
 	}
 	data[roleTrace] = h.Marshal(body)
-	ph, _, err := host.ParseTraceFile(data[roleTrace])
+	ph, _, err := host.ReadTraceFile(data[roleTrace], host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestLoadBundle(t *testing.T) {
 			}
 			dir, doc := synthBundle(t, synthHeader(), body, z)
 			r.break_(dir, doc)
-			b, err := loadBundle(dir)
+			b, err := loadBundle(dir, host.TraceForView)
 			if r.want == "" {
 				if err != nil || b == nil || !bytes.Equal(b.body, body) {
 					t.Errorf("a whole bundle: %v", err)
@@ -319,7 +319,7 @@ func TestLoadBundle(t *testing.T) {
 		})
 	}
 	dir := t.TempDir()
-	if _, err := loadBundle(dir); !errors.Is(err, errNotBundle) {
+	if _, err := loadBundle(dir, host.TraceForView); !errors.Is(err, errNotBundle) {
 		t.Errorf("empty directory: %v, want errNotBundle", err)
 	}
 }

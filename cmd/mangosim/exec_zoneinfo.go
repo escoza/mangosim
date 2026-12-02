@@ -29,7 +29,9 @@ import (
 // archive is an error, not a mount: time reads $ZONEINFO as a zip
 // (time/zoneinfo_read.go), so the guest would silently run with no zones.
 // src is "" when there is nothing to mount. warn, if not "",
-// is for mangosim exec to print.
+// is for mangosim exec to print. src is absolute whatever form $ZONEINFO or
+// $GOROOT takes (go accepts a relative GOROOT; zoneAbs): it is the report's
+// zoneinfo_src, printed after a cd on the replay line (replayZoneinfo).
 func execZoneinfo(getenv func(string) string) (src, guest, warn string, err error) {
 	root := getenv("GOROOT")
 	if root == "" {
@@ -52,7 +54,8 @@ func execZoneinfo(getenv func(string) string) (src, guest, warn string, err erro
 			return abs, guest, "", nil
 		}
 	}
-	if gz := filepath.Join(root, "lib", "time", "zoneinfo.zip"); regularFile(gz) {
+	gz, gerr := zoneAbs(filepath.Join(root, "lib", "time", "zoneinfo.zip"))
+	if gerr == nil && regularFile(gz) {
 		if z != "" {
 			warn = fmt.Sprintf("ZONEINFO=%q does not name a readable file from the package directory (go test runs mangosim exec there, so a relative path resolves against it); using $GOROOT/lib/time/zoneinfo.zip (%s), as time.LoadLocation does natively", z, gz)
 		}
@@ -62,6 +65,18 @@ func execZoneinfo(getenv func(string) string) (src, guest, warn string, err erro
 		warn = fmt.Sprintf("ZONEINFO=%q does not name a readable file from the package directory, and $GOROOT/lib/time/zoneinfo.zip is missing too: no time zone database is mounted", z)
 	}
 	return "", "", warn, nil
+}
+
+// zoneAbs is a time zone database's host path made absolute: every printer
+// of a replay line (writeExecTrace, shrinkExecCmd) prints the path after a
+// cd, which moves a relative one to a missing file, or another one. "" (no
+// database) stays ""; a path that cannot be made absolute (os.Getwd failed)
+// is not offered: err is filepath.Abs's.
+func zoneAbs(z string) (abs string, err error) {
+	if z == "" {
+		return "", nil
+	}
+	return filepath.Abs(z)
 }
 
 // checkZoneZip refuses a $ZONEINFO whose file time cannot read as a zone

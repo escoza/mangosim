@@ -27,9 +27,17 @@ func TestTagsNeverInTrace(t *testing.T) {
 		tag   string
 		model string
 	}{
-		{1, func(o *sim.RaftOptions) { o.Bugs = "nosync" }, disk.TagTornAppendNonprefix, "fsync=posix torn=posix"},
-		{5, func(o *sim.RaftOptions) { o.Bugs = "nodirsync" }, disk.TagNeedsDirFsync, "fsync=posix torn=posix"},
-		{1, func(o *sim.RaftOptions) { o.LostFsync = 0.05 }, disk.TagLostFsync, "fsync=posix torn=posix lostfsync"},
+		// Seed 4 (4 at stream layout 2, 1 before it): the lowest of 1-20
+		// that violates and raises the tag at layout 3 (job
+		// streams4-c1-search2). Seed 71 (7 at layout 2, 5 before it): no
+		// seed of 1-20 raises needs-dir-fsync at layout 3, and 71 is the
+		// lowest of 21-400 that does (job streams4-c2-scan).
+		{4, func(o *sim.RaftOptions) { o.Bugs = "nosync" }, disk.TagTornAppendNonprefix, "fsync=posix torn=posix"},
+		{71, func(o *sim.RaftOptions) { o.Bugs = "nodirsync" }, disk.TagNeedsDirFsync, "fsync=posix torn=posix"},
+		// Seed 64 (310 at stream layout 2, 1 before it): the lowest of
+		// 1-400 that violates and raises the tag at layout 3; 64, 193, 296
+		// and 342 do (job streams4-c1-search2).
+		{64, func(o *sim.RaftOptions) { o.LostFsync = 0.05 }, disk.TagLostFsync, "fsync=posix torn=posix lostfsync"},
 	}
 	for _, c := range cases {
 		o := sim.Defaults()

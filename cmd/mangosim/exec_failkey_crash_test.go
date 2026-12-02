@@ -15,7 +15,7 @@ import (
 // keeps a candidate that crashes differently.
 func TestReviewFatalErrorKeys(t *testing.T) {
 	fatal := func(msg string) outcome {
-		return outcome{Class: clsFail, Exit: 2, Out: []string{"=== RUN   TestX", "    x_test.go:20: started", "fatal error: " + msg, "", "goroutine 7 [running]:"}}
+		return outcome{Class: clsFail, Exit: 2, Out: newGuestOut([]string{"=== RUN   TestX", "    x_test.go:20: started", "fatal error: " + msg, "", "goroutine 7 [running]:"})}
 	}
 	a, b := failKey("TestX", fatal("concurrent map writes")), failKey("TestX", fatal("all goroutines are asleep - deadlock!"))
 	if a == b || checker.ClassIs(a, b) || checker.ClassIs(b, a) {
@@ -58,7 +58,7 @@ func TestFailKeyCrashes(t *testing.T) {
 	}
 	key := func(r *host.Result) string {
 		t.Helper()
-		o := classify("TestX", r, nil, "1s", "0s")
+		o := classify(withErrMarks, "TestX", r, nil, "1s", "0s")
 		if o.Class != clsFail {
 			t.Fatalf("class %s (%s), want fail", o.Class, o.Reason)
 		}
@@ -111,7 +111,7 @@ func TestFailKeyCrashes(t *testing.T) {
 	}
 	// A trap after a fault keys as the same trap: the "fault: ..." prefix of
 	// the Reason is not part of the key.
-	o := classify("TestX", trap("wasm error: unreachable"), nil, "1s", "0s")
+	o := classify(withErrMarks, "TestX", trap("wasm error: unreachable"), nil, "1s", "0s")
 	f := o
 	f.Reason = "fault: a fault was injected before the failure; " + o.Reason
 	if a, b := failKey("TestX", o), failKey("TestX", f); a != b {
@@ -126,7 +126,7 @@ func TestFailKeyCrashes(t *testing.T) {
 func TestShrinkRefusesOtherFatalError(t *testing.T) {
 	run := []string{"=== RUN   TestX", "    x_test.go:20: started"}
 	oc := func(msg string) outcome {
-		return outcome{Class: clsFail, Exit: 2, Out: append(append([]string(nil), run...), "fatal error: "+msg, "goroutine 1 [running]:")}
+		return outcome{Class: clsFail, Exit: 2, Out: newGuestOut(append(append([]string(nil), run...), "fatal error: "+msg, "goroutine 1 [running]:"))}
 	}
 	mapWrites, deadlock := oc("concurrent map writes"), oc("all goroutines are asleep - deadlock!")
 	var faults []host.FaultEvent
@@ -173,7 +173,7 @@ func TestFailKeyTermSafe(t *testing.T) {
 	run := []string{"=== RUN   TestX", "    x_test.go:20: started"}
 	key := func(r *host.Result) string {
 		t.Helper()
-		o := classify("TestX", r, nil, "1s", "0s")
+		o := classify(withErrMarks, "TestX", r, nil, "1s", "0s")
 		if o.Class != clsFail {
 			t.Fatalf("class %s (%s), want fail", o.Class, o.Reason)
 		}

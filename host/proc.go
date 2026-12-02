@@ -20,7 +20,6 @@ package host
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 	"path"
@@ -466,13 +465,11 @@ func (s *Sim) resolveExe(n *node, req spawnReq) (wazero.CompiledModule, *wasmInf
 	if len(data) < 8 || !bytes.Equal(data[:4], []byte("\x00asm")) {
 		return nil, nil, s.execUnsupported(n, req.argv0, "not a wasm module")
 	}
-	key := sha256.Sum256(data)
+	key := moduleSum(data) // the image's key, and a whole-module hash (ModuleHashes)
 	if c, ok := s.procs.childMods[key]; ok {
 		return c.cm, c.info, 0
 	}
 	wasm := append([]byte(nil), data...)
-	var c childMod
-	var err error
 	// The compile and its lock wait are host work inside the step in flight:
 	// the watchdog pauses its window around them, so neither waiting on
 	// another run's compile nor compiling counts as the guest's (watchdog.go
@@ -481,19 +478,7 @@ func (s *Sim) resolveExe(n *node, req spawnReq) (wazero.CompiledModule, *wasmInf
 	if s.wch.wd != nil {
 		reenter = s.wch.wd.hostSection()
 	}
-	s.comp.mu.Lock()
-	s.comp.compiles++
-	if s.info != nil { // Fast: the child gets the fast image when it can
-		if c.info, err = s.comp.rewrite(wasm); err == nil {
-			c.cm, err = s.rt.CompileModule(s.ctx, c.info.stripped)
-		} else {
-			c.info = nil
-			c.cm, err = s.rt.CompileModule(s.ctx, watchGrow(wasm))
-		}
-	} else {
-		c.cm, err = s.rt.CompileModule(s.ctx, watchGrow(wasm))
-	}
-	s.comp.mu.Unlock()
+	c, err := s.compileChild(wasm)
 	reenter()
 	if err != nil {
 		return nil, nil, s.execUnsupported(n, req.argv0, "does not compile: "+err.Error())
@@ -503,6 +488,22 @@ func (s *Sim) resolveExe(n *node, req spawnReq) (wazero.CompiledModule, *wasmInf
 	}
 	s.procs.childMods[key] = c
 	return c.cm, c.info, 0
+}
+
+// compileChild compiles a child's wasm under the compiler lock; in Fast
+// mode the child gets the stripped fast module when it can be rewritten.
+func (s *Sim) compileChild(wasm []byte) (c childMod, err error) {
+	s.comp.mu.Lock()
+	defer s.comp.mu.Unlock()
+	s.comp.compiles++
+	fw := loadModule(wasm)
+	if s.info != nil { // Fast: the child gets the fast image when it can
+		if c.info, err = s.comp.rewrite(fw); err != nil {
+			c.info = nil
+		}
+	}
+	c.cm, err = compileGuest(s.ctx, s.rt, fw, c.info)
+	return c, err
 }
 
 // execUnsupported refuses to exec a file the host cannot run (a shell

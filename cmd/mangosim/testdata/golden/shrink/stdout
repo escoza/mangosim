@@ -1,6 +1,6 @@
 exit 0
-fault plan: seed 2, 1 fault(s), options MANGOSIM_FAULTS=net
-  note: shrunk from $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/trace.txt: 1 of 4 faults, 4 runs
-  1.124443618s   net-reset      n0 segment #73
-mangosim shrink: exec:TestTCPEcho: 4 -> 1 faults in 5 runs, keeps "fail (net_test.go:48)" (trace 1cb4ffcb16cf)
-mangosim shrink: replay: cd $MODULE/cmd/mangosim/testdata/exec/faults && MANGOSIM_PLAN=$SCRATCH/shrunk.json MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'
+fault plan: seed 1, 1 fault(s), options MANGOSIM_FAULTS=net
+  note: shrunk from $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/trace.txt: 1 of 8 faults, 5 runs
+  1.977677347s   net-reset      n0 segment #69
+mangosim shrink: exec:TestTCPEcho: 8 -> 1 faults in 6 runs, keeps "fail (net_test.go:48)" (trace 9a508e7aca78)
+mangosim shrink: replay: cd $MODULE/cmd/mangosim/testdata/exec/faults && MANGOSIM_PLAN=$SCRATCH/shrunk.json MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'

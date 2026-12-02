@@ -193,7 +193,7 @@ func replayFileRelax(file, wasmPath, cacheDir string, relax, strict bool, stdout
 	if err != nil {
 		return fail(err)
 	}
-	want, wantBody, err := parseTraceChecked(raw)
+	want, wantBody, err := parseTraceChecked(raw, host.TraceForRerun)
 	if err != nil {
 		return fail(err)
 	}

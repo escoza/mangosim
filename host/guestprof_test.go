@@ -303,4 +303,7 @@ func TestGuestProfDump(t *testing.T) {
 	if !strings.Contains(r.String(), " 75.0%  [ 75.0%]      0.00M  schedule/findRunnable/P handoff") {
 		t.Errorf("Report has no family row:\n%s", r.String())
 	}
+	if !strings.Contains(r.String(), "scheduler families (") || strings.Contains(r.String(), "P8") {
+		t.Errorf("Report's families header must say what the table is without the plan code P8:\n%s", r.String())
+	}
 }

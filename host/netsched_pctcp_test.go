@@ -21,6 +21,7 @@ func nsSim(t *testing.T, seed uint64, mode string, stop time.Duration, nc NetCon
 	}
 	s := &Sim{cfg: c, pcg: map[*rand.Rand]*rand.PCG{}}
 	s.netRng = s.newRand(seed, netStream)
+	setCoinRngs(s, seed)
 	s.initNetSched()
 	return s
 }
@@ -139,11 +140,17 @@ func TestNetSchedNeedsStopAt(t *testing.T) {
 }
 
 // TestNetSchedOffNoState: off, initNetSched builds nothing and registers no
-// stream, so s.pcg holds the net stream alone.
+// stream, so s.pcg holds what nsSim registered before it: the net stream and
+// the six coin streams (layout 3 creates them in every run, like planRng; a
+// coin at probability 0 only never draws).
 func TestNetSchedOffNoState(t *testing.T) {
 	s := nsSim(t, 1, "", 10*time.Second, DefaultNet())
-	if s.netSched != nil || len(s.pcg) != 1 {
-		t.Fatalf("off: netSched %v, %d registered streams; want nil, 1", s.netSched, len(s.pcg))
+	if s.netSched != nil || len(s.pcg) != 1+6 {
+		t.Fatalf("off: netSched %v, %d registered streams; want nil, 7 (net and the six coins)", s.netSched, len(s.pcg))
+	}
+	on := nsSim(t, 1, "pctcp:1", 10*time.Second, DefaultNet())
+	if on.netSched == nil || len(on.pcg) != 1+6+1 {
+		t.Fatalf("on: netSched %v, %d registered streams; want a scheduler and 8 (its own stream too)", on.netSched, len(on.pcg))
 	}
 }
 

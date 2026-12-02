@@ -410,6 +410,38 @@ const (
 	TIOCSWINSZ = 0x5414
 )
 
+// The Termios flags and control characters moby/term clears (ECHO in
+// term_unix.go's disableEcho, the rest in termios_unix.go's makeRaw), with the
+// values of linux/amd64. argoproj/argo-cd, crossplane/crossplane and
+// gravitational/teleport import it (x/term needs none: on wasip1 it builds its
+// term_unsupported.go). The ioctls that would carry them answer ENOTTY, so a
+// value is only ever cleared in guest memory, never read back.
+const (
+	IGNBRK = 0x1
+	BRKINT = 0x2
+	PARMRK = 0x8
+	ISTRIP = 0x20
+	INLCR  = 0x40
+	IGNCR  = 0x80
+	ICRNL  = 0x100
+	IXON   = 0x400
+
+	OPOST = 0x1
+
+	ECHO   = 0x8
+	ECHONL = 0x40
+	ICANON = 0x2
+	ISIG   = 0x1
+	IEXTEN = 0x8000
+
+	CSIZE  = 0x30
+	PARENB = 0x100
+	CS8    = 0x30
+
+	VMIN  = 0x6
+	VTIME = 0x5
+)
+
 // Open flags are the wasip1 syscall package's, which Open understands.
 const (
 	O_RDONLY    = syscall.O_RDONLY
@@ -897,6 +929,18 @@ func IoctlSetWinsize(fd int, req uint, value *Winsize) error { return ioctl(fd, 
 // accepted and changes nothing). A tv of other than two values is EINVAL.
 func Lutimes(path string, tv []Timeval) error {
 	if len(tv) != 2 {
+		return EINVAL
+	}
+	return mangosimErr(mangosimLutimes())
+}
+
+// Utimes is Lutimes's host stub: the host keeps no file times either way, and
+// the trace line of both names lutimes (one host import per symbol is the
+// host's rule; an import of utimes's own is a follow-up). dolthub/dolt's
+// file.Touch sets "now" with a nil tv, which Linux accepts, so nil reaches the
+// stub too; any other length than two is EINVAL, as on Linux.
+func Utimes(path string, tv []Timeval) error {
+	if tv != nil && len(tv) != 2 {
 		return EINVAL
 	}
 	return mangosimErr(mangosimLutimes())

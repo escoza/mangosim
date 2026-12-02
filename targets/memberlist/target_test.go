@@ -398,7 +398,7 @@ func TestRunCanaryCaught(t *testing.T) {
 			t.Fatalf("seed %d: err %v outcome %+v, want bad with false-death", s, err, r)
 		}
 		files := tg.Artifacts(s, r)
-		h, body, err := host.ParseTraceFile(files["trace.txt"])
+		h, body, err := host.ReadTraceFile(files["trace.txt"], host.TraceForView)
 		if err != nil {
 			t.Fatal(err)
 		}

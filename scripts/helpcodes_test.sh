@@ -6,15 +6,29 @@
 # positive leaves a count-1 row, a near-miss leaves none); the boundary trio
 # (count above, equal to, below its baseline row); a new file with codes; a new
 # file without codes; a stale baseline row (missing file, and a file that exists
-# but is no longer scanned); every malformed-baseline shape, each with its own
+# but is no longer scanned); SECURITY.md and CODE_OF_CONDUCT.md scanned, each on
+# its own; the .github issue and PR templates scanned (each form on its own, one
+# below a subdirectory, the PR template as a file and as a directory entry,
+# several at once in sorted order, their rows together, a clean one) and nothing
+# else there (workflows/, a top-level dependabot.yml or FUNDING.yml, other
+# formats, a .md below PULL_REQUEST_TEMPLATE/, a same-named file elsewhere,
+# ISSUE_TEMPLATE.md or a plain file ISSUE_TEMPLATE at the top level, a directory
+# named like a template); a tree with none of these files passing with only the
+# OK line; every
+# malformed-baseline shape, each with its own
 # message; the empty and the missing help golden dir; the exact OK line; the
 # 20-match cap; and --update writing exactly the expected baseline (cmp) with
 # the check then passing. `helpcodes_test.sh mutants` plants one wrong version
 # per failure path of helpcodes.sh (the over comparison flipped both ways, the
 # stale-below check removed, the stale-row check removed, the sort-order check
 # removed, pattern 3 without \b, pattern 4 accepting 3 digits, pattern 5 without
-# its leading guard, the README.md scan dropped, the CONTRIBUTING.md scan
-# dropped) and
+# its leading guard, the README.md, SECURITY.md and CODE_OF_CONDUCT.md scans
+# dropped, the file and dir guards dropped, the .github scan dropped, its
+# -type f dropped, workflows/ or any path under .github/ let in, the
+# ISSUE_TEMPLATE/ prefix matched without its slash, any format let in, the YAML
+# forms dropped, the PR template file dropped or matched at any depth, the PR
+# template directory dropped, made recursive or any format, the .github walk
+# first-only and last-only) and
 # requires this suite to fail on each. Usage:
 #   helpcodes_test.sh [mutants]        default: test the script next to this file
 #   SCRIPT=<path> helpcodes_test.sh    env form the mutants mode uses
@@ -46,6 +60,25 @@ pat5-no-guard@s,(^|[^)]*)(ops,(ops,
 pat4-3or4@s|\[0-9\][{]4[}]|[0-9]{3,4}|
 drop-readme@s,\[ -f "\$root/README.md" \] && files+=(README.md),:,
 drop-contributing@s,\[ -f "\$root/CONTRIBUTING.md" \] && files+=(CONTRIBUTING.md),:,
+drop-security@s,\[ -f "\$root/SECURITY.md" \] && files+=(SECURITY.md),:,
+drop-conduct@s,\[ -f "\$root/CODE_OF_CONDUCT.md" \] && files+=(CODE_OF_CONDUCT.md),:,
+no-file-guard@s,\[ -f "\$root/SECURITY.md" \] && files+=(SECURITY.md),files+=(SECURITY.md),
+drop-github@s,if \[ -d "\$root/\.github" \]; then,if false; then,
+no-dir-guard@s,if \[ -d "\$root/\.github" \]; then,if true; then,
+github-no-type-f@s,-type f \\( \\( -path,\\( \\( -path,
+github-issue-template-prefix@s,-path '\./ISSUE_TEMPLATE/\*',-path './ISSUE_TEMPLATE*',
+github-workflows-in@s,\\( -path '\./ISSUE_TEMPLATE/\*' \\$,\\( \\( -path './ISSUE_TEMPLATE/*' -o -path './workflows/*' \\) \\,
+github-any-yml@s,-path '\./ISSUE_TEMPLATE/\*',-path './*',
+github-any-format@s,\\( -name '\*\.md' -o -name '\*\.yml' -o -name '\*\.yaml' \\),,
+github-md-only@s, -o -name '\*\.yml' -o -name '\*\.yaml',,
+github-no-yaml@s, -o -name '\*\.yaml',,
+drop-pr-template@s,-path '\./PULL_REQUEST_TEMPLATE\.md' -o ,,
+pr-template-anywhere@s,-path '\./PULL_REQUEST_TEMPLATE\.md',-name 'PULL_REQUEST_TEMPLATE.md',
+drop-pr-dir@s,-path '\./PULL_REQUEST_TEMPLATE/\*\.md' ! -path '\./PULL_REQUEST_TEMPLATE/\*/\*',-false,
+github-pr-dir-recursive@s, ! -path '\./PULL_REQUEST_TEMPLATE/\*/\*',,
+github-pr-dir-any-format@s,-path '\./PULL_REQUEST_TEMPLATE/\*\.md' ,-path './PULL_REQUEST_TEMPLATE/*' ,
+github-first-only@s,\\) -printf '%P\\0' | sort -z,\\) -printf '%P\\0' | sort -z | head -z -n 1,
+github-last-only@s,\\) -printf '%P\\0' | sort -z,\\) -printf '%P\\0' | sort -z | tail -z -n 1,
 MUT
 	rm -rf "$M"
 	[ "$bad" = 0 ] || { echo "helpcodes_test: MUTANTS FAILED"; exit 1; }
@@ -81,6 +114,24 @@ want() {
 		printf '%s\n' "$out" | grep -Eq "$tok" || { echo "FAIL $name: output lacks /$tok/:"; printf '%s\n' "$out" | sed 's/^/    /'; ok=0; }
 	done
 	if [ "$ok" = 1 ]; then echo "ok   $name"; else failed=$((failed + 1)); fi
+}
+
+# want_exact <name> <want_rc> <dir> <whole output>: as want, for a case whose whole
+# output must be exactly <whole output> (rc and stdout with stderr together): a file
+# or dir the scan must skip may not leave an error line next to the OK line, and
+# the OK line's file count says what joined the scan.
+want_exact() {
+	local name=$1 want_rc=$2 d=$3 want_out=$4 out rc
+	out=$(cd "$d" && bash scripts/helpcodes.sh 2>&1)
+	rc=$?
+	if [ "$rc" = "$want_rc" ] && [ "$out" = "$want_out" ]; then
+		echo "ok   $name"
+	else
+		echo "FAIL $name: rc=$rc want $want_rc; output, then the wanted output:"
+		printf '%s\n' "$out" | sed 's/^/    /'
+		printf '%s\n' "$want_out" | sed 's/^/    /'
+		failed=$((failed + 1))
+	fi
 }
 
 # pat_row <name> <1|0 present> <content>: help file c.txt with <content>;
@@ -178,6 +229,132 @@ printf '#997\n' >"$d/CONTRIBUTING.md"
 printf 'CONTRIBUTING.md\t1\n' >"$d/scripts/helpcodes-baseline.txt"
 want contributing 0 "$d" '^helpcodes: OK \(2 files, 1 codes in baseline\)$'
 
+# --- SECURITY.md and CODE_OF_CONDUCT.md are scanned: a new code in either fails, its
+# row passes, each on its own (the mutants drop each scan in turn) ------------------
+d=$(mkfix security-new)
+printf '#997\n' >"$d/SECURITY.md"
+want security-new 1 "$d" '^helpcodes: SECURITY\.md: 1 codes, not in baseline'
+d=$(mkfix security)
+printf '#997\n' >"$d/SECURITY.md"
+printf 'SECURITY.md\t1\n' >"$d/scripts/helpcodes-baseline.txt"
+want security 0 "$d" '^helpcodes: OK \(2 files, 1 codes in baseline\)$'
+
+d=$(mkfix conduct-new)
+printf '#997\n' >"$d/CODE_OF_CONDUCT.md"
+want conduct-new 1 "$d" '^helpcodes: CODE_OF_CONDUCT\.md: 1 codes, not in baseline'
+d=$(mkfix conduct)
+printf '#997\n' >"$d/CODE_OF_CONDUCT.md"
+printf 'CODE_OF_CONDUCT.md\t1\n' >"$d/scripts/helpcodes-baseline.txt"
+want conduct 0 "$d" '^helpcodes: OK \(2 files, 1 codes in baseline\)$'
+
+# --- a tree with none of them passes and prints only the OK line: the file and dir
+# guards keep the scan from reading what is not there --------------------------------
+d=$(mkfix absent)
+want_exact absent 0 "$d" 'helpcodes: OK (1 files, 0 codes in baseline)'
+
+# --- the .github templates are scanned, each form on its own: an issue template under
+# ISSUE_TEMPLATE/, config.yml, a YAML issue form (also one below a subdirectory, the walk
+# under ISSUE_TEMPLATE/ is recursive), the pull request template as the file
+# PULL_REQUEST_TEMPLATE.md and as an entry of PULL_REQUEST_TEMPLATE/ --------------------
+gh=.github
+d=$(mkfix github-issue)
+mkdir -p "$d/$gh/ISSUE_TEMPLATE"
+printf 'see #997\n' >"$d/$gh/ISSUE_TEMPLATE/bug_report.md"
+want github-issue 1 "$d" '^helpcodes: \.github/ISSUE_TEMPLATE/bug_report\.md: 1 codes, not in baseline'
+d=$(mkfix github-config)
+mkdir -p "$d/$gh/ISSUE_TEMPLATE"
+printf 'about: see #997\n' >"$d/$gh/ISSUE_TEMPLATE/config.yml"
+want github-config 1 "$d" '^helpcodes: \.github/ISSUE_TEMPLATE/config\.yml: 1 codes, not in baseline'
+d=$(mkfix github-form-yaml)
+mkdir -p "$d/$gh/ISSUE_TEMPLATE"
+printf 'about: see #997\n' >"$d/$gh/ISSUE_TEMPLATE/form.yaml"
+want github-form-yaml 1 "$d" '^helpcodes: \.github/ISSUE_TEMPLATE/form\.yaml: 1 codes, not in baseline'
+d=$(mkfix github-form-nested)
+mkdir -p "$d/$gh/ISSUE_TEMPLATE/sub"
+printf 'about: see #997\n' >"$d/$gh/ISSUE_TEMPLATE/sub/form.yml"
+want github-form-nested 1 "$d" '^helpcodes: \.github/ISSUE_TEMPLATE/sub/form\.yml: 1 codes, not in baseline'
+d=$(mkfix github-pr)
+mkdir -p "$d/$gh"
+printf 'see #997\n' >"$d/$gh/PULL_REQUEST_TEMPLATE.md"
+want github-pr 1 "$d" '^helpcodes: \.github/PULL_REQUEST_TEMPLATE\.md: 1 codes, not in baseline'
+d=$(mkfix github-pr-dir)
+mkdir -p "$d/$gh/PULL_REQUEST_TEMPLATE"
+printf 'see #997\n' >"$d/$gh/PULL_REQUEST_TEMPLATE/x.md"
+want github-pr-dir 1 "$d" '^helpcodes: \.github/PULL_REQUEST_TEMPLATE/x\.md: 1 codes, not in baseline'
+
+# --- several templates with codes: every one is reported (a walk that keeps only the
+# first or only the last misses the others), in sorted order, and their three rows pass
+# together ---------------------------------------------------------------------------
+d=$(mkfix github-several)
+mkdir -p "$d/$gh/ISSUE_TEMPLATE" "$d/$gh/PULL_REQUEST_TEMPLATE"
+printf 'see #997\n' >"$d/$gh/ISSUE_TEMPLATE/config.yaml"
+printf 'see #997\n' >"$d/$gh/ISSUE_TEMPLATE/feature_request.md"
+printf 'see #997\n' >"$d/$gh/PULL_REQUEST_TEMPLATE/02.md"
+u=': 1 codes, not in baseline; run scripts/helpcodes.sh --update'
+want_exact github-several 1 "$d" "helpcodes: $gh/ISSUE_TEMPLATE/config.yaml$u
+helpcodes: $gh/ISSUE_TEMPLATE/feature_request.md$u
+helpcodes: $gh/PULL_REQUEST_TEMPLATE/02.md$u
+helpcodes: FAILED"
+printf '%s\t1\n' "$gh/ISSUE_TEMPLATE/config.yaml" "$gh/ISSUE_TEMPLATE/feature_request.md" \
+	"$gh/PULL_REQUEST_TEMPLATE/02.md" >"$d/scripts/helpcodes-baseline.txt"
+want github-several-rows 0 "$d" '^helpcodes: OK \(4 files, 3 codes in baseline\)$'
+
+# --- a clean template joins the scan (the OK line counts it) and passes --------------
+d=$(mkfix github-clean)
+mkdir -p "$d/$gh/ISSUE_TEMPLATE"
+printf '## What happened\n' >"$d/$gh/ISSUE_TEMPLATE/bug_report.md"
+want_exact github-clean 0 "$d" 'helpcodes: OK (2 files, 0 codes in baseline)'
+
+# --- what stays out: only the templates are scanned. None of this joins the scan (the
+# OK line still counts 1 file), a code in it is not reported, and it leaves no error
+# line. workflows/ is CI configuration; a top-level dependabot.yml or FUNDING.yml is
+# repository settings; other formats are not templates; a .md below
+# PULL_REQUEST_TEMPLATE/ and a PULL_REQUEST_TEMPLATE.md elsewhere are not shown to a
+# writer; ISSUE_TEMPLATE.md at the top level is not the forms directory; and a regular
+# file named ISSUE_TEMPLATE is not one either. --------------------------------------------
+d=$(mkfix github-workflows-out)
+mkdir -p "$d/$gh/workflows"
+printf 'see #997\n' >"$d/$gh/workflows/ci.yml"
+want_exact github-workflows-out 0 "$d" 'helpcodes: OK (1 files, 0 codes in baseline)'
+d=$(mkfix github-dependabot-out)
+mkdir -p "$d/$gh"
+printf 'see #997\n' >"$d/$gh/dependabot.yml"
+printf 'see #997\n' >"$d/$gh/FUNDING.yml"
+want_exact github-dependabot-out 0 "$d" 'helpcodes: OK (1 files, 0 codes in baseline)'
+d=$(mkfix github-other-format-out)
+mkdir -p "$d/$gh/ISSUE_TEMPLATE"
+printf 'see #997\n' >"$d/$gh/ISSUE_TEMPLATE/notes.txt"
+want_exact github-other-format-out 0 "$d" 'helpcodes: OK (1 files, 0 codes in baseline)'
+d=$(mkfix github-pr-dir-other-format-out)
+mkdir -p "$d/$gh/PULL_REQUEST_TEMPLATE"
+printf 'see #997\n' >"$d/$gh/PULL_REQUEST_TEMPLATE/notes.txt"
+want_exact github-pr-dir-other-format-out 0 "$d" 'helpcodes: OK (1 files, 0 codes in baseline)'
+d=$(mkfix github-pr-dir-deep-out)
+mkdir -p "$d/$gh/PULL_REQUEST_TEMPLATE/sub"
+printf 'see #997\n' >"$d/$gh/PULL_REQUEST_TEMPLATE/sub/x.md"
+want_exact github-pr-dir-deep-out 0 "$d" 'helpcodes: OK (1 files, 0 codes in baseline)'
+d=$(mkfix github-pr-template-nested-out)
+mkdir -p "$d/$gh/notes"
+printf 'see #997\n' >"$d/$gh/notes/PULL_REQUEST_TEMPLATE.md"
+want_exact github-pr-template-nested-out 0 "$d" 'helpcodes: OK (1 files, 0 codes in baseline)'
+d=$(mkfix github-issue-template-md-out)
+mkdir -p "$d/$gh"
+printf 'see #997\n' >"$d/$gh/ISSUE_TEMPLATE.md"
+want_exact github-issue-template-md-out 0 "$d" 'helpcodes: OK (1 files, 0 codes in baseline)'
+d=$(mkfix github-issue-template-file)
+mkdir -p "$d/$gh"
+printf 'see #997\n' >"$d/$gh/ISSUE_TEMPLATE"
+want_exact github-issue-template-file 0 "$d" 'helpcodes: OK (1 files, 0 codes in baseline)'
+
+# --- a directory named like a template, ISSUE_TEMPLATE/x.md/ holding a clean .md (which is
+# itself a scanned regular file under ISSUE_TEMPLATE/), is not read as a file: the OK line
+# counts 2 files and nothing else is printed. Without -type f the walk lists the directory
+# too, grep says "Is a directory" next to the OK line and the count says 3 files. ------
+d=$(mkfix github-named-dir)
+mkdir -p "$d/$gh/ISSUE_TEMPLATE/x.md"
+printf 'clean\n' >"$d/$gh/ISSUE_TEMPLATE/x.md/clean.md"
+want_exact github-named-dir 0 "$d" 'helpcodes: OK (2 files, 0 codes in baseline)'
+
 # --- a row whose file exists but is no longer scanned --------------------------
 d=$(mkfix unscanned)
 mkdir -p "$d/docs/sub"
@@ -213,7 +390,10 @@ want helpdir-missing 1 "$d" 'help golden dir not found'
 d=$(mkfix update-cmp)
 printf 'see #997\n' >"$d/$help_rel/a.txt"
 printf 'X1 and ops/x\n' >"$d/docs/g.md"
-printf '%s\t1\ndocs/g.md\t2\n' "$help_rel/a.txt" >"$d/want-rows"
+printf 'PR 12\n' >"$d/SECURITY.md"
+mkdir -p "$d/.github"
+printf 'see #997\n' >"$d/.github/PULL_REQUEST_TEMPLATE.md"
+printf '.github/PULL_REQUEST_TEMPLATE.md\t1\nSECURITY.md\t1\n%s\t1\ndocs/g.md\t2\n' "$help_rel/a.txt" >"$d/want-rows"
 {
 	echo "# Baseline for scripts/helpcodes.sh: internal-code counts in user-facing text."
 	echo "# Generated by scripts/helpcodes.sh --update; do not edit. Check mode fails when"
@@ -225,7 +405,7 @@ if [ $? -ne 0 ]; then echo "FAIL update-cmp: --update rc!=0"; sed 's/^/    /' "$
 if cmp -s "$d/want-file" "$d/scripts/helpcodes-baseline.txt"; then echo "ok   update-cmp-baseline"; else
 	echo "FAIL update-cmp-baseline: baseline differs:"; diff "$d/want-file" "$d/scripts/helpcodes-baseline.txt" | sed 's/^/    /'; failed=$((failed + 1))
 fi
-want update-cmp-check 0 "$d" '^helpcodes: OK \(2 files, 3 codes in baseline\)$'
+want update-cmp-check 0 "$d" '^helpcodes: OK \(4 files, 5 codes in baseline\)$'
 
 # --- an over row lists at most 20 matches --------------------------------------
 d=$(mkfix cap)

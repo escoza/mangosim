@@ -131,8 +131,8 @@ before the WAL sync (db.go ~861; the commit is visible even on error, txn.go:599
 put that fails with HTTP 500 on an injected fsync EIO is already visible. The guest then
 re-sent it under the same op id and value, applying one logged write twice. The guest now
 sends each op id once: a failed or timed-out put ends as `kv.info` (unknown outcome) and any
-retry is a new op id. `TestPutErrorIsUnknownNotRetried` runs seed 4 (`-fs ext4`), seed 44
-(posix) and seed 4 with `-faultpick n0:1160=ok`; all three are clean and no op id is
+retry is a new op id. `TestPutErrorIsUnknownNotRetried` runs seed 4 (`-fs ext4`), seed 6
+(posix, seed 44 at stream layout 1) and seed 4 with `-faultpick n0:1160=ok`; all three are clean and no op id is
 invoked twice.
 
 No violation here is claimed to be a badger bug. The fault options were not tuned to hide

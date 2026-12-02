@@ -43,7 +43,7 @@ func TestReplayRecordedDiskModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, _, err := host.ParseTraceFile(raw)
+	h, _, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}

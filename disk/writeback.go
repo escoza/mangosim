@@ -37,6 +37,15 @@ type fsProfile struct {
 	name    string // flag, JSON and trace spelling
 	doc     string // one line for -fs's help
 	fixture string // probes/linux/testdata file the rules come from; "" = none (posix)
+	// syncCost: the fixed virtual time one fsync waits on the device when
+	// Mode.FsyncLat is 0 and no slow-disk window scales it (SyncBegin); 0 =
+	// none (posix, which keeps its zero-cost contract). It is a constant,
+	// not a draw, so it consumes no randomness. Invariant
+	// (TestSyncCostTable): a profile with a fixture has 0 < syncCost <=
+	// scaledLat(0, 2)/2 (1 ms), so the shortest slow-window fsync is never
+	// faster than a normal one. The value is provisional (docs/grounding.md
+	// D22): the measured fsync p50s sat at or above the 1 ms cap.
+	syncCost time.Duration
 	// fileSyncCommits: a successful fsync of a file also commits the
 	// namespace journal, so the file's new name is durable (row D1);
 	// false = only a directory fsync commits it. A profile does not set
@@ -266,12 +275,12 @@ var fsProfiles = [...]fsProfile{
 	FSPosix: {name: "posix", doc: "strict POSIX, stricter than Linux: a new name needs a dir fsync, un-fsynced data and names are never committed",
 		createSpace: true, renameSpace: true, drawPrefix: true},
 	FSExt4: {name: "ext4", doc: "ext4 data=ordered (kernels 6.1, 6.18, 7.2, measured): file fsync commits new names; with no fsync names commit after 5.1 s, data after 5 (10 past the durable page), 30 or 35 s (zeros or empty in between; a commit within 5 s of the write leaves the file empty); on a full disk a create or a rename fails only into a full directory block",
-		fixture: "d2-ext4.json", fileSyncCommits: true, commit: 5100 * time.Millisecond, data: 30 * time.Second, zeroSize: true, flusher: 5 * time.Second,
+		fixture: "d2-ext4.json", syncCost: time.Millisecond, fileSyncCommits: true, commit: 5100 * time.Millisecond, data: 30 * time.Second, zeroSize: true, flusher: 5 * time.Second,
 		early: 5 * time.Second, mapCommit: 5 * time.Second, late: 35 * time.Second,
 		torn: TornOrdered, sizeAhead: true, renameFlush: true, flight: 4 * time.Second, orderedPull: true, commitEnd: true,
 		drawPrefix: true, dirBlock: true},
 	FSXFS: {name: "xfs", doc: "XFS (kernels 6.1, 6.18, 7.2, measured): file fsync commits new names; with no fsync names commit after 30 or 32 s, data after 30 or 60 s (empty in between); on a full disk a rename never fails and a write lands nothing past its allocated blocks",
-		fixture: "d2-xfs.json", fileSyncCommits: true, commit: 30 * time.Second, data: 30 * time.Second,
+		fixture: "d2-xfs.json", syncCost: time.Millisecond, fileSyncCommits: true, commit: 30 * time.Second, data: 30 * time.Second,
 		late: 60 * time.Second, commitSlack: 2048 * time.Millisecond,
 		torn: TornOrdered, flight: 4 * time.Second, ioendCut: true,
 		createSpace: true},
@@ -449,6 +458,10 @@ func (fs *FS) landWriteback(in *Inode, t int64) {
 	}
 	fs.persistFile(in)
 	in.dur = snap
+	// Defensive (FS.loose): in is listed whenever this leaves it loose: snap
+	// is its data at the wakeup or the rename, so only a growing WriteAt moves
+	// the size past it, and that write's listLoose listed in (looseErr pins it).
+	fs.listLoose(in)
 	ss := int64(fs.mode.SectorSize)
 	for s := range dirty {
 		a, b := s*ss, (s+1)*ss
@@ -510,6 +523,10 @@ func minDue(a, b int64) int64 {
 //     does; under FsyncErrPosix the data stays dirty and the next fsync's
 //     syncErr returns EIO. Either way nothing of the file becomes durable.
 func (fs *FS) tick() {
+	if looseCheck != nil {
+		looseCheck(fs, false)
+		defer looseCheck(fs, false)
+	}
 	if fs.due == 0 {
 		return
 	}
@@ -694,36 +711,62 @@ func (fs *FS) commitAll(at int64) {
 				n = min(n, len(in.wbSnap))
 			}
 			in.dur = make([]byte, n)
+			// Defensive (FS.loose): in is listed whenever this leaves it loose:
+			// len(dur) == 0 < len(data) above kept it loose since the write that
+			// grew it, whose listLoose listed it (looseErr pins that write).
+			fs.listLoose(in)
 			fs.Stats.ZeroSized++
 		}
 	}
 	fs.commitSizes()
-	if p := fs.prof(); p.commitEnd || p.ioendCut {
-		// The size this commit carries for each file with an append still
-		// dirty (Inode.commitSize, ext4 only), set after the sizes so a
-		// logged truncate size counts as durable, and whether the file's
-		// own I/O was issued when the commit closed (Inode.syncCommit, ext4
-		// and xfs): an fsync that began at or before at (tick applies a due
-		// commit late, and SyncBegin does not tick, so a commit due before
-		// the fsync began may run with syncAt already set; syncAt is 1 for
-		// a fsync begun at 0), or a writeback in flight at at. On xfs an
-		// ioend of that I/O, once the I/O completed, logs its end as the
-		// size before iomap_finish_ioends ends writeback (xfs_end_ioend ->
-		// xfs_setfilesize -> xfs_trans_commit, fs/xfs/xfs_aops.c:164, :75,
-		// :79, :168 on 6.18.60; xfs_end_ioend_write :176, :76, :80, :180 on
-		// 7.2.15), so a log force then may make a page end inside the
-		// append durable, and syncOnly keeps tearOrdered's draws, as
-		// before syncOnly existed. Order-independent; no draw.
-		pg := fs.pageSize()
-		for _, in := range fs.inodes {
-			if !in.Dir && len(in.data) > len(in.dur) {
-				if p.commitEnd {
-					in.commitSize = min(int64(len(in.data)), (int64(len(in.dur))+pg-1)/pg*pg)
-				}
-				in.syncCommit = in.syncCommit || (in.syncAt != 0 && in.syncAt <= max(at, 1)) || fs.wbFlight(in, at)
+	var done func(visits int)
+	if commitCheck != nil {
+		done = commitCheck(fs, at)
+	}
+	n := fs.commitEnds(at)
+	if done != nil {
+		done(n)
+	}
+}
+
+// commitEnds is the end of commitAll under a profile with commitEnd or
+// ioendCut: the size the commit carries for each file with an append still
+// dirty (Inode.commitSize, ext4 only), set after the sizes so a logged
+// truncate size counts as durable, and whether the file's own I/O was
+// issued when the commit closed (Inode.syncCommit, ext4 and xfs): an fsync
+// that began at or before at (tick applies a due commit late, and SyncBegin
+// does not tick, so a commit due before the fsync began may run with syncAt
+// already set; syncAt is 1 for a fsync begun at 0), or a writeback in
+// flight at at. On xfs an ioend of that I/O, once the I/O completed, logs
+// its end as the size before iomap_finish_ioends ends writeback
+// (xfs_end_ioend -> xfs_setfilesize -> xfs_trans_commit,
+// fs/xfs/xfs_aops.c:164, :75, :79, :168 on 6.18.60; xfs_end_ioend_write
+// :176, :76, :80, :180 on 7.2.15), so a log force then may make a page end
+// inside the append durable, and syncOnly keeps tearOrdered's draws, as
+// before syncOnly existed. The files it marks are the regular files in
+// fs.inodes with data past the durable data, a subset of the size-loose
+// ones (Inode.sizeLoose), so it reads them off FS.loose after pruneLoose,
+// which leaves exactly the size-loose files in fs.inodes (commitAll's
+// commit, zero-size block and commitSizes list every file whose size they
+// change, listLoose): not every inode ever created. It returns the number
+// of inodes it visited, 0 under any other profile. Order-independent: each
+// mark reads and writes only its own file; no draw.
+func (fs *FS) commitEnds(at int64) int {
+	p := fs.prof()
+	if !p.commitEnd && !p.ioendCut {
+		return 0
+	}
+	n := fs.pruneLoose()
+	pg := fs.pageSize()
+	for _, in := range fs.loose {
+		if !in.Dir && len(in.data) > len(in.dur) {
+			if p.commitEnd {
+				in.commitSize = min(int64(len(in.data)), (int64(len(in.dur))+pg-1)/pg*pg)
 			}
+			in.syncCommit = in.syncCommit || (in.syncAt != 0 && in.syncAt <= max(at, 1)) || fs.wbFlight(in, at)
 		}
 	}
+	return n
 }
 
 // commitSizes makes every pending size (Inode.sizePend) durable, as the
@@ -759,6 +802,14 @@ func (fs *FS) commitSizes() {
 		if in.sizePend > 0 {
 			in.truncDur = in.truncSeq
 		}
+		// Defensive (FS.loose): in is listed whenever this leaves it loose: in
+		// was loose at an op since the last prune, and only pruneLoose (commit-
+		// Ends, after this) unlists. The truncate that logged the size need not
+		// be that op: it logs a size whenever it differs from durAtCommit, which
+		// a pending carry rename's snapshot can set off the durable size, so it
+		// can log one and leave in not loose; an earlier op that left in loose
+		// listed it (looseErr pins it).
+		fs.listLoose(in)
 		for s := (keep + ss - 1) / ss; (s+1)*ss <= in.sizePend; s++ {
 			if in.inHole(s*ss, (s+1)*ss) {
 				delete(in.dirty, s)
@@ -777,16 +828,70 @@ func (in *Inode) sizeLoose() bool {
 
 // pullLoose is the ordered-commit pull-in of a file fsync (rule 3 of
 // inFlight): the journal commit it just closed flushed the data of every
-// file whose size it carries, so each such file is marked in flight now. It
-// draws nothing; the marks are order-independent.
-func (fs *FS) pullLoose() {
+// file whose size it carries, so each such file is marked in flight now:
+// every regular file in fs.inodes with sizeLoose, unlinked ones included
+// (a crash before the unlink commits brings one back), read off FS.loose.
+// It returns the number of inodes it visited. It draws nothing; the marks
+// are order-independent.
+func (fs *FS) pullLoose() int {
+	if looseCheck != nil {
+		looseCheck(fs, true)
+	}
+	n := fs.pruneLoose()
 	t := max(fs.now(), 1) // 0 means none
-	for _, in := range fs.inodes {
-		if !in.Dir && in.sizeLoose() {
-			in.pullAt = t
-		}
+	for _, in := range fs.loose {
+		in.pullAt = t
+	}
+	return n
+}
+
+// listLoose puts file in on FS.loose if its size is not durable and it is
+// not listed yet. Every site that changes the length of in.data or in.dur,
+// or in.truncSeq or in.truncDur, calls it after the change, except the
+// ones that leave the size durable: persistFile (len(flushed) is
+// len(data), truncDur = truncSeq), Preload (data = dur) and Crash (which
+// empties the set). A directory is never size-loose (its data and dur stay
+// nil and its truncSeq 0: WriteAt and Truncate refuse it), so it is never
+// listed. It draws nothing.
+func (fs *FS) listLoose(in *Inode) {
+	if !in.looseListed && in.sizeLoose() {
+		in.looseListed = true
+		fs.loose = append(fs.loose, in)
 	}
 }
+
+// pruneLoose drops from FS.loose the members whose size is durable again
+// or that left fs.inodes, keeping the others in order, so FS.loose then
+// holds exactly the files the walk over fs.inodes would mark. It returns
+// the number of members it visited. It draws nothing.
+func (fs *FS) pruneLoose() int {
+	n, k := len(fs.loose), 0
+	for _, in := range fs.loose {
+		if fs.inodes[in.Ino] == in && in.sizeLoose() {
+			fs.loose[k] = in
+			k++
+		} else {
+			in.looseListed = false
+		}
+	}
+	clear(fs.loose[k:])
+	fs.loose = fs.loose[:k]
+	return n
+}
+
+// looseCheck, when set, sees fs at the start and end of every tick (pull
+// false: every op starts with one) and at the start of every pullLoose
+// (pull true). Only the package's tests set it (pullloose_test.go), to
+// check FS.loose against the walk over fs.inodes; nil in every other
+// build, where it costs a nil check per op.
+var looseCheck func(fs *FS, pull bool)
+
+// commitCheck, when set, sees fs in every commitAll after commitSizes,
+// before commitEnds, and the func it returns sees the number of inodes
+// commitEnds visited after it. Only the package's tests set it
+// (pullloose_test.go), to check commitEnds' marks against the walk over
+// fs.inodes it replaced; nil in every other build.
+var commitCheck func(fs *FS, at int64) func(visits int)
 
 // ownFlight reports whether file in's own I/O is in flight at now: its
 // periodic writeback is due within fsProfile.flight (rule 1 of inFlight),

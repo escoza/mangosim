@@ -254,7 +254,7 @@ Other knobs you are likely to want, set the same way:
 | `c.Net.ResetProb` | per-segment chance that the connection is reset (an RST to both ends) |
 | `c.Net.Partitions` | explicit partitions: `host.Partition{From: time.Second, To: 2 * time.Second, Side: []int{0}}` cuts node 0 off from all others; `OneWay: true` cuts only traffic leaving `Side` |
 | `c.Disk.LostFsyncProb` | per-fsync chance that an fsync returns success and persists nothing |
-| `c.Disk.ENOSPCProb` | per-call chance of `ENOSPC` on a call that allocates space |
+| `c.Disk.ENOSPCProb` | per-call chance of an injected `ENOSPC` on a write or fallocate that needs a new block, a mkdir, and a create or rename as the `-fs` profile lets a full disk fail them |
 | `c.Disk.FsyncErr` | what a failed fsync does: `disk.FsyncErrPosix` (the default; the data stays dirty) or `disk.FsyncErrLinux` (a retry succeeds without the data), from `go.escoza.com/mangosim/disk` |
 | `c.Disk.FileSyncCommitsJournal` | ext4-like: an fsync of a file also makes pending creates, renames and unlinks durable |
 | `c.SlowDisks` | `host.SlowDisk{Node, At, Dur, Factor}` multiplies that node's fsync latency by `Factor` in `[At, At+Dur)` |
@@ -313,7 +313,7 @@ s.Check = append(s.Check, func(r *sim.Result) []string { return []string{"keep t
 mangosim test . -run '^TestCounter$' -seeds 7:7
 ```
 
-The seed is then reported as violating with `keep trace`, and `mangosim-out/<name>/fail/7/trace.txt` holds its trace. A check reads the finished run and changes nothing in it. Inside a check, `r.Trace` holds the same text, so `bytes.Count(r.Trace, []byte("disk crash:"))` counts the crashes a seed traced.
+The seed is then reported as violating with `keep trace`, and `mangosim-out/<name>/fail/7/trace.txt` holds its trace. A check reads the finished run and changes nothing in it. Inside a check, `r.Trace` holds the same text, and `r.DiskCrashes` ([stable](compatibility.md#go-packages)) counts the disk crashes a seed ran: one per `disk crash:` line in `r.Trace`.
 
 **`mangosim sweep` seeds.** `mangosim sweep` (the built-in Raft sweep, not `mangosim test`) bounds each seed's wall time with `-seed-timeout` (default 10m0s; `0` turns it off). A seed past it is recorded as errored with a reason that starts with `wall limit:` and listed in `shard.json` as `wall_limit_seeds`. The limit is checked between scheduler steps, so a guest that does not yield is not bounded by it; `-seed-timeout-preempt` also stops a spinning guest, making it about 1.5-1.9x slower (kv 1.52x, raft 1.87x), and its stops start with `timeout:`.
 
@@ -321,48 +321,47 @@ The seed is then reported as violating with `keep trace`, and `mangosim-out/<nam
 
 - *Install.* `mangosim` comes from a release binary, from `go install go.escoza.com/mangosim/cmd/mangosim@latest`, or from a checkout with `go install ./cmd/mangosim`, the line the quickstart runs. On a first run `go` prints `go: downloading ...` lines; otherwise there is no output. The binary lands in `$(go env GOBIN)`, or in `$(go env GOPATH)/bin` when `GOBIN` is not set, which is often not on your `PATH`. Put that directory first on `PATH` for this shell (and in your shell profile to keep it). The last line prints the installed binary's path, in one of the two directories above. It goes first, not last, so that an older `mangosim` already on `PATH` does not win: if `command -v mangosim` prints another path, that is what would run.
 - *The example.* Node 0 is the server; nodes 1 and 2 are clients that charge an account and retry on timeout. The server keeps an idempotency-key store, so a retried charge must take effect only once. Every run injects one network partition and one kill and restart of a client, at times the seed picks. The first run is the service with the bug fixed, run once for each of 50 seeds. A seed decides network delays, which node runs next, and when the faults fire.
-- *The planted bug.* It is off by default so that `go test ./...` stays green. `go test`'s own output comes first; the summary `mangosim` prints at the end is the part to read. 13 of the 50 seeds are violating: the check "no idempotency key is charged twice" failed. Each violating seed gets its own lines: what broke, a `replay:` command and a `view:` command. (The `httpretry-fixed` block is the run from step 2: the fixed test runs here too.) The seed list in the quickstart is trimmed: the real output lists more violating seeds (five in the run shown) before the `... and 8 more` line.
-- *The replay.* Copy the `replay:` line of the first violating seed in your own output and run it. (That is seed 2 in the run shown; built by another Go, it is another seed.) The line starts with `cd` and uses absolute paths, so it works from any directory. `mangosim replay mangosim-out/httpretry-buggy/fail/2/trace.txt` runs the same replay. If you see "DIFFERS" or "refusing to replay" instead, the run did not reproduce: see [replay](concepts.md#replay).
+- *The planted bug.* It is off by default so that `go test ./...` stays green. `go test`'s own output comes first; the summary `mangosim` prints at the end is the part to read. 25 of the 50 seeds are violating: the check "no idempotency key is charged twice" failed. Each violating seed gets its own lines: what broke, a `replay:` command and a `view:` command. (The `httpretry-fixed` block is the run from step 2: the fixed test runs here too.) The seed list in the quickstart is trimmed: the real output lists more violating seeds (five in the run shown) before the `... and 20 more` line.
+- *The replay.* Copy the `replay:` line of the first violating seed in your own output and run it. (That is seed 4 in the run shown; built by another Go, it is another seed.) The line starts with `cd` and uses absolute paths, so it works from any directory. `mangosim replay mangosim-out/httpretry-buggy/fail/4/trace.txt` runs the same replay. If you see "DIFFERS" or "refusing to replay" instead, the run did not reproduce: see [replay](concepts.md#replay).
 - *The viewer.* `trace.html` is one self-contained file: no server, no network. It draws one lane per node, the TCP segments between them as rungs from lane to lane, and the faults, and a click on a mark takes you to its trace line. Its invariant boxes come from the built-in Raft checks, so for this trace they say "NOT CHECKED: no raft events in this trace".
 
-In the run shown, seed 2 charged the key `c1-pay-2` four times. The server's log in its trace shows it:
+In the run shown, seed 4 charged the key `c1-pay-2` three times. The server's log in its trace shows it:
 
 ```sh
-grep -n "c1-pay-2" mangosim-out/httpretry-buggy/fail/2/trace.txt
+grep -n "c1-pay-2" mangosim-out/httpretry-buggy/fail/4/trace.txt
 ```
 
 ```
-137:1.412216504 n0.0  | EV effect id=c1-pay-2
-138:1.412882266 n0.0  | EV effect id=c1-pay-2
-139:1.414110612 n0.0  | EV effect id=c1-pay-2
-140:1.417784050 n0.0  | EV effect id=c1-pay-2
-153:2.019843780 n1.0  | EV ack id=c1-pay-2
+68:0.457973037 n0.0  | EV effect id=c1-pay-2
+70:0.463317322 n0.0  | EV effect id=c1-pay-2
+72:0.466707743 n0.0  | EV effect id=c1-pay-2
+75:0.470761291 n1.0  | EV ack id=c1-pay-2
 ```
 
 The numbers on the left are **virtual time** in seconds; `n0.0` is node 0 in its first life. A few lines above them, the trace shows why:
 
 ```
-0.000000000 sim   plan partition [1] 285.701873ms..1.377948104s
+0.000000000 sim   plan partition [0] 147.796637ms..426.973037ms
 ...
-1.281739395 net   held FIN n1->n0 by partition until 1.377948104s
-1.379085164 net   conn=15 SYN arrived at n0:8080
+0.373945692 net   held FIN n1->n0 by partition until 426.973037ms
+0.427735542 n1.0  dial n0:8080 conn=8 fd=8 syn@436.409603ms
+0.427973037 net   conn=4 deliver 144B 008bef96 to n0.0
 ...
-1.382216504 net   conn=7 deliver 144B 008bef96 to n0.0
-1.382882266 net   conn=6 deliver 144B 008bef96 to n0.0
-1.384110612 net   conn=5 deliver 144B 008bef96 to n0.0
-1.387784050 net   conn=11 deliver 144B 008bef96 to n0.0
+0.433317322 net   conn=6 deliver 144B 008bef96 to n0.0
+...
+0.436707743 net   conn=8 deliver 144B 008bef96 to n0.0
 ```
 
-A partition cut node 1 off from 0.29 s to 1.38 s. Its client timed out and retried the same payment on several connections. When the partition healed, four copies of the same 144-byte request (same hash `008bef96`) reached the server within 6 ms. The buggy handler looks the key up, releases the lock, and only then charges and records it, so all four found no record and all four charged.
+A partition cut node 0, the server, off from 0.15 s to 0.43 s. Client 1 timed out and retried the same payment on several connections. When the partition healed, three copies of the same 144-byte request (same hash `008bef96`) reached the server within 9 ms. The buggy handler looks the key up, releases the lock, and only then charges and records it, so all three found no record and all three charged.
 
 **What is in `mangosim-out/`.** After the quickstart's two runs:
 
 ```
 mangosim-out/httpretry-buggy/summary.jsonl         one record per seed
 mangosim-out/httpretry-buggy/shard.json            totals, written last
-mangosim-out/httpretry-buggy/fail/2/trace.txt      the trace, with a header that pins the build
-mangosim-out/httpretry-buggy/fail/2/report.txt     the violations and the replay and view commands
-mangosim-out/httpretry-buggy/fail/2/faults.json    the faults planned for this seed
+mangosim-out/httpretry-buggy/fail/4/trace.txt      the trace, with a header that pins the build
+mangosim-out/httpretry-buggy/fail/4/report.txt     the violations and the replay and view commands
+mangosim-out/httpretry-buggy/fail/4/faults.json    the faults planned for this seed
 mangosim-out/httpretry-fixed/                      the same files for the fixed test from step 2 (no fail/ directory: no seed failed)
 mangosim-out/.gitignore                            the single line "*", so a git repository leaves the sweep out of git status (written when it is missing; a file that is there is kept)
 ```

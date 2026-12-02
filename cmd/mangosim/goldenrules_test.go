@@ -104,11 +104,11 @@ var goldenRuleCases = []goldenRuleCase{
 	{"bench-rate", "bench", `x  12.5`, `x  12.5`, "key is bench without the slash: outside the prefix"},
 
 	// bench-verdict: a measured target's line ends with its rate, two spaces and MET or NOT MET.
-	{"bench-verdict", "bench/kv", `S1  kv >=15 seeds/s/core at j=1: 12.5  MET`, `S1  kv >=15 seeds/s/core at j=1: RATE  VERDICT`, "a met target"},
-	{"bench-verdict", "bench/kv", `S2  net-bound slowdown <=3x: 2.5x  NOT MET`, `S2  net-bound slowdown <=3x: RATE  VERDICT`, "a ratio's x and NOT MET"},
-	{"bench-verdict", "bench/kv", `S1  raft >=1 seeds/s/core at j=1: 3  MET`, `S1  raft >=1 seeds/s/core at j=1: RATE  VERDICT`, "an integer, no x"},
-	{"bench-verdict", "bench/kv", "S1  kv >=15 seeds/s/core at j=1: 12.5  MET\nS2  kv >=25 seeds/s/core at j=1: 0.5  NOT MET\ntail", "S1  kv >=15 seeds/s/core at j=1: RATE  VERDICT\nS2  kv >=25 seeds/s/core at j=1: RATE  VERDICT\ntail", "every verdict line, not the first only"},
-	{"bench-verdict", "bench/kv", `S1  raft >=0.5 seeds/s/core at j=1: not measured  NOT MEASURED`, `S1  raft >=0.5 seeds/s/core at j=1: not measured  NOT MEASURED`, "an unmeasured target"},
+	{"bench-verdict", "bench/kv", `floor        kv >=15 seeds/s/core at j=1: 12.5  MET`, `floor        kv >=15 seeds/s/core at j=1: RATE  VERDICT`, "a met target"},
+	{"bench-verdict", "bench/kv", `stretch goal net-bound slowdown <=3x: 2.5x  NOT MET`, `stretch goal net-bound slowdown <=3x: RATE  VERDICT`, "a ratio's x and NOT MET"},
+	{"bench-verdict", "bench/kv", `floor        raft >=1 seeds/s/core at j=1: 3  MET`, `floor        raft >=1 seeds/s/core at j=1: RATE  VERDICT`, "an integer, no x"},
+	{"bench-verdict", "bench/kv", "floor        kv >=15 seeds/s/core at j=1: 12.5  MET\nstretch goal kv >=25 seeds/s/core at j=1: 0.5  NOT MET\ntail", "floor        kv >=15 seeds/s/core at j=1: RATE  VERDICT\nstretch goal kv >=25 seeds/s/core at j=1: RATE  VERDICT\ntail", "every verdict line, not the first only"},
+	{"bench-verdict", "bench/kv", `floor        raft >=0.5 seeds/s/core at j=1: not measured  NOT MEASURED`, `floor        raft >=0.5 seeds/s/core at j=1: not measured  NOT MEASURED`, "an unmeasured target"},
 	{"bench-verdict", "bench/kv", `S1: 12.5 MET`, `S1: 12.5 MET`, "one space before MET"},
 	{"bench-verdict", "bench/kv", `S1: 12.5x  MET (slow)`, `S1: 12.5x  MET (slow)`, "text after MET: not at line end"},
 	{"bench-verdict", "bench/kv", `S1: 12.50  MET`, `S1: RATE  VERDICT`, "two digits after the dot in the rate"},

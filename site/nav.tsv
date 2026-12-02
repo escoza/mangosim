@@ -3,7 +3,7 @@
 # /mangosim/docs/, . for the docs home), label (sidebar text when it differs from the page title, else -),
 # cut (headings of sections left off the site, separated by |, else -).
 # A slug that is the parent of other slugs is a page with children (examples, compatibility, developers), folded in the sidebar until opened; a folder
-# that is no page (guide/) only groups URLs.
+# that is no page (guide/) groups URLs; gen.py gives it an index page that lists its pages in order.
 docs/README.md	.	-	Pages in docs/|Files outside docs/ that a user meets
 -	-	Get started	-
 docs/quickstart.md	quickstart	-	-

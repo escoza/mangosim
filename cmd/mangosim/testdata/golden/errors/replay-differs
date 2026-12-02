@@ -1,17 +1,17 @@
 exit 3
 --- stdout
-seed=3 trace_sha256=167307f8272eea72da56d545f0f6a1aa64169c1355f7262dff5aeed44d6bcac7 lines=4278 steps=2579 virt=8s wall=WALL
-  ops=473 ok_w=94 ok_r=102 info=102 fail=175 terms=3 max_index=136 dumps=0 lin=Illegal VIOLATIONS=133: state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n1.1 | state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n2.1 | state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n0.1
-  VIOLATION state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n1.1
-  VIOLATION state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n2.1
-  VIOLATION state machine safety: index 5 applied as (t2,2948179a) by n1.0 and (t3,2948179a) by n0.1
-  VIOLATION state machine safety: index 7 applied as (t2,9ad7d83b) by n1.0 and (t3,7f6b3c8c) by n1.1
-  VIOLATION state machine safety: index 7 applied as (t2,9ad7d83b) by n1.0 and (t3,7f6b3c8c) by n2.1
-  VIOLATION state machine safety: index 7 applied as (t2,9ad7d83b) by n1.0 and (t3,7f6b3c8c) by n0.1
-  VIOLATION state machine safety: index 9 applied as (t2,118e0edd) by n1.0 and (t3,a37a508c) by n1.1
-  VIOLATION state machine safety: index 9 applied as (t2,118e0edd) by n1.0 and (t3,a37a508c) by n0.1
-  VIOLATION state machine safety: index 10 applied as (t2,b78f4427) by n1.0 and (t3,37ce3ef0) by n1.1
-  VIOLATION state machine safety: index 10 applied as (t2,b78f4427) by n1.0 and (t3,37ce3ef0) by n0.1
-  ... and 123 more violations
-  replay: trace DIFFERS from $SCRATCH/edited-trace.txt (hash 167307f8272eea72da56d545f0f6a1aa64169c1355f7262dff5aeed44d6bcac7 vs a7803b607e17c5732b6f2ae45272d541412e1c34431abefd1a1da261c700f764): the run is not deterministic
+seed=15 trace_sha256=528271dc778f091441560bb0f742a037403d00eb719a30a8e59aa467b39fdac1 lines=4534 steps=2853 virt=8s wall=WALL
+  ops=417 ok_w=118 ok_r=116 info=71 fail=112 terms=2 max_index=219 dumps=0 lin=Illegal VIOLATIONS=51: state machine safety: index 184 applied as (t2,ad97241d) by n0.0 and (t3,4f4a9203) by n0.1 | state machine safety: index 185 applied as (t2,876b4924) by n0.0 and (t3,0d618eba) by n0.1 | state machine safety: index 184 applied as (t2,ad97241d) by n0.0 and (t3,4f4a9203) by n1.1
+  VIOLATION state machine safety: index 184 applied as (t2,ad97241d) by n0.0 and (t3,4f4a9203) by n0.1
+  VIOLATION state machine safety: index 185 applied as (t2,876b4924) by n0.0 and (t3,0d618eba) by n0.1
+  VIOLATION state machine safety: index 184 applied as (t2,ad97241d) by n0.0 and (t3,4f4a9203) by n1.1
+  VIOLATION state machine safety: index 185 applied as (t2,876b4924) by n0.0 and (t3,0d618eba) by n1.1
+  VIOLATION state machine safety: index 184 applied as (t2,ad97241d) by n0.0 and (t3,4f4a9203) by n2.1
+  VIOLATION state machine safety: index 185 applied as (t2,876b4924) by n0.0 and (t3,0d618eba) by n2.1
+  VIOLATION state machine safety: index 189 applied as (t2,2b7d653b) by n0.0 and (t3,a584e10e) by n0.1
+  VIOLATION state machine safety: index 189 applied as (t2,2b7d653b) by n0.0 and (t3,a584e10e) by n2.1
+  VIOLATION state machine safety: index 189 applied as (t2,2b7d653b) by n0.0 and (t3,a584e10e) by n1.1
+  VIOLATION state machine safety: index 192 applied as (t2,7b68f7a9) by n0.0 and (t3,2948179a) by n0.1
+  ... and 41 more violations
+  replay: trace DIFFERS from $SCRATCH/edited-trace.txt (hash 528271dc778f091441560bb0f742a037403d00eb719a30a8e59aa467b39fdac1 vs 4ca1ec6f29f8964b7c6258c14cb34a0151ad56eee0ca72c922f2a3d43c26e316): the run is not deterministic
 --- stderr

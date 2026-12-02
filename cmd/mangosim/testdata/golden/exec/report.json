@@ -34,7 +34,7 @@
           "class": "pass",
           "virtual_ns": 0,
           "wall_ns": 0,
-          "trace_sha256": "2b7bccd982560d20ba2cb6ce7cf65a8b2cac3e1afe6dabbf7712e171429b953b",
+          "trace_sha256": "5f990822335e4c64b5beb0490a93c793436bb4de71e181bef5fb18fb7583836b",
           "net": "in-guest fake, no faults"
         },
         {
@@ -43,7 +43,7 @@
           "class": "pass",
           "virtual_ns": 0,
           "wall_ns": 0,
-          "trace_sha256": "2b7bccd982560d20ba2cb6ce7cf65a8b2cac3e1afe6dabbf7712e171429b953b",
+          "trace_sha256": "5f990822335e4c64b5beb0490a93c793436bb4de71e181bef5fb18fb7583836b",
           "net": "in-guest fake, no faults"
         },
         {
@@ -52,7 +52,7 @@
           "class": "pass",
           "virtual_ns": 0,
           "wall_ns": 0,
-          "trace_sha256": "2b7bccd982560d20ba2cb6ce7cf65a8b2cac3e1afe6dabbf7712e171429b953b",
+          "trace_sha256": "5f990822335e4c64b5beb0490a93c793436bb4de71e181bef5fb18fb7583836b",
           "net": "in-guest fake, no faults"
         },
         {
@@ -61,7 +61,7 @@
           "class": "pass",
           "virtual_ns": 0,
           "wall_ns": 0,
-          "trace_sha256": "2b7bccd982560d20ba2cb6ce7cf65a8b2cac3e1afe6dabbf7712e171429b953b",
+          "trace_sha256": "5f990822335e4c64b5beb0490a93c793436bb4de71e181bef5fb18fb7583836b",
           "net": "in-guest fake, no faults"
         },
         {
@@ -70,7 +70,7 @@
           "class": "pass",
           "virtual_ns": 0,
           "wall_ns": 0,
-          "trace_sha256": "2b7bccd982560d20ba2cb6ce7cf65a8b2cac3e1afe6dabbf7712e171429b953b",
+          "trace_sha256": "5f990822335e4c64b5beb0490a93c793436bb4de71e181bef5fb18fb7583836b",
           "net": "in-guest fake, no faults"
         },
         {
@@ -79,7 +79,7 @@
           "class": "pass",
           "virtual_ns": 0,
           "wall_ns": 0,
-          "trace_sha256": "2b7bccd982560d20ba2cb6ce7cf65a8b2cac3e1afe6dabbf7712e171429b953b",
+          "trace_sha256": "5f990822335e4c64b5beb0490a93c793436bb4de71e181bef5fb18fb7583836b",
           "net": "in-guest fake, no faults"
         }
       ]
@@ -87,101 +87,117 @@
     {
       "name": "TestTCPEcho",
       "rollup": "fault-fail",
-      "reason": "3 of 6 seeds fail only under faults: fails under faults (3 net-drop, 1 net-reset injected), passes with faults off at this seed",
+      "reason": "5 of 6 seeds fail only under faults: fails under faults (7 net-drop, 1 net-reset injected), passes with faults off at this seed",
       "tag": "fault-surfaced",
       "failing_seeds": [
+        1,
         2,
-        3,
-        5
+        4,
+        5,
+        6
       ],
-      "replay": "mangosim replay $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/trace.txt",
+      "replay": "mangosim replay $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/trace.txt",
       "seeds": [
         {
           "test": "TestTCPEcho",
           "seed": 1,
-          "class": "pass",
-          "virtual_ns": 3920577375,
+          "class": "fault-fail",
+          "reason": "fails under faults (7 net-drop, 1 net-reset injected), passes with faults off at this seed",
+          "virtual_ns": 1988972866,
           "wall_ns": 0,
-          "trace_sha256": "433a056d75fe0e94567a8f796ee546abfb00d09f3fc1c93d182a06a1d4ad31cd",
-          "faults_injected": 10,
+          "trace_sha256": "682949c0eab9b92ff3ec3469a25f38e70e8c4959035b374c2bc3f039b9760597",
+          "trace": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/trace.txt",
+          "replay": "mangosim replay $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/trace.txt",
+          "fault_plan": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/faults.json",
+          "faults_injected": 8,
           "net": "in-guest fake, no faults",
-          "fault_kinds": "10 net-drop"
+          "fault_kinds": "7 net-drop, 1 net-reset",
+          "baseline": "pass",
+          "tag": "fault-surfaced",
+          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
         },
         {
           "test": "TestTCPEcho",
           "seed": 2,
           "class": "fault-fail",
-          "reason": "fails under faults (3 net-drop, 1 net-reset injected), passes with faults off at this seed",
-          "virtual_ns": 1210542031,
+          "reason": "fails under faults (6 net-drop, 1 net-loss injected), passes with faults off at this seed",
+          "virtual_ns": 2147089807,
           "wall_ns": 0,
-          "trace_sha256": "dc06680ce7a5edf37073348fdfd906b21db0474a036df4d8394eab13b3f49246",
+          "trace_sha256": "a8fd5451346cd05766d47178c473ff05d20345f68dc9d42888fca2af2ca384c4",
           "trace": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/trace.txt",
           "replay": "mangosim replay $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/trace.txt",
           "fault_plan": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/faults.json",
-          "faults_injected": 4,
+          "faults_injected": 7,
           "net": "in-guest fake, no faults",
-          "fault_kinds": "3 net-drop, 1 net-reset",
+          "fault_kinds": "6 net-drop, 1 net-loss",
           "baseline": "pass",
           "tag": "fault-surfaced",
-          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
+          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
         },
         {
           "test": "TestTCPEcho",
           "seed": 3,
-          "class": "fault-fail",
-          "reason": "fails under faults (4 net-drop, 1 net-reset injected), passes with faults off at this seed",
-          "virtual_ns": 1243599807,
+          "class": "pass",
+          "virtual_ns": 3906053050,
           "wall_ns": 0,
-          "trace_sha256": "1e24f3e11e5b3a85bc5325c894d748f1f6bab1a311463e7fddcd70f16a5f6584",
-          "trace": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/3/trace.txt",
-          "replay": "mangosim replay $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/3/trace.txt",
-          "fault_plan": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/3/faults.json",
-          "faults_injected": 5,
+          "trace_sha256": "078ff5dbe280d621b98274f20fe9fa95b8863a9cf98e315b1b24eeec2c1bdb56",
+          "faults_injected": 11,
           "net": "in-guest fake, no faults",
-          "fault_kinds": "4 net-drop, 1 net-reset",
-          "baseline": "pass",
-          "tag": "fault-surfaced",
-          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/3/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/3/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
+          "fault_kinds": "11 net-drop"
         },
         {
           "test": "TestTCPEcho",
           "seed": 4,
-          "class": "pass",
-          "virtual_ns": 3696814634,
+          "class": "fault-fail",
+          "reason": "fails under faults (4 net-drop, 1 net-loss injected), passes with faults off at this seed",
+          "virtual_ns": 1435827814,
           "wall_ns": 0,
-          "trace_sha256": "e3f4019c1358ec21ee81d959ea624c397e7d9b9e317202277fc5c60621a5ce6e",
-          "faults_injected": 9,
+          "trace_sha256": "a4b2636f8f695a0a965837699b7ed4d9cea7407edaa120d77c058759cf0d35fc",
+          "trace": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/4/trace.txt",
+          "replay": "mangosim replay $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/4/trace.txt",
+          "fault_plan": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/4/faults.json",
+          "faults_injected": 5,
           "net": "in-guest fake, no faults",
-          "fault_kinds": "9 net-drop"
+          "fault_kinds": "4 net-drop, 1 net-loss",
+          "baseline": "pass",
+          "tag": "fault-surfaced",
+          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/4/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/4/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
         },
         {
           "test": "TestTCPEcho",
           "seed": 5,
           "class": "fault-fail",
-          "reason": "fails under faults (5 net-drop, 1 net-reset injected), passes with faults off at this seed",
-          "virtual_ns": 1568376674,
+          "reason": "fails under faults (1 net-reset injected), passes with faults off at this seed",
+          "virtual_ns": 236969859,
           "wall_ns": 0,
-          "trace_sha256": "eded3365018f087c349f062c6a02f07aa47598e51de99198488af749a4f8fd4f",
+          "trace_sha256": "97d9c088ff0ca1576f121d81be43104c2662ff58805f9bdbecdd0f13424daef7",
           "trace": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/5/trace.txt",
           "replay": "mangosim replay $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/5/trace.txt",
           "fault_plan": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/5/faults.json",
-          "faults_injected": 6,
+          "faults_injected": 1,
           "net": "in-guest fake, no faults",
-          "fault_kinds": "5 net-drop, 1 net-reset",
+          "fault_kinds": "1 net-reset",
           "baseline": "pass",
           "tag": "fault-surfaced",
-          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/5/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/5/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
+          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/5/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/5/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
         },
         {
           "test": "TestTCPEcho",
           "seed": 6,
-          "class": "pass",
-          "virtual_ns": 5021194023,
+          "class": "fault-fail",
+          "reason": "fails under faults (1 net-reset injected), passes with faults off at this seed",
+          "virtual_ns": 24237435,
           "wall_ns": 0,
-          "trace_sha256": "ad83227d08671fa7afbcad37475e3fb1bca13b4c7ac5a06501c5f77cf138e022",
-          "faults_injected": 16,
+          "trace_sha256": "201c80b4409461a9f9d190ace81d8628b50e9351fbcb898afe2e28ef1fe5e3f1",
+          "trace": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/6/trace.txt",
+          "replay": "mangosim replay $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/6/trace.txt",
+          "fault_plan": "$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/6/faults.json",
+          "faults_injected": 1,
           "net": "in-guest fake, no faults",
-          "fault_kinds": "16 net-drop"
+          "fault_kinds": "1 net-reset",
+          "baseline": "pass",
+          "tag": "fault-surfaced",
+          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/6/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/6/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
         }
       ]
     }

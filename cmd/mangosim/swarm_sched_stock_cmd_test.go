@@ -56,7 +56,7 @@ func TestShrinkSwarmSchedOnStockGuest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := host.ParsePlan(b)
+	p, _, err := host.ParsePlan(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestNightlySwarmSchedOnStockGuest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, _, err := host.ParseTraceFile(tb)
+	h, _, err := host.ReadTraceFile(tb, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestNightlySwarmSchedOnStockGuest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := host.ParsePlan(fb)
+	p, _, err := host.ParsePlan(fb)
 	if err != nil {
 		t.Fatal(err)
 	}

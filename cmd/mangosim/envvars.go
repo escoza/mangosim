@@ -25,7 +25,8 @@ type envSetting struct {
 var envSettings = []envSetting{
 	{"MANGOSIM_ALLOW_UDP", envExperimental, "sim.Run: run a guest whose own code calls UDP APIs"},
 	{"MANGOSIM_BUILD_VERBOSE", envExperimental, "sim.Run: print the guest build's go command and output"},
-	{"MANGOSIM_CACHE", envExperimental, "sim.Run: the wazero compile cache dir (off for none)"},
+	{"MANGOSIM_CACHE", envExperimental, "exec and sim.Run: the wazero compile cache dir (off for none)"},
+	{"MANGOSIM_CACHE_MAX", envExperimental, "exec: the compile cache size cap in bytes per wazero version"},
 	{"MANGOSIM_CLOCK_CHARGE", envExperimental, "exec: mean virtual time charged per clock read"},
 	{"MANGOSIM_CLOCK_PHASE", envExperimental, "exec: realtime clock start, none or seed"},
 	{"MANGOSIM_DATA", envInternal, "viewer: the HTML placeholder the trace data replaces; not an environment variable"},

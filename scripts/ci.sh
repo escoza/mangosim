@@ -22,7 +22,8 @@
 #   lint        ./lint.sh: gofmt, go vet, the code checks and the text guards.
 #   test        go test -short over `go list ./...` minus host and cmd/mangosim. The list fails
 #               closed: a failed go list, a host or cmd/mangosim package that is not in it, or
-#               nothing left, fails the job before any test runs.
+#               nothing left, fails the job before any test runs. It writes coverage.out (the
+#               workflow uploads it to codecov), the only job that does.
 #   test-host   go test ./host/ alone: its test binary peaks near 7 GB, so nothing shares the job.
 #   test-cmd-1, test-cmd-2, test-cmd-3  go test ./cmd/mangosim/, the slowest package after host,
 #               in three round-robin shards of its sorted top-level tests (`go test -list .`,
@@ -98,7 +99,7 @@ job_test() {
 	rest=$(grep -vxF -e "$host" -e "$cmd" <<<"$pkgs" || true)
 	[ -n "$rest" ] || fail "test: go list ./... holds nothing besides $host and $cmd"
 	# shellcheck disable=SC2086 # one package path per word, which is the form go test takes
-	go test -short -timeout 25m -count=1 $rest
+	go test -short -timeout 25m -count=1 -coverprofile=coverage.out $rest
 }
 
 job_test_host() { go test -timeout 25m -count=1 ./host/; }
@@ -132,8 +133,10 @@ job_pin() {
 }
 
 job_quickstart() {
-	# The docs' own lines, held to the docs by scripts/ci_test.sh, with a check after each line
-	# whose failure the shell drops.
+	# The docs' own lines, held to the docs by quickstart_docs_check of scripts/quickstart_docs_lib.sh
+	# (lint.sh's quickstart-docs section and the quickstart-docs row of scripts/ci_test.sh), which
+	# reads exactly the lines between this function's { and its }, with a check after each line whose
+	# failure the shell drops.
 	go install ./cmd/mangosim
 	# The PATH line's export drops the rc of a failed `go env GOPATH` (and puts /bin first, where
 	# another go may sit): read it here first, and the mangosim found must be the one installed.

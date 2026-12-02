@@ -20,8 +20,9 @@ package codecheck
 // TestStableFormats prints the trace-header prefix, the plan's format and
 // version, and one line per JSON field of Header and Plan and of every type
 // they reach (key, Go type, every json tag option), plus each method that
-// replaces encoding/json's default encoding or decoding of a reached type
-// (jsonHooks), and compares it with formats.txt.
+// replaces encoding/json's default encoding or decoding of a reached type,
+// its own or promoted from an embedded struct (jsonHooks), and compares it
+// with formats.txt.
 //
 // Regenerate (only to record a deliberate change, which the reviewer reads):
 //
@@ -608,13 +609,47 @@ func hasType(p *pkgInfo, name string) bool {
 	return ts != nil
 }
 
-// hasMethod reports whether p declares method m on type name.
+// hasMethod reports whether type name of p has method m: declared on it in
+// p, or promoted from an embedded struct of p at any depth, embedded by value
+// or through a pointer. A named field's type promotes nothing, and an
+// embedded type of another package is not walked (p does not hold its
+// declaration). As before, the receiver's pointerness is not compared.
 func hasMethod(p *pkgInfo, name, m string) bool {
+	return typeHasMethod(p, name, m, map[string]bool{})
+}
+
+// typeHasMethod is hasMethod over the types already visited: an embedding
+// cycle (through a pointer) visits each type once.
+func typeHasMethod(p *pkgInfo, name, m string, seen map[string]bool) bool {
+	if seen[name] {
+		return false
+	}
+	seen[name] = true
 	for _, f := range p.Files {
 		for _, d := range f.Decls {
 			if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == m && recvName(fd) == name {
 				return true
 			}
+		}
+	}
+	ts, _ := findType(p, name)
+	if ts == nil {
+		return false
+	}
+	st, ok := ts.Type.(*ast.StructType)
+	if !ok {
+		return false
+	}
+	for _, fl := range st.Fields.List {
+		if len(fl.Names) > 0 { // a named field: its type's methods are not promoted
+			continue
+		}
+		e := fl.Type
+		if se, ok := e.(*ast.StarExpr); ok { // *T embeds T
+			e = se.X
+		}
+		if id, ok := e.(*ast.Ident); ok && typeHasMethod(p, id.Name, m, seen) {
+			return true
 		}
 	}
 	return false
@@ -628,9 +663,10 @@ type formatRef struct {
 
 // stableFormats is the formats golden text: the constants, then one line per
 // JSON field of each root and of every module type it reaches, breadth first
-// from the roots in field order. A type with a jsonHooks method says so; for
-// PlanGen-style types (a JSON hook and a wire struct named <type>JSON, first
-// letter lower) the wire struct is walked too.
+// from the roots in field order. A type with a jsonHooks method of its own or
+// promoted from an embedded struct says so; for PlanGen-style types (a JSON
+// hook and a wire struct named <type>JSON, first letter lower) the wire
+// struct is walked too.
 func stableFormats(tr tree, dir string, roots, consts []string) (string, error) {
 	p := tr[dir]
 	if p == nil {
@@ -821,7 +857,7 @@ func TestTraceHeaderReaders(t *testing.T) {
 	}
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("files spelling %q: %v, want %v: read a trace header through host.ParseTraceFile or host.CheckTraceVersion", headerMagic, got, want)
+		t.Errorf("files spelling %q: %v, want %v: read a trace header through host.ReadTraceFile or host.CheckTraceVersion", headerMagic, got, want)
 	}
 }
 
@@ -1382,6 +1418,13 @@ func TestStableFormatsFixtures(t *testing.T) {
 	if err != nil || got != formatFixtureGolden {
 		t.Fatalf("stableFormats(formatFixture) = %v\n%s\nwant\n%s", err, got, formatFixtureGolden)
 	}
+	// base is formatFixture's Base, which Plan embeds; durJSON is Dur's hook;
+	// textM is a text hook on the receiver.
+	const (
+		base    = "type Base struct {\n\tB int " + "`json:\"b\"`" + "\n}\n"
+		durJSON = "func (x Dur) MarshalJSON() ([]byte, error) { return nil, nil }\n"
+		textM   = "func (%s) MarshalText() ([]byte, error) { return nil, nil }\n"
+	)
 	tests := []struct {
 		name, file, old, new string
 		want                 string // prefix of the first message; "" = no message; "error" = stableFormats fails
@@ -1423,7 +1466,19 @@ func TestStableFormatsFixtures(t *testing.T) {
 		{"wire-named struct of a AppendText-only type is not walked", "h/h.go", "type Dur int64", "func (p *Plan) AppendText() {}\n\ntype planJSON struct{ Q int }\n\ntype Dur int64", "f.txt: not in the golden", "!Plan: wire form planJSON"},
 		{"wire-named struct of a UnmarshalText-only type is not walked", "h/h.go", "type Dur int64", "func (p *Plan) UnmarshalText() {}\n\ntype planJSON struct{ Q int }\n\ntype Dur int64", "f.txt: not in the golden", "!Plan: wire form planJSON"},
 		{"wire struct of a type with a text hook too is walked", "h/h.go", "type Dur int64", "func (g Gen) MarshalText() {}\n\ntype Dur int64", "f.txt: not in the golden", `genJSON.From json="from" type=Dur`},
+		{"hook promoted from an embedded struct", "h/h.go", durJSON, durJSON + "\n" + fmt.Sprintf(textM, "b Base"), "f.txt: not in the golden", "Plan: MarshalText (a JSON string)"},
+		{"hook promoted from an embedded pointer", "h/h.go", "\tBase\n}\n\n" + base, "\t*Base\n}\n\n" + base + "\n" + fmt.Sprintf(textM, "b *Base"), "f.txt: not in the golden", "Plan: MarshalText (a JSON string)"},
+		{"hook promoted through two embedded structs", "h/h.go", base, "type Base struct {\n\tDeep\n\tB int " + "`json:\"b\"`" + "\n}\n\ntype Deep struct{ Q int }\n\n" + fmt.Sprintf(textM, "Deep"), "f.txt: not in the golden", "Plan: MarshalText (a JSON string)"},
+		{"hook promoted through an embedded pointer at depth two", "h/h.go", base, "type Base struct {\n\t*Deep\n\tB int " + "`json:\"b\"`" + "\n}\n\ntype Deep struct{ Q int }\n\n" + fmt.Sprintf(textM, "Deep"), "f.txt: not in the golden", "Plan: MarshalText (a JSON string)"},
+		{"hook promoted from the second of two embedded structs", "h/h.go", "\tBase\n}\n\n" + base, "\tBase\n\tOther\n}\n\n" + base + "\ntype Other struct{ O int }\n\n" + fmt.Sprintf(textM, "Other"), "f.txt: not in the golden", "Plan: MarshalText (a JSON string)"},
+		{"hook promoted from the first of two embedded structs", "h/h.go", "\tBase\n}\n\n" + base, "\tBase\n\tOther\n}\n\n" + base + "\n" + fmt.Sprintf(textM, "b Base") + "\ntype Other struct{ O int }\n", "f.txt: not in the golden", "Plan: MarshalText (a JSON string)"},
+		{"an embedded predeclared type is skipped", "h/h.go", "\tBase\n}\n\n" + base, "\tint\n\tBase\n}\n\n" + base + "\n" + fmt.Sprintf(textM, "b Base"), "f.txt: not in the golden", "Plan: MarshalText (a JSON string)"},
+		{"hook shadowed by a method of the outer type", "h/h.go", durJSON, durJSON + "\nfunc (p *Plan) MarshalJSON() ([]byte, error) { return nil, nil }\n\nfunc (b Base) MarshalJSON() ([]byte, error) { return nil, nil }\n", "f.txt: not in the golden", "Plan: custom MarshalJSON"},
+		{"a cycle through an embedded pointer", "h/h.go", base, "type Base struct {\n\t*Base\n\tB int " + "`json:\"b\"`" + "\n}\n\n" + fmt.Sprintf(textM, "b *Base"), "f.txt: not in the golden", "Plan: MarshalText (a JSON string)"},
+		{"a cycle through two embedded pointers", "h/h.go", base, "type Base struct {\n\t*Plan\n\tB int " + "`json:\"b\"`" + "\n}\n\n" + fmt.Sprintf(textM, "b Base"), "f.txt: not in the golden", "Plan: MarshalText (a JSON string)"},
+		{"an embedded type of another package is not walked", "h/h.go", "\tMode   d.Mode " + "`json:\"mode\"`" + "\n", "\td.Mode\n", "f.txt: not in the golden", "!Plan: MarshalText (a JSON string)"},
 		{"wire-named struct of a type with no hook is not walked", "h/h.go", "type Dur int64", "type planJSON struct{ Q int }\n\ntype Dur int64", "", ""},
+		{"a named field's hook is not promoted", "h/h.go", "type Hidden struct{ Z int }", "func (h Hidden) MarshalJSON() ([]byte, error) { return nil, nil }\n\ntype Hidden struct{ Z int }", "", "!Header: custom MarshalJSON"},
 		{"new unexported field is not format", "h/h.go", "\tx    int\n", "\tx    int\n\ty int\n", "", ""},
 		{"missing constant", "h/h.go", "const headerPrefix = \"# hdr \"\n", "", "error", ""},
 		{"missing root", "h/h.go", "type Header struct", "type Header2 struct", "error", ""},

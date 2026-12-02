@@ -491,3 +491,42 @@ func TestKillFsyncChildAndMapping(t *testing.T) {
 		t.Fatalf("a supervisor restart of a host-killed process\n%s", r.Trace)
 	}
 }
+
+// TestKillFsyncDefaultCost is the default-cost row beside the FsyncLat
+// cases above: under ext4 with FsyncLat 0 every fsync waits the profile's
+// fixed 1 ms (disk fsProfile.syncCost), so a plain kill half-way through
+// record kfRecord's fsync is deferred to the wait's end and the record is
+// durable after a later power loss, while a power loss at the same instant
+// ends the process at once and loses the record (the fsync is unapplied).
+func TestKillFsyncDefaultCost(t *testing.T) {
+	ext4 := func(c *Config) { c.Disk = disk.Mode{FS: disk.FSExt4} }
+	acks := kfFind(kfLines(kfRun(t, nil, ext4).Trace), "n0.0", fmt.Sprintf("| ACK %d", kfRecord))
+	if len(acks) != 1 {
+		t.Fatalf("fault-free ext4 run: %d lines ACK %d", len(acks), kfRecord)
+	}
+	ack := acks[0].at
+	k := ack - 500*time.Microsecond
+	t.Run("kill", func(t *testing.T) {
+		r := kfRun(t, []Kill{{Node: 0, At: k}, {Node: 0, At: k + 60*time.Millisecond, PowerLoss: true, RestartAt: k + 100*time.Millisecond}}, ext4)
+		ls := kfLines(r.Trace)
+		if d := kfOne(t, ls, r.Trace, "n0.0", "KILL (deferred: fsync in progress)"); d.at != k {
+			t.Fatalf("deferred kill at %v, want %v", d.at, k)
+		}
+		if death := kfOne(t, ls, r.Trace, "n0.0", "KILL (after fsync)").at; death != ack {
+			t.Fatalf("death at %v, want the 1 ms wait's end %v", death, ack)
+		}
+		if got := kfRecovered(t, ls); got != kfRecord+1 {
+			t.Fatalf("RECOVER %d, want %d (the deferred fsync completed)\n%s", got, kfRecord+1, r.Trace)
+		}
+	})
+	t.Run("power", func(t *testing.T) {
+		r := kfRun(t, []Kill{{Node: 0, At: k, PowerLoss: true, RestartAt: k + 100*time.Millisecond}}, ext4)
+		ls := kfLines(r.Trace)
+		if p := kfOne(t, ls, r.Trace, "n0.0", "KILL (power loss)"); p.at != k {
+			t.Fatalf("power loss at %v, want %v", p.at, k)
+		}
+		if got := kfRecovered(t, ls); got != kfRecord {
+			t.Fatalf("RECOVER %d, want %d (the fsync in its wait never completed)\n%s", got, kfRecord, r.Trace)
+		}
+	})
+}

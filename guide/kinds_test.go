@@ -23,7 +23,7 @@ func TestMutableEveryTimedKind(t *testing.T) {
 		}
 	}
 	for _, k := range []string{host.FDiskEIO, host.FDiskENOSPC, host.FNetDrop, host.FNetReset, host.FNetLoss,
-		host.FUDPLoss, host.FUDPReorder, host.FUDPDup, host.FDiskPick, "", "no-such-kind", "slow-io2", "slow"} {
+		host.FUDPLoss, host.FUDPReorder, host.FUDPDup, host.FSYNDrop, host.FFINDrop, host.FDiskPick, "", "no-such-kind", "slow-io2", "slow"} {
 		if mutable(host.FaultEvent{Kind: k}) {
 			t.Errorf("%q is mutable, want only fault-kind rows", k)
 		}

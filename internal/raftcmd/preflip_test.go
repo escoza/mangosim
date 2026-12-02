@@ -34,7 +34,7 @@ func TestPreflipReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the pre-flip fixture (record it per ../../cmd/mangosim/testdata/preflip/README.md): %v", err)
 	}
-	want, body, err := host.ParseTraceFile(raw)
+	want, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatalf("parse the pre-flip fixture: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestPreflipReplay(t *testing.T) {
 	}
 	b, err := exec.Command(bin, "raftsim", "-wasm", wasmPath, "-replay", fixture).CombinedOutput()
 	out := string(b)
-	// Seed 14 acknowledges no op (ok_w=0 ok_r=0): inconclusive, exit 2,
+	// Seed 24 acknowledges no op (ok_w=0 ok_r=0): inconclusive, exit 2,
 	// never a pass (checker SPEC.md invariant 22, NoAckedOp).
 	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 || !strings.Contains(out, "INCONCLUSIVE: "+checker.NoAckedOp) {
 		t.Fatalf("raftsim -replay: %v, want exit 2 with INCONCLUSIVE: %s\n%s", err, checker.NoAckedOp, out)

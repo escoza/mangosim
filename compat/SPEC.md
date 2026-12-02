@@ -54,7 +54,8 @@ without it, and must say why a package still fails (`Explain`).
    `TestX7PinMismatchRefused`, `TestX7UnpinnedVersionRefused`,
    `TestRistrettoPinMismatchRefused` (each of an entry's two Replace pins),
    `TestPebblePinMismatchRefused` (each Pin and Retag of the pebble and
-   procfs entries).
+   procfs entries), `TestReachFixBEntries` (each Pin and Retag of the bbolt
+   v1.3.12/v1.4.0, pebble v1 and v2.1.4 and prometheus entries).
 2. **Strict `Resolve`, lenient `Prepare`.** An unsupported version of a known
    module is an error from `Resolve`/`Write`, and a `Skipped` entry (with
    `Supported`, `Target`, `Main`, `Note`) from `Prepare*`. `Prepare` never
@@ -106,7 +107,9 @@ without it, and must say why a package still fails (`Explain`).
    sees pristine copies (module cache untouched); every edit goes through the
    overlay. The vendored layout edits the vendor tree's own files in place and
    writes no modfile. Tests: `TestX7Vendor`, `TestAnyVersionVendor`,
-   `TestXsysVendor`.
+   `TestXsysVendor`, `TestReachFixBEntries` (the pebble/v2 v2.1.4 and
+   prometheus v0.309.1 entries, which inngest and cortex build from a vendor
+   tree).
 5a. **A vendor tree drops only what it does not compile.** `go mod vendor`
    leaves out the packages nothing imports, so an entry's `Add`, `Pin`,
    `Replace` or `Retag` file whose directory does not exist in the vendored

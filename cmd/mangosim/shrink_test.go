@@ -136,7 +136,7 @@ func TestShrinkPlanCommandLineBeatsPlanArgs(t *testing.T) {
 	base := sim.Defaults()
 	base.Swarm, base.Bugs, base.GOGC = true, "nosync", "400"
 	base.RestartOnExit = true // not a command-line option here: the plan's args and Plan.Supervisor carry it
-	start, err := scenario.PlanFor(4, base, scenario.GuestOf(wasm))
+	start, err := scenario.PlanFor(2, base, scenario.GuestOf(wasm))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestShrinkPlanCommandLineBeatsPlanArgs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := host.ParsePlan(b)
+		p, _, err := host.ParsePlan(b)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -194,7 +194,7 @@ func TestShrinkRaftBudgetNote(t *testing.T) {
 	wasmPath, wasm := buildRaft(t)
 	base := sim.Defaults()
 	base.Swarm, base.Bugs = true, "nosync"
-	start, err := scenario.PlanFor(4, base, scenario.GuestOf(wasm))
+	start, err := scenario.PlanFor(2, base, scenario.GuestOf(wasm))
 	if err != nil {
 		t.Fatal(err)
 	}

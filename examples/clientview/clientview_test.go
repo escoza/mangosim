@@ -131,6 +131,13 @@ func oneCall(r *sim.Result, wantErr string, dt, floor, ceil time.Duration) (stri
 	return note, bad
 }
 
+// noDrop turns off the default network's per-segment drop coin and its 5%
+// slow coin (80 ms extra), so a row that pins a time to the hold is not
+// moved by a retransmit or a slow segment. At stream layout 3 seed 3's
+// answer after the heal drew the slow coin (2.581 s against the 2.55 s
+// ceiling with only the drop coin off, job streams4-c2-t1).
+func noDrop(c *host.Config) { c.Net.DropProb, c.Net.SlowProb = 0, 0 }
+
 func cutNode0(c *host.Config) {
 	c.Net.Partitions = append(c.Net.Partitions, host.Partition{From: partFrom, To: healAt, Side: []int{0}})
 }
@@ -160,9 +167,15 @@ func TestHeldPartitionClientTimeout(t *testing.T) {
 
 // A held partition and no timeout: nothing is lost. The held answer is
 // delivered when the partition heals, so the call returns successfully at
-// the heal, not at the 1.51 s it would have taken unpartitioned.
+// the heal, not at the 1.51 s it would have taken unpartitioned. The
+// default network's 1% drop and 5% slow coins are off (noDrop): a dropped or
+// slow answer after the heal comes back one RTO or 80 ms later, which is
+// not the hold's doing.
 func TestHeldPartitionNoTimeout(t *testing.T) {
-	s := scenario("clientview-held-notimeout", longHold, 0, cutNode0)
+	s := scenario("clientview-held-notimeout", longHold, 0, func(c *host.Config) {
+		cutNode0(c)
+		noDrop(c)
+	})
 	measure(t, s, func(r *sim.Result) (string, []string) {
 		return oneCall(r, "", -1, healAt, healAt+50*time.Millisecond)
 	})
@@ -206,10 +219,12 @@ func TestDroppedPartitionNoTimeout(t *testing.T) {
 // client sees no error at all: the call returns ok at the heal plus what an
 // unpartitioned call takes after its dial, about 3.5 s here. The seeds pin
 // RESULT at 3.510016559-3.515188214 s (identical across runs: only the
-// 1-10 ms per-segment delays vary), so the window is 0.1 s around that.
+// 1-10 ms per-segment delays vary; the drop and slow coins are off as in the row
+// above), so the window is 0.1 s around that.
 func TestHeldPartitionBeforeCallSYN(t *testing.T) {
 	s := scenario("clientview-held-syn", longHold, 0, func(c *host.Config) {
 		c.Net.Partitions = append(c.Net.Partitions, host.Partition{From: 300 * time.Millisecond, To: healAt, Side: []int{0}})
+		noDrop(c)
 	})
 	measure(t, s, func(r *sim.Result) (string, []string) {
 		return oneCall(r, "", -1, 3460*time.Millisecond, 3560*time.Millisecond)

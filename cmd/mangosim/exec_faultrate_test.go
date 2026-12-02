@@ -74,7 +74,7 @@ func TestExecFaultRate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := host.ParsePlan(pb)
+	plan, _, err := host.ParsePlan(pb)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestExecFaultsMin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, _ := host.ParsePlan(pb)
+	plan, _, err := host.ParsePlan(pb)
 	if got := planTune(plan); !got.Min || got.Rate != "" {
 		t.Errorf("plan args %v: tune %+v", plan.Args, got)
 	}

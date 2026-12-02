@@ -499,534 +499,556 @@
 0.000000000 n2.0  exit 0
 0.000000000 n0.0  udp bind n0:9000 fd=4
 0.100000000 n1.0  udp bind n1:49152 fd=4
-0.100000000 net   udp REORDER 8B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 8B eab70a05
-0.100000000 net   udp REORDER 45B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 45B d1c174ac
 0.100000000 n1.0  udp n1:49152 -> n0:9000 82B 72b5c30d
 0.100000000 n1.0  udp n1:49152 -> n0:9000 119B be35c7f4
-0.100000000 net   udp REORDER 156B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 net   udp DUP 119B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 156B fa3da425
+0.100000000 net   udp REORDER 193B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 193B 87dd830c
+0.100000000 net   udp REORDER 230B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 230B 94b0ba15
 0.100000000 n1.0  udp n1:49152 -> n0:9000 267B 26b4cda4
 0.100000000 n1.0  udp n1:49152 -> n0:9000 304B e47740e5
-0.100000000 net   udp LOST 341B n1:49152->n0:9000
+0.100000000 net   udp DUP 304B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 341B 0db51c5c
+0.100000000 net   udp DUP 341B n1:49152->n0:9000
 0.100000000 net   udp REORDER 378B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 378B fa7bd7fd
 0.100000000 net   udp REORDER 15B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 15B cc9538d7
-0.100000000 net   udp REORDER 52B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 52B f90e6dd7
-0.100000000 net   udp REORDER 89B n1:49152->n0:9000 (skips the FIFO)
-0.100000000 n1.0  udp n1:49152 -> n0:9000 89B 2b4ebb1d
-0.100000000 net   udp DUP 89B n1:49152->n0:9000
-0.100000000 net   udp LOST 126B n1:49152->n0:9000
+0.100000000 net   udp DUP 52B n1:49152->n0:9000
+0.100000000 net   udp LOST 89B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 126B 59c22f81
 0.100000000 n1.0  udp n1:49152 -> n0:9000 163B 6d917923
 0.100000000 n1.0  udp n1:49152 -> n0:9000 200B da8f1fbb
 0.100000000 n1.0  udp n1:49152 -> n0:9000 237B 2cbe3071
-0.100000000 net   udp DUP 237B n1:49152->n0:9000
-0.100000000 net   udp REORDER 274B n1:49152->n0:9000 (skips the FIFO)
-0.100000000 n1.0  udp n1:49152 -> n0:9000 274B a0fc6215
-0.100000000 net   udp DUP 274B n1:49152->n0:9000
+0.100000000 net   udp LOST 274B n1:49152->n0:9000
+0.100000000 net   udp REORDER 311B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 311B 7fc6e15f
-0.100000000 net   udp LOST 348B n1:49152->n0:9000
-0.100000000 net   udp LOST 385B n1:49152->n0:9000
-0.100000000 net   udp REORDER 22B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 net   udp DUP 311B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 348B c5ecdf26
+0.100000000 n1.0  udp n1:49152 -> n0:9000 385B 55699c96
 0.100000000 n1.0  udp n1:49152 -> n0:9000 22B 52721f14
-0.100000000 net   udp LOST 59B n1:49152->n0:9000
-0.100000000 net   udp REORDER 96B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 n1.0  udp n1:49152 -> n0:9000 59B c25fc138
 0.100000000 n1.0  udp n1:49152 -> n0:9000 96B 471397ca
-0.100000000 net   udp LOST 133B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 133B 54a59872
+0.100000000 net   udp DUP 133B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 170B a5b6781a
 0.100000000 net   udp DUP 170B n1:49152->n0:9000
 0.100000000 net   udp REORDER 207B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 207B 7646861c
+0.100000000 net   udp DUP 207B n1:49152->n0:9000
 0.100000000 net   udp REORDER 244B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 244B 1056baec
 0.100000000 net   udp DUP 244B n1:49152->n0:9000
+0.100000000 net   udp REORDER 281B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 281B dc2c099a
+0.100000000 net   udp DUP 281B n1:49152->n0:9000
+0.100000000 net   udp REORDER 318B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 318B d402813d
+0.100000000 net   udp REORDER 355B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 355B 36e831c9
-0.100000000 n1.0  udp n1:49152 -> n0:9000 392B de787c77
+0.100000000 net   udp LOST 392B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 29B e75334d3
 0.100000000 n1.0  udp n1:49152 -> n0:9000 66B 59793751
-0.100000000 net   udp DUP 66B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 103B 927b491d
-0.100000000 net   udp DUP 103B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 140B 75e02a33
-0.100000000 net   udp REORDER 177B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 177B 4b3ef02f
 0.100000000 net   udp DUP 177B n1:49152->n0:9000
-0.100000000 net   udp REORDER 214B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 214B 806529b5
-0.100000000 net   udp DUP 214B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 251B 4a9d12e1
 0.100000000 net   udp REORDER 288B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 288B 48cc1576
+0.100000000 net   udp DUP 288B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 325B 0cc81bc4
 0.100000000 n1.0  udp n1:49152 -> n0:9000 362B ba008200
-0.100000000 net   udp LOST 399B n1:49152->n0:9000
+0.100000000 net   udp REORDER 399B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 n1.0  udp n1:49152 -> n0:9000 399B 6ac14a56
+0.100000000 net   udp REORDER 36B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 36B c1a192ca
-0.100000000 net   udp DUP 36B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 73B 48d145b0
-0.100000000 net   udp LOST 110B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 110B 8fec1394
+0.100000000 net   udp DUP 110B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 147B c2ab51d2
 0.100000000 n1.0  udp n1:49152 -> n0:9000 184B bf11029e
+0.100000000 net   udp REORDER 221B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 221B 7caf24dc
-0.100000000 net   udp REORDER 258B n1:49152->n0:9000 (skips the FIFO)
-0.100000000 n1.0  udp n1:49152 -> n0:9000 258B cd219de3
+0.100000000 net   udp LOST 258B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 295B dc054f4b
-0.100000000 net   udp REORDER 332B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 332B 928541f7
+0.100000000 net   udp REORDER 369B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 369B b93986f9
 0.100000000 net   udp REORDER 406B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 406B 6659b419
-0.100000000 net   udp LOST 43B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 43B bc93789f
 0.100000000 n1.0  udp n1:49152 -> n0:9000 80B ae96f20b
 0.100000000 net   udp DUP 80B n1:49152->n0:9000
-0.100000000 net   udp LOST 117B n1:49152->n0:9000
-0.100000000 net   udp REORDER 154B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 net   udp REORDER 117B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 n1.0  udp n1:49152 -> n0:9000 117B 96231835
 0.100000000 n1.0  udp n1:49152 -> n0:9000 154B 0165d89d
 0.100000000 n1.0  udp n1:49152 -> n0:9000 191B 0f3b4f73
-0.100000000 net   udp DUP 191B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 228B b331f9ae
 0.100000000 n1.0  udp n1:49152 -> n0:9000 265B 19aeeb52
 0.100000000 n1.0  udp n1:49152 -> n0:9000 302B 72241b84
-0.100000000 net   udp LOST 339B n1:49152->n0:9000
+0.100000000 net   udp DUP 302B n1:49152->n0:9000
+0.100000000 net   udp REORDER 339B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 n1.0  udp n1:49152 -> n0:9000 339B cb42d9dc
 0.100000000 n1.0  udp n1:49152 -> n0:9000 376B 74ff5c2a
-0.100000000 net   udp REORDER 13B n1:49152->n0:9000 (skips the FIFO)
-0.100000000 n1.0  udp n1:49152 -> n0:9000 13B 649e2b76
-0.100000000 net   udp DUP 13B n1:49152->n0:9000
+0.100000000 net   udp DUP 376B n1:49152->n0:9000
+0.100000000 net   udp LOST 13B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 50B 21abe348
+0.100000000 net   udp REORDER 87B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 87B 27ff3020
+0.100000000 net   udp DUP 87B n1:49152->n0:9000
 0.100000000 net   udp LOST 124B n1:49152->n0:9000
+0.100000000 net   udp REORDER 161B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 161B 44d258fa
 0.100000000 n1.0  udp n1:49152 -> n0:9000 198B fdde3c0f
+0.100000000 net   udp REORDER 235B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 235B b3301c2d
-0.100000000 net   udp REORDER 272B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 272B 042273a9
-0.100000000 n1.0  udp n1:49152 -> n0:9000 309B f8c16467
-0.100000000 net   udp DUP 309B n1:49152->n0:9000
-0.100000000 n1.0  udp n1:49152 -> n0:9000 346B 45ce2e43
-0.100000000 net   udp REORDER 383B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 net   udp LOST 309B n1:49152->n0:9000
+0.100000000 net   udp LOST 346B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 383B 1d803649
 0.100000000 net   udp DUP 383B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 20B 7cb20f05
 0.100000000 n1.0  udp n1:49152 -> n0:9000 57B 4197ec3b
-0.100000000 net   udp LOST 94B n1:49152->n0:9000
-0.100000000 net   udp REORDER 131B n1:49152->n0:9000 (skips the FIFO)
-0.100000000 n1.0  udp n1:49152 -> n0:9000 131B 8baab5a5
-0.100000000 n1.0  udp n1:49152 -> n0:9000 168B 8f5818d6
+0.100000000 net   udp DUP 57B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 94B 3d04467d
+0.100000000 net   udp LOST 131B n1:49152->n0:9000
+0.100000000 net   udp LOST 168B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 205B b744e860
-0.100000000 net   udp LOST 242B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 242B 38887640
 0.100000000 n1.0  udp n1:49152 -> n0:9000 279B 6bda329a
 0.100000000 n1.0  udp n1:49152 -> n0:9000 316B 8042abb2
-0.100000000 net   udp DUP 316B n1:49152->n0:9000
-0.100000000 net   udp REORDER 353B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 353B 0b5c9ba4
 0.100000000 n1.0  udp n1:49152 -> n0:9000 390B d6b6f82c
-0.100000000 n1.0  udp n1:49152 -> n0:9000 27B a4c0ba0e
-0.100000000 net   udp LOST 64B n1:49152->n0:9000
+0.100000000 net   udp LOST 27B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 64B a6e3dd8e
 0.100000000 n1.0  udp n1:49152 -> n0:9000 101B 6196c858
+0.100000000 net   udp DUP 101B n1:49152->n0:9000
+0.100000000 net   udp REORDER 138B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 138B 86a164b3
 0.100000000 n1.0  udp n1:49152 -> n0:9000 175B bc2ca02f
-0.100000000 net   udp REORDER 212B n1:49152->n0:9000 (skips the FIFO)
-0.100000000 n1.0  udp n1:49152 -> n0:9000 212B 8d6c5ba5
-0.100000000 net   udp DUP 212B n1:49152->n0:9000
-0.100000000 net   udp LOST 249B n1:49152->n0:9000
+0.100000000 net   udp DUP 175B n1:49152->n0:9000
+0.100000000 net   udp LOST 212B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 249B 0de86f05
 0.100000000 n1.0  udp n1:49152 -> n0:9000 286B 00d8c197
 0.100000000 n1.0  udp n1:49152 -> n0:9000 323B 2265588b
 0.100000000 net   udp DUP 323B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 360B efd4b479
 0.100000000 n1.0  udp n1:49152 -> n0:9000 397B c58592f9
-0.100000000 net   udp REORDER 34B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 34B fa75b98b
 0.100000000 net   udp DUP 34B n1:49152->n0:9000
+0.100000000 net   udp REORDER 71B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 71B 6a3dc2a7
 0.100000000 net   udp DUP 71B n1:49152->n0:9000
 0.100000000 net   udp REORDER 108B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 108B 0ebb510a
 0.100000000 net   udp DUP 108B n1:49152->n0:9000
+0.100000000 net   udp REORDER 145B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 145B bb8ee305
+0.100000000 net   udp DUP 145B n1:49152->n0:9000
 0.100000000 net   udp REORDER 182B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 182B a2a9ad9e
-0.100000000 net   udp LOST 219B n1:49152->n0:9000
-0.100000000 n1.0  udp n1:49152 -> n0:9000 256B b0401322
-0.100000000 net   udp DUP 256B n1:49152->n0:9000
-0.100000000 net   udp LOST 293B n1:49152->n0:9000
-0.100000000 net   udp REORDER 330B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 net   udp DUP 182B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 219B 7cd6e355
+0.100000000 net   udp DUP 219B n1:49152->n0:9000
+0.100000000 net   udp LOST 256B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 293B f90b21fb
+0.100000000 net   udp DUP 293B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 330B 8ba2b8ce
 0.100000000 n1.0  udp n1:49152 -> n0:9000 367B e2115e57
 0.100000000 n1.0  udp n1:49152 -> n0:9000 404B 885e0bfa
 0.100000000 net   udp DUP 404B n1:49152->n0:9000
-0.100000000 n1.0  udp n1:49152 -> n0:9000 41B 9e1bd3a3
+0.100000000 net   udp LOST 41B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 78B dd9e0223
 0.100000000 n1.0  udp n1:49152 -> n0:9000 115B beda9fc0
-0.100000000 net   udp DUP 115B n1:49152->n0:9000
+0.100000000 net   udp REORDER 152B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 152B 62c0a083
-0.100000000 net   udp REORDER 189B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 net   udp DUP 152B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 189B ed9165e8
 0.100000000 n1.0  udp n1:49152 -> n0:9000 226B ed50cc53
 0.100000000 n1.0  udp n1:49152 -> n0:9000 263B 485d6f00
-0.100000000 net   udp LOST 300B n1:49152->n0:9000
+0.100000000 net   udp REORDER 300B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 n1.0  udp n1:49152 -> n0:9000 300B 2d08f323
+0.100000000 net   udp DUP 300B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 337B d4c290a8
-0.100000000 net   udp DUP 337B n1:49152->n0:9000
-0.100000000 net   udp REORDER 374B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 374B 50cf9ad3
-0.100000000 net   udp DUP 374B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 11B e9e8eb60
 0.100000000 n1.0  udp n1:49152 -> n0:9000 48B 9db73cd0
-0.100000000 net   udp DUP 48B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 85B 21f06029
+0.100000000 net   udp DUP 85B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 122B ce4ef110
-0.100000000 net   udp REORDER 159B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 net   udp DUP 122B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 159B 5390b275
-0.100000000 net   udp REORDER 196B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 196B ac2aee80
-0.100000000 net   udp DUP 196B n1:49152->n0:9000
+0.100000000 net   udp REORDER 233B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 233B e73d6069
-0.100000000 net   udp DUP 233B n1:49152->n0:9000
 0.100000000 net   udp REORDER 270B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 270B 1ae25988
 0.100000000 n1.0  udp n1:49152 -> n0:9000 307B c12959e5
-0.100000000 net   udp DUP 307B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 344B eef156d0
 0.100000000 net   udp DUP 344B n1:49152->n0:9000
-0.100000000 net   udp REORDER 381B n1:49152->n0:9000 (skips the FIFO)
-0.100000000 n1.0  udp n1:49152 -> n0:9000 381B 6e2d7be9
-0.100000000 net   udp DUP 381B n1:49152->n0:9000
-0.100000000 net   udp LOST 18B n1:49152->n0:9000
+0.100000000 net   udp LOST 381B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 18B bcd4f9d5
 0.100000000 n1.0  udp n1:49152 -> n0:9000 55B c051f414
-0.100000000 net   udp REORDER 92B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 92B 49783c5d
+0.100000000 net   udp DUP 92B n1:49152->n0:9000
 0.100000000 net   udp REORDER 129B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 129B 005394cc
 0.100000000 n1.0  udp n1:49152 -> n0:9000 166B 8ddd8b35
+0.100000000 net   udp REORDER 203B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 203B 430c6774
 0.100000000 net   udp REORDER 240B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 240B 65407925
-0.100000000 net   udp DUP 240B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 277B 6963e3ec
+0.100000000 net   udp DUP 277B n1:49152->n0:9000
+0.100000000 net   udp REORDER 314B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 314B 2b86e315
 0.100000000 n1.0  udp n1:49152 -> n0:9000 351B a848ce04
-0.100000000 net   udp DUP 351B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 388B 8915cf46
 0.100000000 n1.0  udp n1:49152 -> n0:9000 25B 70ee3c3d
 0.100000000 net   udp DUP 25B n1:49152->n0:9000
-0.100000000 net   udp REORDER 62B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 62B dbe04d02
-0.100000000 net   udp DUP 62B n1:49152->n0:9000
+0.100000000 net   udp REORDER 99B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 99B 3533da45
+0.100000000 net   udp DUP 99B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 136B 67e9b8f6
-0.100000000 net   udp DUP 136B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 173B 7e209c25
-0.100000000 net   udp LOST 210B n1:49152->n0:9000
-0.100000000 net   udp LOST 247B n1:49152->n0:9000
-0.100000000 net   udp REORDER 284B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 net   udp REORDER 210B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 n1.0  udp n1:49152 -> n0:9000 210B 6d99f79a
+0.100000000 net   udp REORDER 247B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 n1.0  udp n1:49152 -> n0:9000 247B 9bd0c855
+0.100000000 net   udp DUP 247B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 284B 85294696
 0.100000000 net   udp DUP 284B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 321B 66c70d0d
-0.100000000 net   udp REORDER 358B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 358B 16288a2b
-0.100000000 net   udp DUP 358B n1:49152->n0:9000
-0.100000000 net   udp REORDER 395B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 395B 7f7b2bb2
-0.100000000 net   udp REORDER 32B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 32B 4da77507
-0.100000000 n1.0  udp n1:49152 -> n0:9000 69B e856f0ea
-0.100000000 net   udp DUP 69B n1:49152->n0:9000
+0.100000000 net   udp DUP 32B n1:49152->n0:9000
+0.100000000 net   udp LOST 69B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 106B 0041269b
 0.100000000 n1.0  udp n1:49152 -> n0:9000 143B 12af9ea2
-0.100000000 n1.0  udp n1:49152 -> n0:9000 180B a754dbb7
+0.100000000 net   udp LOST 180B n1:49152->n0:9000
 0.100000000 net   udp REORDER 217B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 217B 592b7510
-0.100000000 net   udp REORDER 254B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 254B 8b68811f
-0.100000000 net   udp LOST 291B n1:49152->n0:9000
+0.100000000 net   udp DUP 254B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 291B b8b6bee8
+0.100000000 net   udp DUP 291B n1:49152->n0:9000
+0.100000000 net   udp REORDER 328B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 328B c97dc38c
-0.100000000 net   udp DUP 328B n1:49152->n0:9000
-0.100000000 net   udp REORDER 365B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 365B f4fbceb9
 0.100000000 n1.0  udp n1:49152 -> n0:9000 402B feb22a34
 0.100000000 n1.0  udp n1:49152 -> n0:9000 39B d52ea115
-0.100000000 net   udp DUP 39B n1:49152->n0:9000
+0.100000000 net   udp REORDER 76B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 76B b8e97904
 0.100000000 net   udp DUP 76B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 113B 27e6f561
-0.100000000 net   udp REORDER 150B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 net   udp DUP 113B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 150B 88fad304
 0.100000000 net   udp DUP 150B n1:49152->n0:9000
+0.100000000 net   udp REORDER 187B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 187B 6e6df9dd
-0.100000000 net   udp REORDER 224B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 224B 5576959c
-0.100000000 net   udp DUP 224B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 261B be449259
+0.100000000 net   udp REORDER 298B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 298B c7941645
+0.100000000 net   udp DUP 298B n1:49152->n0:9000
+0.100000000 net   udp REORDER 335B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 335B 0d221d2a
 0.100000000 n1.0  udp n1:49152 -> n0:9000 372B d8f2a189
 0.100000000 net   udp DUP 372B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 9B 85cdc93a
 0.100000000 net   udp DUP 9B n1:49152->n0:9000
 0.100000000 net   udp LOST 46B n1:49152->n0:9000
-0.100000000 net   udp LOST 83B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 83B 08027382
 0.100000000 n1.0  udp n1:49152 -> n0:9000 120B 05a79049
-0.100000000 net   udp LOST 157B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 157B 018ea67a
+0.100000000 net   udp DUP 157B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 194B b948d075
+0.100000000 net   udp DUP 194B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 231B 78b4075a
+0.100000000 net   udp DUP 231B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 268B 6cc367a2
-0.100000000 n1.0  udp n1:49152 -> n0:9000 305B 31a08be7
-0.100000000 net   udp REORDER 342B n1:49152->n0:9000 (skips the FIFO)
-0.100000000 n1.0  udp n1:49152 -> n0:9000 342B 3b3aef06
-0.100000000 net   udp REORDER 379B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 net   udp LOST 305B n1:49152->n0:9000
+0.100000000 net   udp LOST 342B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 379B d98bbb15
+0.100000000 net   udp REORDER 16B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 16B 0006ffea
-0.100000000 net   udp LOST 53B n1:49152->n0:9000
-0.100000000 net   udp LOST 90B n1:49152->n0:9000
+0.100000000 net   udp DUP 16B n1:49152->n0:9000
+0.100000000 n1.0  udp n1:49152 -> n0:9000 53B b9d0e875
+0.100000000 n1.0  udp n1:49152 -> n0:9000 90B d4182a76
 0.100000000 n1.0  udp n1:49152 -> n0:9000 127B eb4bad8d
 0.100000000 net   udp DUP 127B n1:49152->n0:9000
-0.100000000 net   udp LOST 164B n1:49152->n0:9000
-0.100000000 net   udp REORDER 201B n1:49152->n0:9000 (skips the FIFO)
-0.100000000 n1.0  udp n1:49152 -> n0:9000 201B 94f19795
+0.100000000 n1.0  udp n1:49152 -> n0:9000 164B c4cb1712
+0.100000000 net   udp DUP 164B n1:49152->n0:9000
+0.100000000 net   udp LOST 201B n1:49152->n0:9000
+0.100000000 net   udp REORDER 238B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 238B b4d55baf
+0.100000000 net   udp DUP 238B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 275B f5aaf1ba
-0.100000000 net   udp DUP 275B n1:49152->n0:9000
+0.100000000 net   udp REORDER 312B n1:49152->n0:9000 (skips the FIFO)
 0.100000000 n1.0  udp n1:49152 -> n0:9000 312B 90bf854b
 0.100000000 n1.0  udp n1:49152 -> n0:9000 349B aeed1262
-0.100000000 net   udp LOST 386B n1:49152->n0:9000
+0.100000000 net   udp REORDER 386B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 n1.0  udp n1:49152 -> n0:9000 386B 959cb14f
 0.100000000 n1.0  udp n1:49152 -> n0:9000 23B 5ce41f42
-0.100000000 net   udp REORDER 60B n1:49152->n0:9000 (skips the FIFO)
+0.100000000 net   udp DUP 23B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 60B d9e3358b
 0.100000000 net   udp DUP 60B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 97B 8b48dd62
 0.100000000 n1.0  udp n1:49152 -> n0:9000 134B 76386d3f
-0.100000000 net   udp DUP 134B n1:49152->n0:9000
 0.100000000 n1.0  udp n1:49152 -> n0:9000 171B fe214faa
+0.100000000 net   udp DUP 171B n1:49152->n0:9000
 0.100000000 n1.0  | SENT 200
 0.100000000 n1.0  exit 0
-0.101110148 net   udp deliver 62B dbe04d02 to n0.0
-0.101272020 net   udp deliver 270B 1ae25988 to n0.0
-0.101760158 net   udp deliver 150B 88fad304 to n0.0
-0.101812531 net   udp deliver 196B ac2aee80 to n0.0
-0.102359576 net   udp deliver 182B a2a9ad9e to n0.0
-0.102471080 net   udp deliver 274B a0fc6215 to n0.0
-0.102617190 net   udp deliver 217B 592b7510 to n0.0
-0.102661117 net   udp deliver 288B 48cc1576 to n0.0
-0.103102810 net   udp deliver 196B ac2aee80 to n0.0
-0.103167391 net   udp deliver 224B 5576959c to n0.0
-0.103292639 net   udp deliver 134B 76386d3f to n0.0
-0.103441649 net   udp deliver 34B fa75b98b to n0.0
-0.104015878 net   udp deliver 274B a0fc6215 to n0.0
-0.104136407 net   udp deliver 365B f4fbceb9 to n0.0
-0.104207166 net   udp deliver 256B b0401322 to n0.0
-0.104210720 net   udp deliver 275B f5aaf1ba to n0.0
-0.104375893 net   udp deliver 170B a5b6781a to n0.0
-0.104635595 net   udp deliver 378B fa7bd7fd to n0.0
-0.104692555 net   udp deliver 244B 1056baec to n0.0
-0.105044121 net   udp deliver 233B e73d6069 to n0.0
-0.105055804 net   udp deliver 159B 5390b275 to n0.0
-0.105416567 net   udp deliver 374B 50cf9ad3 to n0.0
-0.105489800 net   udp deliver 214B 806529b5 to n0.0
-0.105576997 net   udp deliver 80B ae96f20b to n0.0
-0.105995099 net   udp deliver 353B 0b5c9ba4 to n0.0
-0.107015787 net   udp deliver 212B 8d6c5ba5 to n0.0
-0.107149344 net   udp deliver 36B c1a192ca to n0.0
-0.107451753 net   udp deliver 207B 7646861c to n0.0
-0.107643395 net   udp deliver 342B 3b3aef06 to n0.0
-0.108004251 net   udp deliver 60B d9e3358b to n0.0
-0.108045892 net   udp deliver 150B 88fad304 to n0.0
-0.108333386 net   udp deliver 39B d52ea115 to n0.0
-0.108943914 net   udp deliver 60B d9e3358b to n0.0
-0.109145418 net   udp deliver 379B d98bbb15 to n0.0
-0.109161298 net   udp deliver 154B 0165d89d to n0.0
-0.110242891 net   udp deliver 127B eb4bad8d to n0.0
-0.110402114 net   udp deliver 45B d1c174ac to n0.0
-0.110604897 net   udp deliver 189B ed9165e8 to n0.0
-0.110670832 net   udp deliver 330B 8ba2b8ce to n0.0
-0.110788177 net   udp deliver 272B 042273a9 to n0.0
-0.110826096 net   udp deliver 13B 649e2b76 to n0.0
-0.111147224 net   udp deliver 309B f8c16467 to n0.0
-0.111360141 net   udp deliver 13B 649e2b76 to n0.0
-0.113056162 net   udp deliver 237B 2cbe3071 to n0.0
-0.113074376 net   udp deliver 177B 4b3ef02f to n0.0
-0.113380922 net   udp deliver 224B 5576959c to n0.0
-0.113435067 net   udp deliver 383B 1d803649 to n0.0
-0.114158568 net   udp deliver 406B 6659b419 to n0.0
-0.115052696 net   udp deliver 332B 928541f7 to n0.0
-0.115119763 net   udp deliver 71B 6a3dc2a7 to n0.0
-0.115237173 net   udp deliver 103B 927b491d to n0.0
-0.115550113 net   udp deliver 129B 005394cc to n0.0
-0.115660839 net   udp deliver 92B 49783c5d to n0.0
-0.115725946 net   udp deliver 177B 4b3ef02f to n0.0
-0.116292142 net   udp deliver 381B 6e2d7be9 to n0.0
-0.116703312 net   udp deliver 372B d8f2a189 to n0.0
-0.116833250 net   udp deliver 214B 806529b5 to n0.0
-0.116899411 net   udp deliver 358B 16288a2b to n0.0
-0.116946725 net   udp deliver 316B 8042abb2 to n0.0
-0.117156516 net   udp deliver 307B c12959e5 to n0.0
-0.117316427 net   udp deliver 284B 85294696 to n0.0
-0.117862203 net   udp deliver 66B 59793751 to n0.0
-0.117947431 net   udp deliver 358B 16288a2b to n0.0
-0.118044456 net   udp deliver 136B 67e9b8f6 to n0.0
-0.118297309 net   udp deliver 76B b8e97904 to n0.0
-0.118303299 net   udp deliver 323B 2265588b to n0.0
-0.118451518 net   udp deliver 22B 52721f14 to n0.0
-0.119094995 net   udp deliver 108B 0ebb510a to n0.0
-0.119313952 net   udp deliver 381B 6e2d7be9 to n0.0
-0.120051411 net   udp deliver 156B fa3da425 to n0.0
-0.120150377 net   udp deliver 240B 65407925 to n0.0
-0.120153615 net   udp deliver 48B 9db73cd0 to n0.0
-0.120981235 net   udp deliver 191B 0f3b4f73 to n0.0
-0.120982791 net   udp deliver 212B 8d6c5ba5 to n0.0
-0.121560826 net   udp deliver 201B 94f19795 to n0.0
-0.122128221 net   udp deliver 395B 7f7b2bb2 to n0.0
-0.122395133 net   udp deliver 328B c97dc38c to n0.0
-0.122665848 net   udp deliver 69B e856f0ea to n0.0
-0.124220861 net   udp deliver 244B 1056baec to n0.0
-0.124471197 net   udp deliver 254B 8b68811f to n0.0
-0.125065288 net   udp deliver 404B 885e0bfa to n0.0
-0.125263782 net   udp deliver 82B 72b5c30d to n0.0
-0.125263782 net   udp deliver 119B be35c7f4 to n0.0
-0.125263782 net   udp deliver 193B 87dd830c to n0.0
-0.125263782 net   udp deliver 230B 94b0ba15 to n0.0
-0.125263782 net   udp deliver 267B 26b4cda4 to n0.0
-0.125634684 net   udp deliver 258B cd219de3 to n0.0
-0.125677348 net   udp deliver 32B 4da77507 to n0.0
-0.125866405 net   udp deliver 52B f90e6dd7 to n0.0
-0.126211544 net   udp deliver 131B 8baab5a5 to n0.0
-0.126312220 net   udp deliver 374B 50cf9ad3 to n0.0
-0.126338433 net   udp deliver 9B 85cdc93a to n0.0
-0.126475836 net   udp deliver 8B eab70a05 to n0.0
-0.126751244 net   udp deliver 383B 1d803649 to n0.0
-0.126961721 net   udp deliver 96B 471397ca to n0.0
-0.126980248 net   udp deliver 344B eef156d0 to n0.0
-0.127360533 net   udp deliver 304B e47740e5 to n0.0
-0.127360533 net   udp deliver 163B 6d917923 to n0.0
-0.127360533 net   udp deliver 200B da8f1fbb to n0.0
-0.127360533 net   udp deliver 237B 2cbe3071 to n0.0
-0.127913749 net   udp deliver 311B 7fc6e15f to n0.0
-0.127913749 net   udp deliver 170B a5b6781a to n0.0
-0.127913749 net   udp deliver 281B dc2c099a to n0.0
-0.127913749 net   udp deliver 318B d402813d to n0.0
-0.127913749 net   udp deliver 355B 36e831c9 to n0.0
-0.127913749 net   udp deliver 392B de787c77 to n0.0
-0.127913749 net   udp deliver 29B e75334d3 to n0.0
-0.127913749 net   udp deliver 66B 59793751 to n0.0
-0.127913749 net   udp deliver 103B 927b491d to n0.0
-0.127913749 net   udp deliver 140B 75e02a33 to n0.0
-0.127913749 net   udp deliver 251B 4a9d12e1 to n0.0
-0.127913749 net   udp deliver 325B 0cc81bc4 to n0.0
-0.127913749 net   udp deliver 362B ba008200 to n0.0
-0.127913749 net   udp deliver 36B c1a192ca to n0.0
-0.127913749 net   udp deliver 73B 48d145b0 to n0.0
-0.127913749 net   udp deliver 147B c2ab51d2 to n0.0
-0.127913749 net   udp deliver 184B bf11029e to n0.0
-0.127913749 net   udp deliver 221B 7caf24dc to n0.0
-0.127913749 net   udp deliver 295B dc054f4b to n0.0
-0.127913749 net   udp deliver 369B b93986f9 to n0.0
-0.128254382 net   udp deliver 62B dbe04d02 to n0.0
-0.128462552 net   udp deliver 80B ae96f20b to n0.0
-0.128462552 net   udp deliver 191B 0f3b4f73 to n0.0
-0.128462552 net   udp deliver 228B b331f9ae to n0.0
-0.128462552 net   udp deliver 265B 19aeeb52 to n0.0
-0.128462552 net   udp deliver 302B 72241b84 to n0.0
-0.128462552 net   udp deliver 376B 74ff5c2a to n0.0
-0.128462552 net   udp deliver 50B 21abe348 to n0.0
-0.128462552 net   udp deliver 87B 27ff3020 to n0.0
-0.128462552 net   udp deliver 161B 44d258fa to n0.0
-0.128462552 net   udp deliver 198B fdde3c0f to n0.0
-0.128462552 net   udp deliver 235B b3301c2d to n0.0
-0.128462552 net   udp deliver 309B f8c16467 to n0.0
-0.128462552 net   udp deliver 346B 45ce2e43 to n0.0
-0.128462552 net   udp deliver 20B 7cb20f05 to n0.0
-0.128462552 net   udp deliver 57B 4197ec3b to n0.0
-0.128462552 net   udp deliver 168B 8f5818d6 to n0.0
-0.128462552 net   udp deliver 205B b744e860 to n0.0
-0.128462552 net   udp deliver 279B 6bda329a to n0.0
-0.128462552 net   udp deliver 316B 8042abb2 to n0.0
-0.128462552 net   udp deliver 390B d6b6f82c to n0.0
-0.128462552 net   udp deliver 27B a4c0ba0e to n0.0
-0.128506046 net   udp deliver 115B beda9fc0 to n0.0
-0.129162269 net   udp deliver 15B cc9538d7 to n0.0
-0.129181161 net   udp deliver 34B fa75b98b to n0.0
-0.129338445 net   udp deliver 89B 2b4ebb1d to n0.0
-0.129408098 net   udp deliver 108B 0ebb510a to n0.0
-0.129517375 net   udp deliver 337B d4c290a8 to n0.0
-0.129537509 net   udp deliver 240B 65407925 to n0.0
-0.129586741 net   udp deliver 25B 70ee3c3d to n0.0
-0.129722590 net   udp deliver 101B 6196c858 to n0.0
-0.129722590 net   udp deliver 138B 86a164b3 to n0.0
-0.129722590 net   udp deliver 175B bc2ca02f to n0.0
-0.129722590 net   udp deliver 286B 00d8c197 to n0.0
-0.129722590 net   udp deliver 323B 2265588b to n0.0
-0.129722590 net   udp deliver 360B efd4b479 to n0.0
-0.129722590 net   udp deliver 397B c58592f9 to n0.0
-0.129722590 net   udp deliver 71B 6a3dc2a7 to n0.0
-0.129722590 net   udp deliver 145B bb8ee305 to n0.0
-0.129722590 net   udp deliver 256B b0401322 to n0.0
-0.129722590 net   udp deliver 367B e2115e57 to n0.0
-0.129722590 net   udp deliver 404B 885e0bfa to n0.0
-0.129722590 net   udp deliver 41B 9e1bd3a3 to n0.0
-0.129722590 net   udp deliver 78B dd9e0223 to n0.0
-0.129722590 net   udp deliver 115B beda9fc0 to n0.0
-0.129722590 net   udp deliver 152B 62c0a083 to n0.0
-0.129722590 net   udp deliver 226B ed50cc53 to n0.0
-0.129722590 net   udp deliver 263B 485d6f00 to n0.0
-0.129722590 net   udp deliver 337B d4c290a8 to n0.0
-0.129722590 net   udp deliver 11B e9e8eb60 to n0.0
-0.129722590 net   udp deliver 48B 9db73cd0 to n0.0
-0.129722590 net   udp deliver 85B 21f06029 to n0.0
-0.129722590 net   udp deliver 122B ce4ef110 to n0.0
-0.129722590 net   udp deliver 233B e73d6069 to n0.0
-0.129722590 net   udp deliver 307B c12959e5 to n0.0
-0.129760170 net   udp deliver 344B eef156d0 to n0.0
-0.129760170 net   udp deliver 55B c051f414 to n0.0
-0.129760170 net   udp deliver 166B 8ddd8b35 to n0.0
-0.129760170 net   udp deliver 203B 430c6774 to n0.0
-0.129770800 net   udp deliver 351B a848ce04 to n0.0
-0.129833025 net   udp deliver 89B 2b4ebb1d to n0.0
-0.129840921 net   udp deliver 277B 6963e3ec to n0.0
-0.129840921 net   udp deliver 314B 2b86e315 to n0.0
-0.129840921 net   udp deliver 351B a848ce04 to n0.0
-0.129840921 net   udp deliver 388B 8915cf46 to n0.0
-0.129840921 net   udp deliver 25B 70ee3c3d to n0.0
-0.129840921 net   udp deliver 99B 3533da45 to n0.0
-0.129840921 net   udp deliver 136B 67e9b8f6 to n0.0
-0.129840921 net   udp deliver 173B 7e209c25 to n0.0
-0.129840921 net   udp deliver 321B 66c70d0d to n0.0
-0.129840921 net   udp deliver 69B e856f0ea to n0.0
-0.129840921 net   udp deliver 106B 0041269b to n0.0
-0.129840921 net   udp deliver 143B 12af9ea2 to n0.0
-0.129840921 net   udp deliver 180B a754dbb7 to n0.0
-0.129840921 net   udp deliver 328B c97dc38c to n0.0
-0.129840921 net   udp deliver 402B feb22a34 to n0.0
-0.129840921 net   udp deliver 39B d52ea115 to n0.0
-0.129840921 net   udp deliver 76B b8e97904 to n0.0
-0.129840921 net   udp deliver 113B 27e6f561 to n0.0
-0.129840921 net   udp deliver 187B 6e6df9dd to n0.0
-0.129840921 net   udp deliver 261B be449259 to n0.0
-0.129840921 net   udp deliver 298B c7941645 to n0.0
-0.129840921 net   udp deliver 335B 0d221d2a to n0.0
-0.129840921 net   udp deliver 372B d8f2a189 to n0.0
-0.129840921 net   udp deliver 9B 85cdc93a to n0.0
-0.129840921 net   udp deliver 120B 05a79049 to n0.0
-0.129840921 net   udp deliver 194B b948d075 to n0.0
-0.129840921 net   udp deliver 231B 78b4075a to n0.0
-0.129840921 net   udp deliver 268B 6cc367a2 to n0.0
-0.129840921 net   udp deliver 305B 31a08be7 to n0.0
-0.129840921 net   udp deliver 16B 0006ffea to n0.0
-0.129840921 net   udp deliver 127B eb4bad8d to n0.0
-0.129840921 net   udp deliver 238B b4d55baf to n0.0
-0.129840921 net   udp deliver 275B f5aaf1ba to n0.0
-0.129840921 net   udp deliver 312B 90bf854b to n0.0
-0.129840921 net   udp deliver 349B aeed1262 to n0.0
-0.129840921 net   udp deliver 23B 5ce41f42 to n0.0
-0.129840921 net   udp deliver 97B 8b48dd62 to n0.0
-0.129840921 net   udp deliver 134B 76386d3f to n0.0
-0.129840921 net   udp deliver 171B fe214faa to n0.0
-0.129938551 net   udp deliver 284B 85294696 to n0.0
-2.129938551 n0.0  exit 0
-2.129938551 sim   quiescent: nothing left to do
+0.101116459 net   udp deliver 254B 8b68811f to n0.0
+0.101204811 net   udp deliver 372B d8f2a189 to n0.0
+0.101703366 net   udp deliver 281B dc2c099a to n0.0
+0.101953097 net   udp deliver 288B 48cc1576 to n0.0
+0.103165533 net   udp deliver 99B 3533da45 to n0.0
+0.103335580 net   udp deliver 25B 70ee3c3d to n0.0
+0.103445296 net   udp deliver 80B ae96f20b to n0.0
+0.103585203 net   udp deliver 92B 49783c5d to n0.0
+0.103928612 net   udp deliver 16B 0006ffea to n0.0
+0.103930433 net   udp deliver 304B e47740e5 to n0.0
+0.104633585 net   udp deliver 311B 7fc6e15f to n0.0
+0.104692555 net   udp deliver 300B 2d08f323 to n0.0
+0.105248905 net   udp deliver 230B 94b0ba15 to n0.0
+0.105334237 net   udp deliver 386B 959cb14f to n0.0
+0.105560538 net   udp deliver 291B b8b6bee8 to n0.0
+0.105585511 net   udp deliver 298B c7941645 to n0.0
+0.106056503 net   udp deliver 376B 74ff5c2a to n0.0
+0.106106765 net   udp deliver 9B 85cdc93a to n0.0
+0.106268897 net   udp deliver 52B f90e6dd7 to n0.0
+0.106576389 net   udp deliver 203B 430c6774 to n0.0
+0.107396203 net   udp deliver 247B 9bd0c855 to n0.0
+0.107558332 net   udp deliver 318B d402813d to n0.0
+0.108055824 net   udp deliver 219B 7cd6e355 to n0.0
+0.108131695 net   udp deliver 187B 6e6df9dd to n0.0
+0.108309074 net   udp deliver 344B eef156d0 to n0.0
+0.109722422 net   udp deliver 281B dc2c099a to n0.0
+0.109832428 net   udp deliver 383B 1d803649 to n0.0
+0.110254305 net   udp deliver 23B 5ce41f42 to n0.0
+0.110402114 net   udp deliver 193B 87dd830c to n0.0
+0.110478019 net   udp deliver 335B 0d221d2a to n0.0
+0.110777785 net   udp deliver 238B b4d55baf to n0.0
+0.110836660 net   udp deliver 129B 005394cc to n0.0
+0.110886837 net   udp deliver 76B b8e97904 to n0.0
+0.110929079 net   udp deliver 32B 4da77507 to n0.0
+0.111808068 net   udp deliver 210B 6d99f79a to n0.0
+0.111838926 net   udp deliver 312B 90bf854b to n0.0
+0.112022355 net   udp deliver 171B fe214faa to n0.0
+0.112486589 net   udp deliver 110B 8fec1394 to n0.0
+0.112606018 net   udp deliver 161B 44d258fa to n0.0
+0.112694919 net   udp deliver 302B 72241b84 to n0.0
+0.112701381 net   udp deliver 15B cc9538d7 to n0.0
+0.113059124 net   udp deliver 87B 27ff3020 to n0.0
+0.113176870 net   udp deliver 288B 48cc1576 to n0.0
+0.113563647 net   udp deliver 152B 62c0a083 to n0.0
+0.113840718 net   udp deliver 71B 6a3dc2a7 to n0.0
+0.113917913 net   udp deliver 300B 2d08f323 to n0.0
+0.113999636 net   udp deliver 284B 85294696 to n0.0
+0.114005150 net   udp deliver 270B 1ae25988 to n0.0
+0.114365846 net   udp deliver 238B b4d55baf to n0.0
+0.114490261 net   udp deliver 323B 2265588b to n0.0
+0.114832286 net   udp deliver 240B 65407925 to n0.0
+0.115121265 net   udp deliver 175B bc2ca02f to n0.0
+0.115237173 net   udp deliver 247B 9bd0c855 to n0.0
+0.115749999 net   udp deliver 277B 6963e3ec to n0.0
+0.115978660 net   udp deliver 71B 6a3dc2a7 to n0.0
+0.116337902 net   udp deliver 217B 592b7510 to n0.0
+0.116347745 net   udp deliver 170B a5b6781a to n0.0
+0.116794135 net   udp deliver 133B 54a59872 to n0.0
+0.116833250 net   udp deliver 328B c97dc38c to n0.0
+0.118192989 net   udp deliver 298B c7941645 to n0.0
+0.118492827 net   udp deliver 244B 1056baec to n0.0
+0.118736180 net   udp deliver 194B b948d075 to n0.0
+0.118788985 net   udp deliver 182B a2a9ad9e to n0.0
+0.119007285 net   udp deliver 16B 0006ffea to n0.0
+0.119140659 net   udp deliver 231B 78b4075a to n0.0
+0.119164991 net   udp deliver 244B 1056baec to n0.0
+0.119315429 net   udp deliver 113B 27e6f561 to n0.0
+0.119679715 net   udp deliver 404B 885e0bfa to n0.0
+0.119778013 net   udp deliver 293B f90b21fb to n0.0
+0.119991608 net   udp deliver 355B 36e831c9 to n0.0
+0.120051411 net   udp deliver 311B 7fc6e15f to n0.0
+0.120054637 net   udp deliver 399B 6ac14a56 to n0.0
+0.120627059 net   udp deliver 108B 0ebb510a to n0.0
+0.121216644 net   udp deliver 369B b93986f9 to n0.0
+0.121349109 net   udp deliver 157B 018ea67a to n0.0
+0.121703642 net   udp deliver 8B eab70a05 to n0.0
+0.121954698 net   udp deliver 207B 7646861c to n0.0
+0.122235058 net   udp deliver 119B be35c7f4 to n0.0
+0.122669800 net   udp deliver 177B 4b3ef02f to n0.0
+0.122838292 net   udp deliver 60B d9e3358b to n0.0
+0.122853440 net   udp deliver 127B eb4bad8d to n0.0
+0.123189474 net   udp deliver 182B a2a9ad9e to n0.0
+0.123349585 net   udp deliver 34B fa75b98b to n0.0
+0.123612652 net   udp deliver 339B cb42d9dc to n0.0
+0.123720923 net   udp deliver 235B b3301c2d to n0.0
+0.123890190 net   udp deliver 101B 6196c858 to n0.0
+0.124310887 net   udp deliver 85B 21f06029 to n0.0
+0.124389905 net   udp deliver 36B c1a192ca to n0.0
+0.125491801 net   udp deliver 233B e73d6069 to n0.0
+0.125626844 net   udp deliver 145B bb8ee305 to n0.0
+0.125649302 net   udp deliver 145B bb8ee305 to n0.0
+0.125696342 net   udp deliver 108B 0ebb510a to n0.0
+0.125866405 net   udp deliver 221B 7caf24dc to n0.0
+0.125993277 net   udp deliver 341B 0db51c5c to n0.0
+0.126104931 net   udp deliver 207B 7646861c to n0.0
+0.126475836 net   udp deliver 45B d1c174ac to n0.0
+0.126974769 net   udp deliver 138B 86a164b3 to n0.0
+0.127069947 net   udp deliver 150B 88fad304 to n0.0
+0.127337228 net   udp deliver 164B c4cb1712 to n0.0
+0.127393951 net   udp deliver 152B 62c0a083 to n0.0
+0.128344054 net   udp deliver 57B 4197ec3b to n0.0
+0.128481113 net   udp deliver 378B fa7bd7fd to n0.0
+0.128497288 net   udp deliver 99B 3533da45 to n0.0
+0.128757065 net   udp deliver 82B 72b5c30d to n0.0
+0.128757065 net   udp deliver 119B be35c7f4 to n0.0
+0.128757065 net   udp deliver 156B fa3da425 to n0.0
+0.128757065 net   udp deliver 267B 26b4cda4 to n0.0
+0.128757065 net   udp deliver 304B e47740e5 to n0.0
+0.128757065 net   udp deliver 341B 0db51c5c to n0.0
+0.128757065 net   udp deliver 52B f90e6dd7 to n0.0
+0.128757065 net   udp deliver 126B 59c22f81 to n0.0
+0.128757065 net   udp deliver 163B 6d917923 to n0.0
+0.128757065 net   udp deliver 200B da8f1fbb to n0.0
+0.128757065 net   udp deliver 237B 2cbe3071 to n0.0
+0.128757065 net   udp deliver 348B c5ecdf26 to n0.0
+0.128757065 net   udp deliver 385B 55699c96 to n0.0
+0.128757065 net   udp deliver 22B 52721f14 to n0.0
+0.128757065 net   udp deliver 59B c25fc138 to n0.0
+0.128757065 net   udp deliver 96B 471397ca to n0.0
+0.128757065 net   udp deliver 133B 54a59872 to n0.0
+0.128757065 net   udp deliver 170B a5b6781a to n0.0
+0.128757065 net   udp deliver 29B e75334d3 to n0.0
+0.128757065 net   udp deliver 66B 59793751 to n0.0
+0.128757065 net   udp deliver 103B 927b491d to n0.0
+0.128757065 net   udp deliver 140B 75e02a33 to n0.0
+0.128757065 net   udp deliver 177B 4b3ef02f to n0.0
+0.128757065 net   udp deliver 214B 806529b5 to n0.0
+0.128757065 net   udp deliver 251B 4a9d12e1 to n0.0
+0.128757065 net   udp deliver 325B 0cc81bc4 to n0.0
+0.128757065 net   udp deliver 362B ba008200 to n0.0
+0.129162269 net   udp deliver 73B 48d145b0 to n0.0
+0.129162269 net   udp deliver 110B 8fec1394 to n0.0
+0.129162269 net   udp deliver 147B c2ab51d2 to n0.0
+0.129162269 net   udp deliver 184B bf11029e to n0.0
+0.129191627 net   udp deliver 76B b8e97904 to n0.0
+0.129215105 net   udp deliver 87B 27ff3020 to n0.0
+0.129337925 net   udp deliver 295B dc054f4b to n0.0
+0.129337925 net   udp deliver 332B 928541f7 to n0.0
+0.129337925 net   udp deliver 43B bc93789f to n0.0
+0.129337925 net   udp deliver 80B ae96f20b to n0.0
+0.129337925 net   udp deliver 154B 0165d89d to n0.0
+0.129337925 net   udp deliver 191B 0f3b4f73 to n0.0
+0.129337925 net   udp deliver 228B b331f9ae to n0.0
+0.129337925 net   udp deliver 265B 19aeeb52 to n0.0
+0.129337925 net   udp deliver 302B 72241b84 to n0.0
+0.129337925 net   udp deliver 376B 74ff5c2a to n0.0
+0.129337925 net   udp deliver 50B 21abe348 to n0.0
+0.129337925 net   udp deliver 198B fdde3c0f to n0.0
+0.129337925 net   udp deliver 272B 042273a9 to n0.0
+0.129337925 net   udp deliver 383B 1d803649 to n0.0
+0.129337925 net   udp deliver 20B 7cb20f05 to n0.0
+0.129337925 net   udp deliver 57B 4197ec3b to n0.0
+0.129337925 net   udp deliver 94B 3d04467d to n0.0
+0.129337925 net   udp deliver 205B b744e860 to n0.0
+0.129337925 net   udp deliver 242B 38887640 to n0.0
+0.129337925 net   udp deliver 279B 6bda329a to n0.0
+0.129337925 net   udp deliver 316B 8042abb2 to n0.0
+0.129337925 net   udp deliver 353B 0b5c9ba4 to n0.0
+0.129337925 net   udp deliver 390B d6b6f82c to n0.0
+0.129337925 net   udp deliver 64B a6e3dd8e to n0.0
+0.129337925 net   udp deliver 101B 6196c858 to n0.0
+0.129337925 net   udp deliver 175B bc2ca02f to n0.0
+0.129337925 net   udp deliver 249B 0de86f05 to n0.0
+0.129337925 net   udp deliver 286B 00d8c197 to n0.0
+0.129337925 net   udp deliver 323B 2265588b to n0.0
+0.129337925 net   udp deliver 360B efd4b479 to n0.0
+0.129337925 net   udp deliver 397B c58592f9 to n0.0
+0.129337925 net   udp deliver 34B fa75b98b to n0.0
+0.129337925 net   udp deliver 219B 7cd6e355 to n0.0
+0.129337925 net   udp deliver 293B f90b21fb to n0.0
+0.129337925 net   udp deliver 330B 8ba2b8ce to n0.0
+0.129337925 net   udp deliver 367B e2115e57 to n0.0
+0.129337925 net   udp deliver 404B 885e0bfa to n0.0
+0.129337925 net   udp deliver 78B dd9e0223 to n0.0
+0.129337925 net   udp deliver 115B beda9fc0 to n0.0
+0.129337925 net   udp deliver 189B ed9165e8 to n0.0
+0.129337925 net   udp deliver 226B ed50cc53 to n0.0
+0.129337925 net   udp deliver 263B 485d6f00 to n0.0
+0.129337925 net   udp deliver 337B d4c290a8 to n0.0
+0.129337925 net   udp deliver 374B 50cf9ad3 to n0.0
+0.129337925 net   udp deliver 11B e9e8eb60 to n0.0
+0.129337925 net   udp deliver 48B 9db73cd0 to n0.0
+0.129337925 net   udp deliver 85B 21f06029 to n0.0
+0.129337925 net   udp deliver 122B ce4ef110 to n0.0
+0.129337925 net   udp deliver 159B 5390b275 to n0.0
+0.129337925 net   udp deliver 196B ac2aee80 to n0.0
+0.129337925 net   udp deliver 307B c12959e5 to n0.0
+0.129337925 net   udp deliver 344B eef156d0 to n0.0
+0.129337925 net   udp deliver 18B bcd4f9d5 to n0.0
+0.129337925 net   udp deliver 55B c051f414 to n0.0
+0.129337925 net   udp deliver 92B 49783c5d to n0.0
+0.129337925 net   udp deliver 166B 8ddd8b35 to n0.0
+0.129337925 net   udp deliver 277B 6963e3ec to n0.0
+0.129337925 net   udp deliver 351B a848ce04 to n0.0
+0.129337925 net   udp deliver 388B 8915cf46 to n0.0
+0.129337925 net   udp deliver 25B 70ee3c3d to n0.0
+0.129337925 net   udp deliver 62B dbe04d02 to n0.0
+0.129337925 net   udp deliver 136B 67e9b8f6 to n0.0
+0.129337925 net   udp deliver 173B 7e209c25 to n0.0
+0.129337925 net   udp deliver 284B 85294696 to n0.0
+0.129337925 net   udp deliver 321B 66c70d0d to n0.0
+0.129337925 net   udp deliver 358B 16288a2b to n0.0
+0.129337925 net   udp deliver 395B 7f7b2bb2 to n0.0
+0.129337925 net   udp deliver 32B 4da77507 to n0.0
+0.129337925 net   udp deliver 106B 0041269b to n0.0
+0.129337925 net   udp deliver 143B 12af9ea2 to n0.0
+0.129337925 net   udp deliver 254B 8b68811f to n0.0
+0.129337925 net   udp deliver 291B b8b6bee8 to n0.0
+0.129337925 net   udp deliver 365B f4fbceb9 to n0.0
+0.129337925 net   udp deliver 402B feb22a34 to n0.0
+0.129337925 net   udp deliver 39B d52ea115 to n0.0
+0.129337925 net   udp deliver 113B 27e6f561 to n0.0
+0.129337925 net   udp deliver 150B 88fad304 to n0.0
+0.129337925 net   udp deliver 224B 5576959c to n0.0
+0.129337925 net   udp deliver 261B be449259 to n0.0
+0.129337925 net   udp deliver 372B d8f2a189 to n0.0
+0.129337925 net   udp deliver 9B 85cdc93a to n0.0
+0.129337925 net   udp deliver 83B 08027382 to n0.0
+0.129337925 net   udp deliver 120B 05a79049 to n0.0
+0.129337925 net   udp deliver 157B 018ea67a to n0.0
+0.129337925 net   udp deliver 194B b948d075 to n0.0
+0.129337925 net   udp deliver 231B 78b4075a to n0.0
+0.129337925 net   udp deliver 268B 6cc367a2 to n0.0
+0.129337925 net   udp deliver 379B d98bbb15 to n0.0
+0.129337925 net   udp deliver 53B b9d0e875 to n0.0
+0.129337925 net   udp deliver 90B d4182a76 to n0.0
+0.129337925 net   udp deliver 127B eb4bad8d to n0.0
+0.129337925 net   udp deliver 164B c4cb1712 to n0.0
+0.129337925 net   udp deliver 275B f5aaf1ba to n0.0
+0.129337925 net   udp deliver 349B aeed1262 to n0.0
+0.129337925 net   udp deliver 23B 5ce41f42 to n0.0
+0.129337925 net   udp deliver 60B d9e3358b to n0.0
+0.129337925 net   udp deliver 97B 8b48dd62 to n0.0
+0.129337925 net   udp deliver 134B 76386d3f to n0.0
+0.129337925 net   udp deliver 171B fe214faa to n0.0
+0.129338445 net   udp deliver 406B 6659b419 to n0.0
+0.129487756 net   udp deliver 314B 2b86e315 to n0.0
+0.129833025 net   udp deliver 117B 96231835 to n0.0
+0.129862457 net   udp deliver 122B ce4ef110 to n0.0
+2.129862457 n0.0  exit 0
+2.129862457 sim   quiescent: nothing left to do
 == udp partition
 0.000000000 n0.0  spawn
 0.000000000 n1.0  spawn

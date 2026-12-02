@@ -47,6 +47,14 @@ const execNoTrimpathWarning = `mangosim exec: warning: the test binary was not b
   to go test.
 `
 
+// execNotFastWarning is printed (with the reason) when the test binary
+// cannot take the Fast path (host.FastErr), by execSteps once the module has
+// loaded: a module that does not load gets no results, slower or not.
+const execNotFastWarning = `mangosim exec: warning: the test binary cannot take the fast path (%v),
+  so every seed compiles and instantiates it afresh: the same results, several
+  times slower.
+`
+
 // wasmMagic opens every wasm module.
 const wasmMagic = "\x00asm"
 

@@ -52,11 +52,11 @@ func TestMainExitPaths(t *testing.T) {
 		code   int
 		stderr string // a marker of the return the row reaches
 	}{
-		{"-h", []string{"-h"}, 0, "Usage of raftsim:"},
+		{"-h", []string{"-h"}, 0, "usage: mangosim raftsim"},
 		{"flag error", []string{"-nosuch"}, 2, "flag provided but not defined: -nosuch"},
 		{"-plan unreadable", []string{"-plan", filepath.Join(missing, "p.json")}, 2, "nodir/p.json"},
 		{"-plan args flag error", []string{"-plan", plan("badargs.json", "-nosuchplanflag")}, 2, "flag provided but not defined: -nosuchplanflag"},
-		{"-plan args -h", []string{"-plan", plan("help.json", "-h")}, 0, "Usage of raftsim:"},
+		{"-plan args -h", []string{"-plan", plan("help.json", "-h")}, 0, "usage: mangosim raftsim"},
 		{"-plan with -sweep", []string{"-wasm", junk, "-plan", plan("ok.json"), "-sweep", "1:2"}, 2, "does not combine with -sweep or -branch"},
 		// The two -dropfaults rows that hit no refusal run on to scenario.Run,
 		// where the host refuses the junk module ("not a wasm module"): the
@@ -83,7 +83,7 @@ func TestMainExitPaths(t *testing.T) {
 			h.Plan = &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: 1, Args: []string{"-nosuchembedded"}}
 		})}, 2, "flag provided but not defined: -nosuchembedded"},
 		{"-replay trace args flag error", []string{"-wasm", junk, "-replay", trace("targs.txt", junkBytes, []string{"-nosuchtraceflag"}, nil)}, 2, "flag provided but not defined: -nosuchtraceflag"},
-		{"-replay trace args -h", []string{"-wasm", junk, "-replay", trace("thelp.txt", junkBytes, []string{"-h"}, nil)}, 0, "Usage of raftsim:"},
+		{"-replay trace args -h", []string{"-wasm", junk, "-replay", trace("thelp.txt", junkBytes, []string{"-h"}, nil)}, 0, "usage: mangosim raftsim"},
 		{"-replay -fs differs", []string{"-wasm", junk, "-fs", disk.FSExt4.String(), "-replay", trace("fs.txt", junkBytes, nil, nil)}, 2, "-fs/-fsyncerr on the command line select disk model"},
 		{"-replay other guest", []string{"-wasm", junk, "-replay", trace("other.txt", []byte("another guest"), nil, nil)}, 2, "refusing to replay"},
 	}

@@ -144,7 +144,7 @@ type clockStep struct {
 // queue's data file at position pos, and the file — with every record of it
 // from pos on that no reader had read — was abandoned (handleReadError renames
 // it .bad and jumps to the next file). Its k is the queue depth that the one
-// "positive depth at tail (K)" line bound to this error line (readErrs binds
+// "positive depth at tail (K)" line bound to this error line (tailDepths binds
 // them 1:1) logged once the reader reached the writer: an upper bound on the
 // messages the read error dropped, never an exact count — it also counts
 // records nsqd never acked, and a restart can reset it from stale metadata.
@@ -203,25 +203,21 @@ func isDataFile(q, path string) bool {
 // is not the queue's own data file, or either companion missing, drops the
 // event: nothing is excused on it (fail closed).
 //
-// Every "positive depth at tail (K)" line binds 1:1 to the read-error LINE
-// immediately before it of the same node, incarnation and queue, valid or
-// not: a depth line whose adjacent error line already holds one, or whose
-// adjacent error line failed validation, adds nothing — it never falls back
-// to an earlier error (fail closed). The bound K is that event's own budget.
-func readErrs(trace []byte, servers int) []readErr {
+// An event's budget k is the K tailDepths bound to its error line (depth,
+// keyed by the line's byte offset): 0 when none.
+func readErrs(trace []byte, servers int, depth map[int]int) []readErr {
 	// companion is one of the three companion lines, placed by its offset.
 	type companion struct {
 		off   int    // byte offset of the line in the trace: its place in trace order
 		node  int    // node id
 		inc   int    // incarnation that logged the line
 		queue string // disk queue name ("" on the host's EIO line)
-		k     int    // the depth line's tail depth (0 on every other line)
 		pos   int64  // the EIO line's fault offset, bytes (-1 on every other line)
 	}
-	// collect walks re (groups 1 time, 2 node, 3 incarnation, then qg, dg and
-	// pg the queue, depth and fault-offset capture-group numbers, 1-based, 0
-	// for none; group g's span is m[2g]:m[2g+1]) in trace order.
-	collect := func(re *regexp.Regexp, qg, dg, pg int) []companion {
+	// collect walks re (groups 1 time, 2 node, 3 incarnation, then qg and pg
+	// the queue and fault-offset capture-group numbers, 1-based, 0 for none;
+	// group g's span is m[2g]:m[2g+1]) in trace order.
+	collect := func(re *regexp.Regexp, qg, pg int) []companion {
 		var out []companion
 		for _, m := range re.FindAllSubmatchIndex(trace, -1) {
 			node, _ := strconv.Atoi(string(trace[m[4]:m[5]]))
@@ -230,9 +226,6 @@ func readErrs(trace []byte, servers int) []readErr {
 			if qg > 0 {
 				c.queue = string(trace[m[2*qg]:m[2*qg+1]])
 			}
-			if dg > 0 {
-				c.k, _ = strconv.Atoi(string(trace[m[2*dg]:m[2*dg+1]]))
-			}
 			if pg > 0 {
 				c.pos, _ = strconv.ParseInt(string(trace[m[2*pg]:m[2*pg+1]]), 10, 64)
 			}
@@ -240,7 +233,7 @@ func readErrs(trace []byte, servers int) []readErr {
 		}
 		return out
 	}
-	eios, jumps, depths := collect(eioReadRE, 0, 0, 5), collect(readJumpRE, 4, 0, 0), collect(readDepthRE, 4, 5, 0)
+	eios, jumps := collect(eioReadRE, 0, 5), collect(readJumpRE, 4, 0)
 	// spent marks the EIO lines a read error has already claimed (1:1).
 	spent := map[int]bool{}
 	// backed reports whether an EIO read line of node.inc sits before offset
@@ -265,47 +258,71 @@ func readErrs(trace []byte, servers int) []readErr {
 		}
 		return false
 	}
-	// errLine is every read-error line in trace order, the valid ones with
-	// their event's index in evs (-1: the line failed validation).
-	type errLine struct {
-		off         int    // byte offset of the line in the trace
-		node, inc   int    // node id and incarnation that logged the line
-		queue, file string // the queue's name and the file the error names
-		ev          int    // index of the line's event in evs, -1 when invalid
-		hasDepth    bool   // a depth line is already bound to this line
-	}
-	var lines []errLine
 	var evs []readErr
 	for _, m := range readErrRE.FindAllSubmatchIndex(trace, -1) {
 		node, _ := strconv.Atoi(string(trace[m[4]:m[5]]))
 		inc, _ := strconv.Atoi(string(trace[m[6]:m[7]]))
 		q, file := string(trace[m[8]:m[9]]), string(trace[m[12]:m[13]])
 		pos, _ := strconv.ParseInt(string(trace[m[10]:m[11]]), 10, 64)
-		l := errLine{off: m[0], node: node, inc: inc, queue: q, file: file, ev: -1}
 		if _, ok := serverNode(trace[m[4]:m[5]], servers); ok && isDataFile(q, file) &&
 			backed(node, inc, int(pos), m[0]) && jumped(node, inc, q, m[0]) {
-			l.ev = len(evs)
 			evs = append(evs, readErr{at: secs(trace[m[2]:m[3]]), when: string(trace[m[2]:m[3]]),
-				node: node, inc: inc, queue: q, file: file, pos: pos})
-		}
-		lines = append(lines, l)
-	}
-	// Bind each depth line to the read-error line immediately before it of
-	// its node, incarnation and queue, one depth line per error line.
-	for _, d := range depths {
-		for i := len(lines) - 1; i >= 0; i-- {
-			l := &lines[i]
-			if l.off >= d.off || l.node != d.node || l.inc != d.inc || l.queue != d.queue {
-				continue // not this depth line's adjacent error line
-			}
-			if !l.hasDepth && l.ev >= 0 {
-				l.hasDepth = true
-				evs[l.ev].k = d.k
-			}
-			break // adjacent line found: bound, or dropped (fail closed)
+				node: node, inc: inc, queue: q, file: file, pos: pos, k: depth[m[0]]})
 		}
 	}
 	return evs
+}
+
+// tailDepths binds every "positive depth at tail (K)" line 1:1 to the
+// anchor line immediately before it of the same node, incarnation and
+// queue, valid or not, and returns each bound anchor's K by the anchor's
+// byte offset. The anchors are the reads that make nsqd abandon a file: the
+// data-file read errors (readErrRE, readErrs' events) and the zero-size
+// reads (readZeroRE, syncLosses' events), in one trace order, so one depth
+// line is never the budget of two events. A depth line whose adjacent
+// anchor already holds one adds nothing, and it never falls back to an
+// earlier anchor (fail closed): the event of an anchor without one has k 0
+// and excuses nothing. A depth line whose K does not parse (depthK) still
+// binds its anchor, with k 0, so a later depth line cannot take it either.
+func tailDepths(trace []byte) map[int]int {
+	anchors := append(syncLines(trace, readErrRE, 4, 6, 5), syncLines(trace, readZeroRE, 4, 6, 5)...)
+	sort.Slice(anchors, func(i, j int) bool { return anchors[i].off < anchors[j].off })
+	depth := map[int]int{}
+	for _, m := range readDepthRE.FindAllSubmatchIndex(trace, -1) {
+		node, _ := strconv.Atoi(string(trace[m[4]:m[5]]))
+		inc, _ := strconv.Atoi(string(trace[m[6]:m[7]]))
+		q := string(trace[m[8]:m[9]])
+		for i := len(anchors) - 1; i >= 0; i-- {
+			a := anchors[i]
+			if a.off >= m[0] || a.node != node || a.inc != inc || a.queue != q {
+				continue // not this depth line's adjacent anchor
+			}
+			if _, held := depth[a.off]; !held {
+				depth[a.off] = depthK(trace[m[10]:m[11]])
+			}
+			break // adjacent anchor found: bound, or dropped (fail closed)
+		}
+	}
+	return depth
+}
+
+// depthK is the K of a "positive depth at tail (K)" line, as go-diskqueue
+// prints it with %d: decimal digits, no sign, no leading zero. Any other K,
+// an int overflow included (strconv.Atoi then returns MaxInt with ErrRange),
+// is malformed and gives 0, so its anchor excuses nothing (fail closed, R22).
+func depthK(b []byte) int {
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			return 0 // a sign or any other non-digit (Atoi takes "+5" and "-5")
+		}
+	}
+	k, err := strconv.Atoi(string(b))
+	if err != nil || b[0] == '0' {
+		// Empty, past MaxInt (not MaxInt, which would excuse all), or a
+		// leading zero, which %d never prints ("0" itself is 0 either way).
+		return 0
+	}
+	return k
 }
 
 // syncLoss is one fsync failure of the topic queue's data file that a power
@@ -322,14 +339,16 @@ func readErrs(trace []byte, servers int) []readErr {
 // zeros as a message size of zero and abandons the file from there
 // (handleReadError).
 type syncLoss struct {
-	at     int64  // virtual time of nsqd's "failed to sync - sync F" line, ns
-	when   string // the same time as the trace prints it, seconds
-	node   int    // server node id
-	file   string // the topic data file F the failed sync named, as logged
-	since  int64  // virtual time of the node's last power loss at or before at, ns; -1 = none. A record acked before it was durable or lost at that power loss, not at the failed fsync
-	power  kill   // the node's first power loss after at: it dropped the pages the failed fsync left unwritten
-	zeroAt int64  // virtual time of the first zero-size read of F on the node after power, ns
-	pos    int64  // the read position that zero-size read names, bytes
+	at      int64  // virtual time of nsqd's "failed to sync - sync F" line, ns
+	when    string // the same time as the trace prints it, seconds
+	node    int    // server node id
+	file    string // the topic data file F the failed sync named, as logged
+	since   int64  // virtual time of the node's last power loss at or before at, ns; -1 = none. A record acked before it was durable or lost at that power loss, not at the failed fsync
+	power   kill   // the node's first power loss after at: it dropped the pages the failed fsync left unwritten
+	zeroAt  int64  // virtual time of the first zero-size read of F on the node after power, ns
+	pos     int64  // the read position that zero-size read names, bytes
+	zeroOff int    // byte offset of that zero-size read line: the key of the budget every event bound to that read shares (syncLost)
+	k       int    // upper bound on the records the zero-size read dropped: the K tailDepths bound to its line; 0 = none (excuses nothing)
 }
 
 // syncLosses lists a trace's syncLoss events. A "failed to sync - sync F"
@@ -341,8 +360,9 @@ type syncLoss struct {
 // power loss, a zero-size read of the same file on the node followed by the
 // same node and incarnation's "jump to next file" line saving that file as
 // .bad. Only the topic queue's own data files count. Any companion missing
-// drops the line (fail closed).
-func syncLosses(trace []byte, servers int, kills []kill) []syncLoss {
+// drops the line (fail closed). The event's k is the K tailDepths bound to
+// its zero-size read line (depth, keyed by the line's byte offset).
+func syncLosses(trace []byte, servers int, kills []kill, depth map[int]int) []syncLoss {
 	eios, zeros, jumps := syncLines(trace, eioFsyncRE, 0, 0, 0), syncLines(trace, readZeroRE, 4, 6, 5), syncLines(trace, readJumpRE, 4, 5, 0)
 	spent := map[int]bool{}
 	backed := func(s syncLine) bool {
@@ -368,7 +388,7 @@ func syncLosses(trace []byte, servers int, kills []kill) []syncLoss {
 		if !ok {
 			continue
 		}
-		e.zeroAt, e.pos = secs([]byte(z.when)), z.pos
+		e.zeroAt, e.pos, e.zeroOff, e.k = secs([]byte(z.when)), z.pos, z.off, depth[z.off]
 		out = append(out, e)
 	}
 	return out

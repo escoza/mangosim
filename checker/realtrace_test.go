@@ -46,7 +46,10 @@ func gunzipFile(t *testing.T, path string) []byte {
 // among them 83807's "term 3 won by n1.0 and n2.1" (n0.1's vote is not in the trace) and 26973's
 // linearizability violation (it names no node). So neither seed is amnesia-only: its summary says
 // untagged>0. Seed 36690 had only an honest EIO on a directory fsync, which the store must handle (its
-// bug, fixed by PR #342): no amnesia, every violation untagged. Classes and counts are unchanged.
+// bug, fixed by PR #342): no amnesia, every violation untagged. The counts include "leader completeness"
+// (rule L, SPEC.md invariant 8): 26 indices on 26973 (66-91, applied by n0.0 at term 3, stored at term 4
+// by n1.1: none tagged, n0.0 applied before its boot and n1.1 is honest), 2 on 36690 (59, 60) and 59 on
+// 83807 (55 tagged, by n0.1 at term 4 after its boot); the first classes are unchanged.
 func TestRealTraceAmnesiaTagged(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
@@ -56,14 +59,14 @@ func TestRealTraceAmnesiaTagged(t *testing.T) {
 		tagged          int    // violations with the tag
 		taggedEx, plain string // a violation that must be there tagged ("" = skip), one untagged
 	}{
-		{"etcdraft-s26973", 208, "state machine safety", "n0.1 booted empty at 13.013s after n0.0 applied index 91 (persisted state lost; " +
+		{"etcdraft-s26973", 234, "state machine safety", "n0.1 booted empty at 13.013s after n0.0 applied index 91 (persisted state lost; " +
 			"injected fault n0 disk: fsync ino=3 LOST at 0s, then disk crash: sectors kept 0/0, journal ops kept 0/3, files 0 at 12.446s)", 103,
 			"acked write lost: k1=2.19 at index 66, final log of n0 has (t4,811c9dc5) [node-amnesia: n0.1 at 13.013s]",
 			"linearizability: history of 161 ops is not linearizable"},
-		{"etcdraft-s36690", 20, "state machine safety", "", 0, "",
+		{"etcdraft-s36690", 22, "state machine safety", "", 0, "",
 			"state machine safety: index 59 applied as (t4,7c6b37d3) by n0.1 and (t5,2f7d6b87) by n1.2"},
-		{"etcdraft-s83807", 275, "election safety", "n0.1 booted empty at 9.731s after n0.0 applied index 83 (persisted state lost; " +
-			"injected fault n0 disk: fsync ino=3 LOST at 0s, then disk crash: sectors kept 0/0, journal ops kept 0/3, files 0 at 9.549s)", 140,
+		{"etcdraft-s83807", 334, "election safety", "n0.1 booted empty at 9.731s after n0.0 applied index 83 (persisted state lost; " +
+			"injected fault n0 disk: fsync ino=3 LOST at 0s, then disk crash: sectors kept 0/0, journal ops kept 0/3, files 0 at 9.549s)", 195,
 			"state machine safety: index 24 applied as (t2,f26f5776) by n1.0 and (t3,0385e1e0) by n0.1 [node-amnesia: n0.1 at 9.731s]",
 			"election safety: term 3 won by n1.0 and n2.1"},
 	} {
@@ -130,7 +133,7 @@ func TestRealTraceBoltBootFailStopIsJudged(t *testing.T) {
 }
 
 // The same real trace with the injected fault removed (83807 without its "fsync ino=3 LOST" line) is a
-// true violation with no amnesia: the same 275 violations, none tagged.
+// true violation with no amnesia: the same 334 violations, none tagged.
 func TestRealTraceWithoutFaultIsUntagged(t *testing.T) {
 	tr := realTrace(t, "etcdraft-s83807")
 	const lost = "0.000000000 n0.0  disk: fsync ino=3 LOST\n"
@@ -138,8 +141,8 @@ func TestRealTraceWithoutFaultIsUntagged(t *testing.T) {
 		t.Fatalf("trace has no %q", lost)
 	}
 	r := Check(bytes.Replace(tr, []byte(lost), nil, 1), 3)
-	if len(r.Violations) != 275 || len(r.Amnesia) != 0 {
-		t.Fatalf("%d violations, amnesia %q; want 275 and none", len(r.Violations), r.Amnesia)
+	if len(r.Violations) != 334 || len(r.Amnesia) != 0 {
+		t.Fatalf("%d violations, amnesia %q; want 334 and none", len(r.Violations), r.Amnesia)
 	}
 	for _, v := range r.Violations {
 		if strings.Contains(v.Text(), amnesiaTag) {
@@ -284,5 +287,40 @@ func TestRealTraceLivenessClear200621(t *testing.T) {
 	wantV := "liveness: leader without commit within 6s of 14s: core n1,n2 had leader n2.0 (term 2) but applied nothing past index 46"
 	if len(r.Violations) != 1 || r.Violations[0].Text() != wantV {
 		t.Fatalf("without the clear line: violations %q, want [%q]", Texts(r.Violations), wantV)
+	}
+}
+
+// "acked write lost everywhere" (checkAckedEverywhere) is silent on every pinned trace: the
+// corpus traces of testdata/corpus/traces and the vacuous fixtures (no dump at all: the rule
+// does not judge them). A hit here is a false alarm of the rule on a recorded run, or a golden
+// that moved; neither may land unnoticed (the offline spike before the rule was written found none).
+func TestRealTraceNoAckedEverywhere(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "testdata", "corpus", "traces", "*.trace.gz"))
+	if err != nil || len(files) < 8 {
+		t.Fatalf("pinned traces: %d (%v)", len(files), err)
+	}
+	traces := map[string][]byte{}
+	for _, f := range files {
+		traces[filepath.Base(f)] = gunzipFile(t, f)
+	}
+	for _, f := range []string{"raft.txt", "etcdraft.txt"} {
+		b, err := os.ReadFile(filepath.Join("testdata", "vacuous", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		traces["vacuous/"+f] = b
+	}
+	for name, tr := range traces {
+		r := Check(tr, 3)
+		for _, v := range r.Violations {
+			if Class(v.Text()) == "acked write lost everywhere" {
+				t.Errorf("%s: %q", name, v.Text())
+			}
+		}
+		for _, u := range r.Unreadable {
+			if strings.Contains(u, "no final log holds it") {
+				t.Errorf("%s: %q", name, u)
+			}
+		}
 	}
 }

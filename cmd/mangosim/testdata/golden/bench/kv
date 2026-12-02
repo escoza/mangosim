@@ -2,15 +2,15 @@ exit 0
 --- stdout
 mangosim bench: go1.27.3 OS/ARCH, NCPU cpus, load LOAD, gogc="" mem=0MiB fastpath=false (imports in kv guest: false, raft guest: false)
 scenario  j  seeds  bad  wall  seeds/s  seeds/s/core  guest MiB  load (before -> after)
-kv (3 nodes, net/http, 10s virtual)  1  1  0  WALL  RATE  RATE  8  LOAD -> LOAD
+kv (3 nodes, net/http, 10s virtual)  1  1  1  WALL  RATE  RATE  8  LOAD -> LOAD
 
 
-S1  raft >=0.5 seeds/s/core at j=1: not measured  NOT MEASURED
-S1  kv >=15 seeds/s/core at j=1: RATE  VERDICT
-S2  raft >=1.0 seeds/s/core at j=1: not measured  NOT MEASURED
-S2  kv >=25 seeds/s/core at j=1: RATE  VERDICT
-S2  net-bound slowdown <=3x: not measured  NOT MEASURED
-S2  cpu map slowdown <=3x: not measured  NOT MEASURED
-S2  cpu json slowdown <=6x: not measured  NOT MEASURED
-S2  cpu sha256 slowdown <=3x: not measured  NOT MEASURED
+floor  raft >=0.5 seeds/s/core at j=1: not measured  NOT MEASURED
+floor  kv >=15 seeds/s/core at j=1: RATE  VERDICT
+stretch goal raft >=1.0 seeds/s/core at j=1: not measured  NOT MEASURED
+stretch goal kv >=25 seeds/s/core at j=1: RATE  VERDICT
+stretch goal net-bound slowdown <=3x: not measured  NOT MEASURED
+stretch goal cpu map slowdown <=3x: not measured  NOT MEASURED
+stretch goal cpu json slowdown <=6x: not measured  NOT MEASURED
+stretch goal cpu sha256 slowdown <=3x: not measured  NOT MEASURED
 --- stderr

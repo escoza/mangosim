@@ -36,13 +36,28 @@ import (
 	"go.escoza.com/mangosim/targets/raft"
 )
 
-// loadPlan reads and parses a fault plan file.
-func loadPlan(path string) (*host.Plan, error) {
+// loadPlan reads and parses a fault plan file. The note is host.ParsePlan's
+// (host.PlanNote): host.PlanNoteV1 for a version 1 plan (0.1.x), "" for this host's version (host.PlanVersion) and for every other version it reads; the callers
+// print it when it is not.
+func loadPlan(path string) (*host.Plan, host.PlanNote, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	return host.ParsePlan(b)
+}
+
+// recordPlan is the plan a record of the run writes, the -faultsout file and
+// the trace header's: p at host.RecordVersion, so the record of a version 1
+// plan is a version 2 plan, which replays the run and prints no 0.1.x note on
+// that replay (TestRaftsimPlanV1Record). nil (no plan ran) stays nil.
+func recordPlan(p *host.Plan) *host.Plan {
+	if p == nil {
+		return nil
+	}
+	q := p.Clone()
+	q.Version = host.RecordVersion(p.Version)
+	return q
 }
 
 // parseSweep reads the -sweep flag: strict "a:b", no order check; an
@@ -90,6 +105,12 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 	planPath := fs.String("plan", "", "run this fault plan (faults.json) instead of the seed's random faults; its seed and options apply; a flag given here overrides the same flag in the plan's args, and a repeatable -faultpick adds to the plan's picks (the same op picked twice is an error)")
 	faultsOut := fs.String("faultsout", "", "write the run's fault plan (faults.json) here before it runs")
 	dropFaults := fs.Bool("dropfaults", false, "run the seed's fault plan with its timed faults removed and its generator kept: the control for \"does this failure need a timed fault\" (-faults 0 is not: it also changes every message delay); the per-op faults (-eio, -enospc, -lostfsync, -drop, -faultpick) stay as set, because zeroing one stops its random draws and so changes the run: zero them by hand for a fault-free run, a different run; with -plan, empty that plan's faults; with -faultsout, write the emptied plan")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: mangosim raftsim [-wasm raft.wasm] [-seed N] [-trace FILE] [-prof] [raft options]")
+		fmt.Fprintln(stderr, "       mangosim raftsim [-wasm raft.wasm] -sweep a:b [-j N] [-stop-first] [-hashes FILE] [-traces DIR]")
+		fmt.Fprintln(stderr, "       mangosim raftsim [-wasm raft.wasm] -replay FILE [-strict-host]")
+		fs.PrintDefaults()
+	}
 	// A -plan run applies the plan's args first and the command line on top,
 	// and the command line is parsed once, after the plan's args: -plan is
 	// found by a scan that changes nothing, so a repeatable flag
@@ -98,9 +119,13 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 	var planned *host.Plan
 	if v, ok := scenario.ScanFlags(fs, args, "plan", "replay"); ok && v["plan"] != "" && v["replay"] == "" {
 		var err error
-		if planned, err = loadPlan(v["plan"]); err != nil {
+		var note host.PlanNote
+		if planned, note, err = loadPlan(v["plan"]); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 2
+		}
+		if note != "" {
+			fmt.Fprintln(stderr, "warning:", note)
 		}
 		keep, keepTrace, keepOut := *wasmPath, *tracePath, *faultsOut
 		if err := fs.Parse(planned.Args); err != nil {
@@ -140,7 +165,7 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 	if *replay != "" {
 		raw, err := os.ReadFile(*replay)
 		if err == nil {
-			want, wantBody, err = host.ParseTraceFile(raw)
+			want, wantBody, err = host.ReadTraceFile(raw, host.TraceForRerun) // a replay runs the seed: a trace of another stream layout is refused
 		}
 		var wasm []byte
 		if err == nil {
@@ -168,9 +193,13 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 		planned = want.Plan
 		if v, ok := scenario.ScanFlags(fs, want.Args, "plan"); planned == nil && ok && v["plan"] != "" {
 			var err error
-			if planned, err = loadPlan(v["plan"]); err != nil {
+			var note host.PlanNote
+			if planned, note, err = loadPlan(v["plan"]); err != nil {
 				fmt.Fprintln(stderr, err)
 				return 2
+			}
+			if note != "" {
+				fmt.Fprintln(stderr, "warning:", note)
 			}
 		}
 		keep := *wasmPath
@@ -287,7 +316,7 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 					return 2
 				}
 			}
-			if err := os.WriteFile(*faultsOut, p.Marshal(), 0o644); err != nil {
+			if err := os.WriteFile(*faultsOut, recordPlan(p).Marshal(), 0o644); err != nil {
 				fmt.Fprintln(stderr, err)
 				return 2
 			}
@@ -307,7 +336,7 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 			}
 			h := host.NewHeader(wasm, *seed, hargs, out.Options.Model())
 			h.Target = raft.Target.Name // the registry name of the target that ran, so mangosim replay dispatches on it
-			h.Plan, h.Swarm = o.Plan, choice
+			h.Plan, h.Swarm = recordPlan(o.Plan), choice
 			h.Liveness = host.ResolveLiveness(scenario.Config(*seed, out.Options))     // the drawn core (K5); nil without -liveness
 			h.Supervisor = host.ResolveSupervisor(scenario.Config(*seed, out.Options)) // nil without -restart-on-exit
 			os.WriteFile(*tracePath, h.Marshal(out.Result.Trace), 0o644)

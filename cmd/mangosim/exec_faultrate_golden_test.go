@@ -16,8 +16,14 @@ import (
 // re-recorded for the ENOSPC block rule: seed 5's drawn ENOSPC lands on
 // round 0's last write (off=9000 of a 10000-byte file written in 1000-byte
 // chunks), which stays inside the file's last partly-filled block and so no
-// longer takes ENOSPC; the run passes with the clean trace. The hashes
-// depend on the Go toolchain that builds the guest, so the file records it
+// longer takes ENOSPC; the run passes with the clean trace. Every pass
+// hash was re-recorded once more when the runner switched the guest to
+// -test.v=test2json (test-json PR C): the trace body holds the guest's
+// stdout, which now carries test2json's framing bytes (^V before each
+// === RUN and --- FAIL line, ^O/^N around a t.Error line) and one more
+// "=== NAME" line, so every hash moved while each record's class, fault
+// count, fault kinds and every event that is not guest output stayed the
+// same. The hashes depend on the Go toolchain that builds the guest, so the file records it
 // and a different toolchain skips the comparison (MANGOSIM_UPDATE_GOLDEN=1
 // rewrites the file).
 const goldenFile = "testdata/exec/faults-profiles.golden.json"

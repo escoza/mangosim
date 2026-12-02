@@ -10,7 +10,7 @@ import (
 // different assertions, or panic differently, must key apart, and two runs
 // of the same failure must key alike (plan hunt-fixes-1125 R3).
 func TestFailKeyDistinguishesAssertions(t *testing.T) {
-	fail := func(lines ...string) outcome { return outcome{Class: clsFail, Out: lines} }
+	fail := func(lines ...string) outcome { return outcome{Class: clsFail, Out: newGuestOut(lines)} }
 	run := "=== RUN   TestX"
 	verdict := execVerdictMarker + "--- FAIL: TestX (0.01s)"
 	nilDeref := "panic: runtime error: invalid memory address or nil pointer dereference [recovered]"
@@ -51,8 +51,8 @@ func TestFailKeyDistinguishesAssertions(t *testing.T) {
 			fail(run, "    x_test.go:10: a", verdict),
 			fail(run, "    x_test.go:10: a", verdict, nilDeref), false},
 		{"a non-fail class is the class alone",
-			outcome{Class: clsTimeout, Out: []string{run, "    x_test.go:10: a"}},
-			outcome{Class: clsTimeout, Out: []string{run, "    x_test.go:11: b", nilDeref}}, true},
+			outcome{Class: clsTimeout, Out: newGuestOut([]string{run, "    x_test.go:10: a"})},
+			outcome{Class: clsTimeout, Out: newGuestOut([]string{run, "    x_test.go:11: b", nilDeref})}, true},
 	}
 	for _, p := range pairs {
 		ka, kb := failKey("TestX", p.a), failKey("TestX", p.b)
@@ -83,7 +83,7 @@ func TestFailKeyDistinguishesAssertions(t *testing.T) {
 			"fail (panic: node 0x? in goroutine ? [recovered])"},
 		{"locations and a panic", fail(run, "    x_test.go:10: a", verdict, nilDeref),
 			"fail (x_test.go:10; " + nilDeref + ")"},
-		{"a non-fail class", outcome{Class: clsTimeout, Out: []string{run, "    x_test.go:10: a"}}, clsTimeout},
+		{"a non-fail class", outcome{Class: clsTimeout, Out: newGuestOut([]string{run, "    x_test.go:10: a"})}, clsTimeout},
 	}
 	for _, e := range exact {
 		if got := failKey("TestX", e.oc); got != e.want {

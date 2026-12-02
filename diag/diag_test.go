@@ -1,9 +1,11 @@
 package diag
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -189,6 +191,71 @@ func TestStderrNoiseIsNotJSON(t *testing.T) {
 	}
 	if strings.Contains(rep.Format(false), "downloading") {
 		t.Error("stderr shown without -v")
+	}
+}
+
+// fakeGo writes a go tool that runs only script and returns its path for
+// Options.Go (goShim runs the real go after its part; this one never does).
+func fakeGo(t *testing.T, script string) string {
+	t.Helper()
+	shim := filepath.Join(t.TempDir(), "go")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return shim
+}
+
+// TestListExitStatus: list returns packages only when go exited 0. A go list
+// that exits non-zero is an error whatever it printed, so a load the exit cut
+// short is never taken for a complete one; the error says the output was
+// partial when packages were read, wraps the exit error and keeps go's
+// stderr, and the decode error still comes first when the output is not JSON.
+func TestListExitStatus(t *testing.T) {
+	const a = `{"ImportPath":"example.com/a","Name":"a"}`
+	const b = `{"ImportPath":"example.com/b","Name":"b"}`
+	for _, c := range []struct {
+		name   string
+		stdout string // what the go tool prints
+		rc     int    // and how it exits
+		n      int    // packages returned when it exited 0
+		want   string // in the error otherwise; "" = nothing to check
+		decode bool   // the error is the decode one, which does not wrap the exit error
+	}{
+		{name: "exit 0, one package", stdout: a, rc: 0, n: 1},
+		{name: "exit 0, two packages", stdout: a + "\n" + b, rc: 0, n: 2},
+		{name: "exit 0, no package", rc: 0},
+		{name: "exit 0, cut JSON", stdout: `{"ImportPath":`, rc: 0, want: "unexpected EOF", decode: true},
+		{name: "exit 0, a non-JSON line after a package", stdout: a + "\ngo: not json", rc: 0, want: "invalid character 'g' looking for beginning of value", decode: true},
+		{name: "exit 1, no package", rc: 1, want: "go list: exit status 1\ngo: downloading"},
+		{name: "exit 1, one package", stdout: a, rc: 1, want: "partial output: 1 package(s) read before it exited"},
+		{name: "exit 1, two packages", stdout: a + "\n" + b, rc: 1, want: "partial output: 2 package(s) read before it exited"},
+		{name: "exit 2, one package", stdout: a, rc: 2, want: "partial output: 1 package(s) read before it exited"},
+		{name: "exit 1, cut JSON", stdout: `{"ImportPath":`, rc: 1, want: "unexpected EOF", decode: true},
+	} {
+		shim := fakeGo(t, "printf '%s\\n' '"+c.stdout+"'\necho 'go: downloading example.com/x v1.0.0' >&2\nexit "+strconv.Itoa(c.rc))
+		ps, stderr, err := Options{Go: shim}.list(nil, listFields, []string{"./..."})
+		if c.rc == 0 && !c.decode {
+			if err != nil || len(ps) != c.n || stderr != "go: downloading example.com/x v1.0.0\n" {
+				t.Errorf("%s: list = %d packages, stderr %q, err %v; want %d packages, go's stderr and no error", c.name, len(ps), stderr, err, c.n)
+			}
+			continue
+		}
+		if err == nil || ps != nil {
+			t.Errorf("%s: list = %d packages, err %v; want no packages and an error", c.name, len(ps), err)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "go: downloading") {
+			t.Errorf("%s: err %q; want it to hold %q and go's stderr", c.name, err, c.want)
+		}
+		var ee *exec.ExitError
+		switch has := errors.As(err, &ee); {
+		case has && c.decode:
+			t.Errorf("%s: the exit error won over the decode error: %v", c.name, err)
+		case has && ee.ExitCode() != c.rc:
+			t.Errorf("%s: the wrapped exit error is %v; want exit status %d", c.name, ee, c.rc)
+		case !has && !c.decode:
+			t.Errorf("%s: err does not wrap the exit error: %v", c.name, err)
+		}
 	}
 }
 

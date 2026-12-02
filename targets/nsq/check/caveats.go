@@ -21,6 +21,7 @@ type caveats struct {
 	meta       []metaErr                // server metadata IO errors in trace order
 	reads      []readErr                // server data-file read errors in trace order (readErrs)
 	syncs      []syncLoss               // topic data-file fsync failures a power loss and a zero-size read followed, in trace order (syncLosses)
+	syncUsed   map[int]int              // zero-size read line offset (syncLoss.zeroOff) -> losses syncLost has excused on it: the budget its events share (at most their k)
 	skips      []skip                   // server restart skip lines in trace order
 	writes     map[writeKey][]writeFile // each queue's write-file timeline per node, in time order (timeline, writeFileAt)
 	jumps      map[writeKey][]writeMark // each queue's jump lines per node, in trace order (fileID)
@@ -37,8 +38,9 @@ type caveats struct {
 }
 
 func newCaveats(trace []byte, servers int) *caveats {
-	p := &caveats{okAt: map[string]int64{}, inv: pubInvAt(trace), writes: map[writeKey][]writeFile{}, jumps: map[writeKey][]writeMark{}, servers: servers}
-	p.reads = readErrs(trace, servers)
+	p := &caveats{okAt: map[string]int64{}, inv: pubInvAt(trace), syncUsed: map[int]int{}, writes: map[writeKey][]writeFile{}, jumps: map[writeKey][]writeMark{}, servers: servers}
+	depth := tailDepths(trace)
+	p.reads = readErrs(trace, servers, depth)
 	server := func(b []byte) (int, bool) { return serverNode(b, servers) }
 	for _, m := range pubOKAtRE.FindAllSubmatch(trace, -1) {
 		p.okAt[string(m[2])] = secs(m[1])
@@ -58,7 +60,7 @@ func newCaveats(trace []byte, servers int) *caveats {
 			p.kills = append(p.kills, kill{secs(m[1]), string(m[1]), node, inc, strings.HasPrefix(string(m[4]), " (power loss"), strings.HasSuffix(string(m[4]), ", process down)")})
 		}
 	}
-	p.syncs = syncLosses(trace, servers, p.kills)
+	p.syncs = syncLosses(trace, servers, p.kills, depth)
 	for _, m := range metaEIORE.FindAllSubmatch(trace, -1) {
 		if node, ok := server(m[2]); ok {
 			p.meta = append(p.meta, metaErr{secs(m[1]), string(m[1]), node, string(m[3])})
@@ -297,7 +299,11 @@ func (p *caveats) readLost(id string) string {
 // after the node's last power loss at or before the failed fsync and
 // strictly before the power loss that followed it, whose record the trace
 // does not show fsynced before the failed fsync, the zero-size read inside
-// the message's window while the topic's queue held it (holds), the failed
+// the message's window, the topic's queue holding it at the power loss
+// (holds at power.at: the power loss cut the record from t's file, so the
+// message was still in t then; the zero-size read comes later, by t's own
+// reader, which runs only once the channel exists and first pumps the
+// records before the hole into the channel, and that pump takes time), the failed
 // sync of the same file identity the zero-size read read (fileAt, fileID),
 // and the message in that file (wentIntoFile).
 //
@@ -313,19 +319,30 @@ func (p *caveats) readLost(id string) string {
 // hole (D5: a failed fsync drops only the pages dirty at it), or it failed
 // and logged its own failed-sync line. A message acked after the power loss
 // went through a fresh writeOne of a restarted nsqd and is not covered, nor
-// is one acked at or before an earlier power loss (since). There is no
-// budget: nsqd logs no depth for this read, so the excuse covers every
-// record of F in that span with no later write acked before the failed sync
-// (plan nsq-excuse-gaps-1115, item 3).
+// is one acked at or before an earlier power loss (since).
+//
+// At most s.k losses per zero-size read: the tail depth of the one depth
+// line bound to that read (tailDepths) bounds what it dropped from above,
+// as rule 5's does, and every event bound to the same read shares that one
+// budget (syncUsed). The bound limits, and does not close, the window the
+// power-loss clause opens: a record t's pump moved into the channel before
+// the zero read and that was lost there later still passes every other
+// conjunct when no publish shows it fsynced before the failed sync, and it
+// is excused while the zero read's budget has room. The budget only caps
+// how many such records one zero read excuses: the depth counts what t's
+// queue still held when its reader reached the writer. A read with no depth
+// line of its own, or one whose K does not parse (k == 0), excuses nothing
+// (fail closed).
 func (p *caveats) syncLost(id string, ok int64) string {
 	for _, s := range p.syncs {
-		if ok <= s.since || ok >= s.power.at || len(p.writtenAfter(id, p.inv, s.at)) > 0 || !p.inWindow(ok, s.zeroAt) || !p.holds(topicQueue, s.zeroAt) {
+		if p.syncUsed[s.zeroOff] >= s.k || ok <= s.since || ok >= s.power.at || len(p.writtenAfter(id, p.inv, s.at)) > 0 || !p.inWindow(ok, s.zeroAt) || !p.holds(topicQueue, s.power.at) {
 			continue
 		}
 		f := p.fileAt(s.node, topicQueue, s.at)
 		if f.file != s.file || f.id != p.fileID(s.node, topicQueue, s.file, s.zeroAt) || !p.wentIntoFile(id, ok, s.node, topicQueue, s.file, s.zeroAt) {
 			continue
 		}
+		p.syncUsed[s.zeroOff]++
 		return fmt.Sprintf("n%d's fsync of %s failed at %ss (EIO), the power loss at %ss dropped its unflushed pages, and the restarted nsqd read a zero size at %d of that file", s.node, s.file, s.when, s.power.when, s.pos)
 	}
 	return ""

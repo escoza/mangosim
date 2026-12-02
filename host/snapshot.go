@@ -64,6 +64,30 @@ func (s *Sim) applyBranch(seed uint64) {
 	s.tracef("sim", trace.FmtBranchSeed, seed)
 	s.pcg[s.schedRng].Seed(seed, schedStream)
 	s.pcg[s.netRng].Seed(seed, netStream)
+	if s.planRng != nil { // nil only in tests that build a Sim by hand
+		s.pcg[s.planRng].Seed(seed, faultPlanStream)
+	}
+	if s.legacyPlanRng != nil {
+		s.pcg[s.legacyPlanRng].Seed(seed, legacyPlanStream)
+	}
+	if s.netDropRng != nil { // the six coin streams: nil only in tests that build a Sim by hand
+		s.pcg[s.netDropRng].Seed(seed, netDropStream)
+	}
+	if s.netLossRng != nil {
+		s.pcg[s.netLossRng].Seed(seed, netLossStream)
+	}
+	if s.netResetRng != nil {
+		s.pcg[s.netResetRng].Seed(seed, netResetStream)
+	}
+	if s.udpLossRng != nil {
+		s.pcg[s.udpLossRng].Seed(seed, udpLossStream)
+	}
+	if s.udpReorderRng != nil {
+		s.pcg[s.udpReorderRng].Seed(seed, udpReorderStream)
+	}
+	if s.udpDupRng != nil {
+		s.pcg[s.udpDupRng].Seed(seed, udpDupStream)
+	}
 	s.pcg[s.schedChaosRng].Seed(seed, schedChaosStream)
 	if s.yieldRng != nil { // nil only in tests that build a Sim by hand
 		s.pcg[s.yieldRng].Seed(seed, yieldStream)
@@ -126,14 +150,11 @@ func TakeSnapshot(wasm []byte, cfg Config) (*Snapshot, error) {
 		return nil, err
 	}
 	fresh := Sim{cfg: cfg, byName: map[string]*node{}, lis: map[string]*listener{}, udps: map[string]*udpSock{}, udpLast: map[[2]int]int64{}, ctx: bgCtx, wall0: time.Now(), prof: simProf{plast: time.Now()}, pcg: map[*rand.Rand]*rand.PCG{}}
-	fresh.schedRng = fresh.newRand(cfg.Seed, schedStream)
-	fresh.netRng = fresh.newRand(cfg.Seed, netStream)
-	fresh.schedChaosRng = fresh.newRand(cfg.Seed, schedChaosStream)
-	fresh.yieldRng = fresh.newRand(cfg.Seed, yieldStream)
+	fresh.initStreams()
 	fresh.initClockCharge()
 	fresh.initClockPhase()
 	fresh.br.capture = func(s *Sim) bool { snap, cerr = s.snapshot(); return true }
-	if _, err := fresh.run(wasm, nil); err != nil {
+	if _, err := fresh.run(loadModule(wasm), nil); err != nil {
 		return nil, err
 	}
 	if cerr != nil {
@@ -163,7 +184,7 @@ func (sn *Snapshot) ForkWith(seed uint64, prof *Prof, adjust func(*Config)) (*Re
 	if err != nil {
 		return nil, err
 	}
-	return c.run(sn.wasm, sn)
+	return c.run(loadModule(sn.wasm), sn)
 }
 
 // forkSim is the forked Sim ForkWith runs: a copy of the snapshot's, with
@@ -339,16 +360,15 @@ func (s *Sim) clone() *Sim {
 		p.Side = append([]int(nil), p.Side...)
 		c.parts[i] = p
 	}
-	c.schedRng, c.netRng = k.rng(s, s.schedRng), k.rng(s, s.netRng)
-	c.schedChaosRng = k.rng(s, s.schedChaosRng)
-	c.yieldRng = k.rng(s, s.yieldRng)
+	for _, st := range simStreams { // Sim's own streams (sim.go), each copied once; nil stays nil
+		*st.field(c) = k.rng(s, *st.field(s))
+	}
 	c.trace = *bytesBufferCopy(&s.trace)
 	c.clk.monoOff = append([]int64(nil), s.clk.monoOff...)
 	c.clk.realOff = append([]int64(nil), s.clk.realOff...)
 	c.clk.compSkew = append([]int64(nil), s.clk.compSkew...)
 	c.sup.supervised = append([]int(nil), s.sup.supervised...) // per fork: a fork's restarts count only in it; nil stays nil
 	c.sup.supBegin = append([]int64(nil), s.sup.supBegin...)   // per fork: its window state only; nil stays nil
-	c.clk.clockRng = k.rng(s, s.clk.clockRng)
 	c.disks = make([]*disk.FS, len(s.disks))
 	for i, d := range s.disks {
 		c.disks[i] = k.disk(s, d)

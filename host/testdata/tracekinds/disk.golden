@@ -130,7 +130,7 @@
 0.206317957 net   conn=1 RST to n1.0
 0.206317957 n1.0  dial n0:7000 refused
 0.211317957 n1.0  dial n0:7000 refused
-0.214487326 net   conn=1 FIN to n0.0
+0.214377809 net   conn=1 FIN to n0.0
 0.216317957 n1.0  dial n0:7000 refused
 0.221317957 n1.0  dial n0:7000 refused
 0.226317957 n1.0  dial n0:7000 refused
@@ -152,8 +152,8 @@
 0.296317957 n1.0  dial n0:7000 refused
 0.300000000 n0.1  spawn
 0.300000000 n0.1  listen n0:7000 fd=5
-0.301317957 n1.0  dial n0:7000 conn=2 fd=5 syn@306.817162ms
-0.306817162 net   conn=2 SYN arrived at n0:7000
+0.301317957 n1.0  dial n0:7000 conn=2 fd=5 syn@304.426443ms
+0.304426443 net   conn=2 SYN arrived at n0:7000
 0.368547415 n0.1  accept conn=2 fd=9
 0.700000000 sim   stop
 0.700000000 n0.1  exit 137
@@ -187,7 +187,7 @@
 0.258950886 net   conn=1 RST to n1.0
 0.258950886 n1.0  dial n0:7000 refused
 0.263950886 n1.0  dial n0:7000 refused
-0.267120255 net   conn=1 FIN to n0.0
+0.267010738 net   conn=1 FIN to n0.0
 0.268950886 n1.0  dial n0:7000 refused
 0.273950886 n1.0  dial n0:7000 refused
 0.278950886 n1.0  dial n0:7000 refused

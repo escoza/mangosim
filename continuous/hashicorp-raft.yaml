@@ -57,12 +57,12 @@ regression:
 # seed budget is not spent until a human looks (mangosim nightly -unfreeze).
 controls:
   - name: nosync-calibration
-    seed: 1
+    seed: 2
     args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"]
     expect: violates
     note: planted bug; the checker must fire
   - name: clean-control
-    seed: 1
+    seed: 2
     args: ["-faults", "3", "-mix", "powerall=1", "-args", "-precheck"]
     expect: clean
     note: the same run without the planted bug must stay clean

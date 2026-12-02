@@ -41,7 +41,7 @@ var (
 var execProfiles = map[string]execProfile{
 	"none": {Stable: true, Doc: "no faults (the default)"},
 	"disk": {Stable: true, Disk: execDiskRates, Doc: "per disk op after the test starts: EIO 1% (reads only of data not in the page cache), " +
-		"ENOSPC 0.5% (writes, growing truncates, creates; a failed write lands a seeded prefix), fsync latency 2ms mean; " +
+		"ENOSPC 0.5% (a write or fallocate that needs a new block, a mkdir, a create or a rename; a growing truncate never takes it; a failed write lands a seeded prefix), fsync latency 2ms mean; " +
 		"never on the package files (they are cached). No power loss or torn writes: they need a crash and a restart, which one test process does not have"},
 	"net": {Stable: true, Net: execNetRates, Doc: "per segment on host sockets (go.escoza.com/mangosim/simnet) after the test starts: latency 1-10ms, " +
 		"5% +80ms, 5% dropped and held until the 200ms retransmit, 0.5% reset, 0.2% lost (reset after RTO); " +
@@ -227,6 +227,17 @@ func splitPlan(p *host.Plan) (ops []host.FaultEvent, timed *host.Plan) {
 	return ops, q
 }
 
+// planArm is splitPlan for a run of plan p: its Arm (the profile's and the
+// tune's, with the plan's op faults) and its time-based rest. The Arm carries
+// the plan's version (host.Arm.OpsVersion, which the host refuses unset with
+// Ops): a version 2 plan decides no SYN or FIN drop, and replays as recorded.
+func planArm(p *host.Plan, pr execProfile, pt faultTune) (*host.Arm, *host.Plan) {
+	ops, timed := splitPlan(p)
+	arm := mustArm(pr, pt, ops)
+	arm.OpsVersion = p.Version
+	return arm, timed
+}
+
 // planProfile is the MANGOSIM_FAULTS profile a plan was recorded under (its
 // Args); "none" when it names none.
 func planProfile(p *host.Plan) string {
@@ -349,10 +360,11 @@ func (o *execOpts) setFaults(faults, planFile string, seedsSet bool, rate, min, 
 	if err != nil {
 		return fmt.Errorf("MANGOSIM_PLAN: %w (MANGOSIM_FAULTS is none|disk|net|all|default|disk-linux|all-linux)", err)
 	}
-	p, err := host.ParsePlan(b)
+	p, note, err := host.ParsePlan(b)
 	if err != nil {
 		return fmt.Errorf("MANGOSIM_PLAN=%s: %w", planFile, err)
 	}
+	o.planNote = note // execPrepare prints it (this method has no writer)
 	if err := p.Validate(1); err != nil {
 		return fmt.Errorf("MANGOSIM_PLAN=%s: %w", planFile, err)
 	}
@@ -382,9 +394,7 @@ func (o *execOpts) setFaults(faults, planFile string, seedsSet bool, rate, min, 
 	}
 	o.faults, o.profile, o.planFile, o.tune = prof, pr, planFile, pt
 	o.fullPlan = p
-	ops, timed := splitPlan(p)
-	o.plan = timed
-	o.arm = mustArm(pr, pt, ops)
+	o.arm, o.plan = planArm(p, pr, pt)
 	if !seedsSet {
 		o.lo, o.hi = p.Seed, p.Seed
 	}
@@ -445,9 +455,20 @@ func (o *execOpts) faultsLabel() string {
 }
 
 // opPlan is the replayable fault plan of one faulted run: every op fault it
-// injected plus the time-based faults it ran with.
+// injected plus the time-based faults it ran with. A run that replayed an
+// older plan (MANGOSIM_PLAN, o.fullPlan) records at host.RecordVersion of
+// the plan's version, so the record replays as the run went: a version 1 or
+// 2 plan decides no SYN or FIN drop, the run dropped them as its seed drew
+// them, unrecorded, and a version 3 record of it would decide "no SYN or FIN
+// drop" (TestExecPlanV2KeepsSYNDrop). A version 1 plan's record is version
+// 2, the same run without the 0.1.x note on its replay. A run with no plan,
+// or a current one, writes host.PlanVersion.
 func opPlan(o *execOpts, test string, seed uint64, r *host.Result) *host.Plan {
-	p := &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Target: "exec:" + displayName(test), Seed: seed,
+	v := host.PlanVersion
+	if o.fullPlan != nil && o.fullPlan.Version < host.PlanVersion {
+		v = host.RecordVersion(o.fullPlan.Version)
+	}
+	p := &host.Plan{Format: host.PlanFormat, Version: v, Target: "exec:" + displayName(test), Seed: seed,
 		Args: append(append([]string{"MANGOSIM_FAULTS=" + o.faults}, o.tune.args()...), o.schedArgs()...)}
 	if o.plan != nil {
 		p.Faults = append(p.Faults, o.plan.Clone().Faults...)

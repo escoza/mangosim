@@ -358,6 +358,9 @@ func ReplayCommand(seed uint64, o sim.RaftOptions, g Guest) string {
 	if o.PartDrops {
 		b.WriteString(" -partdrop")
 	}
+	if o.SYNReturn {
+		b.WriteString(" -synreturn")
+	}
 	if o.NetClose != host.ClosePosixSim {
 		fmt.Fprintf(&b, " -netclose %v", o.NetClose)
 	}

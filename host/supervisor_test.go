@@ -483,7 +483,7 @@ func TestSupervisorReplayFromPlan(t *testing.T) {
 	if b := p.Marshal(); !bytes.Contains(b, []byte(`"supervisor": {`)) && !bytes.Contains(b, []byte(`"supervisor":{`)) {
 		t.Fatalf("plan JSON has no supervisor:\n%s", b)
 	}
-	q, err := ParsePlan(p.Marshal())
+	q, _, err := ParsePlan(p.Marshal())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -561,7 +561,7 @@ func TestHeaderSupervisor(t *testing.T) {
 	}
 	h.Supervisor = &SupervisorSpec{Delay: Dur(500 * time.Millisecond), Max: 1}
 	b := h.Marshal([]byte("body\n"))
-	got, body, err := ParseTraceFile(b)
+	got, body, err := ReadTraceFile(b, TraceForRerun)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +581,7 @@ func TestHeaderSupervisor(t *testing.T) {
 	if !bytes.Contains(b, []byte(`"supervisor":{"delay":"500ms","max":1,"interval":"2s"}`)) {
 		t.Errorf("header line carries no interval:\n%s", b)
 	}
-	if got, _, err := ParseTraceFile(b); err != nil || got.Supervisor == nil || got.Supervisor.Interval != Dur(2*time.Second) {
+	if got, _, err := ReadTraceFile(b, TraceForRerun); err != nil || got.Supervisor == nil || got.Supervisor.Interval != Dur(2*time.Second) {
 		t.Fatalf("interval round trip: %v, %+v, %v", err, got.Supervisor, got.Supervisor)
 	}
 }

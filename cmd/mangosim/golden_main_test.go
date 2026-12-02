@@ -130,9 +130,13 @@ func goldenMainOutputs(t *testing.T, fx goldenFixtures, scratch, raftTrace strin
 
 	// mangosim exec: a runner error (no such test binary), and a run where every
 	// test passes (exit 0).
+	// goldenRun strips MANGOSIM_*, so each exec run is handed the test's
+	// compile cache: without it the binary's exec compiles into the user
+	// cache dir (sim.CacheDirFrom's default), which a test run must not grow.
+	execCache := "MANGOSIM_CACHE=" + cache
 	fixture := filepath.Join(testWd, goldenFixtureDir)
-	run("errors/exec-runner-error", fixture, nil, "exec", filepath.Join(scratch, "nosuch.test.wasm"), "-test.run=^TestNoIO$")
-	run("exec/all-pass", fixture, []string{"MANGOSIM_OUT=" + filepath.Join(scratch, "exec-pass"), "MANGOSIM_SEEDS=1:2", "MANGOSIM_J=2"},
+	run("errors/exec-runner-error", fixture, []string{execCache}, "exec", filepath.Join(scratch, "nosuch.test.wasm"), "-test.run=^TestNoIO$")
+	run("exec/all-pass", fixture, []string{"MANGOSIM_OUT=" + filepath.Join(scratch, "exec-pass"), "MANGOSIM_SEEDS=1:2", "MANGOSIM_J=2", execCache},
 		"exec", fx.execWasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.run=^TestNoIO$")
 	// mangosim exec runs that end in no verdict (exit 3, the NO VERDICT line)
 	// and one with a failure beside an unsupported test (exit 1, FAIL).
@@ -142,7 +146,7 @@ func goldenMainOutputs(t *testing.T, fx goldenFixtures, scratch, raftTrace strin
 		{"exec/no-verdict-skip-only", "^(TestPass|TestSkip)$"},
 		{"exec/fail-and-unsupported", "^(TestFail|TestSymlink)$"},
 	} {
-		run(r.key, nv, []string{"MANGOSIM_OUT=" + filepath.Join(scratch, "exec-nv"), "MANGOSIM_SEEDS=1:2", "MANGOSIM_J=2"},
+		run(r.key, nv, []string{"MANGOSIM_OUT=" + filepath.Join(scratch, "exec-nv"), "MANGOSIM_SEEDS=1:2", "MANGOSIM_J=2", execCache},
 			"exec", fx.nvWasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.run="+r.run)
 	}
 
@@ -151,6 +155,10 @@ func goldenMainOutputs(t *testing.T, fx goldenFixtures, scratch, raftTrace strin
 	// sha256 as another run's recording would have, so the two hashes the
 	// differs line prints differ).
 	run("errors/replay-refused", scratch, nil, "replay", "-wasm", fx.execWasm, "-cache", cache, raftTrace)
+	// mangosim replay of a 0.1.x trace (stream layout 1, the committed
+	// testdata/layout1 recording): refused before the run, exit 2, the
+	// layout message (TestReplayRefusesOldLayout covers the other paths).
+	run("errors/replay-streams", scratch, nil, "replay", "-wasm", fx.raftWasm, "-cache", cache, filepath.Join(testWd, "testdata", "layout1", "raft.txt"))
 	b, err := os.ReadFile(raftTrace)
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +178,7 @@ func goldenMainOutputs(t *testing.T, fx goldenFixtures, scratch, raftTrace strin
 // body, as the trace of another run would record.
 func goldenEditTrace(t *testing.T, raw []byte) []byte {
 	t.Helper()
-	h, body, err := host.ParseTraceFile(raw)
+	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}

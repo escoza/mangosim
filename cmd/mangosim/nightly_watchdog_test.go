@@ -74,6 +74,9 @@ func TestRunLimitedWatchdog(t *testing.T) {
 				t.Errorf("err %q lacks %q", err, want)
 			}
 		}
+		if code := milestoneCode.FindString(err.Error()); code != "" {
+			t.Errorf("err %q names the watchdog with the milestone code %q, want plain words", err, code)
+		}
 	})
 	t.Run("plain wall timeout", func(t *testing.T) {
 		_, err := raft.RunBounded(nightBounds(10*time.Millisecond, 0), context.Background(), wasm, 1, opts)

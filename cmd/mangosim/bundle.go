@@ -43,7 +43,7 @@ type bundleFile struct {
 	name string                   // the file's name in the bundle directory; names come from this table, never from run.json
 	role bundleRole               // what the file holds
 	max  int64                    // most bytes the writer writes and the reader reads; > 0
-	key  string                   // the trace header key recording this file's sha256; "" for the document and trace.txt (host.ParseTraceFile checks its body against trace_sha256)
+	key  string                   // the trace header key recording this file's sha256; "" for the document and trace.txt (host.ReadTraceFile checks its body against trace_sha256)
 	sum  func(host.Header) string // the header's value for key; nil exactly when key is ""
 }
 
@@ -56,7 +56,7 @@ type bundleFile struct {
 // execMountMax cannot have been mounted.
 var bundleFiles = []bundleFile{
 	{name: "run.json", role: roleDoc, max: 16 << 20},
-	{name: "trace.txt", role: roleTrace, max: 1 << 30}, // its tie (trace_sha256) is host.ParseTraceFile's
+	{name: "trace.txt", role: roleTrace, max: 1 << 30}, // its tie (trace_sha256) is host.ReadTraceFile's
 	{name: "test.wasm", role: roleWasm, max: 1 << 30, key: "guest_sha256", sum: func(h host.Header) string { return h.GuestSHA256 }},
 	{name: "zoneinfo", role: roleZone, max: execMountMax, key: "zoneinfo_sha256", sum: func(h host.Header) string { return h.Exec["zoneinfo_sha256"] }},
 }
@@ -191,6 +191,7 @@ var headerNotShown = map[string]string{
 	"Supervisor": "a cluster-target restart policy; an exec trace has none",
 	"Sched":      "metadata the exec list already shows (exec.sched)",
 	"Yield":      "a cluster-target -yield percent; an exec trace has none",
+	"Streams":    "the random-stream layout, the trace file's own bookkeeping like Version (a rerun checks it, the page does not show it)",
 	"Disk":       "the disk model, fixed by the exec fault profile the exec list shows (exec.faults)",
 }
 
@@ -326,7 +327,7 @@ var errNotBundle = errors.New("not a report bundle")
 // cap. It refuses, in this order: no document; a document
 // viewer.DecodeReport refuses (format, unknown or missing fields, value
 // rules); a trace.txt that is missing, has no valid header, has a body its
-// header's trace_sha256 does not name (host.ParseTraceFile, which is
+// header's trace_sha256 does not name (host.ReadTraceFile, which is
 // trace.txt's tie to its header) or is not an exec trace; a files list that
 // does not name exactly the bundleFiles rows this run's bundle holds, in
 // table order; a file whose sha256 or size is not the document's (names come
@@ -340,9 +341,11 @@ var errNotBundle = errors.New("not a report bundle")
 //
 // Every refusal is one line of graphic text: one whose text holds any other
 // rune (a parser's error that prints a value as it is) is printed quoted
-// (quotedErr).
-func loadBundle(dir string) (*bundle, error) {
-	b, err := loadBundleChecked(dir)
+// (quotedErr). use is the caller's host.TraceUse for trace.txt: a replay or
+// a report reruns it (host.TraceForRerun), serve only shows it
+// (host.TraceForView).
+func loadBundle(dir string, use host.TraceUse) (*bundle, error) {
+	b, err := loadBundleChecked(dir, use)
 	if err != nil && termSafe(err.Error()) != err.Error() {
 		return nil, quotedErr{err}
 	}
@@ -375,7 +378,7 @@ func checkHeaderGraphic(h host.Header) error {
 // is not graphic.
 var errHeaderText = errors.New("trace header")
 
-// parseTraceChecked is host.ParseTraceFile plus, for an exec trace,
+// parseTraceChecked is host.ReadTraceFile plus, for an exec trace,
 // checkHeaderGraphic over every header field but Args and Env (RR4). Every
 // reader of a trace file outside the bundle decodes through it (replay's file
 // form and -from, report, and shrinkCmd before shrink -exec). The checked
@@ -387,9 +390,10 @@ var errHeaderText = errors.New("trace header")
 // check refuses them, Fix 4; shrink -exec's replay hint and report's
 // PlanReplay print the args through shellQuote, which ANSI-C quotes any arg a
 // terminal would act on). Its refusal is one line, prefixed "trace header:"
-// (errHeaderText).
-func parseTraceChecked(raw []byte) (host.Header, []byte, error) {
-	h, body, err := host.ParseTraceFile(raw)
+// (errHeaderText). use is host.TraceUse: every caller here reruns the trace
+// (replay, report, shrink), so it passes host.TraceForRerun.
+func parseTraceChecked(raw []byte, use host.TraceUse) (host.Header, []byte, error) {
+	h, body, err := host.ReadTraceFile(raw, use)
 	if err != nil || !strings.HasPrefix(h.Target, "exec:") {
 		return h, body, err
 	}
@@ -401,7 +405,9 @@ func parseTraceChecked(raw []byte) (host.Header, []byte, error) {
 	return h, body, nil
 }
 
-func loadBundleChecked(dir string) (*bundle, error) {
+// loadBundleChecked is loadBundle without its quoting; use is the caller's
+// host.TraceUse for trace.txt.
+func loadBundleChecked(dir string, use host.TraceUse) (*bundle, error) {
 	b := &bundle{dir: dir}
 	listed := 0 // the document's files rows checked so far
 	// Table order: the document, then trace.txt (its header says which
@@ -424,7 +430,7 @@ func loadBundleChecked(dir string) (*bundle, error) {
 			}
 			continue
 		case roleTrace:
-			if err := b.takeTrace(f, data); err != nil {
+			if err := b.takeTrace(f, data, use); err != nil {
 				return nil, err
 			}
 		}
@@ -454,11 +460,11 @@ func loadBundleChecked(dir string) (*bundle, error) {
 // takeTrace parses trace.txt (f, holding data) into b, after the document:
 // a valid header, every string of it graphic, an exec trace, and a document
 // files list that names exactly the bundleFiles rows this header's bundle
-// holds, in table order.
-func (b *bundle) takeTrace(f bundleFile, data []byte) error {
+// holds, in table order. use is the caller's host.TraceUse for the trace.
+func (b *bundle) takeTrace(f bundleFile, data []byte, use host.TraceUse) error {
 	var err error
 	b.trace = data
-	if b.h, b.body, err = host.ParseTraceFile(data); err != nil {
+	if b.h, b.body, err = host.ReadTraceFile(data, use); err != nil {
 		return fmt.Errorf("%s: bundle file %s: %w", b.dir, f.name, err)
 	}
 	// Every string of the header as the host reads it, before any check
@@ -487,7 +493,7 @@ func (b *bundle) takeTrace(f bundleFile, data []byte) error {
 
 // checkFile checks bundle file f (data) against the document's files row i,
 // then, for a row with a header key, against the trace header's f.key.
-// trace.txt has none: takeTrace's host.ParseTraceFile already refused a body
+// trace.txt has none: takeTrace's host.ReadTraceFile already refused a body
 // its header's trace_sha256 does not name.
 func (b *bundle) checkFile(f bundleFile, data []byte, i int) error {
 	if fileRow(f.name, data) != b.doc.Files[i] {
@@ -516,7 +522,7 @@ func replayBundle(dir string, stdout, stderr io.Writer) int {
 // reproduceBundle is replayBundle, also returning the run's outcome (the zero
 // outcome when it is refused before running): report's default bundle check.
 func reproduceBundle(dir string, stdout, stderr io.Writer) (int, outcome) {
-	b, err := loadBundle(dir)
+	b, err := loadBundle(dir, host.TraceForRerun) // replayBundle and report's bundle check rerun the trace
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim replay: %v\n", err)
 		return 2, outcome{}
@@ -526,7 +532,7 @@ func reproduceBundle(dir string, stdout, stderr io.Writer) (int, outcome) {
 	if bundleHas(roleZone, b.h) {
 		zone = filepath.Join(dir, bundleName(roleZone))
 	}
-	x, err := loadExecRunZone(tr, b.h, filepath.Join(dir, bundleName(roleWasm)), zone)
+	x, err := loadExecRunBundle(tr, b.h, filepath.Join(dir, bundleName(roleWasm)), zone, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim replay: %v\n", err)
 		if errors.Is(err, errBuildDiffers) {

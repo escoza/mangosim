@@ -63,7 +63,7 @@ func memCapRow(t *testing.T, dir string) shard.Record {
 }
 
 // A seed whose guests the -mem cap killed is never clean through the real
-// sweep path (target.Run, then sweepCmd): at -mem 12 seed 1's guests die
+// sweep path (target.Run, then sweepCmd): at -mem 12 seed 415's guests die
 // of the cap, and the record is not ok, carries a "memory cap: " reason and
 // the sweep exits 2. Control: at -mem 16 the cap refuses nothing and the
 // same seed violates (bad, exit 0 as for every bad seed).
@@ -71,26 +71,26 @@ func TestSweepMemCapNeverClean(t *testing.T) {
 	wasmPath, wasm := buildRaft(t)
 	o := sim.Defaults()
 	o.MemMiB = 12
-	out, err := raft.New(sim.SeedSpec{Wasm: wasm, O: o, NoRelax: true}).Run(1)
+	out, err := raft.New(sim.SeedSpec{Wasm: wasm, O: o, NoRelax: true}).Run(415)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out.Bad || !shard.MemCapped(out.Inconclusive) || out.Trace == nil {
-		t.Errorf("-mem 12 seed 1 target.Run: bad=%v inconclusive=%q trace kept %v, want a memory cap reason and the trace", out.Bad, out.Inconclusive, out.Trace != nil)
+		t.Errorf("-mem 12 seed 415 target.Run: bad=%v inconclusive=%q trace kept %v, want a memory cap reason and the trace", out.Bad, out.Inconclusive, out.Trace != nil)
 	}
 
 	dir := t.TempDir()
-	rc, so, se := sweep(t, wasmPath, dir, "1:1", nil, "-mem", "12", "-no-relax-check")
+	rc, so, se := sweep(t, wasmPath, dir, "415:415", nil, "-mem", "12", "-no-relax-check")
 	r := memCapRow(t, dir)
 	if rc != 2 || r.OK || !shard.MemCapped(r.Inconclusive) {
-		t.Errorf("sweep -mem 12 seed 1: rc=%d ok=%v inconclusive=%q, want rc 2, not ok, a memory cap reason\nstdout: %s\nstderr: %s", rc, r.OK, r.Inconclusive, so, se)
+		t.Errorf("sweep -mem 12 seed 415: rc=%d ok=%v inconclusive=%q, want rc 2, not ok, a memory cap reason\nstdout: %s\nstderr: %s", rc, r.OK, r.Inconclusive, so, se)
 	}
 
 	dir = t.TempDir()
-	rc, so, se = sweep(t, wasmPath, dir, "1:1", nil, "-mem", "16", "-no-relax-check")
+	rc, so, se = sweep(t, wasmPath, dir, "415:415", nil, "-mem", "16", "-no-relax-check")
 	r = memCapRow(t, dir)
 	if rc != 0 || r.OK || r.Violations == 0 || shard.MemCapped(r.Inconclusive) {
-		t.Errorf("control sweep -mem 16 seed 1: rc=%d ok=%v violations=%d inconclusive=%q, want a bad seed with no memory cap reason\nstdout: %s\nstderr: %s", rc, r.OK, r.Violations, r.Inconclusive, so, se)
+		t.Errorf("control sweep -mem 16 seed 415: rc=%d ok=%v violations=%d inconclusive=%q, want a bad seed with no memory cap reason\nstdout: %s\nstderr: %s", rc, r.OK, r.Violations, r.Inconclusive, so, se)
 	}
 }
 
@@ -107,9 +107,9 @@ func TestRaftsimMemCapExit(t *testing.T) {
 		reason bool
 		line   string // a line stdout must hold; "" = none
 	}{
-		{[]string{"-seed", "1", "-mem", "12"}, 2, true, "this is not a pass, exit 2"},
+		{[]string{"-seed", "415", "-mem", "12"}, 2, true, "this is not a pass, exit 2"},
 		{[]string{"-sweep", "1:3", "-mem", "12", "-j", "2"}, 0, true, " inconclusive=3 [1 2 3]"},
-		{[]string{"-seed", "1"}, 1, false, "VIOLATIONS="},
+		{[]string{"-seed", "415"}, 1, false, "VIOLATIONS="},
 	} {
 		var so, se bytes.Buffer
 		rc := raftcmd.Main(append([]string{"-wasm", wasmPath}, tc.args...), &so, &se)

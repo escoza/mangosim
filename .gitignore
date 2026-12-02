@@ -1,6 +1,8 @@
 .build/
 continuous/out/
 /cmd/mangosim/mangosim
+# go test -coverprofile of scripts/ci.sh test
+/coverage.out
 # the mangosim env compat module cache (cmd/mangosim/env_compat.go) at the module
 # root; it self-ignores via .mangosim/.gitignore once written, this pins it
 # before that (a run interrupted between the mkdir and the write, or an

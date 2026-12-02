@@ -71,7 +71,7 @@ func main() {
 	flag.DurationVar(&o.clientStart, "client-start", 2*time.Second, "when clients start")
 	flag.DurationVar(&o.clientStop, "client-stop", 16*time.Second, "when clients stop issuing")
 	flag.DurationVar(&o.dumpAt, "dump", 19*time.Second, "when servers dump their logs")
-	flag.BoolVar(&o.getPut, "getput", false, "client sends /put as a GET, as before X1 (net/http retries a GET after a connection reset, which can record a committed write as failed)")
+	flag.BoolVar(&o.getPut, "getput", false, "client sends /put as a GET, as it did before the default became POST (net/http retries a GET after a connection reset, which can record a committed write as failed)")
 	flag.BoolVar(&o.precheck, "precheck", false, "check r.State()==Leader before Apply in /put")
 	flag.Float64Var(&o.yieldLog, "yieldlog", 0, "probability of runtime.Gosched after each raft log line (yield injection)")
 	flag.StringVar(&o.storeFault, "storefault", "", "fail the first StoreLogs after each suffix DeleteRange with EIO: once (later writes succeed) | failstop (every later write fails until restart) | observe (same wrapper and trace lines, no failure: the A/B control); empty = off")

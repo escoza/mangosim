@@ -14,7 +14,7 @@ import (
 	"go.escoza.com/mangosim/host"
 )
 
-// bodyRefused is ParseTraceFile's refusal of a body that is not the one its
+// bodyRefused is ReadTraceFile's refusal of a body that is not the one its
 // header's trace_sha256 names.
 const bodyRefused = "trace body does not match its header (edited or truncated)"
 
@@ -57,7 +57,7 @@ func TestReplayRefusesDamagedBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, _, err := host.ParseTraceFile(raw)
+	h, _, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestReplayFromStopBeforeResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hdr, body, err := host.ParseTraceFile(raw)
+	hdr, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestReplayFromStopBeforeResume(t *testing.T) {
 
 	// One side only has an event after the resume point: a divergence, so
 	// DIFFERS (exit 3), never "nothing was compared". The recorded body is
-	// edited and re-hashed through Header.Marshal, so ParseTraceFile takes it.
+	// edited and re-hashed through Header.Marshal, so ReadTraceFile takes it.
 	// Cell (resumed some, recorded none): the recorded events after the
 	// snapshot are removed. Cell (resumed none, recorded some): the recorded
 	// trace gains an event 1ns after the snapshot, and -stop is the resumed

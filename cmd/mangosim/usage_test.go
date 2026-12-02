@@ -46,7 +46,7 @@ func TestUsageShortAndAll(t *testing.T) {
 	if !strings.HasPrefix(full, head) || !strings.HasPrefix(full[len(head):], usageExperimental) || strings.Count(full, usageExperimental) != 1 || strings.Count(full, "\ncommands:\n") != 1 || !strings.Contains(full, usageKV) || !strings.HasSuffix(full, "flags of that mode:\n") {
 		t.Fatalf("-all usage is not the short form's lines, then the experimental group once, the kv mode and the flags title:\n%s", full)
 	}
-	for _, name := range []string{"test", "exec", "env", "replay", "view", "build", "check", "shrink", "sweep", "nightly", "hashes", "knownbug", "targets", "bench", "guide", "raftsim", "report", "serve"} {
+	for _, name := range []string{"test", "exec", "env", "replay", "view", "build", "check", "shrink", "sweep", "nightly", "hashes", "knownbug", "targets", "bench", "guide", "raftsim", "report", "serve", "version"} {
 		found := false
 		for _, c := range commands {
 			if c.name != name {
@@ -73,7 +73,7 @@ func TestUsageShortAndAll(t *testing.T) {
 			t.Errorf("subcommand %s is not in the command table", name)
 		}
 	}
-	if len(commands) != 18 {
+	if len(commands) != 19 {
 		t.Errorf("%d commands; a new one needs a test entry above", len(commands))
 	}
 }
@@ -166,6 +166,27 @@ func TestHelpHasNoMilestoneCodes(t *testing.T) {
 	} {
 		if m := milestoneCode.FindString(h.text); m == "" {
 			t.Errorf("%s: a planted milestone code is not found in %q", h.name, h.text)
+		}
+	}
+}
+
+// The night's alarms (nightly.go; each one literal in its call) are read on
+// the dashboard: none holds a plan code, any one or two capital letters and
+// digits, a wider class than milestoneCode's, which missed N1 and P0. A text
+// built away from the call is not seen.
+func TestAlarmsHaveNoPlanCodes(t *testing.T) {
+	src, err := os.ReadFile("nightly.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := regexp.MustCompile(`\balarm\("((?:[^"\\]|\\.)*)"`).FindAllStringSubmatch(string(src), -1)
+	if len(texts) != 19 {
+		t.Fatalf("%d alarm texts in nightly.go, want 19 (a new alarm: bump the count)", len(texts))
+	}
+	planCode := regexp.MustCompile(`\b[A-Z]{1,2}[0-9]{1,2}\b`)
+	for _, m := range texts {
+		if code := planCode.FindString(m[1]); code != "" {
+			t.Errorf("alarm holds the plan code %q: %s", code, m[1])
 		}
 	}
 }

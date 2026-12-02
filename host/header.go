@@ -26,6 +26,14 @@ type Header struct {
 	// Marshal sets. A reader refuses a version above HeaderVersion
 	// (CheckTraceVersion).
 	Version int `json:"version,omitempty"`
+	// Streams is the random-stream layout the run drew with (StreamLayout):
+	// which consumer used which seeded stream. Absent (0) is layout 1, the
+	// layout of every mangosim 0.1.x trace; every writer of this release
+	// sets it (NewHeader, the exec writer), so its headers are version 2.
+	// Hard: the same
+	// seed gives another run at another layout, so a rerun refuses such a
+	// trace (CheckStreams).
+	Streams int `json:"streams,omitempty"`
 	// GuestSHA256 is the sha256 (hex) of the guest wasm the run executed.
 	GuestSHA256 string   `json:"guest_sha256"`
 	Host        string   `json:"host"`                   // identity of this binary: HostVersion at record time
@@ -129,8 +137,11 @@ func NewForkHeader(wasm []byte, base uint64, at time.Duration, seed uint64, args
 
 const headerPrefix = "# mangosim-trace-header "
 
-// HeaderVersion is the highest trace header version this release reads.
-const HeaderVersion = 1
+// HeaderVersion is the highest trace header version this release reads. What
+// it writes is the highest since of the hard keys a header uses (marshal),
+// which is 2 for every header this release writes: they all carry the
+// since-2 streams key (StreamLayout 2).
+const HeaderVersion = 2
 
 // headerKey is one row of headerKeys: a JSON key of Header.
 type headerKey struct {
@@ -142,9 +153,12 @@ type headerKey struct {
 // headerKeys has one row per JSON key of Header (TestHeaderKeysTable). A new
 // hard key that an older reader would ignore takes since HeaderVersion+1 and
 // raises HeaderVersion; Marshal then writes that version in every header
-// that uses the key, and an older release refuses such a file.
+// that uses the key, and an older release refuses such a file. streams is
+// the since-2 key: a header that leaves it out (stream layout 1) stays
+// version 1.
 var headerKeys = []headerKey{
 	{"version", true, 1},
+	{"streams", true, 2},
 	{"guest_sha256", true, 1},
 	{"host", true, 1},
 	{"go", true, 1},
@@ -194,8 +208,10 @@ func noTraceHeader() error {
 // line, prefix included) and of the plan it embeds, before anything else in
 // the header is decoded, and refuses a file this release cannot read: a
 // header version above HeaderVersion, or an embedded plan version above
-// PlanVersion, is a file recorded by a newer mangosim; a negative header
-// version is a bad header. An absent or 0 version is 1.
+// maxPlanVersion (the highest plan version this release reads), is a file
+// recorded by a newer mangosim; a negative header version is a bad header.
+// An absent or 0 version is 1. The random-stream layout (Header.Streams) is
+// not a version: a rerun checks it (CheckStreams), a view does not.
 func CheckTraceVersion(line []byte) error {
 	if !HasTraceHeader(line) {
 		return noTraceHeader()
@@ -216,10 +232,58 @@ func CheckTraceVersion(line []byte) error {
 	if v.Version > HeaderVersion {
 		return newerTrace("header", v.Version, HeaderVersion, v.Host)
 	}
-	if v.Plan != nil && v.Plan.Version > PlanVersion {
-		return newerTrace("embedded plan", v.Plan.Version, PlanVersion, v.Host)
+	if v.Plan != nil && v.Plan.Version > maxPlanVersion {
+		return newerTrace("embedded plan", v.Plan.Version, maxPlanVersion, v.Host)
 	}
 	return nil
+}
+
+// CheckStreams refuses a trace recorded with another random-stream layout
+// than this host's (StreamLayout): the same seed draws from other streams
+// there, so a rerun would compare the recorded trace with a run that never
+// happened. A header without the key (Header.Streams 0) was recorded at
+// layout 1. A view does not call it: a trace of any layout this release
+// reads can be shown.
+func (h Header) CheckStreams() error {
+	if n := h.streamLayout(); n != StreamLayout {
+		return streamLayoutRefusal(n, StreamLayout, h.Host)
+	}
+	return nil
+}
+
+// streamLayout is the random-stream layout h was recorded with: Streams, or
+// 1 when the key is absent (0), the layout of every trace before the key.
+func (h Header) streamLayout() int {
+	if h.Streams == 0 {
+		return 1
+	}
+	return h.Streams
+}
+
+// streamLayoutRefusal is CheckStreams' message for a trace that host
+// recorded at stream layout recorded, read by a host that draws at layout
+// current. The plan for the split gives the wording: the release that
+// recorded with the layout, how this mangosim draws, and where to replay.
+func streamLayoutRefusal(recorded, current int, host string) error {
+	where := fmt.Sprintf("%d", recorded)
+	if r := streamLayoutRelease(recorded); r != "" {
+		where += " (mangosim " + r + ")"
+	}
+	draws := "separate streams"
+	if current == 1 {
+		draws = "one stream" // this host is itself at layout 1: a trace of a later layout came from a build ahead of it
+	}
+	return fmt.Errorf("trace header: recorded with random-stream layout %s; this mangosim draws the fault plan and the message delays from %s (layout %d), so the seed gives a different run here. Replay it with the release that recorded it (host %s)", where, draws, current, host)
+}
+
+// streamLayoutRelease names the mangosim releases that recorded with a
+// stream layout, for CheckStreams' refusal: layout 1 is every 0.1.x release.
+// "" for a layout no release has recorded with.
+func streamLayoutRelease(layout int) string {
+	if layout == 1 {
+		return "0.1.x"
+	}
+	return ""
 }
 
 // newerTrace is CheckTraceVersion's refusal of a file from a newer release.
@@ -287,17 +351,41 @@ func exeDigest() string {
 // under disk model m: the model the run (or, for a replay's header, the
 // replay) runs, which every caller states (there is no default; R1). A probe
 // that reads only the build identity (GuestSHA256, Host, Go) passes
-// disk.Strict.
+// disk.Strict. The module is hashed once per call (ModuleHashes); a process
+// that holds a Module calls NewModuleHeader.
 func NewHeader(wasm []byte, seed uint64, args []string, m disk.Model) Header {
-	s := sha256.Sum256(wasm)
-	return Header{GuestSHA256: hex.EncodeToString(s[:]), Host: HostVersion(), Go: runtime.Version(), Seed: seed, Args: args, Sched: SchedMode(wasm), Disk: m.String()}
+	return headerOf(moduleSum(wasm), wasm, seed, args, m)
+}
+
+// NewModuleHeader is NewHeader for a run of Module mod: the same header, byte
+// for byte, with GuestSHA256 the sum Load took, and no hash (ModuleHashes).
+// A Module not made by Load is a programmer error (R21) and panics, as the
+// other Module entry points refuse it (checkModule): nil with errNilModule,
+// the zero value or one whose fields were set by hand with errNotLoaded, so
+// no header carries a guest_sha256 of no bytes.
+//
+// Experimental: as Module.
+func NewModuleHeader(mod *Module, seed uint64, args []string, m disk.Model) Header {
+	if mod == nil {
+		panic(errNilModule)
+	}
+	if err := checkModule(mod); err != nil {
+		panic(err)
+	}
+	return headerOf(mod.fixedSum, mod.fixedBytes, seed, args, m)
+}
+
+// headerOf is the one header builder: sum is the module's sha256 and wasm
+// the bytes SchedMode reads the import section of.
+func headerOf(sum [32]byte, wasm []byte, seed uint64, args []string, m disk.Model) Header {
+	return Header{GuestSHA256: hex.EncodeToString(sum[:]), Host: HostVersion(), Go: runtime.Version(), Seed: seed, Args: args, Sched: SchedMode(wasm), Disk: m.String(), Streams: StreamLayout}
 }
 
 // DiskModel is the disk model a replay of h seeds before it parses h's Args:
 // the recorded Disk, or disk.Strict when the field is absent (a trace
 // written before WP4 PR2 ran from the zero, strict model; never
 // disk.DefaultModel, which may have moved since). A Disk that is not a model
-// name is an error (ParseTraceFile refuses such a file already).
+// name is an error (ReadTraceFile refuses such a file already).
 func (h Header) DiskModel() (disk.Model, error) {
 	if h.Disk == "" {
 		return disk.Strict, nil
@@ -340,13 +428,48 @@ func (h Header) marshal(body []byte, rows []headerKey) []byte {
 	return append(append(out, '\n'), body...)
 }
 
-// ParseTraceFile splits a trace file into header and body. A file with no
-// header is an error: it cannot be checked against a build. The version is
-// checked first (CheckTraceVersion), so a file from a newer release is
-// reported as newer, not as a bad key or disk model. The body is checked
-// last, against the header's trace_sha256 (checkBody).
-func ParseTraceFile(b []byte) (Header, []byte, error) {
+// TraceUse is what a caller does with a trace file it reads (ReadTraceFile).
+// Its one field is unexported, so no package outside host can build a use
+// except by naming TraceForRerun or TraceForView: a number, a conversion or
+// arithmetic does not compile (R1). The zero value is no use: ReadTraceFile
+// refuses it, so a caller that forgets to choose reads nothing. Inside host
+// only the two declarations below give useKind a value
+// (TestTraceUseConstructors).
+type TraceUse struct {
+	// useKind is useRerun or useView; 0 is the zero TraceUse, no use.
+	useKind uint8
+}
+
+const (
+	useRerun uint8 = iota + 1 // 0 is the zero TraceUse, which is no use
+	useView
+)
+
+var (
+	// TraceForRerun reads a trace to run its seed again: a replay, a shrink,
+	// a resume. A trace recorded at another random-stream layout is refused
+	// (Header.CheckStreams).
+	TraceForRerun = TraceUse{useKind: useRerun}
+	// TraceForView reads a trace to show it, not to run it: any trace this
+	// release reads passes, whatever its layout. TestTraceForViewSites
+	// lists the files that may choose it.
+	TraceForView = TraceUse{useKind: useView}
+)
+
+// ReadTraceFile splits a trace file into header and body for use. A file
+// with no header is an error: it cannot be checked against a build. The
+// version is checked first (CheckTraceVersion), so a file from a newer
+// release is reported as newer, not as a bad key or disk model. Then the
+// disk model and the stream layout, which cannot be negative; then, for a
+// rerun, the layout itself (Header.CheckStreams). The body is checked last,
+// against the header's trace_sha256 (checkBody). A use that is neither
+// TraceForRerun nor TraceForView (the zero TraceUse) is an error: nothing is
+// read on it.
+func ReadTraceFile(b []byte, use TraceUse) (Header, []byte, error) {
 	var h Header
+	if use != TraceForRerun && use != TraceForView {
+		return h, nil, errors.New("trace use: the zero TraceUse; pass host.TraceForRerun or host.TraceForView")
+	}
 	line, body, _ := bytes.Cut(b, []byte("\n"))
 	if !HasTraceHeader(line) {
 		return h, nil, noTraceHeader()
@@ -359,6 +482,14 @@ func ParseTraceFile(b []byte) (Header, []byte, error) {
 	}
 	if _, err := h.DiskModel(); err != nil {
 		return h, nil, fmt.Errorf("bad trace header (written by another mangosim?): %w", err)
+	}
+	if h.Streams < 0 {
+		return h, nil, fmt.Errorf("bad trace header: streams %d", h.Streams)
+	}
+	if use == TraceForRerun {
+		if err := h.CheckStreams(); err != nil {
+			return h, nil, err
+		}
 	}
 	if err := checkBody(h, body); err != nil {
 		return h, nil, err

@@ -97,7 +97,7 @@ func TestShrinkDiskStates(t *testing.T) {
 	if len(r.Best.Plan.Faults) != 2 || !has(r.Best, 1) || !has(r.Best, 2) {
 		t.Fatalf("best plan %v", r.Best.Plan.Faults)
 	}
-	q, err := host.ParsePlan(r.Best.Plan.Marshal())
+	q, _, err := host.ParsePlan(r.Best.Plan.Marshal())
 	if err != nil {
 		t.Fatal(err)
 	}

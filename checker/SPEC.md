@@ -142,6 +142,104 @@ Callers may rely on these. The test that enforces each is named.
    log at an applied, committed, normal-type index differs in term or hash
    from what was applied, in every readable dump block, an earlier one
    included: invariant 22) `TestCommittedEntryLost`.
+   **Acked write lost everywhere** (`checkAckedEverywhere`): an
+   acknowledged put whose index no readable final dump accounts for, when at
+   least a quorum (`servers/2 + 1`) of readable final dumps exists, is a
+   violation of its own class (not a form of "acked write lost":
+   `TestClass`), one per op, naming each readable dump. A dump is readable
+   for the op when it is the node's latest block (not bad), finished, whole
+   (`dumpCovers`) and later than the ack: a dump older than the ack is not
+   final evidence and counts as missing. A dump accounts for the index when
+   it holds an entry there (the entry's content is "acked write lost"'s
+   job) or the node's snapshot covers it: a snapshot the node applied to
+   (`snap > 0`, `snap <= applied`) at or above the index (`accounts`). The
+   excuses, and why each is legitimate: a snapshot cover (the entry is in
+   the snapshot; whether its content is right is for other rules); a
+   trailing-log truncation alone (`first > idx`, `snap < idx`) is no
+   excuse; fewer than a quorum of readable dumps (nodes down at the end):
+   not judged. Why a quorum is enough: an ack means the entry was stored on
+   a majority, any two majorities share a node, and a correct node removes a
+   committed entry only by compaction up to its snapshot index, which then
+   covers it; the guests have no membership change. So the rule fires only
+   on a durability bug (a store that acks before its fsync, or loses it),
+   a fault beyond the storage contract on a quorum (`-lostfsync`, tagged
+   `[node-amnesia]` when the honest nodes' dumps are under a quorum: the
+   refs are the honest dumps when they are a quorum on their own), or a
+   disk-model defect. Fail closed (invariant 22): the rule reads the absence
+   of an entry, so with the log table tainted and a quorum readable it is
+   `Unreadable` ("... not decided: no final log holds it", once per run); a
+   latest block that is bad, unfinished or incomplete is already in
+   `Unreadable`; under a quorum the op is not judged, and a node without a
+   block or with one older than the ack is a warning once per run ("N acked
+   writes not judged for total loss: only K/M final logs"), not
+   inconclusive, because two nodes down at the end with a lagging third is a
+   correct run; with no finished, whole block at all (`held == 0`) the rule
+   adds nothing (the 0/M warning, or `NoEvidence`); every block older than
+   the ack is held and none readable, and takes the warning as `only 0/M
+   final logs`, so the rule is never silent on a run whose final dumps all
+   predate the ack. The ops are `checkAckedWrites`'s, past its
+   op, index and every-index gates, so a refused line on either side of the
+   join stays the gates' "not decided" and adds no line here.
+   `TestAckedEverywhere` (the state matrix: the M1 shape, one and two dumps,
+   a dump that holds the index, snapshot covers at `snap = applied` and
+   `idx = snap`, `snap > applied`, truncation, unfinished and incomplete
+   blocks, a dump older than, at and just after the ack, every dump older
+   than the ack (the warning names 0 final logs), no dump and no finished
+   block, a failed
+   put), `TestAckedEverywhereQuorum` (5 and 4 servers at `q-1`, `q`, `q+1`),
+   `TestAckedEverywhereTaintedLog`, `TestAckedEverywhereAmnesiaTag`,
+   `TestAckedEverywhereGated`, `TestAckedEverywhereWarnOnce`,
+   `TestAccountsBounds` (every comparison of `accounts` at its bounds);
+   silent on every pinned trace `TestRealTraceNoAckedEverywhere`.
+   Leader completeness is its own class, "leader completeness": a
+   violation when the first APPEND at (index, term) has the index applied,
+   `term > B` and another entry than the APPLY there (another log type, or
+   another command hash): "leader completeness: index 66 applied as
+   (t2,ccc91951) by n1.0, then stored as (t3,1/811c9dc5) by n2.1"; refs,
+   the APPLY and the APPEND. `B` is `parsed.applyBound[idx]`, the highest
+   term of the APPEND lines the trace shows before the index's first APPLY
+   (`parsed.maxAppendTerm`, a running maximum; a refused APPEND does not
+   raise it). Why `term > B` is sound: let tc be the term whose leader
+   first committed the index; committing needs an entry of term tc stored
+   on a majority, and a store prints APPEND inside StoreLogs, so an APPEND
+   of term tc precedes every APPLY of the index and `B >= tc`; Leader
+   Completeness (every leader of a term above tc holds the index's
+   committed entry) then forbids any entry `(index, t')` with `t' > tc`,
+   on any node and after any restart. The spec's form, `t' > t` with t the
+   APPLY's term, is false on a legal run (Figure 8 of the raft paper plus a
+   stale leader that replicates its uncommitted `(i, t3)` after `(i, t2)`
+   was applied), so it is not the rule. `term > B` also means the APPEND
+   comes after the APPLY (every APPEND before it has a term `<= B`), so
+   the pass compares no times. The rule is keyed by index, not by node or
+   incarnation: the first APPLY of an index fixes its bound, a restarted
+   node's second APPLY of the same entry never moves it, and a restarted
+   node prints no APPEND for the entries it recovers. The rule is a pass
+   after the parse (`checkLeaderCompleteness`, after "acked write lost
+   everywhere"), not in-line in `parseEntry` like state machine safety,
+   because the higher-term APPEND can precede the APPLY it contradicts
+   (then `t' <= B`: legal) and because in-line it would become the first
+   class of traces whose first class is fixed (invariant 23). An entry at a
+   higher term with the same type and hash is not flagged (sound and wider
+   without the hash condition: a follow-up). An index that was never
+   applied is not judged (a final log's entry there is "committed entry
+   lost"'s). Fail closed (invariant 22): with the log table tainted a
+   refused APPEND may be the line that raises `B`, a refused APPLY naming
+   the index may be the first APPLY that fixes it, and a refused line
+   naming no index may be either; a would-be violation is then
+   `Unreadable` ("leader completeness at index N not decided: ...", once
+   per run), never silent and never a violation. Order: the keys of
+   `appends` sorted by (index, term), so one index's violations come in
+   term order and three nodes storing one entry give one violation.
+   `TestLeaderCompleteness` (L1 the M2-nx-linux-10 lines; L1b another
+   command at a higher term; L2 Figure 8 with a stale leader, five nodes;
+   L3 the higher-term APPEND before the APPLY, the maximum against the
+   last APPEND; L4 the same entry at a higher term; L5 the bound is the
+   first APPLY's; L9 and L9b the order by term and by index; L10 never
+   applied), `TestLeaderCompletenessNotDecided` (L6, L6b, L6c one line for
+   two would-be violations, L7, L7b, L7c a refused APPLY at another index,
+   L7d nothing to decide), `TestLeaderCompletenessAmnesiaTag` (L8, L8b);
+   the pinned counts `TestRealTraceAmnesiaTagged` (etcdraft-s26973,
+   -s36690, -s83807 grow by the rule's violations).
 9. Store rules fire only without an injected disk error on the node, and are
    silent otherwise: `TestStoreAppendRefusedFires`, `TestStoreAppendRefusedSilent`,
    `TestStoreRecoveryFires`, `TestStoreRecoverySilent`; EROFS (fs-readonly)
@@ -621,21 +719,38 @@ Callers may rely on these. The test that enforces each is named.
       unfinished block: the shape means a trace the guest did not write
       this way. The checker still fails closed on it rather than read the
       prefix as the whole log.
-    - *incomplete*: the block finished, but its LOG lines do not cover
-      exactly the announced `first..last` range (a hole, an extra index, or
-      an impossible range: `last < first`, or entries with `first=0
-      last=0`). A hole in a finished block is a real store state, not a
-      cut: `store.Entries` skips nil slots (raftguest/store) and
-      `x2store.Entries` skips indices whose `GetLog` errors (an injected
-      EIO), so the checker does not guess and the run is inconclusive on
-      that store. An empty log announces `first=0 last=0` with no LOG line,
-      and after a snapshot the range starts at the trailing logs' first
-      index.
+    - *incomplete*: the block finished, but its LOG lines are not a log the
+      checks can read, by `dumpCovers`'s rule: an index above the snapshot
+      is missing, an index outside the announced `first..last` range, or an
+      impossible range (`last < first`, or entries with `first=0 last=0`).
+      An index in `first..snap` may be missing: hashicorp/raft on a
+      non-monotonic log store keeps the node's old suffix below a snapshot
+      it installed (`compactLogs` deletes only up to
+      `min(snap, last-TrailingLogs)`) and appends from `snap+1`, so the
+      store holds `first..k`, a gap `k+1..snap`, then `snap+1..last`, and
+      the snapshot covers the gap. The snapshot is trusted only up to the
+      node's `applied`: both guests keep `snap <= applied` (hashicorp/raft
+      snapshots at the applied index; etcdraft sets `applied = snap` on
+      restore and `snapIdx` at an applied idx), so with `snap > applied`
+      no index is covered and every index in `first..last` must be held,
+      as with `snap=0`; a full log needs no cover and stays readable.
+      `snap=0` is no snapshot: every index in `first..last` must be
+      held. With `snap >= last` every index may be missing (a node that
+      restored a snapshot and got nothing after it holds only its old
+      suffix, all under the snapshot). A hole above the snapshot in a
+      finished block is a real store state, not a cut: `store.Entries`
+      skips nil slots (raftguest/store) and `x2store.Entries` skips
+      indices whose `GetLog` errors (an injected EIO), so the checker does
+      not guess and the run is inconclusive on that store. An empty log
+      announces `first=0 last=0` with no LOG line, and after a snapshot the
+      range starts at the trailing logs' first index.
     `TestPutAckWithoutParsableIndexIsInconclusive`,
     `TestUnaccountableClientLineIsInconclusive`,
     `TestUnparsableServerLineIsInconclusive`,
     `TestGarbledDumpNumberIsNotAViolation`, `TestBadDumpIsReadByNoCheck`,
-    `TestUnfinishedDumpIsInconclusive`, `TestIncompleteDumpIsInconclusive`.
+    `TestUnfinishedDumpIsInconclusive`, `TestIncompleteDumpIsInconclusive`,
+    `TestDumpCovers`, `TestSnapshotHoleDumpIsClean`,
+    `TestSnapAboveAppliedDumpIsInconclusive`.
     The pre-existing warning "only N/M servers dumped their logs" (a node
     that never dumped at all) stays a warning, not an `Inconclusive`
     reason, for 1 <= N < M: the nodes that did dump, plus every APPLY and
@@ -679,7 +794,9 @@ Callers may rely on these. The test that enforces each is named.
     to its first, and within a block in sorted index order, each (index,
     entry) once per node, each block judged by its own commit: `lostIn`
     reads one block and the apply table only, so no other block's commit
-    or entries can enter its judgment. Two `Check`
+    or entries can enter its judgment), then "acked write lost everywhere"
+    in op order, its dumps in sorted node order, then "leader
+    completeness" over the keys of `appends` sorted by (index, term). Two `Check`
     calls on the same trace print the same `Violations` list and the same
     `Summary`. `TestViolationOrderSorted`,
     `TestBadLatestDumpKeepsCommittedLost`,
@@ -775,6 +892,8 @@ text keeps its historical prefixes, for example `at-most-once:` and
   `ack-has-effect`, `lease-exclusivity`, `fencing`, `convergence`,
   `kv-linearizable`, `progress`
 - `kvLinearizable`, `storeRules`, `guestFatalRules`, `kvModel`, `dumpCovers`
+- `checkAckedEverywhere`, `accounts`, `anyAccounts`, `finalDumps`, `dumpRefs`, `dumpText` (the rule "acked write lost everywhere", invariant 8)
+- `checkLeaderCompleteness`, `lNotDecided` (the rule "leader completeness", invariant 8)
 - `vacuousReasons`, `diskFaultFirst`, `UsageExit`, `VacuousNoOps`, `HarnessScope`, `kitClientOps`, `RestartFailedPrefix`, `RestartFailedIncarnations`
 - `dumpNeverRanUnacked`, `dumpFailedAck`, `dumpExcuseBlocker`, `serverNotDown`, `traceTime`, `hostKill`, `ackedWrites`, `noAckedPutID`, `unbackedExit`, `isExitLine`, `startupLegs`, `legs`
 - `Verdict`, `VerdictOK`, `VerdictInconclusive`, `VerdictHarnessError`, `VerdictBad`, `Summarize`

@@ -1,4 +1,5 @@
-run  1  original                                     faults=4 classes=[fail (net_test.go:48)]; keeping "fail (net_test.go:48)"
-run  2  drop faults [0 1]                            KEPT     faults=2 classes=[fail (net_test.go:48)]
-run  3  drop faults [2]                              KEPT     faults=1 classes=[fail (net_test.go:48)]
-run  4  drop faults [3]                              rejected faults=0 classes=[pass]
+run  1  original                                     faults=8 classes=[fail (net_test.go:48)]; keeping "fail (net_test.go:48)"
+run  2  drop faults [0 1 2 3]                        KEPT     faults=4 classes=[fail (net_test.go:48)]
+run  3  drop faults [4 5]                            KEPT     faults=2 classes=[fail (net_test.go:48)]
+run  4  drop faults [6]                              KEPT     faults=1 classes=[fail (net_test.go:48)]
+run  5  drop faults [7]                              rejected faults=0 classes=[pass]

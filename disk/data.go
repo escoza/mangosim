@@ -219,6 +219,7 @@ func (fs *FS) writeAt(in *Inode, p []byte, off int64) (int, Errno) {
 		nd := make([]byte, end)
 		copy(nd, in.data)
 		in.data = nd
+		fs.listLoose(in)
 	}
 	copy(in.data[off:], p)
 	fs.markDirty(in, off, end)
@@ -334,6 +335,7 @@ func (fs *FS) truncate(in *Inode, size int64) {
 		in.data = nd
 		fs.markDirty(in, old, size)
 	}
+	fs.listLoose(in)
 	if !fs.prof().fileSyncCommits {
 		return
 	}

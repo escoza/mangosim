@@ -82,9 +82,9 @@ var docAllowList = []Rule{
 	// it exits 1 by design; the blocks after it read that run's output.
 	{"docs/quickstart.md", "MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:50 -j 2",
 		"exits 1 by design: the run demonstrates the planted bug being found"},
-	{"docs/quickstart.md", "cd /home/you/mangosim && MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/2/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1",
+	{"docs/quickstart.md", "cd /home/you/mangosim && MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/4/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1",
 		"a placeholder checkout path: the reader copies the replay line of their own run"},
-	{"docs/quickstart.md", "mangosim view mangosim-out/httpretry-buggy/fail/2/trace.txt",
+	{"docs/quickstart.md", "mangosim view mangosim-out/httpretry-buggy/fail/4/trace.txt",
 		"needs the demo-bug run's output directory, which only the allow-listed run above produces"},
 	// exec.md: the generic ./... line is the reader's own module; the
 	// 200-seed run exits 1 by design (it finds the flaky bug), and the
@@ -110,7 +110,7 @@ var docAllowList = []Rule{
 		"needs the tutorial module, which the page shows as file contents, not commands"},
 	{"docs/writing-tests.md", "mangosim test . -run 'TestReplicated$/fixed' -seeds 1:100     # only the fixed variant",
 		"needs the tutorial module, which the page shows as file contents, not commands"},
-	{"docs/writing-tests.md", `grep -n "c1-pay-2" mangosim-out/httpretry-buggy/fail/2/trace.txt`,
+	{"docs/writing-tests.md", `grep -n "c1-pay-2" mangosim-out/httpretry-buggy/fail/4/trace.txt`,
 		"reads the output of the quickstart's demo-bug run, which exits 1 by design and is not run"},
 }
 

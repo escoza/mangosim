@@ -317,15 +317,19 @@ func TestRunFaultsReported(t *testing.T) {
 	}
 }
 
-// The sweep's own arm (the sweep_lib.sh row): seed 10's server exited at
-// start on an injected EIO, which the supervisor restarts, so the store is
-// read back and the seed is clean; seed 47 fail-stopped too but was read
-// back by a later incarnation (review 779), so it is clean either way.
+// The sweep's own arm (the sweep_lib.sh row): a seed whose server
+// fail-stopped is still clean when a later incarnation reads the store back
+// (review 779). At stream layout 3 (the per-operation network coins on their
+// own streams), seed 131 is the only one of 1-200 with two fail-stops and
+// seed 10 the lowest with one (scan job streams4-c1-tscan2; 88 and 19 at
+// layout 2). The 1 ms fsync cost (0.2.0) leaves 131 and takes 10's
+// fail-stop: of seeds 1-300, 30 end clean with one fail-stop on head and 35
+// at cost 0, and 19 is the lowest on head (scan job fsb4-peb).
 func TestRunTargetArmFailStops(t *testing.T) {
 	for _, c := range []struct {
 		seed      uint64
 		failstops string
-	}{{10, "failstops=2"}, {47, "failstops=1"}} {
+	}{{131, "failstops=2"}, {19, "failstops=1"}} {
 		r, _, err := runSeed(t, c.seed, sweepRow...)
 		if err != nil || r.Bad || len(r.Inconclusive) > 0 || !strings.Contains(r.Summary, c.failstops) {
 			t.Fatalf("seed %d: err %v outcome %+v, want ok with %s", c.seed, err, r, c.failstops)

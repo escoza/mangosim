@@ -203,7 +203,7 @@ func TestPlanRoundTripDiskKinds(t *testing.T) {
 			t.Fatalf("plan file lacks %s:\n%s", k, file)
 		}
 	}
-	q, err := ParsePlan(file)
+	q, _, err := ParsePlan(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestPlanEqualsSeedDiskKinds(t *testing.T) {
 		for _, e := range p.Faults {
 			kinds[e.Kind] = true
 		}
-		q, err := ParsePlan(p.Marshal())
+		q, _, err := ParsePlan(p.Marshal())
 		if err != nil {
 			t.Fatal(err)
 		}

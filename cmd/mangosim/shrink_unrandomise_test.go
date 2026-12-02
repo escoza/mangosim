@@ -38,7 +38,7 @@ func lineWith(out, prefix string) string {
 	return ""
 }
 
-// Q6 PR 3, end to end: the swarm plan a sweep writes for seed 4 under
+// Q6 PR 3, end to end: the swarm plan a sweep writes for seed 2 under
 // -swarm -bug nosync (PR 2's fixture: faults.json is PlanFor of the seed,
 // TestSweepSwarmPlanReplays) shrinks with its drawn knobs un-randomised.
 //   - Every knob the draw set is reset, or "needed" (and then resetting it
@@ -54,7 +54,7 @@ func lineWith(out, prefix string) string {
 // needs the raft-wal guest and is shown in the PR, not here.
 func TestShrinkCmdSwarmPlan(t *testing.T) {
 	wasmPath, wasm := buildRaft(t)
-	const seed = 4
+	const seed = 2
 	base := sim.Defaults()
 	base.Swarm, base.Bugs = true, "nosync"
 	g := scenario.GuestOf(wasm)
@@ -96,7 +96,7 @@ func TestShrinkCmdSwarmPlan(t *testing.T) {
 		}
 		t.Logf("derived=%v: %s", derived, line)
 		b, _ := os.ReadFile(out)
-		p, err := host.ParsePlan(b)
+		p, _, err := host.ParsePlan(b)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +180,7 @@ func TestShrinkCmdSwarmPlan(t *testing.T) {
 		t.Fatalf("-unrandomise=false: rc=%d\n%s\n%s", rc, so.String(), se.String())
 	}
 	b, _ := os.ReadFile(out)
-	p, err := host.ParsePlan(b)
+	p, _, err := host.ParsePlan(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestShrinkKeepsExplicitModel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := host.ParsePlan(b)
+		p, _, err := host.ParsePlan(b)
 		if err != nil {
 			t.Fatal(err)
 		}

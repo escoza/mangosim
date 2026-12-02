@@ -98,9 +98,10 @@
 (*Sim).superviseExit	0	"sim"	"SUPERVISOR restart n%d inc=%d after %v exit=%d"	n.id, n.inc, time.Duration(sp.Delay), code
 (*Sim).synArrive	0	"net"	"conn=%d refused at arrival"	cid
 (*Sim).synArrive	1	"net"	"conn=%d SYN arrived at %s"	cid, l.key
-(*Sim).synToPoweredOff	0	"net"	"conn=%d SYN retransmit stopped: %s %s"	c.conn, c.owner.name, why
-(*Sim).synToPoweredOff	1	"net"	"conn=%d SYN lost to partition (send %d)"	c.conn, e.idx + 1
-(*Sim).synToPoweredOff	2	"net"	"conn=%d SYN to powered-off %s lost (send %d)"	c.conn, srv.owner.name, e.idx + 1
+(*Sim).synLost	0	"net"	"conn=%d SYN retransmit stopped: %s %s"	c.conn, c.owner.name, why
+(*Sim).synLost	1	"net"	"conn=%d SYN lost to partition (send %d)"	c.conn, e.idx + 1
+(*Sim).synLost	2	"net"	"conn=%d SYN to powered-off %s lost (send %d)"	c.conn, srv.owner.name, e.idx + 1
+(*Sim).synLost	3	"net"	"conn=%d SYN-ACK lost to partition (send %d)"	c.conn, e.idx + 1
 (*Sim).syncDone	0	n.name	"disk: fsync ino=%d LOST"	in.Ino
 (*Sim).syncDone	1	n.name	"disk: fsync ino=%d EIO (pending errseq)"	in.Ino
 (*Sim).traceCrossFile	0	who	"CROSS-FILE %s"	line
@@ -121,7 +122,8 @@
 (*Sim).xsysGetrlimit	1	n.name	"xsys: getrlimit %d = %s %s"	r, rlimText(l[0]), rlimText(l[1])
 (*Sim).xsysIoctl	0	n.name	"xsys: ioctl %d %s = %s"	fd, name, res
 (*Sim).xsysSetrlimit	0	n.name	"xsys: setrlimit %d = EINVAL"	r
-(*Sim).xsysSetrlimit	1	n.name	"xsys: setrlimit %d %s %s = %s"	r, rlimText(l[0]), rlimText(l[1]), res
+(*Sim).xsysSetrlimit	1	n.name	"xsys: setrlimit %d %s %s = %s"	r, rlimText(l[0]), rlimText(l[1]), "EINVAL"
+(*Sim).xsysSetrlimit	2	n.name	"xsys: setrlimit %d %s %s = %s"	r, rlimText(l[0]), rlimText(l[1]), res
 (*Sim).xsysUname	0	n.name	"xsys: uname"	-
 (*netSched).latency	0	"net"	"pctcp change j=%d seg=%d at=%v demote n%d->n%d"	ns.next, ns.seg, time.Duration(ns.changes[ns.next - 1]), from, to
 (*node).derr	0	n.name	"disk: EIO %s"	op

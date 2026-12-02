@@ -221,7 +221,7 @@ func TestYieldRaftReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "out")
-	rc, so, se := sweep(t, wasmPath, out, "1:3", append([]string{"-yield", "30"}, planted...))
+	rc, so, se := sweep(t, wasmPath, out, "8:9", append([]string{"-yield", "30"}, planted...))
 	if rc != 0 {
 		t.Fatalf("sweep: %d %s %s", rc, so, se)
 	}
@@ -231,14 +231,14 @@ func TestYieldRaftReplay(t *testing.T) {
 	}
 	seeds := failSeeds(t, sd[0])
 	if len(seeds) == 0 {
-		t.Fatalf("planted bug found nothing in seeds 1:3 at -yield 30: %s", so)
+		t.Fatalf("planted bug found nothing in seeds 8:9 at -yield 30: %s", so)
 	}
 	trace := filepath.Join(sd[0], "fail", seeds[0], "trace.txt")
 	raw, err := os.ReadFile(trace)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, _, err := host.ParseTraceFile(raw)
+	h, _, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}

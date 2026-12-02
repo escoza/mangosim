@@ -11,6 +11,8 @@
 #   d10  = disk/run.sh with the spc_* variants (row D10: writes on a full fs) -> out/d10/<fs>.json
 #   d17  = disk/run.sh with the clean_* variants and their controls (row D21: does a clean
 #          file or dir fsync commit an unrelated name?) -> out/d17/<fs>.json
+#   pe-<arm>[+<arm>...] = disk/run.sh with TORN=1 and the pe_* variants of those arms (the page-end
+#          probe, disk/pageend; ROW=D3, the row it grounds) -> out/pe-<arms>/<fs>.json
 #   tcpgap = net/tcpgap/run.sh (one-way-cut TCP probe; needs the NETCFG=1 kernel and NET=1 rootfs: KDIR=kernels-net ROOTFS=initramfs-net) -> out/tcpgap/summary.tsv
 #   info = no probe (smoke.sh)
 # Disks: /dev/vda is an empty scratch disk (formatted ext4 here; the loop images live on it).
@@ -61,6 +63,12 @@ d9) ROW=D9 bash probes/linux/disk/run.sh "$FS" "$O/d9" trunc_down_part trunc_dow
 d10) ROW=D10 bash probes/linux/disk/run.sh "$FS" "$O/d10" spc_overwrite spc_overwrite_multi spc_extend spc_create spc_hole spc_zerolen spc_tail spc_unaligned spc_empty spc_mkdir spc_rename_over spc_rename_new spc_rename_full spc_link spc_unlink && envcheck "$O/d10"; rc=$? ;;
 d17) ROW=D21 bash probes/linux/disk/run.sh "$FS" "$O/d17" clean_file_fsync_rename clean_dir_fsync_create dirty_file_fsync_rename nofsync_rename dirty_dir_fsync_create && envcheck "$O/d17"; rc=$? ;;
 l1torn) TORN=1 bash probes/linux/disk/run.sh "$FS" "$O/l1torn" l1_commit l1_wait l1_ctl && envcheck "$O/l1torn"; rc=$? ;;
+pe-*)
+	PEV=$(/eprobe/bin/pageend -list -arms "$(echo "${SET#pe-}" | tr + ,)") || PEV=""
+	# shellcheck disable=SC2086
+	[ -n "$PEV" ] && ROW=D3 TORN=1 bash probes/linux/disk/run.sh "$FS" "$O/$SET" $PEV && envcheck "$O/$SET"
+	rc=$?
+	;;
 tcpgap) sh probes/linux/net/tcpgap/run.sh "$O/tcpgap" "${REPS:-5}"; rc=$? ;;
 info) rc=0 ;;
 *) echo "EPROBE unknown set '$SET'" ;;

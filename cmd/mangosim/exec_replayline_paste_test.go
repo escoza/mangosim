@@ -57,8 +57,13 @@ func chargedRecord(t *testing.T) *execRecord {
 
 // pasteEnv is this process's environment as a shell that inherits no mangosim
 // setting: every variable but MANGOSIM_*, with bin's directory first on PATH.
+//
+// The one MANGOSIM_ variable it sets is MANGOSIM_CACHE, the test's compile
+// cache: where compiled code is kept is no run setting (it records no header
+// key, TestExecReplayLineHeaderKeys), and without it the pasted exec would
+// compile into the user cache dir, which a test run must not grow.
 func pasteEnv(bin string) []string {
-	env := []string{"PATH=" + filepath.Dir(bin) + string(os.PathListSeparator) + os.Getenv("PATH")}
+	env := []string{"PATH=" + filepath.Dir(bin) + string(os.PathListSeparator) + os.Getenv("PATH"), "MANGOSIM_CACHE=" + nightlyCache()}
 	for _, kv := range os.Environ() {
 		if name, _, _ := strings.Cut(kv, "="); name != "PATH" && !strings.HasPrefix(name, "MANGOSIM_") {
 			env = append(env, kv)

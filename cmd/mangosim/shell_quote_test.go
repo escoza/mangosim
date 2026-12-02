@@ -115,7 +115,10 @@ func TestShellQuotePath(t *testing.T) {
 // faulted trace recorded through mangosim exec with a hostile guest argument
 // shrinks (exit 0), no output byte is one a terminal acts on, and the
 // printed replay command, read by bash, ends with the trace's own guest
-// argv after "mangosim exec".
+// argv after "mangosim exec", as planReplayArgs gives it to a user: the
+// header records the -test.v=test2json the runner ran the guest under, and
+// the replay line prints -test.v=true so a pasted replay prints the plain
+// layout (exec re-runs a guest with error marks under -test.v=test2json).
 func TestShrinkExecReplayHintQuoted(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -139,7 +142,7 @@ func TestShrinkExecReplayHintQuoted(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The header is JSON, so an invalid byte is recorded as U+FFFD.
-			h, _, err := host.ParseTraceFile(raw)
+			h, _, err := host.ReadTraceFile(raw, host.TraceForView)
 			if rec := strings.ToValidUTF8(a.arg, "�"); err != nil || h.Plan == nil || !slices.Contains(h.Args, rec) {
 				t.Fatalf("trace header: err %v, plan %v, args %q lack %q", err, h.Plan != nil, h.Args, rec)
 			}
@@ -162,7 +165,7 @@ func TestShrinkExecReplayHintQuoted(t *testing.T) {
 			if !ok {
 				t.Fatalf("no replay line in stdout %q", sout.String())
 			}
-			want := append([]string{h.Exec["wasm"]}, h.Args...)
+			want := append([]string{h.Exec["wasm"]}, planReplayArgs(h.Args)...)
 			if got := bashArgv(t, bash, "C", words); !slices.Equal(got, want) {
 				t.Errorf("bash reads the replay line's mangosim exec argv as %q, want %q\nline %q", got, want, hint)
 			}

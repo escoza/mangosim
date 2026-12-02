@@ -225,7 +225,7 @@ func TestUDPForkKeepEqualsFresh(t *testing.T) {
 
 func udpArmCfg(seed uint64, net NetConfig, ops []FaultEvent) Config {
 	c := udpCfg(seed, "echo")
-	c.Arm = &Arm{On: "SERVER", Net: net, Ops: ops}
+	c.Arm = &Arm{On: "SERVER", Net: net, Ops: ops, OpsVersion: PlanVersion}
 	return c
 }
 

@@ -9,6 +9,7 @@ package check
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
@@ -90,7 +91,7 @@ func TestReadErrsBindsDepthToAdjacentLine(t *testing.T) {
 		ls := append([]string{depthLine("0.500000000", 99)}, evLine("1.000000000", "t.diskqueue.000000.dat", true)...)
 		ls = append(ls, evLine("2.000000000", "t.diskqueue.000001.dat", c.second)...)
 		ls = append(ls, depthLine("2.500000000", 170), depthLine("2.600000000", 5))
-		es := readErrs(join(ls), 1)
+		es := readErrs(join(ls), 1, tailDepths(join(ls)))
 		if len(es) != c.events {
 			t.Fatalf("%s: want %d events; got %d (%+v)", c.name, c.events, len(es), es)
 		}
@@ -99,6 +100,59 @@ func TestReadErrsBindsDepthToAdjacentLine(t *testing.T) {
 		}
 		if es[0].k != 0 {
 			t.Fatalf("%s: the first event has no depth line of its own; got k=%d", c.name, es[0].k)
+		}
+	}
+}
+
+// A depth line's K is read as go-diskqueue prints it (%d): a K that does not
+// parse (an overflow, a leading zero, a sign) binds its read error with k 0,
+// and the first depth line binds the read whatever its K, so a later line
+// never gives it a budget (fail closed, R22; rule 6's rows are in
+// TestCaveatsSyncLostBudget).
+func TestDepthKMalformed(t *testing.T) {
+	const f = "/data/t.diskqueue.000000.dat"
+	ev := []string{
+		"1.000000000 n0.0  disk: EIO read ino=1 off=0",
+		"1.000000000 n0.0  | nsqd ERROR: DISKQUEUE(t) reading at 0 of " + f + " - read " + f + ": input/output error",
+		"1.000000000 n0.0  | nsqd WARNING: DISKQUEUE(t) jump to next file and saving bad file as " + f + ".bad",
+	}
+	depth := func(k string) string {
+		return "1.500000000 n0.0  | nsqd ERROR: DISKQUEUE(t) positive depth at tail (" + k + "), data loss, resetting 0..."
+	}
+	for _, c := range []struct {
+		name string
+		ks   []string // the depth lines' K, in trace order
+		want int      // the read error's k
+	}{
+		{"control: a depth of 170", []string{"170"}, 170},
+		{"max int64 exactly", []string{"9223372036854775807"}, math.MaxInt64},
+		{"max int64 + 1", []string{"9223372036854775808"}, 0},
+		{"the overflow depth 99999999999999999999", []string{"99999999999999999999"}, 0},
+		{"a leading zero", []string{"05"}, 0},
+		{"a negative depth", []string{"-5"}, 0},
+		{"a plus sign", []string{"+5"}, 0},
+		{"a depth of 0", []string{"0"}, 0},
+		{"depth 0, then depth 5", []string{"0", "5"}, 0},
+		{"an overflowing depth, then depth 5", []string{"99999999999999999999", "5"}, 0},
+		{"a leading-zero depth, then depth 5", []string{"05", "5"}, 0},
+		{"control: depth 1, then depth 5", []string{"1", "5"}, 1},
+	} {
+		ls := append([]string{}, ev...)
+		for _, k := range c.ks {
+			ls = append(ls, depth(k))
+		}
+		es := readErrs(join(ls), 1, tailDepths(join(ls)))
+		if len(es) != 1 || es[0].k != c.want {
+			t.Errorf("%s: want one event with k=%d; got %+v", c.name, c.want, es)
+		}
+	}
+	// depthK on its own, for the forms readDepthRE's digits keep out of it.
+	for _, c := range []struct {
+		in   string
+		want int
+	}{{"+5", 0}, {"-5", 0}, {" 5", 0}, {"5 ", 0}, {"", 0}, {"0", 0}, {"00", 0}, {"5", 5}, {"50", 50}} {
+		if got := depthK([]byte(c.in)); got != c.want {
+			t.Errorf("depthK(%q) = %d, want %d", c.in, got, c.want)
 		}
 	}
 }

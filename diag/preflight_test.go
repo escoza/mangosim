@@ -698,6 +698,38 @@ func TestCompareListFails(t *testing.T) {
 			t.Errorf("%s: Compare = %+v, %v; want the list error", pkg, c, err)
 		}
 	}
+	// A graph go listed in part before it exited non-zero is not listed
+	// either: never a Comparison whose Unbuilt was read from half of it.
+	shim = goShim(t, "", `if [ "$GOOS" != wasip1 ] && [ "$1" = list ]; then printf '%s\n' '{"ImportPath":"example.com/a","Name":"a"}'; exit 1; fi`)
+	c, err := Compare(Options{Go: shim, Tests: true}, []string{fx + "setupdep"})
+	if err == nil || c != nil || !strings.Contains(err.Error(), "its packages could not be listed") || !strings.Contains(err.Error(), "partial output") {
+		t.Errorf("Compare on a half-listed graph = %+v, %v; want the list error", c, err)
+	}
+}
+
+// TestPartialListIsAnError: through the API too, a go list that exited
+// non-zero after some packages is an error, never a report or a scan read
+// from the packages it did print (before list's rule, one printed package
+// made the load count as complete). The lazy cgo go list has no error to
+// return: its packages are used only when it exited 0, so one it cut short
+// leaves the finding without the cgo note.
+func TestPartialListIsAnError(t *testing.T) {
+	one := `printf '%s\n' '{"ImportPath":"example.com/a","Name":"a"}'; exit 1`
+	shim := goShim(t, "", `if [ "$GOOS" = wasip1 ] && [ "$1" = list ]; then `+one+`; fi`)
+	if rep, err := Diagnose(Options{Go: shim}, []string{fx + "clean"}); err == nil || rep != nil || !strings.Contains(err.Error(), "partial output: 1 package(s) read before it exited") {
+		t.Errorf("Diagnose = %+v, %v; want no report and the partial-output error", rep, err)
+	}
+	if fs, err := Scan(Options{Go: shim}, []string{fx + "clean"}); err == nil || fs != nil || !strings.Contains(err.Error(), "partial output") {
+		t.Errorf("Scan = %v, %v; want no findings and the partial-output error", fs, err)
+	}
+	shim = goShim(t, "", `if [ "$CGO_ENABLED" = 1 ] && [ "$1" = list ]; then printf '%s\n' '{"ImportPath":"`+fxPath+`cgomixed","Dir":"x","CgoFiles":["a.go"]}'; exit 1; fi`)
+	rep, err := Diagnose(Options{Go: shim}, []string{fx + "cgomixed"})
+	if err != nil || len(rep.Failures) == 0 {
+		t.Fatalf("cgomixed with a cut-short cgo go list: %+v, %v", rep, err)
+	}
+	if strings.Contains(rep.Format(false), CgoNote) {
+		t.Errorf("the cgo note was read from a go list that exited non-zero:\n%s", rep.Format(false))
+	}
 }
 
 // TestNativeBad: nativeFailed's bad is each compile block's header as go

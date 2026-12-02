@@ -81,8 +81,8 @@ func TestKnownbugCmd(t *testing.T) {
 		if rows[0].ID != "raft-695" {
 			t.Errorf("first row = %q, want raft-695", rows[0].ID)
 		}
-		if r, ok := byID["raft-695"]; !ok || r.Repro.Seed != 109 {
-			t.Errorf("raft-695 = %+v (found %v), want seed 109", r, ok)
+		if r, ok := byID["raft-695"]; !ok || r.Repro.Seed != 415 {
+			t.Errorf("raft-695 = %+v (found %v), want seed 415 (64 before the 1 ms fsync cost, 36 at stream layout 2, 109 before it)", r, ok)
 		}
 		if !strings.Contains(out, `"args": []`) {
 			t.Errorf("raft-695 must print empty args as [], not null:\n%s", out)

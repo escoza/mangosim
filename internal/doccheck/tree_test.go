@@ -96,7 +96,7 @@ func docTreePages(root string) ([]string, error) {
 func TestDocTreePages(t *testing.T) {
 	type entry struct {
 		path string // under the root, forward slashes
-		kind string // "file", "dir", "link" (a symlink to a.md) or "dirlink" (a symlink to the directory extra/, which holds x.md)
+		kind string // "file", "dir", "link" (a symlink to a.md), "dirlink" (a symlink to the directory extra/, which holds x.md) or "dangling" (a symlink that is checked not to resolve)
 	}
 	file := func(paths ...string) []entry {
 		var out []entry
@@ -154,7 +154,8 @@ func TestDocTreePages(t *testing.T) {
 		{name: "a symlink named x.md, to a directory", entries: []entry{{"README.md", "file"}, {"docs/x.md", "dirlink"}}, wantErr: []string{"docs/x.md (not a regular file)"}},
 		{name: "a symlink to a directory, not named like a page", entries: append(file("README.md", "docs/a.md"), entry{"docs/more", "dirlink"}), wantErr: []string{"docs/more (not a regular file)"}},
 		{name: "a symlink not named like a page, under a subdirectory", entries: append(file("README.md", "docs/guide/ch.md"), entry{"docs/guide/examples", "dirlink"}), wantErr: []string{"docs/guide/examples (not a regular file)"}},
-		{name: "a dangling symlink not named like a page", entries: append(file("README.md", "docs/a.md"), entry{"docs/notes.txt", "link"}), wantErr: []string{"docs/notes.txt (not a regular file)"}},
+		{name: "a symlink to a page, not named like a page", entries: append(file("README.md", "docs/a.md"), entry{"docs/notes.txt", "link"}), wantErr: []string{"docs/notes.txt (not a regular file)"}},
+		{name: "a dangling symlink not named like a page", entries: []entry{{"README.md", "file"}, {"docs", "dir"}, {"docs/notes.txt", "dangling"}}, wantErr: []string{"docs/notes.txt (not a regular file)"}},
 		{name: "README.md is a directory", entries: append(file("README.md/x.md"), entry{"docs", "dir"}), wantErr: []string{"README.md/"}},
 		{name: "README.md is a symlink", entries: []entry{{"README.md", "link"}, {"docs", "dir"}}, wantErr: []string{"README.md (not a regular file)"}},
 		{name: "docs is a symlink to a directory", entries: []entry{{"README.md", "file"}, {"docs", "dirlink"}}, wantErr: []string{"is not a directory"}},
@@ -195,6 +196,15 @@ func TestDocTreePages(t *testing.T) {
 					}
 					if err == nil {
 						err = os.Symlink(extra, p)
+					}
+				case "dangling":
+					// The target is a name no kind makes, and a stat through the link must say not-exist: so
+					// the row's name holds whatever else the row lists, unlike the link kind, which points at
+					// a.md and dangles only when the row leaves that page out. The walk does not resolve a
+					// link, so a resolving one and a dangling one get the same error; only this check tells.
+					err = os.Symlink("gone.md", p)
+					if _, statErr := os.Stat(p); err == nil && !os.IsNotExist(statErr) {
+						t.Fatalf("%s: stat through the link = %v, want not-exist: the dangling kind must not resolve", e.path, statErr)
 					}
 				default:
 					t.Fatalf("unknown entry kind %q", e.kind)

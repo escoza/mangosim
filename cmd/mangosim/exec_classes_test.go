@@ -9,7 +9,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -250,11 +252,11 @@ func TestExecHeaderRoundTrip(t *testing.T) {
 	if !strings.Contains(string(b), `"watchdog":"3s"`) {
 		t.Errorf("trace header does not record the watchdog:\n%s", b)
 	}
-	h, _, err := host.ParseTraceFile(b)
+	h, _, err := host.ReadTraceFile(b, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := loadExecRun(trace, h, "")
+	x, err := loadExecRun(trace, h, "", io.Discard)
 	if err != nil {
 		t.Fatalf("loadExecRun: %v", err)
 	}
@@ -263,6 +265,48 @@ func TestExecHeaderRoundTrip(t *testing.T) {
 		x.tune.Close != host.CloseLinux {
 		t.Errorf("loadExecRun read back timeout=%v watchdog=%v vlimit=%v clockCharge=%v spinYield=%v rate=%q close=%v, want 7s 3s 9m0s 2us 1ms 2 linux",
 			x.timeout, x.watchdog, x.vlimit, x.clockCharge, x.spinYield, x.tune.Rate, x.tune.Close)
+	}
+}
+
+// TestExecReplayHashesOnce: the path mangosim replay and mangosim shrink
+// -exec take (loadExecRun) hashes the test binary once, when it loads it
+// (host.Load; the header check, the Fast verdict and the first compile take
+// the Module), and a re-run adds none (host.RunModule), so a shrink over
+// many plans hashes once per process (exec speed PR 3). Mutant "a per-run
+// hash left in the re-run" (run through host.Run(x.wasm)): 1 + runs.
+func TestExecReplayHashesOnce(t *testing.T) {
+	wasm := buildTestWasm(t, filepath.Join(testWd, classifyDir))
+	rc, out, rep := runExec(t, classifyDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:1"}, "-test.run=^TestFail$")
+	tt := testByName(rep, "TestFail")
+	if rc != 1 || tt == nil || len(tt.Seeds) != 1 || tt.Seeds[0].Trace == "" {
+		t.Fatalf("exit %d, %+v, want exit 1 and TestFail's recorded trace\n%s", rc, tt, out)
+	}
+	trace := tt.Seeds[0].Trace
+	b, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _, err := host.ReadTraceFile(b, host.TraceForView)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := host.ModuleHashes()
+	x, err := loadExecRun(trace, h, "", io.Discard)
+	if err != nil {
+		t.Fatalf("loadExecRun: %v", err)
+	}
+	if got := host.ModuleHashes() - before; got != 1 {
+		t.Fatalf("loadExecRun hashed the module %d times, want 1 (Load)", got)
+	}
+	n := host.ModuleHashes()
+	for i := 0; i < 3; i++ {
+		r, oc := x.run(context.Background(), nil)
+		if r == nil {
+			t.Fatalf("re-run %d: no result (%+v)", i, oc)
+		}
+	}
+	if got := host.ModuleHashes() - n; got != 0 {
+		t.Fatalf("three re-runs hashed the module %d times, want 0", got)
 	}
 }
 
@@ -280,21 +324,21 @@ func TestExecHeaderWatchdogForms(t *testing.T) {
 	trace := tt.Seeds[0].Trace
 	for _, wd := range []string{"fast", "-1s"} {
 		p := traceWithWatchdog(t, trace, wd)
-		h, _, err := host.ParseTraceFile(readTraceBytes(t, p))
+		h, _, err := host.ReadTraceFile(readTraceBytes(t, p), host.TraceForView)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := loadExecRun(p, h, ""); err == nil || !strings.Contains(err.Error(), "bad exec header") {
+		if _, err := loadExecRun(p, h, "", io.Discard); err == nil || !strings.Contains(err.Error(), "bad exec header") {
 			t.Errorf("loadExecRun(watchdog %q) = %v, want a bad-exec-header refusal", wd, err)
 		}
 	}
 	// The pre-PR2 form: the header has no watchdog key.
 	p := traceWithWatchdog(t, trace, "")
-	h, _, err := host.ParseTraceFile(readTraceBytes(t, p))
+	h, _, err := host.ReadTraceFile(readTraceBytes(t, p), host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := loadExecRun(p, h, "")
+	x, err := loadExecRun(p, h, "", io.Discard)
 	if err != nil {
 		t.Fatalf("a trace without a watchdog key (recorded before the knob existed) must replay with the knob off: %v", err)
 	}
@@ -310,7 +354,7 @@ func TestExecHeaderWatchdogForms(t *testing.T) {
 func traceWithWatchdog(t *testing.T, trace, wd string) string {
 	t.Helper()
 	b := readTraceBytes(t, trace)
-	h, body, err := host.ParseTraceFile(b)
+	h, body, err := host.ReadTraceFile(b, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}

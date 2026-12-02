@@ -7,6 +7,7 @@ package check
 // separates from the code.
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -361,10 +362,11 @@ func TestCaveatsSyncLostEdges(t *testing.T) {
 		chn  = "8.000000000 n0.2  | nsqd INFO: TOPIC(t): new channel(ch)"
 		zero = "8.000000000 n0.2  | nsqd ERROR: DISKQUEUE(t) reading at 4065 of /data/t.diskqueue.000000.dat - invalid message read size (0)"
 		jump = "8.000000000 n0.2  | nsqd WARNING: DISKQUEUE(t) jump to next file and saving bad file as /data/t.diskqueue.000000.dat.bad"
+		dpt  = "8.000000000 n0.2  | nsqd ERROR: DISKQUEUE(t) positive depth at tail (5), data loss, resetting 0..."
 		dec  = "10.000000000 n1.0  | CLIENT dump drained after 3"
 		why  = "n0's fsync of /data/t.diskqueue.000000.dat failed at 3.000000000s (EIO), the power loss at 6.000000000s dropped its unflushed pages, and the restarted nsqd read a zero size at 4065 of that file"
 	)
-	base := []string{open, ack, eio, sync, kl, "5.000000000 n0.1  spawn", pl, "7.000000000 n0.2  spawn", chn, zero, jump, dec}
+	base := []string{open, ack, eio, sync, kl, "5.000000000 n0.1  spawn", pl, "7.000000000 n0.2  spawn", chn, zero, jump, dpt, dec}
 	// setIn swaps the line old of ls for the lines with (none: drops it);
 	// set does it on base.
 	setIn := func(ls []string, old string, with ...string) []string {
@@ -399,13 +401,13 @@ func TestCaveatsSyncLostEdges(t *testing.T) {
 	// middle puts failed syncs of t's files 1 and 2 around the decisive one
 	// (file 0), each with its EIO line and, after the power loss, its zero
 	// read and jump: three syncLoss events, the middle one the only one of
-	// the file the writes were on.
+	// the file the writes were on, and the one with the depth line.
 	onFile := func(n, l string) string { return strings.Replace(l, "000000.dat", n+".dat", 1) }
-	middle := setIn(setIn(setIn(setIn(base,
+	middle := setIn(setIn(setIn(setIn(set(dpt),
 		eio, "2.500000000 n0.0  disk: EIO fsync ino=9", syncOn("2.500000000", "n0.0", "t", onFile("000001", f0)), eio),
 		sync, sync, "3.500000000 n0.0  disk: EIO fsync ino=9", syncOn("3.500000000", "n0.0", "t", onFile("000002", f0))),
 		zero, onFile("000001", zero), onFile("000001", jump), zero),
-		jump, jump, onFile("000002", zero), onFile("000002", jump))
+		jump, jump, dpt, onFile("000002", zero), onFile("000002", jump))
 	for _, c := range []struct {
 		name string
 		ls   []string
@@ -457,12 +459,19 @@ func TestCaveatsSyncLostEdges(t *testing.T) {
 		{"the jump of another incarnation", set(jump, strings.Replace(jump, "n0.2", "n0.1", 1)), false},
 		{"the jump before the zero read", setIn(set(zero), jump, jump, zero), false},
 		{"the jump logged by another node's nsqd", set(jump, strings.Replace(jump, "n0.2", "n1.2", 1)), false},
-		{"a second zero read of the name after the file was reopened", set(jump, jump, "8.500000000 n0.2  | nsqd INFO: DISKQUEUE(t): writeOne() opened /data/t.diskqueue.000000.dat", strings.Replace(zero, "8.000000000", "9.000000000", 1), strings.Replace(jump, "8.000000000", "9.000000000", 1)), true},
+		{"a second zero read of the name after the file was reopened", setIn(set(dpt), jump, jump, dpt, "8.500000000 n0.2  | nsqd INFO: DISKQUEUE(t): writeOne() opened /data/t.diskqueue.000000.dat", strings.Replace(zero, "8.000000000", "9.000000000", 1), strings.Replace(jump, "8.000000000", "9.000000000", 1)), true},
 		{"the jump logged by another queue", set(jump, strings.Replace(jump, "DISKQUEUE(t)", "DISKQUEUE(t:ch)", 1)), false},
 		{"the zero read and its jump on the client node", setIn(set(zero, strings.Replace(zero, "n0.2", "n1.0", 1)), jump, strings.Replace(jump, "n0.2", "n1.0", 1)), false},
 		{"the zero read and its jump at the power loss's own time", setIn(setIn(set(zero), jump), pl, pl, "6.000000000 n0.2  spawn", strings.Replace(zero, "8.000000000", "6.000000000", 1), strings.Replace(jump, "8.000000000", "6.000000000", 1)), false},
 		{"the zero read after the consume decision", set(dec, "7.500000000 n1.0  | CLIENT dump drained after 3"), false},
-		{"the channel created before the zero read", set(chn, "7.500000000 n0.2  | nsqd INFO: TOPIC(t): new channel(ch)"), false},
+		// The channel's creation is judged at the power loss, not at the
+		// zero read: t's reader runs only once the channel exists and
+		// pumps the records before the hole first, which takes time.
+		{"the channel created before the power loss", setIn(set(chn), pl, "5.500000000 n0.1  | nsqd INFO: TOPIC(t): new channel(ch)", pl), false},
+		{"the channel created just before the power loss", setIn(set(chn), pl, "5.999999999 n0.1  | nsqd INFO: TOPIC(t): new channel(ch)", pl), false},
+		{"the channel created at the power loss's own time", setIn(set(chn), pl, pl, "6.000000000 n0.1  | nsqd INFO: TOPIC(t): new channel(ch)"), true},
+		{"the channel created between the power loss and the zero read", set(chn, "7.500000000 n0.2  | nsqd INFO: TOPIC(t): new channel(ch)"), true},
+		{"no depth line after the zero read", set(dpt), false},
 		{"no host EIO fsync line", set(eio), false},
 		{"the host EIO line at another time", set(eio, "2.900000000 n0.0  disk: EIO fsync ino=4"), false},
 		{"the host EIO line of another incarnation", set(eio, "3.000000000 n0.1  disk: EIO fsync ino=4"), false},
@@ -510,6 +519,113 @@ func TestCaveatsSyncLostEdges(t *testing.T) {
 	} {
 		if got := newCaveats(lines(c.ls...), 1).readLost("c0-1"); (got != "") != c.want {
 			t.Errorf("%s: readLost = %q, want excused %v", c.name, got, c.want)
+		}
+	}
+}
+
+// syncLost's budget: at most K losses per zero-size read, K the tail depth
+// of the one "positive depth at tail (K)" line bound to that read
+// (tailDepths, the binding rule 5 uses), shared by every failed sync bound
+// to the read; no depth line bound, nothing excused. The trace is
+// TestCaveatsSyncLostEdges's B2 shape with n losses x1..xn, all acked after
+// the failed sync (so no later write bounds them) and before the plain kill;
+// want is how many of them readLost excuses, in id order.
+func TestCaveatsSyncLostBudget(t *testing.T) {
+	const (
+		f0   = "/data/t.diskqueue.000000.dat"
+		eio2 = "2.500000000 n0.0  disk: EIO fsync ino=4"
+		syn2 = "2.500000000 n0.0  | nsqd ERROR: DISKQUEUE(t) failed to sync - sync " + f0 + ": input/output error"
+		eio  = "3.000000000 n0.0  disk: EIO fsync ino=4"
+		sync = "3.000000000 n0.0  | nsqd ERROR: DISKQUEUE(t) failed to sync - sync " + f0 + ": input/output error"
+		zero = "8.000000000 n0.2  | nsqd ERROR: DISKQUEUE(t) reading at 4065 of " + f0 + " - invalid message read size (0)"
+		jump = "8.000000000 n0.2  | nsqd WARNING: DISKQUEUE(t) jump to next file and saving bad file as " + f0 + ".bad"
+		// rerr is a rule-5 read-error line of t on the zero read's
+		// incarnation (unbacked: it binds no event of its own).
+		rerr = "8.000000000 n0.2  | nsqd ERROR: DISKQUEUE(t) reading at 8130 of /data/t.diskqueue.000001.dat - read /data/t.diskqueue.000001.dat: input/output error"
+	)
+	depth := func(k string) string {
+		return "8.000000000 n0.2  | nsqd ERROR: DISKQUEUE(t) positive depth at tail (" + k + "), data loss, resetting 0..."
+	}
+	// trace is the B2 shape with n losses, the failed syncs syncs, and the
+	// lines tail after the zero read and its jump.
+	trace := func(n int, syncs []string, tail ...string) []string {
+		ls := []string{"1.000000000 n0.0  | nsqd INFO: DISKQUEUE(t): writeOne() opened " + f0}
+		ls = append(ls, syncs...)
+		for i := 1; i <= n; i++ {
+			ls = append(ls, fmt.Sprintf("3.%d00000000 n1.0  | EV pub.ok id=x%d", i, i))
+		}
+		ls = append(ls, "4.000000000 n0.0  KILL", "5.000000000 n0.1  spawn", "6.000000000 n0.1  KILL (power loss)", "7.000000000 n0.2  spawn",
+			"8.000000000 n0.2  | nsqd INFO: TOPIC(t): new channel(ch)", zero, jump)
+		ls = append(ls, tail...)
+		return append(ls, "10.000000000 n1.0  | CLIENT dump drained after 3")
+	}
+	one := []string{eio, sync}
+	two := []string{eio2, syn2, eio, sync}
+	// before puts the depth line before the zero read.
+	before := func(ls []string) []string {
+		var out []string
+		for _, l := range ls {
+			if l == zero {
+				out = append(out, depth("3"))
+			}
+			out = append(out, l)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name string
+		n    int      // losses x1..xn in the trace
+		ls   []string // the trace
+		want int      // losses excused
+	}{
+		{"K-1 losses", 2, trace(2, one, depth("3")), 2},
+		{"K losses", 3, trace(3, one, depth("3")), 3},
+		{"K+1 losses: the excess stays", 4, trace(4, one, depth("3")), 3},
+		{"no depth line (fail closed)", 1, trace(1, one), 0},
+		{"a depth of 0", 1, trace(1, one, depth("0")), 0},
+		// Two failed syncs of the file before the one power loss bind the
+		// same zero read: one budget, not one per event.
+		{"two failed syncs, one zero read, K+1 losses", 4, trace(4, two, depth("3")), 3},
+		{"control: two failed syncs, one zero read, K-1 losses", 2, trace(2, two, depth("3")), 2},
+		// The binding: the depth line immediately after the zero read of its
+		// node, incarnation and queue, one per read, no fall-back.
+		{"the depth line on another incarnation", 1, trace(1, one, strings.Replace(depth("3"), "n0.2", "n0.3", 1)), 0},
+		{"the depth line on another node", 1, trace(1, one, strings.Replace(depth("3"), "n0.2", "n1.2", 1)), 0},
+		{"the depth line of the channel's queue", 1, trace(1, one, strings.Replace(depth("3"), "DISKQUEUE(t)", "DISKQUEUE(t:ch)", 1)), 0},
+		{"the depth line before the zero read", 1, before(trace(1, one)), 0},
+		{"a read error of t between the zero read and the depth line", 1, trace(1, one, rerr, depth("3")), 0},
+		{"control: a read error of the channel's queue between them", 1, trace(1, one, strings.Replace(rerr, "DISKQUEUE(t)", "DISKQUEUE(t:ch)", 1), depth("3")), 1},
+		{"a second depth line adds nothing", 2, trace(2, one, depth("1"), depth("5")), 1},
+		// Malformed depth lines bind nothing (readDepthRE, rule 5's one
+		// parser of the line).
+		{"malformed: a non-numeric depth", 1, trace(1, one, depth("x")), 0},
+		{"malformed: a negative depth", 1, trace(1, one, depth("-3")), 0},
+		{"malformed: a space in the depth", 1, trace(1, one, depth(" 3")), 0},
+		{"malformed: text after the line's end", 1, trace(1, one, depth("3")+" now"), 0},
+		{"malformed: the line embedded in a guest line", 1, trace(1, one, "8.000000000 n0.2  | nsqd INFO: x "+depth("3")), 0},
+		{"malformed: no data-loss suffix", 1, trace(1, one, strings.TrimSuffix(depth("3"), ", data loss, resetting 0...")), 0},
+		// A K that does not parse as nsqd prints it (%d) binds the zero read
+		// with no budget (depthK): an overflow must not become MaxInt.
+		{"malformed: the overflow depth 99999999999999999999", 4, trace(4, one, depth("99999999999999999999")), 0},
+		{"malformed: max int64 + 1", 4, trace(4, one, depth("9223372036854775808")), 0},
+		{"control: max int64 exactly", 4, trace(4, one, depth("9223372036854775807")), 4},
+		{"malformed: a leading zero", 1, trace(1, one, depth("03")), 0},
+		{"malformed: a plus sign", 1, trace(1, one, depth("+3")), 0},
+		// The first depth line binds the read even when its K is 0 or does
+		// not parse: a later line adds nothing.
+		{"depth 0, then depth 5", 2, trace(2, one, depth("0"), depth("5")), 0},
+		{"an overflowing depth, then depth 5", 2, trace(2, one, depth("99999999999999999999"), depth("5")), 0},
+		{"a leading-zero depth, then depth 5", 2, trace(2, one, depth("05"), depth("5")), 0},
+	} {
+		p := newCaveats(lines(c.ls...), 1)
+		got := 0
+		for i := 1; i <= c.n; i++ {
+			if p.readLost(fmt.Sprintf("x%d", i)) != "" {
+				got++
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: %d of %d losses excused, want %d", c.name, got, c.n, c.want)
 		}
 	}
 }

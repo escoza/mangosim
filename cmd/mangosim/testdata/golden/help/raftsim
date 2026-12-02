@@ -1,7 +1,9 @@
 exit 0
 --- stdout
 --- stderr
-Usage of raftsim:
+usage: mangosim raftsim [-wasm raft.wasm] [-seed N] [-trace FILE] [-prof] [raft options]
+       mangosim raftsim [-wasm raft.wasm] -sweep a:b [-j N] [-stop-first] [-hashes FILE] [-traces DIR]
+       mangosim raftsim [-wasm raft.wasm] -replay FILE [-strict-host]
   -args string
     	extra guest args
   -base uint
@@ -25,7 +27,7 @@ Usage of raftsim:
   -eio float
     	per-op probability of an injected disk EIO
   -enospc float
-    	per-op probability of an injected disk ENOSPC (writes, creates)
+    	per-op probability of an injected disk ENOSPC (a write or fallocate that needs a new block, a mkdir, and a create or rename as the -fs profile lets a full disk fail them)
   -ext4
     	file fsync also commits directory ops
   -fast
@@ -118,6 +120,8 @@ Usage of raftsim:
     	with -swarm, also draw these opt-in modes: fsyncerr, tornprofile, persistent, sched (comma-separated)
   -sweep string
     	seed range a:b (inclusive)
+  -synreturn
+    	handshakes need the return path: a SYN whose SYN-ACK (or a closed port's RST) would cross a cut is lost and retried on Linux's SYN schedule, so a one-way cut delays the connect to the first retransmit after the heal (off by default: only the SYN's own direction is checked)
   -torn
     	torn writes on power loss (default true)
   -tornprofile value

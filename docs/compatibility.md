@@ -132,6 +132,7 @@ The promise on a stable flag is its name and its value type, not its default or 
 | `mangosim replay` | `-wasm`, `-cache`, `-strict-host` | `-from`, `-at`, `-branch`, `-out`, `-rate`, `-sched`, `-stop`, `-no-relax-check` |
 | `mangosim view` | `-o` | none |
 | `mangosim build` | `-v`, `-o`, `-std`, `-tags` | `-fastpath`, `-overlay`, `-modfile`, `-compat` |
+| `mangosim version` | none | none |
 
 `mangosim exec` has no flags of its own: its options are the settings below, and `-test.*` flags pass through to the test binary. The `mangosim env` `-std` sets `fastpath`, `net`, `exec`, `syscall` and `none` are stable; the sets `sched` and `yield` are experimental. The `mangosim replay` trace argument is stable. `TestStableStdSets` checks the sentence on the `-std` sets against the set table and the parser; the other two sentences are not checked by a test; the table above is.
 
@@ -147,6 +148,7 @@ Experimental: the commands `check`, `report`, `serve`, `shrink`, `sweep`, `rafts
 | `mangosim replay` | 0, 1, 2, 3 | 0 the seed now passes; 1 identical trace and the failure reproduced (also an inconclusive replay); 2 refused; 3 the trace differs |
 | `mangosim view` | 0, 1, 2 | 0 written; 1 the trace could not be read or the file written; 2 a usage error |
 | `mangosim build` | 0, 1, 2 | 0 built; 1 a package failed (each is listed with its class and fix); 2 a usage or setup error |
+| `mangosim version` | 0, 2 | 0 the line was printed (also on `-h`); 2 a flag or an argument. The contents of the line are not promised |
 
 0 always means the same thing. A listed code keeps its meaning. A later 0.x release may add a new non-zero code.
 
@@ -167,23 +169,25 @@ The promise on a stable setting is its name and its value form, not its default.
 | `MANGOSIM_FAULTS` | a profile name: `none`, `disk`, `net`, `all` (the names are stable; their rates are not); `default`, `disk-linux` and `all-linux` are experimental |
 | `MANGOSIM_FLAKY_OK`, `MANGOSIM_INCONCLUSIVE_OK`, `MANGOSIM_UNSUPPORTED_OK` | `1` excuses that class from the exit code |
 
-Experimental: `MANGOSIM_FAULT_RATE`, `MANGOSIM_FAULTS_MIN`, `MANGOSIM_NETCLOSE`, `MANGOSIM_WATCHDOG`, `MANGOSIM_VIRTUAL_LIMIT`, `MANGOSIM_CLOCK_CHARGE`, `MANGOSIM_CLOCK_PHASE`, `MANGOSIM_READ_LAT`, `MANGOSIM_WRITE_LAT`, `MANGOSIM_OP_LAT`, `MANGOSIM_SPIN_YIELD`, `MANGOSIM_WHOLE`, `MANGOSIM_YIELD`, `MANGOSIM_CACHE`, `MANGOSIM_FASTPATH`, `MANGOSIM_BUILD_VERBOSE`, `MANGOSIM_ALLOW_UDP`, `MANGOSIM_STRICT_HOST`, `MANGOSIM_SCHED`. The variables `mangosim env` exports for itself (`MANGOSIM_ENV_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS_FILE`, `MANGOSIM_ENV_GOMOD` and, with a shadow toolchain, `MANGOSIM_ENV_GOROOT`, `MANGOSIM_ENV_USER_GOROOT`, `MANGOSIM_ENV_USER_GOTOOLCHAIN`) are not settings. `TestEnvVars` and `TestEnvVarsDocumented` in `cmd/mangosim` tie the tiers to the code and the help, and `TestStableSettingsTable` ties the table and this list to the tiers, and `TestStableFaultProfiles` the `MANGOSIM_FAULTS` row to the profile table.
+Experimental: `MANGOSIM_FAULT_RATE`, `MANGOSIM_FAULTS_MIN`, `MANGOSIM_NETCLOSE`, `MANGOSIM_WATCHDOG`, `MANGOSIM_VIRTUAL_LIMIT`, `MANGOSIM_CLOCK_CHARGE`, `MANGOSIM_CLOCK_PHASE`, `MANGOSIM_READ_LAT`, `MANGOSIM_WRITE_LAT`, `MANGOSIM_OP_LAT`, `MANGOSIM_SPIN_YIELD`, `MANGOSIM_WHOLE`, `MANGOSIM_YIELD`, `MANGOSIM_CACHE`, `MANGOSIM_CACHE_MAX`, `MANGOSIM_FASTPATH`, `MANGOSIM_BUILD_VERBOSE`, `MANGOSIM_ALLOW_UDP`, `MANGOSIM_STRICT_HOST`, `MANGOSIM_SCHED`. The variables `mangosim env` exports for itself (`MANGOSIM_ENV_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS_FILE`, `MANGOSIM_ENV_GOMOD` and, with a shadow toolchain, `MANGOSIM_ENV_GOROOT`, `MANGOSIM_ENV_USER_GOROOT`, `MANGOSIM_ENV_USER_GOTOOLCHAIN`) are not settings. `TestEnvVars` and `TestEnvVarsDocumented` in `cmd/mangosim` tie the tiers to the code and the help, and `TestStableSettingsTable` ties the table and this list to the tiers, and `TestStableFaultProfiles` the `MANGOSIM_FAULTS` row to the profile table.
 
 ## Stable Go API and file formats in 0.x
 
 Until 1.0, this section is what a later 0.x release promises not to break in the Go packages and in the files mangosim writes. Everything else may change or be removed in any 0.x release, and says so where you meet it: a Go declaration that is not stable carries a doc paragraph that starts `Experimental:`.
 
+The installed command and the module in your `go.mod` must be the same release.
+
 ### Go packages
 
 | Package | Stable | Experimental |
 |---|---|---|
-| `sim` | `TB`, `Scenario`, `Check`, `Result`, `Line`, `Result.Lines`, `Converge`, `AtMostOnce`, `Options`, `EnvOptions`, `CacheDir`, `Build`, `Failure`, `SeedError`, `Report`, `Sweep`, `Run`, `ReplayStatus` with its five constants and its methods `ExitCode` and `String` | `Scenario.AllowUDP`; `Report.FaultLine`, `Report.FaultWarning` and `Report.Warnings`; the raft sweep's option set: `RaftOptions` and its methods, `Defaults`, `Option`, `Table`, `Register`, `Args`, `RunID`, `HostConfig`, `Target`, `SeedSpec`, `Bounds` and `Bounds.Apply`, `BoundsFlags`, `DefaultSeedTimeout` |
+| `sim` | `TB`, `Scenario`, `Check`, `Result`, `Line`, `Result.Lines`, `Result.DiskCrashes`, `Converge`, `AtMostOnce`, `Options`, `EnvOptions`, `CacheDir`, `Build`, `Failure`, `SeedError`, `Report`, `Sweep`, `Run`, `ReplayStatus` with its five constants and its methods `ExitCode` and `String` | `Scenario.AllowUDP`; `Report.FaultLine`, `Report.FaultWarning` and `Report.Warnings`; the raft sweep's option set: `RaftOptions` and its methods, `Defaults`, `Option`, `Table`, `Register`, `Args`, `RunID`, `HostConfig`, `Target`, `SeedSpec`, `Bounds` and `Bounds.Apply`, `BoundsFlags`, `DefaultSeedTimeout` |
 | `simnet` | `Net`, `Net.Listen`, `Net.Dial` | UDP: `Net.ListenPacket`, `PacketConn` and its methods |
 | `mangosim` | `Prefix`, `Event`, `Format` | none |
 
 The promise on a stable declaration is its name, its signature or type, its exported fields and methods, and a constant's value. A test pins each package's list (`TestAPISurface` in `internal/codecheck`).
 
-Four stable `sim` declarations reach into packages that are not stable: `Scenario.Tune` is a `func(*host.Config)`, `Scenario.Kit` is a `*checker.KitConfig`, `Result` embeds `*host.Result`, and `Failure.Violations` is a `[]checker.Violation`. These four names and their types are stable; what you reach through them (the fields and methods of `host.Config`, `host.Result`, `checker.KitConfig` and `checker.Violation`) is experimental, except one field: `Result.Trace`, the run's trace text as a `[]byte`, is stable (`TestResultTraceStable` in `sim`). `Result.Lines` returns only what guests printed, so a check that reads the host's lines (a `disk crash:`, a fault) reads `r.Trace`. This list only shrinks.
+Four stable `sim` declarations reach into packages that are not stable: `Scenario.Tune` is a `func(*host.Config)`, `Scenario.Kit` is a `*checker.KitConfig`, `Result` embeds `*host.Result`, and `Failure.Violations` is a `[]checker.Violation`. These four names and their types are stable; what you reach through them (the fields and methods of `host.Config`, `host.Result`, `checker.KitConfig` and `checker.Violation`) is experimental, except one field: `Result.Trace`, the run's trace text as a `[]byte`, is stable (`TestResultTraceStable` in `sim`). One more field reached through `host.Result` is stable: `Result.DiskCrashes`, its name, its type `int` and its meaning, one per `disk crash:` line in the trace (`TestResultDiskCrashesStable` in `sim` pins its name and type, and `TestResultDiskCrashes` in `host` pins the count). `Result.Lines` returns only what guests printed, so a check that reads the host's lines (a `disk crash:`, a fault) reads `r.Trace`. This list only shrinks.
 
 ### File formats
 

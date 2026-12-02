@@ -433,13 +433,22 @@ func compiler(t TB) *host.Compiler {
 }
 
 // CacheDir is the compile cache directory from MANGOSIM_CACHE: "" (no cache)
-// for "off", the default <user cache dir>/mangosim/wazero when unset.
-func CacheDir() (string, error) {
-	switch dir := os.Getenv("MANGOSIM_CACHE"); dir {
+// for "off", the default <user cache dir>/mangosim/wazero when unset. It is
+// the one rule for the cache dir: sim.Run's compiler and mangosim exec (which
+// has its own getenv, CacheDirFrom) both resolve it here.
+func CacheDir() (string, error) { return CacheDirFrom(os.Getenv) }
+
+// CacheDirFrom is CacheDir with getenv in place of the process environment
+// (R8), so a caller that was handed its own getenv applies the same rule.
+//
+// Experimental: a seam for mangosim exec; its shape may change in any 0.x
+// release.
+func CacheDirFrom(getenv func(string) string) (string, error) {
+	switch dir := getenv("MANGOSIM_CACHE"); dir {
 	case "off":
 		return "", nil
 	case "":
-		d, err := os.UserCacheDir()
+		d, err := userCacheDir(getenv)
 		if err != nil {
 			return "", err
 		}
@@ -447,6 +456,29 @@ func CacheDir() (string, error) {
 	default:
 		return filepath.Abs(dir)
 	}
+}
+
+// userCacheDir is os.UserCacheDir's rule for Linux and darwin read through
+// getenv, not the process environment (R8): an exec handed a getenv with no
+// HOME must not write into the process's user cache. darwin: $HOME/Library/Caches;
+// elsewhere $XDG_CACHE_HOME (absolute), else $HOME/.cache.
+func userCacheDir(getenv func(string) string) (string, error) {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
+		if h := getenv("HOME"); h != "" {
+			return h + "/Library/Caches", nil
+		}
+		return "", errors.New("$HOME is not defined")
+	}
+	if x := getenv("XDG_CACHE_HOME"); x != "" {
+		if !filepath.IsAbs(x) {
+			return "", errors.New("path in $XDG_CACHE_HOME is relative")
+		}
+		return x, nil
+	}
+	if h := getenv("HOME"); h != "" {
+		return h + "/.cache", nil
+	}
+	return "", errors.New("neither $XDG_CACHE_HOME nor $HOME are defined")
 }
 
 // ---- building the guest ----
@@ -587,14 +619,14 @@ func (s Scenario) validate() error {
 
 // precompile compiles the guest for the scenario's runs (a pooled runtime
 // with the same options, including the termination checks).
-func (s Scenario) precompile(wasm []byte) error {
+func (s Scenario) precompile(m *host.Module) error {
 	c := s.config(0)
 	if s.timeout() > 0 {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		c.Ctx = ctx
 	}
-	return host.Precompile(wasm, c)
+	return host.PrecompileModule(m, c)
 }
 
 func (s Scenario) config(seed uint64) host.Config {
@@ -645,14 +677,14 @@ func (s Scenario) timeout() time.Duration {
 }
 
 // runOne runs and checks one seed, within the scenario's Timeout.
-func (s Scenario) runOne(wasm []byte, seed uint64) (r *Result, viol []checker.Violation, inconclusive []string, err error) {
+func (s Scenario) runOne(m *host.Module, seed uint64) (r *Result, viol []checker.Violation, inconclusive []string, err error) {
 	c := s.config(seed)
 	if limit := s.timeout(); limit > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
 		c.Ctx = ctx
 	}
-	hr, err := host.Run(wasm, c)
+	hr, err := host.RunModule(m, c)
 	if errors.Is(err, context.DeadlineExceeded) {
 		return nil, nil, nil, fmt.Errorf("timeout: seed %d did not finish within %v of wall time and was stopped (a guest spinning without yielding?): %v", seed, s.timeout(), err)
 	}
@@ -779,9 +811,11 @@ func sweep(s Scenario, o Options, testCmd, modRoot string) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Loaded once: the module is hashed here and by no seed (host.ModuleHashes).
+	mod := host.Load(wasm)
 	// Compile once before the workers start, so they do not all compile.
 	// Nothing runs: a guest that spins at start must not hang this.
-	if err := s.precompile(wasm); err != nil {
+	if err := s.precompile(mod); err != nil {
 		return nil, err
 	}
 	dir, err := filepath.Abs(filepath.Join(o.Out, s.name()))
@@ -797,8 +831,8 @@ func sweep(s Scenario, o Options, testCmd, modRoot string) (*Report, error) {
 	if err := sweepGitignore(filepath.Dir(dir), modRoot); err != nil {
 		return nil, err
 	}
-	hdr := host.NewHeader(wasm, 0, nil, disk.Strict) // build identity only
-	t := &runTarget{s: s, wasm: wasm, testCmd: testCmd, dir: dir, udp: udp}
+	hdr := host.NewModuleHeader(mod, 0, nil, disk.Strict) // build identity only
+	t := &runTarget{s: s, mod: mod, testCmd: testCmd, dir: dir, udp: udp}
 	spec := shard.Spec{Target: t, Jobs: max(o.Jobs, 1), A: o.A, B: o.B,
 		Identity: shard.Identity{Image: "local", GuestSHA256: hdr.GuestSHA256, Host: hdr.Host, Go: hdr.Go}}
 	t0 := time.Now()
@@ -1067,7 +1101,7 @@ func replayStatus(t TB, s Scenario, file string) (ReplayStatus, bool) {
 	var hdr host.Header
 	var body []byte
 	if err == nil {
-		hdr, body, err = host.ParseTraceFile(raw)
+		hdr, body, err = host.ReadTraceFile(raw, host.TraceForRerun) // a replay runs the seed: a trace of another stream layout is refused
 	}
 	if err != nil {
 		t.Errorf("mangosim: replay REFUSED: MANGOSIM_REPLAY=%s: %v", file, err)
@@ -1082,8 +1116,10 @@ func replayStatus(t TB, s Scenario, file string) (ReplayStatus, bool) {
 		t.Errorf("mangosim: replay REFUSED (could not run): %v", err)
 		return ReplayRefused, true
 	}
+	// Loaded once: the replay's one hash of the module (host.ModuleHashes).
+	mod := host.Load(wasm)
 	cd := s.config(hdr.Seed).Disk // the scenario's own model: a recorded one that differs is refused (Diff)
-	cur := host.NewHeader(wasm, hdr.Seed, nil, disk.Model{FS: cd.FS, FsyncErr: cd.FsyncErr})
+	cur := host.NewModuleHeader(mod, hdr.Seed, nil, disk.Model{FS: cd.FS, FsyncErr: cd.FsyncErr})
 	hard, soft := hdr.DiffSplit(cur)
 	if host.StrictHost() {
 		hard = append(hard, soft...)
@@ -1098,7 +1134,7 @@ func replayStatus(t TB, s Scenario, file string) (ReplayStatus, bool) {
 			t.Logf("mangosim: %s", host.ReplayHostWarning(file, hostChange))
 		}
 	}
-	r, viol, inc, err := s.runOne(wasm, hdr.Seed)
+	r, viol, inc, err := s.runOne(mod, hdr.Seed)
 	if err != nil {
 		t.Errorf("mangosim: replay REFUSED (could not run): seed %d errored: %v", hdr.Seed, err)
 		return ReplayRefused, true
@@ -1135,8 +1171,9 @@ func replayStatus(t TB, s Scenario, file string) (ReplayStatus, bool) {
 type runTarget struct {
 	// s is the scenario being run.
 	s Scenario
-	// wasm is the compiled guest module.
-	wasm    []byte
+	// mod is the compiled guest module, loaded once (host.Load): every seed's
+	// run and header take it, so the module is hashed once per sweep.
+	mod     *host.Module
 	testCmd string // empty when called from Sweep without a test
 	dir     string // the scenario's output directory
 	udp     string // "guest", "deps" or "": who calls UDP APIs (trace header)
@@ -1183,7 +1220,7 @@ func (t *runTarget) Run(seed uint64) (*shard.Outcome, error) {
 				ch <- res{err: fmt.Errorf("panic: %v", p)}
 			}
 		}()
-		r, viol, inc, err := t.s.runOne(t.wasm, seed)
+		r, viol, inc, err := t.s.runOne(t.mod, seed)
 		ch <- res{r, viol, inc, err}
 	}()
 	// runOne stops the run at Timeout (host.Config.Ctx). The backstop below
@@ -1266,7 +1303,7 @@ func (t *runTarget) Artifacts(seed uint64, o *shard.Outcome) map[string][]byte {
 		}
 	}
 	j, _ := json.MarshalIndent(fj, "", "  ")
-	h := host.NewHeader(t.wasm, seed, nil, disk.Model{FS: c.Disk.FS, FsyncErr: c.Disk.FsyncErr})
+	h := host.NewModuleHeader(t.mod, seed, nil, disk.Model{FS: c.Disk.FS, FsyncErr: c.Disk.FsyncErr})
 	h.Target, h.Replay, h.UDP = "sim:"+t.s.name(), cmd, t.udp
 	tr := filepath.Join(t.dir, "fail", fmt.Sprint(seed), "trace.txt")
 	text := strings.Join(checker.Texts(o.Violations), "\n")

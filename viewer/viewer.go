@@ -201,6 +201,7 @@ func Parse(tr []byte, title string) *Model {
 	ackLines := map[uint64][]int{}         // index -> "H ok" lines of puts acknowledged at it
 	isPut := map[string]bool{}             // client/id -> the op is a put
 	logLines := map[int]map[uint64][]int{} // node -> index -> LOG lines of its latest dump
+	dumpLines := map[int]int{}             // node -> its latest DUMP line; absent = the node did not dump
 	var nLeader, nAppend, nApply, nDump int
 
 	maxLane := -1
@@ -327,6 +328,7 @@ func Parse(tr []byte, title string) *Model {
 				}
 			case "DUMP":
 				logLines[lane] = map[uint64][]int{}
+				dumpLines[lane] = li
 				nDump++
 			case "LOG":
 				if len(f) >= 5 && logLines[lane] != nil {
@@ -444,7 +446,7 @@ func Parse(tr []byte, title string) *Model {
 	rep := checker.Check(body, servers)
 	loc := localizer{leader: leaderLines, appends: func(i, t uint64) []int { return appendLines[key{i, t}] },
 		appendsAt: func(i uint64) []int { return appendAt[i] },
-		applies:   applyLines, chains: chainLines, acks: ackLines, logs: logLines}
+		applies:   applyLines, chains: chainLines, acks: ackLines, logs: logLines, dumps: dumpLines}
 	for _, v := range rep.Violations {
 		h := loc.hit(v.Text())
 		if len(h.Lines) > 0 {
@@ -644,7 +646,32 @@ var rules = []locRule{
 			h.Index = num(g[2])
 			return cat(l.logs[nodeID(g[1])][h.Index], l.applies[h.Index])
 		}},
+	// The ACK line and each final dump the text names (a dump with no LOG
+	// line has no other line to point at).
+	{class: "acked write lost everywhere", ran: "acked write lost everywhere",
+		re: regexp.MustCompile(`^acked write lost everywhere: .* acknowledged at index (\d+), but none of \d+ final logs holds index \d+ and no snapshot covers it \(([^)\[]*)\)`),
+		find: func(l localizer, g []string, h *Hit) []int {
+			h.Index = num(g[1])
+			lines := append([]int(nil), l.acks[h.Index]...)
+			for _, m := range reFinalDump.FindAllStringSubmatch(g[2], -1) {
+				if d, ok := l.dumps[nodeID(m[1])]; ok {
+					lines = append(lines, d)
+				}
+			}
+			return lines
+		}},
+	// The APPLY lines at the index and the APPEND lines at it, of every
+	// term (the one the text names and the ones before it, the bound).
+	{class: "leader completeness", ran: "leader completeness",
+		re: regexp.MustCompile(`^leader completeness: index (\d+) applied as \(t\d+,[^),]+\) by \S+, then stored as \(t(\d+),`),
+		find: func(l localizer, g []string, h *Hit) []int {
+			h.Index, h.Term = num(g[1]), num(g[2])
+			return cat(l.applies[h.Index], l.appendsAt(h.Index))
+		}},
 }
+
+// reFinalDump matches one dump of an "acked write lost everywhere" text: "n0 last=0 snap=0".
+var reFinalDump = regexp.MustCompile(`\bn(\d+) last=\d+ snap=\d+`)
 
 // localizer maps the text of a checker violation to the trace lines it is
 // about. The checker reports strings, so this is where the viewer depends on
@@ -657,6 +684,7 @@ type localizer struct {
 	chains    map[uint64][]int               // log index -> CHAIN lines
 	acks      map[uint64][]int               // log index -> "H ok" lines of puts acknowledged at it
 	logs      map[int]map[uint64][]int       // node -> log index -> LOG lines of that node's latest dump
+	dumps     map[int]int                    // node -> its latest DUMP line; absent = the node did not dump
 }
 
 // match returns the rule for msg and its submatches; nil if none matches.

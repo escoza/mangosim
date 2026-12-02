@@ -1,0 +1,28 @@
+testmain: before
+=== RUN   TestConcurrent
+=== RUN   TestConcurrent/p1
+=== PAUSE TestConcurrent/p1
+=== NAME  TestConcurrent
+=== RUN   TestConcurrent/p2
+=== PAUSE TestConcurrent/p2
+=== NAME  TestConcurrent
+=== CONT  TestConcurrent/p1
+=== CONT  TestConcurrent/p2
+=== NAME  TestConcurrent/p1
+    plainout_test.go:190: p1 step 1
+=== NAME  TestConcurrent/p2
+    plainout_test.go:198: p2 step 1
+=== NAME  TestConcurrent/p1
+    plainout_test.go:190: p1 step 2
+=== NAME  TestConcurrent/p2
+    plainout_test.go:198: p2 step 2
+=== NAME  TestConcurrent/p1
+    plainout_test.go:190: p1 step 3
+=== NAME  TestConcurrent/p2
+    plainout_test.go:198: p2 step 3
+--- PASS: TestConcurrent/p2 (0.00s)
+--- PASS: TestConcurrent/p1 (0.00s)
+--- PASS: TestConcurrent (0.00s)
+=== NAME  
+PASS
+testmain: after

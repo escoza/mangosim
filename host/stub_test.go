@@ -8,7 +8,7 @@ import (
 
 // stubMem is a module memory of len(b) bytes for the tests that drive a wasi
 // or xsys handler without a guest (TestLivenessClearAcceptedClosedServerEnd's
-// sockAccept, the tracekinds "xsys calls" run): Read and Write in range
+// sockAccept, the tracekinds "xsys calls" run, TestXsysEmulatedPaths): Read and Write in range
 // succeed and keep the bytes, as wazero's do; out of range they fail.
 type stubMem struct {
 	api.Memory        // nil: the methods the handlers do not call panic

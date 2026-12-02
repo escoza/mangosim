@@ -727,10 +727,15 @@ func InstallVersion(v string) string {
 var releaseRE = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$`)
 
 // pseudoRE is a pseudo-version, the version Go stamps on a commit that has no
-// tag (a checkout build on Go 1.24+): vX.0.0-<14 digits>-<12 hex>,
-// vX.Y.Z-pre.0.<14 digits>-<12 hex> and vX.Y.Z-0.<14 digits>-<12 hex>, where
-// pre may hold dots.
-var pseudoRE = regexp.MustCompile(`^v[0-9]+\.(?:0\.0-|[0-9]+\.[0-9]+-(?:[0-9A-Za-z.-]*\.)?0\.)[0-9]{14}-[0-9a-f]{12}$`)
+// tag (a checkout build on Go 1.24+): vX.0.0-<14 digits>-<revision>,
+// vX.Y.Z-pre.0.<14 digits>-<revision> and vX.Y.Z-0.<14 digits>-<revision>,
+// where pre may hold dots. The revision is Go's own rule for the part after
+// the last dash (golang.org/x/mod/module, pseudoVersionRE): one or more ASCII
+// letters and digits, of any length, not only the 12 lowercase hex of a git
+// commit. Go also allows a "+build" suffix after it; releaseRE refuses "+", so
+// releaseVersion is false for such a version either way and the suffix is
+// not repeated here.
+var pseudoRE = regexp.MustCompile(`^v[0-9]+\.(?:0\.0-|[0-9]+\.[0-9]+-(?:[0-9A-Za-z.-]*\.)?0\.)[0-9]{14}-[A-Za-z0-9]+$`)
 
 // releaseVersion reports whether v can be given to `go install ...@v`: a
 // release or pre-release version that names a tag. "(devel)", "", a

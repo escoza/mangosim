@@ -69,6 +69,7 @@ func TestApplyBranchChildStream(t *testing.T) {
 	s := &Sim{cfg: Config{RunSpec: RunSpec{Nodes: 1, Branch: &Branch{Seed: 7}}}, byName: map[string]*node{}, pcg: map[*rand.Rand]*rand.PCG{}}
 	s.schedRng = s.newRand(1, schedStream)
 	s.netRng = s.newRand(1, netStream)
+	setCoinRngs(s, 1)
 	s.schedChaosRng = s.newRand(1, schedChaosStream)
 	parent := &node{id: 0, inc: 2, name: "n0.2", state: stBlocked, rng: s.newRand(1, nodeStream(0, 2))}
 	child := &node{id: 0, inc: 2, name: "n0.2/p4", state: stBlocked, rng: s.newRand(1, childStream(0, 2, 4)), proc: &proc{pid: 4}}

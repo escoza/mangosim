@@ -151,7 +151,7 @@ func TestGuestLinesIgnoreChildren(t *testing.T) {
 		"0.000000005 n0.0         | --- PASS: TestX (0.00s)\n" +
 		"0.000000006 n0.0         exit 0\n"
 	out, exit, _, _, hostErr := guestLines([]byte(tr))
-	if exit != 0 || hostErr != "" || strings.Join(out, "|") != "=== RUN   TestX|--- PASS: TestX (0.00s)" {
+	if exit != 0 || hostErr != "" || strings.Join(out.asWritten(), "|") != "=== RUN   TestX|--- PASS: TestX (0.00s)" {
 		t.Errorf("out %q exit %d hostErr %q", out, exit, hostErr)
 	}
 }

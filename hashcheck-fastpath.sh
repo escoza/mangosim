@@ -37,6 +37,18 @@
 # KV_SEEDS (300), CPU_SEEDS (100) and RAFT_SEEDS (200) set the ranges; tests
 # shrink them.
 #
+# A pin above RAFT_SEEDS (#1723 moves it to 415; widening the raft sweeps to it
+# would cost minutes per run) is replayed alone, `-sweep PIN:PIN -j 1`, by every
+# build: base-off, base-on, off, on, pad-off and pad-on. Those six files stand in
+# for the raft sweeps' pin line everywhere: the base two are cached with the
+# base sweeps (the key names the pin), the pin is layout-sensitive when base-off
+# != base-on, off != pad-off or on != pad-on (the in-range rule), and base-off,
+# off and on must hash to WANT_PIN. A replay that exits non-zero, or a missing or
+# malformed pin file (not exactly the line "PIN sha256"), fails closed (exit 1).
+# The `pinf=pin` line below turns this on; repin.sh's check_seed_range accepts a
+# seed above RAFT_SEEDS only while that exact line is in this script. A pin in
+# 1-RAFT_SEEDS is read from the raft sweeps, as before.
+#
 # What each lane covers. The default kv sweep (-mode kv) exercises the crc32
 # fast path (the kv guest's checksums) and never calls sha256. The cpu lane
 # runs the kv guest with -mode cpu, whose body hashes 200 chained 1 MiB blocks
@@ -58,8 +70,8 @@
 # about 70 KB and never pruned.
 set -euo pipefail
 base=${1:-origin/main}
-pin=${PIN_SEED:-1}
-want1=${WANT_PIN:-5093a7a68f6b3c1aa8521904a618e569c3fd6523578f6043b7a82a8828eb77df}
+pin=${PIN_SEED:-415}
+want1=${WANT_PIN:-52210d74b0e79a3e508b56b55424187c3738aa64d9df0db3ab97ec027debadea}
 J=${J:-12}
 nkv=${KV_SEEDS:-300}
 nraft=${RAFT_SEEDS:-200}
@@ -70,7 +82,8 @@ for v in J nkv nraft ncpu pin; do
   case ${!v} in '' | *[!0-9]* | 0) echo "hashcheck-fastpath: $v=${!v} is not a positive integer" >&2; exit 2 ;; esac
 done
 [ "$nraft" -ge 12 ] || { echo "hashcheck-fastpath: RAFT_SEEDS=$nraft is below 12 (the j=1 range)" >&2; exit 2; }
-[ "$pin" -le "$nraft" ] || { echo "hashcheck-fastpath: PIN_SEED=$pin is outside raft 1-$nraft" >&2; exit 2; }
+pinf=raft # the lane the pin's hash is read from: the raft sweeps, or (pin) its own replay
+[ "$pin" -le "$nraft" ] || pinf=pin # pin-replay: a PIN_SEED above RAFT_SEEDS is replayed alone (repin.sh checks this line)
 # baseextract REF OUT: extract REF's copy of this module (run from the module's directory in a git
 # checkout) under OUT/basetree and print the module's root there. The module's path in the checkout is
 # read from git (--show-prefix), never spelled: a subdirectory in a checkout that holds more than the
@@ -117,14 +130,24 @@ valid() { # file n: exactly seeds 1..n in order, each with a 64-hex sha
   [ "$(cut -d' ' -f1 "$1" | tr '\n' ' ')" = "$(seq 1 "$2" | tr '\n' ' ')" ] || return 1
   ! grep -Eqv '^[0-9]+ [0-9a-f]{64}$' "$1"
 }
+validpin() { # file: exactly one line, the pin's "seed sha256"
+  [ -f "$1" ] && [ "$(wc -l <"$1")" = 1 ] && grep -Eqx "$pin [0-9a-f]{64}" "$1"
+}
+pinsok() { # tag...: every tag's pin replay file is valid (true when the pin is in range)
+  local v
+  [ "$pinf" = pin ] || return 0
+  for v in "$@"; do validpin "$out/$v-pin" || return 1; done
+}
 # keyenv is hashcheck.sh's, extracted verbatim (as hashcheck-cachetest.sh does)
 eval "$(sed -n '/^keyenv() {/,/^}/p' "$here/hashcheck.sh")"
 BASEFILES="base-off-kv base-on-kv base-off-cpu base-on-cpu base-off-raft base-on-raft"
+[ "$pinf" = raft ] || BASEFILES="$BASEFILES base-off-pin base-on-pin"
 
 treehash() { (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
 {
   echo "tree $(treehash "$basedir")"
   echo "seeds kv=$nkv cpu=$ncpu raft=$nraft"
+  [ "$pinf" = raft ] || echo "pin replay $pin"
   keyenv "$basedir"
   echo "script $(sha256sum "$here/hashcheck-fastpath.sh" | cut -d' ' -f1)"
 } >"$out/key"
@@ -140,7 +163,8 @@ load() { # dir: copy a complete, intact entry into $out
     "$(cd "$out" && for f in $BASEFILES; do sha256sum "cached-$f" | sed "s/cached-$f\$/$f/"; done)" ] || return 1
   valid "$out/cached-base-off-kv" "$nkv" && valid "$out/cached-base-on-kv" "$nkv" &&
     valid "$out/cached-base-off-cpu" "$ncpu" && valid "$out/cached-base-on-cpu" "$ncpu" &&
-    valid "$out/cached-base-off-raft" "$nraft" && valid "$out/cached-base-on-raft" "$nraft"
+    valid "$out/cached-base-off-raft" "$nraft" && valid "$out/cached-base-on-raft" "$nraft" &&
+    { [ "$pinf" = raft ] || { validpin "$out/cached-base-off-pin" && validpin "$out/cached-base-on-pin"; }; }
 }
 publish() {
   local tmp
@@ -172,6 +196,14 @@ sweep() { # tag mangosim raftsim kvwasm raftwasm; the raftsim argument may carry
   "$2" -wasm "$4" -sweep "$nkv" -j "$J" -hashes "$out/$1-kv" >/dev/null || true
   "$2" -wasm "$4" -mode cpu -sweep "$ncpu" -j "$J" -hashes "$out/$1-cpu" >/dev/null || true
   $3 -wasm "$5" -sweep "1:$nraft" -j "$J" -hashes "$out/$1-raft" | grep -v '^BAD\|replay:' || true
+  [ "$pinf" = raft ] || pinrun "$1" "$3" "$5"
+}
+pinrun() { # tag raftsim raftwasm: the pin above RAFT_SEEDS, alone at j=1 ($2 split as sweep's $3);
+           # a replay that exits non-zero (2: errored or vacuous) dies, never a skip
+  local rc=0
+  $2 -wasm "$3" -sweep "$pin:$pin" -j 1 -hashes "$out/$1-pin" >"$out/log-$1-pin" 2>&1 || rc=$?
+  [ "$rc" = 0 ] || { tail -5 "$out/log-$1-pin" >&2; die "raft pin $pin ($1): the replay exited $rc"; }
+  echo "hashcheck-fastpath: raft pin $pin ($1) replayed alone (above raft 1-$nraft)"
 }
 sweep1() { # tag raftsim raftwasm: raft 1-12 at j=1 ($2 may carry the raftsim word, as sweep's $3)
   $2 -wasm "$3" -sweep 1:12 -j 1 -hashes "$out/$1-raft-j1" | grep -v '^BAD\|replay:' || true
@@ -214,6 +246,7 @@ if [ -z "$hit" ]; then
     valid "$out/base-off-cpu" "$ncpu" && valid "$out/base-on-cpu" "$ncpu" &&
     valid "$out/base-off-raft" "$nraft" && valid "$out/base-on-raft" "$nraft" ||
     die "a base sweep failed or is incomplete (kv 1-$nkv, cpu 1-$ncpu, raft 1-$nraft); not cached"
+  pinsok base-off base-on || die "a base pin replay (raft $pin) is missing or malformed; not cached"
   [ "${FASTPATH_NOCACHE:-}" = 1 ] || publish
 fi
 
@@ -241,12 +274,15 @@ done
 for v in off on; do
   valid "$out/$v-raft-j1" 12 || die "a head sweep ($v, j=1) failed or is incomplete"
 done
+pinsok base-off base-on off on pad-off pad-on || die "a pin replay (raft $pin) is missing or malformed"
 (cd "$out" && wc -l -- base-*-kv base-*-cpu base-*-raft off-* on-* pad-*)
 
 # Layout-sensitive seeds: where the base's off and on builds disagree, or the
 # head's off (on) build disagrees with its padded twin.
 diffseeds() { awk 'NR==FNR {a[$1]=$2; next} a[$1] != $2 {print $1}' "$1" "$2"; }
-for r in kv cpu raft; do
+lanes="kv cpu raft"
+[ "$pinf" = raft ] || lanes="$lanes pin" # the pin's own files, by the same rule
+for r in $lanes; do
   { diffseeds "$out/base-off-$r" "$out/base-on-$r"
     diffseeds "$out/off-$r" "$out/pad-off-$r"
     diffseeds "$out/on-$r" "$out/pad-on-$r"; } | sort -un >"$out/sens-$r"
@@ -262,7 +298,7 @@ check_excl() { # name n file
 check_excl kv "$nkv" "$out/sens-kv"
 check_excl cpu "$ncpu" "$out/sens-cpu"
 check_excl raft "$nraft" "$out/sens-raft"
-if grep -qx "$pin" "$out/sens-raft"; then
+if grep -qx "$pin" "$out/sens-$pinf"; then
   die "raft seed $pin (the pin) is layout-sensitive: two builds of the same source hash differently"
 fi
 kept() { # file excl: the lines of file whose seed is not in excl
@@ -284,9 +320,11 @@ for v in off on; do
   neq "raft base vs $v" <(kept "$out/base-off-raft" "$out/sens-raft") <(kept "$out/$v-raft" "$out/sens-raft")
   neq "raft j=1 base vs $v" <(kept <(head -12 "$out/base-off-raft") "$out/sens-raft") <(kept "$out/$v-raft-j1" "$out/sens-raft")
 done
+pinnote=
+[ "$pinf" = raft ] || pinnote=" (replayed alone: above raft 1-$nraft)"
 for v in base-off off on; do
-  got=$(awk -v p="$pin" '$1==p {print $2}' "$out/$v-raft")
+  got=$(awk -v p="$pin" '$1==p {print $2}' "$out/$v-$pinf")
   [ "$got" = "$want1" ] || die "raft seed $pin ($v): $got, want $want1"
 done
 echo "kv digest $(sha256sum <"$out/on-kv" | cut -c1-16), cpu digest $(sha256sum <"$out/on-cpu" | cut -c1-16), raft digest $(sha256sum <"$out/on-raft" | cut -c1-16)"
-echo "hashcheck-fastpath: kv 1-$nkv (j=$J), kv -mode cpu 1-$ncpu (j=$J), raft 1-$nraft (j=$J), raft 1-12 (j=1) equal for base ($base), overlay off and overlay on, except the layout-sensitive seeds above; raft seed $pin = ${want1:0:16}"
+echo "hashcheck-fastpath: kv 1-$nkv (j=$J), kv -mode cpu 1-$ncpu (j=$J), raft 1-$nraft (j=$J), raft 1-12 (j=1) equal for base ($base), overlay off and overlay on, except the layout-sensitive seeds above; raft seed $pin = ${want1:0:16}${pinnote:-}"

@@ -144,7 +144,7 @@ func TestHeaderYield(t *testing.T) {
 	if !bytes.Contains(file, []byte(`"yield":25`)) {
 		t.Errorf("header lacks yield:\n%s", file)
 	}
-	got, b, err := ParseTraceFile(file)
+	got, b, err := ReadTraceFile(file, TraceForRerun)
 	if err != nil || got.Yield != 25 || !bytes.Equal(b, body) {
 		t.Fatalf("round trip: %+v %q %v", got, b, err)
 	}

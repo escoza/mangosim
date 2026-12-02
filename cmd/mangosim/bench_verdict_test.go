@@ -15,15 +15,17 @@ func TestVerdictsUnmeasuredNet(t *testing.T) {
 	if strings.Contains(out, "0.0x") {
 		t.Fatalf("unmeasured value printed as 0.0x:\n%s", out)
 	}
+	// pad puts a bar at column 13, where every verdict line's bar starts.
+	pad := func(label, bar string) string { return label + strings.Repeat(" ", 13-len(label)) + bar }
 	want := map[string]string{
-		"S1  raft >=0.5":               "MET",
-		"S1  kv >=15":                  "NOT MEASURED",
-		"S2  raft >=1.0":               "MET",
-		"S2  kv >=25":                  "NOT MEASURED",
-		"S2  net-bound slowdown <=3x":  "NOT MEASURED",
-		"S2  cpu map slowdown <=3x":    "NOT MET",
-		"S2  cpu json slowdown <=6x":   "NOT MET",
-		"S2  cpu sha256 slowdown <=3x": "NOT MET",
+		pad("floor", "raft >=0.5"):                      "MET",
+		pad("floor", "kv >=15"):                         "NOT MEASURED",
+		pad("stretch goal", "raft >=1.0"):               "MET",
+		pad("stretch goal", "kv >=25"):                  "NOT MEASURED",
+		pad("stretch goal", "net-bound slowdown <=3x"):  "NOT MEASURED",
+		pad("stretch goal", "cpu map slowdown <=3x"):    "NOT MET",
+		pad("stretch goal", "cpu json slowdown <=6x"):   "NOT MET",
+		pad("stretch goal", "cpu sha256 slowdown <=3x"): "NOT MET",
 	}
 	for prefix, v := range want {
 		found := false

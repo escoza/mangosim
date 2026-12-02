@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"go.escoza.com/mangosim/host"
 	"go.escoza.com/mangosim/shard"
 	"go.escoza.com/mangosim/sim"
 	"go.escoza.com/mangosim/targets"
@@ -135,6 +136,33 @@ func TestSweepRunsTheParsedTarget(t *testing.T) {
 	}
 }
 
+// TestSweepHashesOnce: mangosim sweep hashes its -wasm once, in the Load
+// before the warm-up (host.ModuleHashes; exec speed PR 3): the warm-up and
+// the identity header take the Module. The stub target runs no module of its
+// own, so the count is sweep's alone. Mutant "a hash left in the warm-up"
+// (host.Warm of the bytes): 2.
+func TestSweepHashesOnce(t *testing.T) {
+	wasmPath, _ := buildRaft(t)
+	rt, err := targets.Lookup(defaultTargetName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetstest.With(t, sim.Target{
+		Name: "zz-hashonce", Summary: "stub entry for this test", Guest: "./hashonce", WASM: "hashonce.wasm",
+		Flags: rt.Flags, // sweep registers the default target's flags before Parse
+		Seed:  func(sim.SeedSpec) shard.Target { return stubSeed{name: "zz-hashonce", runs: new(atomic.Int64)} },
+	})
+	dir := t.TempDir()
+	n := host.ModuleHashes()
+	rc, so, se := sweep(t, wasmPath, dir, "1:3", nil, "-target", "zz-hashonce")
+	if rc != 0 {
+		t.Fatalf("sweep -target zz-hashonce: rc=%d\nstdout %s\nstderr %s", rc, so, se)
+	}
+	if got := host.ModuleHashes() - n; got != 1 {
+		t.Fatalf("sweep hashed the module %d times, want 1 (Load)", got)
+	}
+}
+
 // TestCommandsReadRaftFromTheRegistry pins this package's half of the
 // registry dispatch: no non-test file here builds raft options, imports the
 // raft target package, or holds a raft value of its own (a guest file name,
@@ -191,8 +219,8 @@ func TestCommandsReadRaftFromTheRegistry(t *testing.T) {
 			"GOGC=%s vs %s: raft hashes equal=%v, kv hashes equal=%v\n",
 		}},
 		{"bench_verdict.go", "the bench verdict's report text (its S1/S2 rows are raft rows by definition)", []string{
-			"S1  raft >=0.5 seeds/s/core at j=1: %s  %s\n",
-			"S2  raft >=1.0 seeds/s/core at j=1: %s  %s\n",
+			"floor        raft >=0.5 seeds/s/core at j=1: %s  %s\n",
+			"stretch goal raft >=1.0 seeds/s/core at j=1: %s  %s\n",
 			"at j=%d per core: raft %s (%s), kv %s (%s)\n",
 		}},
 		{"main.go", "help text (the main/help goldens; the raftsim row is the name and summary of a command, refactor step 16); it changes when the commands take -target (steps 7-8)", []string{
@@ -229,6 +257,13 @@ func TestCommandsReadRaftFromTheRegistry(t *testing.T) {
 		}},
 		{"shrink.go", "shrink's report line names mangosim raftsim, a command, not the target", []string{
 			"trace_sha256=%s\nwrote %s\nreplay: go run ./cmd/mangosim raftsim -wasm %s -plan %s -trace t.txt\n",
+		}},
+		{"shrink.go", "usage text (golden); the raft-seed and -plan modes shrink the default target's raft scenario, whose flags and WASM come from the registry entry", []string{
+			"usage: mangosim shrink [-seed N] [-class C] [-budget N] [-o shrunk.json] [raft options]",
+			"       mangosim shrink -plan faults.json [-class C] [-budget N] [-o shrunk.json] [raft options]",
+		}},
+		{"bench.go", "usage text (golden); bench's -only names its own raft row, not the target's values", []string{
+			"usage: mangosim bench [-only raft,kv,net,cpu] [-j N] [-raft-seeds N] [-kv-seeds N] [-src DIR] [-cache DIR] [-prof] [-guestprof 1ms]",
 		}},
 	}
 	ok := map[[2]string]bool{}

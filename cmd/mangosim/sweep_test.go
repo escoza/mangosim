@@ -60,9 +60,16 @@ func sweep(t *testing.T, wasmPath, dir, seeds string, opts []string, extra ...st
 		}
 	}
 	var so, se bytes.Buffer
-	args := append([]string{"--shard", digest, "--seeds", seeds, "--out", dir, "-wasm", wasmPath, "-j", "2", "-cache", nightlyCache()}, extra...)
-	rc := sweepCmd(append(args, opts...), &so, &se)
+	rc := sweepCmd(sweepArgs(wasmPath, dir, seeds, opts, extra...), &so, &se)
 	return rc, so.String(), se.String()
+}
+
+// sweepArgs is the command line sweep runs: the shard digest, the seeds, the
+// out dir, the wasm, -j 2 and the package's one compile cache, then extra
+// (the caller's harness flags, e.g. -j 1: the last one wins) and the target's
+// opts. sweepProc's child (TestSweepSyncCostHelper) is given the same line.
+func sweepArgs(wasmPath, dir, seeds string, opts []string, extra ...string) []string {
+	return append([]string{"--shard", digest, "--seeds", seeds, "--out", dir, "-wasm", wasmPath, "-j", "2", "-cache", nightlyCache()}, append(append([]string(nil), extra...), opts...)...)
 }
 
 func hashes(args ...string) (int, string, string) {
@@ -191,7 +198,7 @@ func TestSweepShardsMatchSingleRuns(t *testing.T) {
 			}
 			nbad++
 			tr, _ := os.ReadFile(filepath.Join(pre, "fail", fmt.Sprint(r.Seed), "trace.txt"))
-			h, body, err := host.ParseTraceFile(tr)
+			h, body, err := host.ReadTraceFile(tr, host.TraceForView)
 			if err != nil || h.GuestSHA256 != sha || h.Seed != r.Seed || len(body) == 0 {
 				t.Errorf("seed %d trace header %+v err=%v", r.Seed, h, err)
 			}
@@ -201,7 +208,7 @@ func TestSweepShardsMatchSingleRuns(t *testing.T) {
 			fj, _ := os.ReadFile(filepath.Join(pre, "fail", fmt.Sprint(r.Seed), "faults.json"))
 			// D2: faults.json is a real plan; run through its own args (as
 			// `raftsim -plan` does) it reproduces the seed's trace exactly.
-			p, err := host.ParsePlan(fj)
+			p, _, err := host.ParsePlan(fj)
 			if err != nil || p.Seed != r.Seed || len(p.Faults) != 4 || p.Target != "raft" || !strings.Contains(strings.Join(p.Args, " "), "-bug nosync") {
 				t.Errorf("seed %d faults.json %s err=%v", r.Seed, fj, err)
 				continue
@@ -255,7 +262,8 @@ func TestSweepShardsMatchSingleRuns(t *testing.T) {
 	}
 }
 
-// B1, the reviewer's repro: seeds 2:7 with -bug nosync, then without it, into
+// B1, the reviewer's repro: seeds 8:13 (2:7 before stream layout 2, which has
+// no failing seed of 2:7 since) with -bug nosync, then without it, into
 // the same --out. The second run must not see the first run's failures, and
 // the first run's results must be untouched. A repeat of a finished shard is
 // refused. `mangosim hashes` refuses the mixed-options directory.
@@ -263,7 +271,7 @@ func TestSweepRerunWithOtherOptionsKeepsResultsApart(t *testing.T) {
 	wasmPath, _ := buildRaft(t)
 	dir := t.TempDir()
 	rest := planted[2:] // the options without -bug nosync
-	if rc, so, se := sweep(t, wasmPath, dir, "2:7", planted); rc != 0 {
+	if rc, so, se := sweep(t, wasmPath, dir, "8:13", planted); rc != 0 {
 		t.Fatalf("with bug: rc=%d\n%s\n%s", rc, so, se)
 	}
 	withBug := shardDirs(t, dir)
@@ -271,7 +279,7 @@ func TestSweepRerunWithOtherOptionsKeepsResultsApart(t *testing.T) {
 		t.Fatalf("first run: dirs %v fail %v", withBug, failSeeds(t, withBug[0]))
 	}
 	firstFail := failSeeds(t, withBug[0])
-	if rc, so, se := sweep(t, wasmPath, dir, "2:7", rest); rc != 0 {
+	if rc, so, se := sweep(t, wasmPath, dir, "8:13", rest); rc != 0 {
 		t.Fatalf("without bug: rc=%d\n%s\n%s", rc, so, se)
 	}
 	all := shardDirs(t, dir)
@@ -297,7 +305,7 @@ func TestSweepRerunWithOtherOptionsKeepsResultsApart(t *testing.T) {
 		}
 	}
 	// Same key again: refused.
-	if rc, _, se := sweep(t, wasmPath, dir, "2:7", planted); rc != 2 || !strings.Contains(se, "refusing to overwrite") {
+	if rc, _, se := sweep(t, wasmPath, dir, "8:13", planted); rc != 2 || !strings.Contains(se, "refusing to overwrite") {
 		t.Errorf("repeat of a finished shard: rc=%d %q", rc, se)
 	}
 	// Two configurations in one directory are not a result set.
@@ -470,7 +478,7 @@ func TestSweepUsageAndValidation(t *testing.T) {
 		}
 	}
 	se.Reset()
-	if rc := sweepCmd([]string{"--shard", digest, "--seeds", "1:2", "--out", "gs://bucket/p", "-wasm", wasm}, &so, &se); rc != 2 || !strings.Contains(se.String(), "W2") {
+	if rc := sweepCmd([]string{"--shard", digest, "--seeds", "1:2", "--out", "gs://bucket/p", "-wasm", wasm}, &so, &se); rc != 2 || !strings.Contains(se.String(), "cloud backends are not built yet") {
 		t.Fatalf("gs:// rc=%d %q", rc, se.String())
 	}
 	se.Reset()

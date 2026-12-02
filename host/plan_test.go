@@ -47,7 +47,7 @@ func TestPlanEqualsSeed(t *testing.T) {
 			kinds[e.Kind] = true
 		}
 		file := p.Marshal()
-		q, err := ParsePlan(file)
+		q, _, err := ParsePlan(file)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,17 +146,17 @@ func TestPlanRemoveKeepsOthers(t *testing.T) {
 
 func TestPlanParseErrors(t *testing.T) {
 	ok := `{"format":"mangosim-fault-plan","version":1,"seed":3,"faults":[{"id":0,"at":"1.5s","kind":"kill","nodes":[1],"dur":"200ms"}]}`
-	p, err := ParsePlan([]byte(ok))
+	p, _, err := ParsePlan([]byte(ok))
 	if err != nil || p.Faults[0].At.D() != 1500*time.Millisecond || p.Validate(3) != nil {
 		t.Fatalf("good plan: %v %+v", err, p)
 	}
 	for _, bad := range []string{
-		`{"format":"mangosim-fault-plan","version":2,"seed":3,"faults":[]}`,
+		`{"format":"mangosim-fault-plan","version":4,"seed":3,"faults":[]}`, // versions 2 and 3 are read (TestPlanParseVersions); 4 is newer
 		`{"format":"other","version":1,"seed":3,"faults":[]}`,
 		`{"format":"mangosim-fault-plan","version":1,"seed":3,"faults":[{"at":"1s","kind":"kill","node":1}]}`,
 		`{"format":"mangosim-fault-plan","version":1,"seed":3,"faults":[{"at":"soon","kind":"kill","nodes":[1]}]}`,
 	} {
-		if _, err := ParsePlan([]byte(bad)); err == nil {
+		if _, _, err := ParsePlan([]byte(bad)); err == nil {
 			t.Fatalf("accepted %s", bad)
 		}
 	}
@@ -285,5 +285,164 @@ func TestDropFaultsOnlyFaults(t *testing.T) {
 	}
 	if !bytes.Equal(got.Marshal(), want.Marshal()) {
 		t.Fatalf("JSON differs:\n got:  %s\n want: %s", got.Marshal(), want.Marshal())
+	}
+}
+
+// TestPlanParseVersions: this host writes plan version 3 (PlanVersion) and
+// reads versions 1 to maxPlanVersion. A plan it wrote round-trips as version
+// 3 with no note; a version 2 plan, the same file under the version before
+// (which decides no SYN or FIN drop, ctlPlanVersion), and a version 1 plan
+// are read as written, the version 1 one with PlanNoteV1 and the other with
+// no note; a newer version is refused as newer, before the strict decode,
+// with or without an unknown key; a plan without a version or without the
+// format is refused. The layout of the streams is the trace's, not the
+// plan's: the plan a trace at another layout embeds is refused for a rerun
+// by the trace reader and shown for a view, and the plan alone parses.
+func TestPlanParseVersions(t *testing.T) {
+	if PlanVersion != 3 || maxPlanVersion != 3 || ctlPlanVersion != 3 {
+		t.Fatalf("PlanVersion %d, ctlPlanVersion %d, maxPlanVersion %d: these rows are for a host that writes 3 and reads 3", PlanVersion, ctlPlanVersion, maxPlanVersion)
+	}
+	p, err := GeneratePlan(planCfg(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := p.Marshal()
+	if p.Version != PlanVersion {
+		t.Fatalf("GeneratePlan wrote version %d, want PlanVersion", p.Version)
+	}
+	q, note, err := ParsePlan(file)
+	if err != nil || note != "" || q == nil || q.Version != 3 || !bytes.Equal(q.Marshal(), file) {
+		t.Fatalf("version 3, as written: err %v, note %q, plan %+v", err, note, q)
+	}
+	const one = `{"format":"mangosim-fault-plan","version":VERSION,"seed":3,"faults":[{"id":0,"at":"1.5s","kind":"kill","nodes":[1],"dur":"200ms"}]}`
+	for _, tc := range []struct {
+		name, json, want, note string // want, note: "" for none, else a substring of the error, or the whole note
+		version                int
+	}{
+		{"version 1", strings.ReplaceAll(one, "VERSION", "1"), "", string(PlanNoteV1), 1},
+		{"version 2", strings.ReplaceAll(one, "VERSION", "2"), "", "", 2},
+		{"version 3", strings.ReplaceAll(one, "VERSION", "3"), "", "", 3},
+		{"version 4 is newer", strings.ReplaceAll(one, "VERSION", "4"), "written by a newer mangosim (plan version 4, this one reads up to 3); run it with the release that wrote it", "", 0},
+		{"version 4 with a new key is newer", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "4"), `"dur":"200ms"`, `"dur":"200ms","later":1`), "written by a newer mangosim (plan version 4,", "", 0},
+		{"version 1000 is newer", strings.ReplaceAll(one, "VERSION", "1000"), "plan version 1000,", "", 0},
+		{"no version key", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "1"), `"version":1,`, ``), "version 0, this host reads versions 1 to 3", "", 0},
+		{"no format key", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "1"), `"format":"mangosim-fault-plan",`, ``), `format ""`, "", 0},
+		{"another format", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "1"), `"format":"mangosim-fault-plan"`, `"format":"other"`), `format "other"`, "", 0},
+		{"version a string", strings.ReplaceAll(one, "VERSION", `"2"`), "fault plan: json: cannot unmarshal string", "", 0},
+		{"version a float", strings.ReplaceAll(one, "VERSION", "2.5"), "fault plan: json: cannot unmarshal number 2.5", "", 0},
+		{"version negative", strings.ReplaceAll(one, "VERSION", "-1"), "version -1, this host reads versions 1 to 3", "", 0},
+		{"an unknown key", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "1"), `"dur":"200ms"`, `"dur":"200ms","typo":1`), "unknown field", "", 0},
+	} {
+		q, note, err := ParsePlan([]byte(tc.json))
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: %v, want accepted", tc.name, err)
+			continue
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+			continue
+		}
+		if note != PlanNote(tc.note) || (err == nil) != (q != nil) || err == nil && q.Version != tc.version {
+			t.Errorf("%s: plan %+v, note %q, err %v: want version %d, note %q, and a plan only with no error", tc.name, q, note, err, tc.version, tc.note)
+		}
+	}
+	// The stream layout is the trace's: the same version 1 plan, embedded
+	// in a header recorded at layout 1 (a 0.1.x trace), is refused for a
+	// rerun and shown for a view; the plan's own file knows no layout and
+	// parses, with the version 1 note.
+	plan := strings.ReplaceAll(one, "VERSION", "1")
+	trace := headerLine(`{"guest_sha256":"g","host":"h1","go":"go1","seed":1,"args":null,"plan":` + plan + `}`)
+	if _, _, err := ReadTraceFile(trace, TraceForRerun); err == nil || !strings.Contains(err.Error(), "random-stream layout 1 (mangosim 0.1.x)") {
+		t.Errorf("a rerun of a layout 1 trace: %v, want the layout refusal", err)
+	}
+	h, _, err := ReadTraceFile(trace, TraceForView)
+	if err != nil || h.Plan == nil || h.Plan.Version != 1 || len(h.Plan.Faults) != 1 {
+		t.Errorf("a view of a layout 1 trace: %v, plan %+v", err, h.Plan)
+	}
+	if q, note, err := ParsePlan([]byte(plan)); err != nil || note != PlanNoteV1 || q == nil || q.Version != 1 {
+		t.Errorf("the embedded plan alone: %v, note %q, plan %+v", err, note, q)
+	}
+}
+
+// TestPlanNote: planNote(version, written) is PlanNoteV1 exactly for a
+// version 1 plan read by a host that writes a later version; every other
+// pair, on each side of both comparisons, has no note. ParsePlan calls it
+// with written = PlanVersion, so this host, which writes 3, notes every
+// version 1 plan and no version 2 or 3 plan: a version 2 plan replays its
+// SYN and FIN drops as its seed drew them (Arm.OpsVersion), the recorded run.
+// The note is one sentence a user can act on (PlanNoteV1's comment), pinned
+// word for word: it names the plan's version (a note that omits it is the
+// mutant), says what the run does, and says to replay the run from a record
+// of it, not from the version 1 file.
+func TestPlanNote(t *testing.T) {
+	const sentence = "fault plan version 1 (mangosim 0.1.x): its faults apply as written with this release's message delays, so the run is not the 0.1.x one; to replay this run, replay a record of it (faults.json, the trace header), not this file"
+	if PlanNoteV1 != sentence {
+		t.Errorf("PlanNoteV1 = %q, want the plan's sentence %q", PlanNoteV1, sentence)
+	}
+	for _, written := range []int{0, 1, 2, 3, 4} {
+		for _, version := range []int{-1, 0, 1, 2, 3, 4} {
+			want := PlanNote("")
+			if version == 1 && written >= 2 {
+				want = PlanNoteV1
+			}
+			if got := planNote(version, written); got != want {
+				t.Errorf("planNote(%d, %d) = %q, want %q", version, written, got, want)
+			}
+		}
+	}
+	if PlanVersion != 3 {
+		t.Fatalf("PlanVersion %d: the next rows are for the host that writes 3", PlanVersion)
+	}
+	if got := planNote(1, PlanVersion); got != PlanNoteV1 {
+		t.Errorf("planNote(1, PlanVersion) = %q, want %q: this host writes version 3", got, PlanNoteV1)
+	}
+	for _, v := range []int{2, 3} {
+		if got := planNote(v, PlanVersion); got != "" {
+			t.Errorf("planNote(%d, PlanVersion) = %q: a version %d plan is a recorded run, note nothing", v, got, v)
+		}
+	}
+	if got := planNote(1, maxPlanVersion); got != PlanNoteV1 {
+		t.Errorf("planNote(1, maxPlanVersion) = %q, want %q", got, PlanNoteV1)
+	}
+}
+
+// TestRecordVersion: a record of a run that replayed a version 1 plan is a
+// version 2 plan (RecordVersion): the lowest version that replays the record
+// to the run's trace and is not a 0.1.x plan, so its replay prints no note.
+// A version 2 or 3 plan is recorded at its own version, and so is every
+// version a parser hands over, 1 to maxPlanVersion (ParsePlan refuses the
+// rest). recordVersion walks ctl (ctlPlanVersion, the first version whose op
+// faults decide the SYN and FIN drops): while version 2 is below it, both
+// versions replay a version 1 plan's run and the record takes 2; where
+// version 2 is at or above it, only version 1 replays that run, and the
+// record keeps 1 (planNote then notes it: the record cannot avoid that).
+// The replay itself is TestExecPlanV2KeepsSYNDrop's (cmd/mangosim) and
+// TestRaftsimPlanV1Record's (internal/raftcmd).
+func TestRecordVersion(t *testing.T) {
+	if PlanVersion != 3 || maxPlanVersion != 3 || ctlPlanVersion != 3 {
+		t.Fatalf("PlanVersion %d, maxPlanVersion %d, ctlPlanVersion %d: these rows are for a host that writes 3, reads 3 and decides the drops from 3", PlanVersion, maxPlanVersion, ctlPlanVersion)
+	}
+	for v := 1; v <= maxPlanVersion; v++ {
+		want := v
+		if v == 1 {
+			want = 2
+		}
+		if got := RecordVersion(v); got != want {
+			t.Errorf("RecordVersion(%d) = %d, want %d", v, got, want)
+		}
+		if note := planNote(RecordVersion(v), PlanVersion); note != "" {
+			t.Errorf("a record of a version %d plan at version %d replays with the note %q; want none", v, RecordVersion(v), note)
+		}
+	}
+	for _, ctl := range []int{1, 2, 3, 4} {
+		for v := 1; v <= 4; v++ {
+			want := v
+			if v < 2 && 2 < ctl {
+				want = 2
+			}
+			if got := recordVersion(v, ctl); got != want {
+				t.Errorf("recordVersion(%d, %d) = %d, want %d", v, ctl, got, want)
+			}
+		}
 	}
 }

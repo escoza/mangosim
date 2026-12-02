@@ -72,10 +72,10 @@ For a trace of the built-in raft target (from `mangosim sweep -shard` or `mangos
 
 ```
 GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false -modfile=targets/raft/modfiles/raft-4c8f61a.mod -o raft.wasm ./raftguest
-mangosim raftsim -seed 1 -trace t.txt
+mangosim raftsim -seed 415 -trace t.txt
 ```
 
-The build line is the one the [raft reproduction walkthrough](reproducing-695.md) uses; the walkthrough's `raftsim` exits 1 for seed 1 because that seed violates. Then:
+The build line is the one the [raft reproduction walkthrough](reproducing-695.md) uses; the walkthrough's `raftsim` exits 1 for seed 415 because that seed violates. Then:
 
 ```
 mangosim replay -from t.txt -at 2s                              # resume from 2 s
@@ -92,14 +92,14 @@ mangosim replay forks/fork-<base>-2s-<seed>.trace               # replay one for
 
 A failing seed usually carries more faults than the failure needs. `mangosim shrink` turns it into a minimal **fault plan** (a `faults.json` file): it moves the run's random knobs toward their defaults, removes faults one by one (delta debugging), shortens fault windows and shrinks the client workload, re-running after every step and keeping a change only if the same class of violation still occurs.
 
-- For a built-in target: `mangosim shrink -target raft -seed 1 -o shrunk.json` (only `raft` has a shrinker so far; the other built-in targets are refused with "has no mangosim shrink yet"). Run the plan with `mangosim raftsim -plan shrunk.json`.
+- For a built-in target: `mangosim shrink -target raft -seed 415 -o shrunk.json` (only `raft` has a shrinker so far; the other built-in targets are refused with "has no mangosim shrink yet"). Run the plan with `mangosim raftsim -plan shrunk.json`.
 - For a `mangosim exec` run that failed under faults: `mangosim shrink -exec <trace>` (the `mangosim exec` report prints this line). Run the plan with `MANGOSIM_PLAN=shrunk.json`.
 
 `-budget` caps the number of runs (default 50). A shrink that reaches it before every step has run says `budget reached: may not be minimal` on its summary line. A shrunk plan is a new run and need not be a subset of the original seed's faults; the output says when it is not.
 
 ## Faults
 
-Every fault below is drawn from the seed, or placed exactly by a fault plan. How to ask for them from a test is in [writing-tests.md](writing-tests.md#faults); how each one compares with real Linux, with measurements, is in [grounding.md](grounding.md). The control for "does this failure need a timed fault" is `-dropfaults`, not `-faults 0`: the fault plan and the message delays share one random stream, so `-faults 0` changes every message latency too, while `-dropfaults` keeps them. It removes the plan's timed faults only: the per-op faults (`-eio`, `-enospc`, `-lostfsync`, `-drop`, `-faultpick`) stay as set, because zeroing one stops its random draws and changes the run; zero them by hand for a run with no fault at all, which is a different run.
+Every fault below is drawn from the seed, or placed exactly by a fault plan. How to ask for them from a test is in [writing-tests.md](writing-tests.md#faults); how each one compares with real Linux, with measurements, is in [grounding.md](grounding.md). The control for "does this failure need a timed fault" is `-dropfaults` or `-faults 0`: the fault plan draws from a random stream of its own, so neither changes a message latency, and a run with one more or one fewer fault keeps the delays before it. `-dropfaults` removes the plan's timed faults only: the per-op faults (`-eio`, `-enospc`, `-lostfsync`, `-drop`, `-faultpick`) stay as set. Each network coin (`-drop` and the other per-segment and per-datagram coins) draws from a stream of its own too, so `-drop 0` keeps every message delay and the run is the same up to the first drop. The disk faults still share their disk's stream with its other draws: zeroing `-eio`, `-enospc` or `-lostfsync` stops their draws, which moves that disk's later draws and changes the run.
 
 ### The simulated network (simnet)
 
@@ -121,7 +121,9 @@ The network is **TCP only**. A write becomes a segment with a seeded delivery ti
 | Kill | The node's process is stopped (`kill -9`). Every socket it had sends an RST to its peer. A restart starts a fresh process (incarnation `n2.1` after `n2.0`) on the same address. All in-memory state is gone; the disk is not. |
 | Silent power loss (`-netpower silent`) | The powered-off machine sends nothing: peers' reads block until their deadline or the keepalive (Go's default keepalive); writes time out with `ETIMEDOUT` after 924.6 s; a dial gives `ETIMEDOUT` after 131 s. The default behaves like a kill. |
 | Pause | The node is not scheduled for a while (a GC or VM stall). Its timers fire late when it resumes. |
-| Clock step | One node's monotonic clock jumps forward and its real-time clock jumps either way, in one event. A random fault draws the monotonic jump in [100 ms, 5 s) and the real-time jump in [-1 h, +1 h); an explicit `host.ClockStep` takes any `Mono` >= 0. A node blocked on a clock deadline (`time.Sleep`, a pending timer) wakes earlier by the monotonic jump; the real-time jump moves no deadline. |
+| Clock step | One node's monotonic clock jumps forward and its real-time clock jumps either way, in one event; the jump sizes and what they move are in the next paragraph. |
+
+**Clock step, in detail.** A random fault draws the monotonic jump in [100 ms, 5 s) and the real-time jump in [-1 h, +1 h); an explicit `host.ClockStep` takes any `Mono` >= 0. A node blocked on a clock deadline (`time.Sleep`, a pending timer) wakes earlier by the monotonic jump; the real-time jump moves no deadline.
 
 What a client call sees when a fault hits it in flight, measured by [examples/clientview](../examples/clientview) (one POST at 500 ms of virtual time; the partition starts at 600 ms and heals at 2.5 s; the kill lands at 700 ms; seeds 1-5; with no fault the call answers in time):
 

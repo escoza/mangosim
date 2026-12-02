@@ -30,7 +30,7 @@ func (c *cancelOnLog) Write(p []byte) (int, error) {
 func TestShrinkCandidateTimeoutCountsAsNotReproduced(t *testing.T) {
 	wasmPath, _ := buildRaft(t)
 	args := func(out string) []string {
-		return []string{"-wasm", wasmPath, "-seed", "1", "-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck",
+		return []string{"-wasm", wasmPath, "-seed", "2", "-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck",
 			"-budget", "6", "-o", out, "-cache", nightlyCache()}
 	}
 	// Per-run limit generous: nothing times out.

@@ -248,7 +248,7 @@ func TestRawReasonScanCatches(t *testing.T) {
 	}
 }
 
-// TestTraceHeadersDecodeChecked: every host.ParseTraceFile call in the
+// TestTraceHeadersDecodeChecked: every host.ReadTraceFile call in the
 // command's own files is in parseTraceChecked, in takeTrace
 // (loadBundleChecked's trace step, which runs checkHeaderGraphic on what it
 // parsed) or in shrinkExecCmd (whose one caller, shrinkCmd, runs
@@ -281,13 +281,13 @@ func TestTraceHeadersDecodeChecked(t *testing.T) {
 					return true
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "ParseTraceFile" {
+				if !ok || sel.Sel.Name != "ReadTraceFile" {
 					return true
 				}
 				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "host" {
 					calls++
 					if !allowed[fd.Name.Name] {
-						t.Errorf("%s: %s decodes a trace with host.ParseTraceFile; use parseTraceChecked", fset.Position(call.Pos()), fd.Name.Name)
+						t.Errorf("%s: %s decodes a trace with host.ReadTraceFile; use parseTraceChecked", fset.Position(call.Pos()), fd.Name.Name)
 					}
 				}
 				return true
@@ -295,7 +295,7 @@ func TestTraceHeadersDecodeChecked(t *testing.T) {
 		}
 	}
 	if calls < 3 {
-		t.Fatalf("the scan saw %d host.ParseTraceFile calls: it has gone vacuous", calls)
+		t.Fatalf("the scan saw %d host.ReadTraceFile calls: it has gone vacuous", calls)
 	}
 }
 

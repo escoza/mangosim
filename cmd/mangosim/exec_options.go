@@ -18,9 +18,9 @@ Runs a wasip1 go test binary under the deterministic host. Meant for
 Each test (from -test.list, less those -test.skip excludes) runs in its own
 guest instance once per seed: virtual time, seeded random_get and scheduling,
 the package directory copied onto the simulated disk at its real path
-(snapshot at start; a symlink inside it is copied as what it points to, one
-that leads outside it, into its .git, mangosim-out or .mangosim, is broken or loops
-is left out with a warning),
+(snapshot at start; a symlink inside it is copied as what it points to, and
+one is left out, with a warning, when it leads outside it, into its .git,
+mangosim-out or .mangosim, or is broken or loops),
 TMPDIR=/tmp on the simulated disk, and the time zone database ($ZONEINFO if it
 names a readable zip file, else $GOROOT/lib/time/zoneinfo.zip, with a warning
 if $ZONEINFO was set; a readable file that time's zip reader cannot load
@@ -28,7 +28,10 @@ every entry from is refused: not a zip archive, bytes before or after it, an
 archive comment, compressed entries, or zip64 entries)
 mounted at <GOROOT>/lib/time/zoneinfo.zip, where
 the guest's runtime.GOROOT() fallback finds it (wasip1 Go has no system
-zoneinfo, so time.LoadLocation needs it). No environment variable is set.
+zoneinfo, so time.LoadLocation needs it). The guest's environment is exactly
+PWD=<the package directory> and TMPDIR=/tmp, plus ZONEINFO for a -trimpath
+binary that has a time zone database mounted (see below); nothing from the
+host's environment is passed through.
 
 Same seed, same trace, from any checkout or machine: that needs a test binary
 without the checkout's path in it, and go test builds the binary, so build it
@@ -145,6 +148,16 @@ experimental options (may change or be removed in any 0.x release):
                           non-blocking syscalls cannot freeze virtual time. Recorded in the
                           trace header, which replays use.
   MANGOSIM_WHOLE=1           run the whole binary per seed instead of each test
+  MANGOSIM_CACHE=DIR         the compile cache (default <user cache dir>/mangosim/wazero): the
+                          guest's compiled code is kept there across processes, so a go test
+                          process after the first skips the multi-second compile. The same
+                          setting sim.Run reads. "off" compiles in memory in every process.
+                          A dir that cannot be opened, or whose entry for this binary fails
+                          to load, is reported once and that process compiles in memory.
+  MANGOSIM_CACHE_MAX=BYTES   the size cap of the compile cache per wazero version (default
+                          2147483648): at most once a day, entries older than 7 days go, then
+                          the oldest until the rest fit; the newest entry always stays. A
+                          byte count of 1 or more; 0 or anything else is an error.
 
 Classes per (test, seed): pass, fail, fault-fail, timeout, watchdog,
 inconclusive, unsupported(reason); per test: stable-pass, stable-fail, flaky,
@@ -228,6 +241,7 @@ type execOpts struct {
 	plan                  *host.Plan          // time-based D2 faults of MANGOSIM_PLAN (host.Config.Plan)
 	fullPlan              *host.Plan          // MANGOSIM_PLAN as read
 	planFile              string              // the MANGOSIM_PLAN file (or MANGOSIM_FAULTS, when its value is not a profile name), absolute; "" without a plan
+	planNote              host.PlanNote       // MANGOSIM_PLAN's note (host.ParsePlan): how a run of a plan older than this host writes differs; execPrepare prints it once the binary is accepted. "" = none
 	timeout               time.Duration       // MANGOSIM_TIMEOUT: wall-clock limit per (test, seed) (default 60s)
 	vlimit                time.Duration       // MANGOSIM_VIRTUAL_LIMIT: the run's virtual-time limit (default 1h)
 	watchdog              time.Duration       // MANGOSIM_WATCHDOG (the D4 watchdog), 0 = off; set into host.Config.Watchdog by hostConfig

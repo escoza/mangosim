@@ -224,7 +224,7 @@ func TestExecReplayCrossCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, body, err := host.ParseTraceFile(raw)
+	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func recordTrimpath(t *testing.T, base string) (a, trace string, h host.Header, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, body, err = host.ParseTraceFile(raw)
+	h, body, err = host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,4 +480,28 @@ func TestExecZoneCandidates(t *testing.T) {
 			}
 		})
 	}
+	// A relative $GOROOT (go accepts one) with no $ZONEINFO: the first
+	// candidate is $GOROOT's database, absolute (execZoneinfo, zoneAbs), as
+	// it reaches the mount match and shrink's replay line (review 3826's
+	// probe on #1696 printed it relative).
+	t.Run("current GOROOT relative", func(t *testing.T) {
+		gz := filepath.Join(dir, "goroot", "lib", "time", "zoneinfo.zip")
+		if err := os.MkdirAll(filepath.Dir(gz), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(gz, testZoneZip(t), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(dir)
+		getenv := func(k string) string {
+			if k == "GOROOT" {
+				return "goroot"
+			}
+			return ""
+		}
+		got := execZoneCandidates(h, getenv)
+		if want := []string{gz, rec}; !reflect.DeepEqual(got, want) {
+			t.Errorf("candidates = %q, want %q", got, want)
+		}
+	})
 }

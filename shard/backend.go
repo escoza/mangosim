@@ -38,7 +38,7 @@ var ErrNotFound = errors.New("shard: key not found")
 
 // ErrNoObjectClient is returned by Open for a gs:// URL when no ObjectClient
 // is linked in. W1 ships the interface and a stub; the GCS client is W2.
-var ErrNoObjectClient = errors.New("shard: object storage client not linked in (cloud backends are W2); use a directory")
+var ErrNoObjectClient = errors.New("shard: object storage client not linked in (cloud backends are not built yet); use a directory")
 
 func checkKey(key string) error {
 	if key == "" || strings.HasPrefix(key, "/") || path.Clean(key) != key || key == ".." || strings.HasPrefix(key, "../") {

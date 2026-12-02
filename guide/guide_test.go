@@ -92,7 +92,9 @@ func TestReplayFromChoices(t *testing.T) {
 	}
 	k := -1
 	for i, r := range recs {
-		if r.Kind == Mutate && len(r.Ops) > 0 && r.Ops[0].Op == OpShift {
+		// a mutant whose one op is the shift: no later op of the same
+		// mutant can overwrite the tampered time, so the plan must change
+		if r.Kind == Mutate && len(r.Ops) == 1 && r.Ops[0].Op == OpShift {
 			k = i
 			break
 		}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,13 +24,19 @@ import (
 // unused: the tests pass a prebuilt guest (-wasm).
 func nightlyConfig(t *testing.T, dir, extra string) string {
 	t.Helper()
+	return nightlyConfigFrom(t, dir, extra, 1)
+}
+
+// nightlyConfigFrom is nightlyConfig with its seed budget starting at from.
+func nightlyConfigFrom(t *testing.T, dir, extra string, from int) string {
+	t.Helper()
 	cfg := `
 target: demo
 harness_version: 1
 upstream: {repo: https://example.invalid/raft, ref: main, module: github.com/hashicorp/raft}
 build: {base_modfile: go.mod}
 scenario: {args: ["-bug", "nosync", "-mix", "power=1,powerall=2,kill=1", "-faults", "4", "-stop", "8s"]}
-seeds: {from: 1, budget: 6, shard_size: 3}
+seeds: {from: ` + strconv.Itoa(from) + `, budget: 6, shard_size: 3}
 max_new_classes: 50
 shrink_budget: 0
 ` + extra
@@ -44,8 +51,8 @@ const goodCases = `
 regression:
   - {name: 695-seed1, plan: plans/695-seed1.json, expect: violates, class: log matching}
 controls:
-  - {name: nosync-calibration, seed: 1, args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"], expect: violates}
-  - {name: clean-control, seed: 1, args: ["-faults", "3", "-mix", "powerall=1", "-args", "-precheck"], expect: clean}
+  - {name: nosync-calibration, seed: 2, args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"], expect: violates}
+  - {name: clean-control, seed: 2, args: ["-faults", "3", "-mix", "powerall=1", "-args", "-precheck"], expect: clean}
 `
 
 // nightlyCache is one -cache directory shared by the package's nightly and
@@ -78,7 +85,23 @@ func TestMain(m *testing.M) {
 		modFiles[i], _ = filepath.Abs(filepath.Join("..", "..", f))
 		before[i], _ = os.ReadFile(modFiles[i])
 	}
+	// The process and every go test -exec it starts get a compile cache of
+	// their own (as sim's TestMain does), removed at the end: an unset
+	// MANGOSIM_CACHE is the user's cache dir, which a test run must not grow
+	// (fix round 1, item 2(a)). A helper process that was handed one (set,
+	// even empty) keeps it.
+	var cache string
+	if _, ok := os.LookupEnv("MANGOSIM_CACHE"); !ok {
+		var err error
+		if cache, err = os.MkdirTemp("", "mangosim-cmd-cache-"); err != nil {
+			panic(err)
+		}
+		os.Setenv("MANGOSIM_CACHE", cache)
+	}
 	code := m.Run()
+	if cache != "" {
+		os.RemoveAll(cache)
+	}
 	if nightlyCacheDir != "" {
 		os.RemoveAll(nightlyCacheDir)
 	}
@@ -152,9 +175,12 @@ func loadClasses(t *testing.T, out string) *nightly.DB {
 // twice, the class is filed, and a second night re-files the same class under
 // its existing entry. The dashboard is written next to run.json.
 func TestNightlyEndToEnd(t *testing.T) {
+	// The seed window nightFrom..nightFrom+5 holds a violating seed of the
+	// scenario: at stream layout 2, seeds 1-7 are clean and 8 violates.
+	const nightFrom = 3
 	wasmPath, _ := buildRaft(t)
 	dir, out := t.TempDir(), t.TempDir()
-	cfg := nightlyConfig(t, dir, goodCases)
+	cfg := nightlyConfigFrom(t, dir, goodCases, nightFrom)
 	common := []string{"-config", cfg, "-root", "../..", "-out", out, "-wasm", wasmPath, "-j", "2", "-cache", nightlyCache()}
 
 	rc, so, se := runNightly(append(common, "-run-id", "n1")...)
@@ -169,7 +195,7 @@ func TestNightlyEndToEnd(t *testing.T) {
 		t.Fatalf("controls %+v regression %+v", r1.Controls, r1.Regression)
 	}
 	s := r1.Seeds
-	if s.Run != 6 || s.Shards != 2 || s.From != 1 || s.To != 6 || s.Bad == 0 || s.Clean+s.Bad != 6 {
+	if s.Run != 6 || s.Shards != 2 || s.From != nightFrom || s.To != nightFrom+5 || s.Bad == 0 || s.Clean+s.Bad != 6 {
 		t.Fatalf("seed stats: %+v", s)
 	}
 	if len(r1.Hits) == 0 || r1.NewClasses == 0 {
@@ -214,13 +240,13 @@ func TestNightlyEndToEnd(t *testing.T) {
 		t.Fatalf("classes after night 1: %d, new classes %d", len(db1.Entries), r1.NewClasses)
 	}
 	st, _ := nightly.LoadState(filepath.Join(out, "demo"))
-	if st.NextSeed != 7 {
-		t.Fatalf("state: next seed %d, want 7", st.NextSeed)
+	if st.NextSeed != nightFrom+6 {
+		t.Fatalf("state: next seed %d, want %d", st.NextSeed, nightFrom+6)
 	}
 
 	// Night 2 replays the same seeds (-seeds), so it must meet the same
 	// classes again: no new entry, no new class, the existing entries gain a night.
-	rc, so, se = runNightly(append(common, "-run-id", "n2", "-seeds", "1:6")...)
+	rc, so, se = runNightly(append(common, "-run-id", "n2", "-seeds", fmt.Sprintf("%d:%d", nightFrom, nightFrom+5))...)
 	if rc != 0 {
 		t.Fatalf("night 2: rc=%d\n%s\n%s", rc, so, se)
 	}
@@ -257,8 +283,8 @@ func TestNightlyControlFailureFreezes(t *testing.T) {
 	// The "clean" control carries the planted bug: it fires, so it fails.
 	broken := `
 controls:
-  - {name: nosync-calibration, seed: 1, args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"], expect: violates}
-  - {name: clean-control, seed: 1, args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"], expect: clean}
+  - {name: nosync-calibration, seed: 2, args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"], expect: violates}
+  - {name: clean-control, seed: 2, args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"], expect: clean}
 `
 	common := []string{"-root", "../..", "-out", out, "-wasm", wasmPath, "-j", "2", "-cache", nightlyCache()}
 	rc, so, se := runNightly(append(common, "-config", nightlyConfig(t, dir, broken), "-run-id", "n1")...)
@@ -325,12 +351,12 @@ func TestNightlyControlThatCannotRunInvalidatesTheNight(t *testing.T) {
 	for name, tc := range map[string]struct{ cases, timeout string }{
 		"bad flag": {`
 controls:
-  - {name: nosync-calibration, seed: 1, args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"], expect: violates}
+  - {name: nosync-calibration, seed: 2, args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"], expect: violates}
   - {name: broken, seed: 1, args: ["-no-such-flag"], expect: clean}
 `, ""},
 		"timeout": {`
 controls:
-  - {name: nosync-calibration, seed: 1, args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"], expect: violates}
+  - {name: nosync-calibration, seed: 2, args: ["-faults", "3", "-bug", "nosync", "-mix", "powerall=1", "-args", "-precheck"], expect: violates}
   - {name: slow, seed: 1, args: ["-faults", "3"], expect: clean}
 `, "seed_timeout: 1ms\n"},
 	} {
@@ -377,7 +403,7 @@ func mustRead(t *testing.T, p string) string {
 func TestNightlyConfirmRefusesATraceThatDoesNotReplay(t *testing.T) {
 	wasmPath, wasm := buildRaft(t)
 	dir := t.TempDir()
-	rc, so, se := sweep(t, wasmPath, dir, "1:3", planted)
+	rc, so, se := sweep(t, wasmPath, dir, "8:10", planted)
 	if rc != 0 {
 		for _, sd := range shardDirs(t, dir) {
 			b, _ := os.ReadFile(filepath.Join(sd, "summary.jsonl"))
@@ -388,7 +414,7 @@ func TestNightlyConfirmRefusesATraceThatDoesNotReplay(t *testing.T) {
 	sd := shardDirs(t, dir)
 	seeds := failSeeds(t, sd[0])
 	if len(seeds) == 0 {
-		t.Fatal("planted bug found nothing in seeds 1:3")
+		t.Fatal("planted bug found nothing in seeds 8:10")
 	}
 	trace := filepath.Join(sd[0], "fail", seeds[0], "trace.txt")
 	n := &nightlyRun{wasmPath: wasmPath, cache: nightlyCache()}
@@ -396,7 +422,7 @@ func TestNightlyConfirmRefusesATraceThatDoesNotReplay(t *testing.T) {
 		t.Fatalf("a genuine failing trace must confirm: %v %v %q %q", ok, checker.Texts(viol), sha, detail)
 	}
 	raw, _ := os.ReadFile(trace)
-	hdr, body, err := host.ParseTraceFile(raw)
+	hdr, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}

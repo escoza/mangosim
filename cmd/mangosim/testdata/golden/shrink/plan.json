@@ -1,21 +1,21 @@
 {
   "format": "mangosim-fault-plan",
-  "version": 1,
+  "version": 3,
   "target": "exec:TestTCPEcho",
-  "seed": 2,
+  "seed": 1,
   "args": [
     "MANGOSIM_FAULTS=net"
   ],
-  "note": "shrunk from $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/trace.txt: 1 of 4 faults, 4 runs",
+  "note": "shrunk from $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/trace.txt: 1 of 8 faults, 5 runs",
   "faults": [
     {
-      "id": 3,
-      "at": "1.124443618s",
+      "id": 7,
+      "at": "1.977677347s",
       "kind": "net-reset",
       "nodes": [
         0
       ],
-      "op": 73
+      "op": 69
     }
   ]
 }

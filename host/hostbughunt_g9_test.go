@@ -131,7 +131,7 @@ func TestSilentCrashThenOffWrite(t *testing.T) {
 // TestSilentCrashThenOffSYN: n1 dials at 1.5 s across a partition (0.5 s to
 // 5 s) that holds the SYN while n0.0 is dead; the SYN's server endpoint
 // belongs to n0.0, which was crashed, not powered off. It arrives at 5 s
-// when n0 (restarted at 2 s) is off since 3 s: it must be lost (synToPoweredOff
+// when n0 (restarted at 2 s) is off since 3 s: it must be lost (synLost
 // looked at n0.0's own poweredOff and refused it), and the connect gives up
 // 131 s after the SYN arrives.
 func TestSilentCrashThenOffSYN(t *testing.T) {

@@ -1,0 +1,168 @@
+testmain: before
+=== RUN   TestFlat
+=== ATTR  TestFlat kind plainout
+    plainout_test.go:32: raw ctrl-O: and raw esc: and raw ctrl-V: end
+    plainout_test.go:33: second
+--- PASS: TestFlat (0.00s)
+=== RUN   TestErr
+    plainout_test.go:37: plain error
+        second line
+--- FAIL: TestErr (0.00s)
+=== RUN   TestSiblings
+    plainout_test.go:43: parent before
+=== RUN   TestSiblings/a
+    plainout_test.go:44: in a
+=== RUN   TestSiblings/b_fails
+    plainout_test.go:45: b fails
+        with two lines
+=== NAME  TestSiblings
+    plainout_test.go:46: parent between
+=== RUN   TestSiblings/c
+=== RUN   TestSiblings/c/deep
+    plainout_test.go:48: deep log
+=== NAME  TestSiblings
+    plainout_test.go:50: parent after
+--- FAIL: TestSiblings (0.00s)
+    --- PASS: TestSiblings/a (0.00s)
+    --- FAIL: TestSiblings/b_fails (0.00s)
+    --- PASS: TestSiblings/c (0.00s)
+        --- PASS: TestSiblings/c/deep (0.00s)
+=== RUN   TestDeep
+    plainout_test.go:56: level 1 before
+=== RUN   TestDeep/l2
+    plainout_test.go:58: level 2 before
+=== RUN   TestDeep/l2/l3
+    plainout_test.go:60: level 3 before
+=== RUN   TestDeep/l2/l3/l4
+    plainout_test.go:61: level 4 log
+=== NAME  TestDeep/l2/l3
+    plainout_test.go:62: level 3 after
+=== NAME  TestDeep/l2
+    plainout_test.go:64: level 2 fails after its children
+=== NAME  TestDeep
+    plainout_test.go:66: level 1 after
+--- FAIL: TestDeep (0.00s)
+    --- FAIL: TestDeep/l2 (0.00s)
+        --- PASS: TestDeep/l2/l3 (0.00s)
+            --- PASS: TestDeep/l2/l3/l4 (0.00s)
+=== RUN   TestSkips
+=== RUN   TestSkips/skipped_sub
+    plainout_test.go:71: sub skip reason
+=== RUN   TestSkips/runs
+    plainout_test.go:72: ran
+--- PASS: TestSkips (0.00s)
+    --- SKIP: TestSkips/skipped_sub (0.00s)
+    --- PASS: TestSkips/runs (0.00s)
+=== RUN   TestSkipTop
+    plainout_test.go:76: top skip reason
+--- SKIP: TestSkipTop (0.00s)
+=== RUN   TestFatal
+=== RUN   TestFatal/fatal
+    plainout_test.go:81: before the fatal
+    plainout_test.go:82: fatal here
+=== RUN   TestFatal/after
+    plainout_test.go:84: after the fatal sibling
+--- FAIL: TestFatal (0.00s)
+    --- FAIL: TestFatal/fatal (0.00s)
+    --- PASS: TestFatal/after (0.00s)
+=== RUN   TestCleanup
+=== RUN   TestCleanup/sub
+    plainout_test.go:93: sub body
+    plainout_test.go:92: sub cleanup
+=== NAME  TestCleanup
+    plainout_test.go:90: top cleanup
+--- PASS: TestCleanup (0.00s)
+    --- PASS: TestCleanup/sub (0.00s)
+=== RUN   TestParallel
+    plainout_test.go:101: parent before
+=== RUN   TestParallel/a
+=== RUN   TestParallel/a/p
+    plainout_test.go:105: p before the pause
+=== PAUSE TestParallel/a/p
+=== NAME  TestParallel/a
+    plainout_test.go:109: a after its parallel child paused
+=== CONT  TestParallel/a/p
+    plainout_test.go:107: p after the cont
+=== RUN   TestParallel/b
+=== RUN   TestParallel/b/p
+    plainout_test.go:105: p before the pause
+=== PAUSE TestParallel/b/p
+=== NAME  TestParallel/b
+    plainout_test.go:109: b after its parallel child paused
+=== CONT  TestParallel/b/p
+    plainout_test.go:107: p after the cont
+=== NAME  TestParallel
+    plainout_test.go:112: parent after
+--- PASS: TestParallel (0.00s)
+    --- PASS: TestParallel/a (0.00s)
+        --- PASS: TestParallel/a/p (0.00s)
+    --- PASS: TestParallel/b (0.00s)
+        --- PASS: TestParallel/b/p (0.00s)
+=== RUN   TestTopParallel
+    plainout_test.go:118: top before the pause
+=== PAUSE TestTopParallel
+=== RUN   TestSlashFlatFirst
+=== RUN   TestSlashFlatFirst/a/b
+    plainout_test.go:130: flat a/b
+=== RUN   TestSlashFlatFirst/a
+=== RUN   TestSlashFlatFirst/a/b#01
+    plainout_test.go:132: nested a/b
+--- PASS: TestSlashFlatFirst (0.00s)
+    --- PASS: TestSlashFlatFirst/a/b (0.00s)
+    --- PASS: TestSlashFlatFirst/a (0.00s)
+        --- PASS: TestSlashFlatFirst/a/b#01 (0.00s)
+=== RUN   TestSlashNestedFirst
+=== RUN   TestSlashNestedFirst/a
+=== RUN   TestSlashNestedFirst/a/b
+    plainout_test.go:138: nested a/b
+=== RUN   TestSlashNestedFirst/a/b#01
+    plainout_test.go:140: flat a/b
+--- PASS: TestSlashNestedFirst (0.00s)
+    --- PASS: TestSlashNestedFirst/a (0.00s)
+        --- PASS: TestSlashNestedFirst/a/b (0.00s)
+    --- PASS: TestSlashNestedFirst/a/b#01 (0.00s)
+=== RUN   TestDup
+=== RUN   TestDup/dup
+    plainout_test.go:145: first dup
+=== RUN   TestDup/dup#01
+    plainout_test.go:146: second dup
+--- PASS: TestDup (0.00s)
+    --- PASS: TestDup/dup (0.00s)
+    --- PASS: TestDup/dup#01 (0.00s)
+=== RUN   TestRaw
+raw between subtests
+=== RUN   TestRaw/x
+raw partial     plainout_test.go:157: after the partial
+raw before the verdictraw    four spaces inside, not at the start
+=== RUN   TestRaw/y
+    plainout_test.go:161: in y
+raw ansi [31m red [0m end
+--- PASS: TestRaw (0.00s)
+    --- PASS: TestRaw/x (0.00s)
+    --- PASS: TestRaw/y (0.00s)
+=== RUN   TestMarkers
+    plainout_test.go:168: ctrl-O: ctrl-V: ctrl-N: esc: end
+    plainout_test.go:169: ansi [31m red [0m end
+    plainout_test.go:170: err with markers  and
+         a second line
+--- FAIL: TestMarkers (0.00s)
+=== RUN   TestPanic
+=== RUN   TestPanic/boom
+    plainout_test.go:210: before the panic
+--- FAIL: TestPanic (0.00s)
+    --- FAIL: TestPanic/boom (0.00s)
+panic: boom [recovered, repanicked]
+
+goroutine 61 [running]:
+testing.tRunner.func1.2({0x6bc988, 0x569050})
+	testing/testing.go:2125 +0x232
+testing.tRunner.func1()
+	testing/testing.go:2128 +0x329
+panic({0x6bc988?, 0x569050?})
+	runtime/panic.go:859 +0x125
+go.escoza.com/mangosim/cmd/mangosim/testdata/exec/plainout.TestPanic.func1(0x24313762a248?)
+	go.escoza.com/mangosim/cmd/mangosim/testdata/exec/plainout/plainout_test.go:211 +0x4c
+testing.tRunner(0x24313762a248, 0x6ddca8)
+	testing/testing.go:2195 +0xea
+created by testing.(*T).Run in goroutine 60
+	testing/testing.go:2260 +0x4d4

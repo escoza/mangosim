@@ -107,17 +107,87 @@ var testLogLine = regexp.MustCompile(`^\s*[\w./-]+\.go:\d+: `)
 // outcome is the parsed result of one run.
 type outcome struct {
 	Class, Reason string   // Class: one of execClasses; Reason: why, "" for pass and for a plain --- FAIL
-	Out           []string // guest stdout+stderr lines
+	Out           guestOut // guest stdout+stderr lines as written; a sink chooses plain() or framed()
 	Exit          int      // -1 when the guest did not exit
 	Fault         bool     // a fault was injected before the verdict
 	Skipped       bool     // the test called t.Skip (Class is inconclusive); false for every other outcome
 }
 
-// guestLines extracts node n0.0's output lines, its exit code (-1 if none),
+// guestOut is a guest's stdout+stderr lines as written: test2json-framed
+// (^V frames, ^O/^N error marks, ^[ escapes) when the run passed
+// -test.v=test2json (execArgs), plain -test.v=true lines otherwise. It is a
+// struct, not a named []string, so that no []string sink (a print, the
+// report's Output, a failure key) can take the framed lines by accident: a
+// named slice type is assignable to []string. Classification in this file
+// reads asWritten(); every other reader chooses plain() or framed(), and
+// internal/codecheck's TestGuestOutSinks pins that framed() has one caller,
+// the go test -json print in exec_report.go.
+//
+// The lines sit behind a func, so that no fmt print can reach them by
+// reflection: fmt prints a func value as an address for every verb, at every
+// depth, its bad-verb path included (fmt/print.go printValue: case
+// reflect.Chan, reflect.Func, reflect.UnsafePointer: p.fmtPointer), and the
+// lines the func returns are a captured variable, which reflection cannot
+// see. So a guestOut in an unexported struct field, a slice or a map of them,
+// %p, and %s or %q on a holder (a bad verb, which fmt re-prints with %v at
+// the top level, where a pointer to a slice would print its elements) all
+// print an address, never the marker bytes (TestGuestOutNoMarkerBytes). The
+// zero value is usable: a nil func is no lines. Build one with newGuestOut.
+type guestOut struct {
+	get func() []string // the lines as written, framed or not; nil is no lines
+}
+
+// newGuestOut is a guestOut of lines, kept as written.
+func newGuestOut(lines []string) guestOut { return guestOut{func() []string { return lines }} }
+
+// asWritten is the lines as written, framed or not. Only this file reads
+// them (classification); a sink uses plain() or framed().
+func (g guestOut) asWritten() []string {
+	if g.get == nil {
+		return nil
+	}
+	return g.get()
+}
+
+// plain is the lines plain go test -v prints: plainOut re-lays a framed
+// stream (a ^V outside an escape pair on any line, at any column), and an
+// unframed one (-test.v=true: a guest without error marks, a 0.1.x trace's
+// replay) comes back unchanged, but for any ^V, ^O or ^N, which go
+// (plainStrip: no marker byte testing wrote reaches a plain sink).
+func (g guestOut) plain() []string { return plainOut(g.asWritten()) }
+
+// framed is the lines as written, for go test -json, whose test2json reads
+// the frames (exec_report.go's print sink when execPlan.json).
+func (g guestOut) framed() []string { return g.asWritten() }
+
+// Format makes every top-level fmt print of a guestOut (or a *guestOut) the
+// plain lines, whatever the verb (%v, %+v, %#v, %s, %q, width, precision and
+// flags). fmt calls it only on a value it can interface, and not for %p;
+// every other print reaches the func in get, which fmt shows as an
+// address. The framed lines come out only through framed().
+func (g guestOut) Format(f fmt.State, verb rune) {
+	spec := "%"
+	for _, c := range "+-# 0" {
+		if f.Flag(int(c)) {
+			spec += string(c)
+		}
+	}
+	if w, ok := f.Width(); ok {
+		spec += strconv.Itoa(w)
+	}
+	if p, ok := f.Precision(); ok {
+		spec += "." + strconv.Itoa(p)
+	}
+	fmt.Fprintf(f, spec+string(verb), g.plain())
+}
+
+// guestLines extracts node n0.0's output lines (as written, in a guestOut:
+// no caller gets them as a bare []string), its exit code (-1 if none),
 // whether the virtual stop hit, whether any disk fault was traced before
 // the first FAIL, and the host error line if any.
-func guestLines(trace []byte) (out []string, exit int, stopped, faultBeforeFail bool, hostErr string) {
+func guestLines(trace []byte) (g guestOut, exit int, stopped, faultBeforeFail bool, hostErr string) {
 	exit = -1
+	var out []string
 	failed := false
 	for _, ln := range strings.Split(string(trace), "\n") {
 		// "<sec>.<ns> <who> <text>"
@@ -157,7 +227,7 @@ func guestLines(trace []byte) (out []string, exit int, stopped, faultBeforeFail 
 			hostErr = strings.TrimPrefix(text, "error ")
 		}
 	}
-	return
+	return newGuestOut(out), exit, stopped, faultBeforeFail, hostErr
 }
 
 // isDiskFaultText reports whether a host trace text is an injected disk
@@ -175,15 +245,16 @@ func isDiskFaultText(text string) bool { return disk.IsFaultTrace(text) }
 const watchdogStarvedNote = " (step starved: thread cpu/wall="
 
 // classify maps one run of test (or of the whole binary, test == "") to its
-// class. runErr is host.Run's error; watchdog is the armed MANGOSIM_WATCHDOG
-// ("0s" = off).
-func classify(test string, r *host.Result, runErr error, timeout, watchdog string) outcome {
+// class. marks is guestErrMarks of the test binary; runErr is host.Run's
+// error; watchdog is the armed MANGOSIM_WATCHDOG ("0s" = off).
+func classify(marks errMarks, test string, r *host.Result, runErr error, timeout, watchdog string) outcome {
 	if runErr != nil {
 		return runErrOutcome(runErr, timeout, watchdog)
 	}
-	out, exit, stopped, fault, hostErr := guestLines(r.Trace)
-	o := outcome{Out: out, Exit: exit, Fault: fault}
-	verdict, skipMsg, panicLine, failedEarly := scanVerdict(test, out)
+	g, exit, stopped, fault, hostErr := guestLines(r.Trace)
+	out := g.asWritten()
+	o := outcome{Out: g, Exit: exit, Fault: fault}
+	verdict, skipMsg, panicLine, failedEarly := scanVerdict(marks, test, out)
 	switch {
 	case goTimeoutPanic(out):
 		o.Class, o.Reason = clsTimeout, "-test.timeout fired in virtual time"
@@ -215,9 +286,10 @@ func classify(test string, r *host.Result, runErr error, timeout, watchdog strin
 		return o
 	case len(r.MemCapHit) > 0 && failedEarly && (hostErr == "" || guestTrap(hostErr)):
 		// The test called t.Error or t.Fatal before the cap ended it (or,
-		// in plain mode, may have: scanVerdict): it had already failed, so
-		// the cap hides nothing (memCapReason).
-		o.Class, o.Reason = clsFail, "a failure (t.Error or t.Fatal output, a subtest's --- FAIL, or without go test -json any test log line, which plain -test.v cannot tell from t.Error), then "+memCapReason(r.MemCapHit)
+		// where the output cannot tell t.Error from t.Log, may have:
+		// scanVerdict): it had already failed, so the cap hides nothing
+		// (memCapReason).
+		o.Class, o.Reason = clsFail, "a failure (t.Error or t.Fatal output, a subtest's --- FAIL, or any test log line where the output cannot tell t.Error from t.Log: a guest built by Go older than 1.27, a trace recorded with -test.v=true, or an escape byte before a testing mark), then "+memCapReason(r.MemCapHit)
 		return o
 	case len(r.MemCapHit) > 0 && (hostErr == "" || guestTrap(hostErr)): // a host bound, not the test, ended it (memCapReason)
 		o.Class, o.Reason = clsInconclusive, memCapReason(r.MemCapHit)
@@ -301,7 +373,7 @@ func runErrOutcome(runErr error, timeout, watchdog string) outcome {
 		// into Out instead, which the report prints for the seed it
 		// shows.
 		o := outcome{Class: clsWatchdog, Reason: "a busy loop, or one step that computes longer than MANGOSIM_WATCHDOG=" + watchdog + " without yielding; raise it, or unset it to turn the watchdog off; the run was stopped before MANGOSIM_TIMEOUT (" + timeout + ")", Exit: -1}
-		o.Out = watchdogOut(wd)
+		o.Out = newGuestOut(watchdogOut(wd))
 		return o
 	}
 	if errors.Is(runErr, host.ErrStopped) {
@@ -335,9 +407,16 @@ func runErrOutcome(runErr error, timeout, watchdog string) outcome {
 // "=== RUN" with ^V before the test's first output line). With no ^V frame
 // (plain mode) a t.Error line looks like a t.Log line, so any test log line
 // (failureOutput) counts as a failure: fail closed, as if there were no cap.
-func scanVerdict(test string, out []string) (verdict, skipMsg, panicLine string, failedEarly bool) {
-	framed := false // a ^V frame was seen: -test.v=test2json mode
+// The same plain rule applies to a framed run when marks is false (a guest
+// built with Go older than 1.27 frames with ^V but marks no t.Error), and
+// when a line holds an unescaped ^[ right before a ^O or ^V (escHidesMark):
+// a bare ESC the test printed without a newline then reads as testing's
+// escape of the mark that follows, so the mark may be hidden.
+func scanVerdict(marks errMarks, test string, out []string) (verdict, skipMsg, panicLine string, failedEarly bool) {
+	framed := false    // a ^V frame was seen: -test.v=test2json mode
+	ambiguous := false // a line where an ESC may hide a mark (escHidesMark)
 	for i, l := range out {
+		ambiguous = ambiguous || escHidesMark(l)
 		if panicLine == "" && strings.HasPrefix(l, "panic: ") {
 			panicLine = l
 		}
@@ -367,8 +446,29 @@ func scanVerdict(test string, out []string) (verdict, skipMsg, panicLine string,
 			verdict = l
 		}
 	}
-	failedEarly = failedEarly || !framed && failureOutput(out) != ""
+	failedEarly = failedEarly || (!framed || !bool(marks) || ambiguous) && failureOutput(out) != ""
 	return
+}
+
+// escHidesMark reports whether l holds an unescaped ^[ (one lastMark reads
+// as an escape) right before a ^O or ^V: testing's escape of the test's own
+// marker byte, or a bare ESC the test printed with testing's real mark
+// joined after it. plainOut tells the two apart only in part (plainGuestRun
+// and its comment at plainOut: a frame after the ^V in a line that ends in
+// ^N is the test's; the shapes it lists there are misread), so scanVerdict does
+// not try: on every such line it falls back to the plain rule, which fails
+// closed under either reading.
+func escHidesMark(l string) bool {
+	for i := 0; i+1 < len(l); i++ {
+		if l[i] != execEscapeMarker {
+			continue
+		}
+		if l[i+1] == execErrorMarker[0] || l[i+1] == execVerdictMarker[0] {
+			return true
+		}
+		i++ // the next byte is escaped
+	}
+	return false
 }
 
 // failText reports whether l holds a --- FAIL of test or of one of its

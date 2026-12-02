@@ -376,7 +376,8 @@ const tzDir = "testdata/exec/tz"
 
 // TestExecZoneinfo: the guest gets the host's time zone database
 // ($GOROOT/lib/time/zoneinfo.zip, or $ZONEINFO) mounted at its
-// $GOROOT/lib/time/zoneinfo.zip with no environment variable set,
+// $GOROOT/lib/time/zoneinfo.zip rather than through a ZONEINFO environment
+// variable (only a -trimpath binary's guest gets that one, TestExecGuestEnv),
 // time.LoadLocation works, the database's sha256 is in the report and the
 // trace header, the trace replays identically, and with no database it fails
 // as before.
@@ -451,8 +452,10 @@ func TestExecZoneinfo(t *testing.T) {
 // the zoneinfo mount (its header carries the zoneinfo source, guest path and
 // sha256), mounts the database again, and the run still fails on the zone
 // test's own assertion. The printed replay line names the database the mount
-// matched (ZONEINFO=<path>) when the current environment would pick another
-// one, and stays as it was when it picks the same one.
+// matched (ZONEINFO=<path>) in every environment, the one that picks the
+// recorded database too, since the pasting shell's is unknown to shrink. A
+// run that mounted none is TestExecZoneinfoShrinkNone's
+// (exec_replayline_zoneinfo_test.go).
 func TestExecZoneinfoShrink(t *testing.T) {
 	wasm := buildTestWasm(t, tzDir)
 	out, err := exec.Command("go", "env", "GOROOT").Output()
@@ -485,12 +488,12 @@ func TestExecZoneinfoShrink(t *testing.T) {
 		}
 		return sout.String()
 	}
-	// The environment resolves the database the trace recorded, so the line
-	// is the one shrink printed before ZONEINFO was ever named.
+	// The environment resolves the database the trace recorded: the line
+	// names it all the same, the pasting shell may pick another.
 	t.Setenv("GOROOT", goroot)
 	t.Setenv("ZONEINFO", "")
-	if out := shrink(t); !strings.Contains(out, "replay: cd ") || strings.Contains(out, "ZONEINFO=") {
-		t.Errorf("replay line names a ZONEINFO though the current database is the recorded one:\n%s", out)
+	if out := shrink(t); !strings.Contains(out, "replay: cd ") || !strings.Contains(out, " ZONEINFO="+shellQuote(zip)+" mangosim exec") {
+		t.Errorf("replay line does not name the zoneinfo %s though the current database is the recorded one:\n%s", zip, out)
 	}
 	// A $ZONEINFO with other bytes: the mount still matches the recorded
 	// database, so the line names it, or the pasted command mounts the other
@@ -527,4 +530,28 @@ func TestExecZoneinfoShrink(t *testing.T) {
 	if out := shrink(t); !strings.Contains(out, " ZONEINFO="+shellQuote(zip)+" mangosim exec") {
 		t.Errorf("replay line does not name the absolute zoneinfo %s for the relative $ZONEINFO %s:\n%s", zip, rel, out)
 	}
+	// The trace by a relative path, with a copy of the recorded database under
+	// the bundle's name next to it (execZoneBeside's candidate, tried first):
+	// the mount matches it, and the line names it by its absolute path, as
+	// docs/exec.md promises; a relative one would name another file (or none)
+	// after the line's cd. -budget 2 is the smallest shrink that reaches the
+	// line (TestExecZoneinfoShrinkNone).
+	t.Run("trace by a relative path, a copy of the database beside it", func(t *testing.T) {
+		rel, err := filepath.Rel(wd, trace)
+		if err != nil || filepath.IsAbs(rel) {
+			t.Skipf("no relative path from %s to %s (%v)", wd, trace, err)
+		}
+		beside := filepath.Join(filepath.Dir(trace), bundleName(roleZone))
+		if err := os.WriteFile(beside, zb, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("ZONEINFO", "")
+		var sout, serr bytes.Buffer
+		if rc := shrinkCmd([]string{"-exec", rel, "-o", filepath.Join(t.TempDir(), "shrunk.json"), "-budget", "2", "-q"}, &sout, &serr); rc != 0 {
+			t.Fatalf("mangosim shrink -exec on the trace by the relative path %s: rc %d\n%s%s", rel, rc, sout.String(), serr.String())
+		}
+		if want := " ZONEINFO=" + shellQuote(beside) + " mangosim exec"; !strings.Contains(sout.String(), want) {
+			t.Errorf("the replay line does not name the database beside the trace by its absolute path %s:\n%s", beside, sout.String())
+		}
+	})
 }

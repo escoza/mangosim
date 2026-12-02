@@ -154,7 +154,8 @@ func TestSameSeedSameTraceX1(t *testing.T) {
 	o.Mix = host.FaultMix{Partition: 3, OneWay: 2, IsolateLeader: 3, Kill: 2, PowerLoss: 3, Pause: 2, ClockStep: 1, SlowDisk: 3}
 	o.MixSpec = "partition=3,oneway=2,leader=3,kill=2,power=3,pause=2,clock=1,slowdisk=3"
 	var tr []byte
-	// Seeds 2, 7 and 50: the loop below requires their traces together to
+	// Seeds 4, 82 and 95 (9, 16 and 27 before stream layout 3; 2, 7 and 50
+	// before stream layout 2): the loop below requires their traces together to
 	// carry every fault marker, ENOSPC included, so the test proves
 	// something. The guest is built -trimpath -buildvcs=false (trimArgs),
 	// so its traces do not depend on the checkout path; an untrimmed build
@@ -163,8 +164,17 @@ func TestSameSeedSameTraceX1(t *testing.T) {
 	// build of refactor step 18 P1, at checkout path lengths 55, 84 and
 	// 185: every seed had one hash at all three; 50 is the first whose
 	// trace carries all five markers alone, and 2 and 7 add two more
-	// traces with every server dumped or fail-stopped.
-	for _, seed := range []uint64{2, 7, 50} {
+	// traces with every server dumped or fail-stopped. Stream layout 2
+	// moved every plan; a scan of 1-80 (job streams3r3-s1) gave 9 and 27,
+	// each with all five markers alone, and 16 (ENOSPC, LOST, partition),
+	// every server dumped or fail-stopped in all three. Stream layout 3
+	// moved every default-network run: of 1-80 only seeds 4 and 19 carry
+	// all five markers, and only 4 has every server dumped or fail-stopped
+	// (search job streams4-c1-search2). Of 81-400, 16 seeds have both, the
+	// lowest 82 and 95 (job streams4-f1-x1, with this loop's predicate), so
+	// 4, 82 and 95 each carry all five markers alone, with every server
+	// dumped or fail-stopped.
+	for _, seed := range []uint64{4, 82, 95} {
 		a, b := run(t, seed, o), run(t, seed, o)
 		if !bytes.Equal(a.Result.Trace, b.Result.Trace) {
 			t.Fatalf("seed %d: traces differ %s vs %s", seed, a.Result.TraceHash, b.Result.TraceHash)
@@ -189,7 +199,7 @@ func TestSameSeedSameTraceX1(t *testing.T) {
 	}
 	for _, want := range []string{"disk: EIO ", "disk: ENOSPC ", "SLOW DISK x", " LOST ", "(partition)"} {
 		if !bytes.Contains(tr, []byte(want)) {
-			t.Fatalf("seeds 2, 7, 50 never produced %q", want)
+			t.Fatalf("seeds 4, 82 and 95 never produced %q", want)
 		}
 	}
 }
@@ -287,21 +297,32 @@ func TestCalibrationNoSync(t *testing.T) {
 // class at term 4, not the index, which has moved with the host. The pre-X1
 // client's (131-133, t4) shape (-getput) is clean with
 // this host; TestKnownGetPutSeeds keeps the GetPut client under test.
-func TestKnown695Seed1(t *testing.T) {
+// Stream layout 2 (the fault plan draws from its own streams) moved every
+// run that draws a plan: seed 1 no longer violates, and seed 36 was the
+// lowest of 1-60 with the class, at term 6 (search job streams3r3-s1).
+// Stream layout 3 (the per-operation network coins on their own streams)
+// moved every default-network run again: seed 64 is the only seed of 1-80
+// with the class, at (207, t5) (search job streams4-c1-search2).
+// The 1 ms fsync cost under ext4 and xfs (disk fsProfile.syncCost) moved
+// every default run again: no seed of 1-200 shows the class; of 201-1200,
+// 415, 421, 422, 1086 and 1183 do (search jobs fsb-search2, fsb-search3).
+// Seed 415 has it at (274-275, t6): the paused term-5 leader n2.1 resumes
+// after n1.1 has won term 6 and stores its own entries at term 6.
+func TestKnown695Seed415(t *testing.T) {
 	o := sim.Defaults()
-	a := run(t, 1, o)
-	b := run(t, 1, o)
+	a := run(t, 415, o)
+	b := run(t, 415, o)
 	if !bytes.Equal(a.Result.Trace, b.Result.Trace) {
-		t.Fatal("seed 1 not deterministic")
+		t.Fatal("seed 415 not deterministic")
 	}
 	ok := false
 	for _, v := range a.Report.Violations {
-		ok = ok || (v.Class() == "log matching (stored entries)" && strings.Contains(v.Text(), ", term 4) stored as"))
+		ok = ok || (v.Class() == "log matching (stored entries)" && strings.Contains(v.Text(), ", term 6) stored as"))
 	}
 	if !ok {
-		t.Fatalf("seed 1: expected the #695 log-matching violation at term 4, got %s", a.Report.Summary())
+		t.Fatalf("seed 415: expected the #695 log-matching violation at term 6, got %s", a.Report.Summary())
 	}
-	t.Logf("seed 1 sha256=%s\n%s", a.Result.TraceHash, strings.Join(checker.Texts(a.Report.Violations), "\n"))
+	t.Logf("seed 415 sha256=%s\n%s", a.Result.TraceHash, strings.Join(checker.Texts(a.Report.Violations), "\n"))
 }
 
 // The pre-X1 client (-getput, puts sent as GET) is a different workload from
@@ -311,9 +332,19 @@ func TestKnown695Seed1(t *testing.T) {
 // 144 at (234-235, t3)). Seed 142 is clean without it, the only such seed of
 // 1-300; seed 144 without it hits #695 elsewhere (296-298, t5). So a run that
 // ignored GetPut would lose 142's violation and move 144's. The index is not
-// pinned, since it moves with the guest's layout.
+// pinned, since it moves with the guest's layout. Stream layout 2 moved
+// both runs; seeds 135 and 75 now hold the two roles (search of 1-160, job
+// streams3r3-s1): 135 violates with -getput and is clean without it, 75
+// violates both ways with a different first violation. Stream layout 3
+// moved both again: of seeds 1-200 only 152 and 185 violate log matching
+// with -getput, and both are clean without it (search job
+// streams4-c1-search2). No seed holds the second role now, so both rows
+// check the first one. The 1 ms fsync cost (0.2.0) moved 152: with -getput,
+// seeds 1-1000 violate log matching on 34, 185, 313, 484 and 566 (5/1000;
+// 8/1000 at cost 0: 152, 185, 369, 386, 424, 513, 566, 572), and 34 and
+// 185 are the two of 1-200, both clean without it (job fsb3-a).
 func TestKnownGetPutSeeds(t *testing.T) {
-	for _, seed := range []uint64{142, 144} {
+	for _, seed := range []uint64{34, 185} {
 		g := sim.Defaults()
 		g.GetPut = true
 		a := run(t, seed, g)
@@ -321,7 +352,7 @@ func TestKnownGetPutSeeds(t *testing.T) {
 			t.Errorf("seed %d with -getput: expected a log-matching violation, got %s", seed, a.Report.Summary())
 		}
 		p := run(t, seed, sim.Defaults())
-		if seed == 142 && p.Bad() {
+		if p.Bad() {
 			t.Errorf("seed %d without -getput: expected a clean run, got %s", seed, p.Report.Summary())
 		}
 		if p.Result.TraceHash == a.Result.TraceHash || (len(p.Report.Violations) > 0 && len(a.Report.Violations) > 0 && p.Report.Violations[0] == a.Report.Violations[0]) {

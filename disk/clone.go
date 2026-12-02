@@ -38,7 +38,7 @@ func (fs *FS) Clone(rng *rand.Rand) (*FS, func(*Inode) *Inode) {
 		}
 		x := &Inode{Ino: in.Ino, Dir: in.Dir, dirty: make(map[int64]struct{}, len(in.dirty)), cache: make(map[int64]struct{}, len(in.cache)),
 			errSeq: in.errSeq, errSeen: in.errSeen, dropped: in.dropped,
-			persistSeq: in.persistSeq, truncSeq: in.truncSeq, truncDur: in.truncDur, lastSyncFailed: in.lastSyncFailed, dirGrown: in.dirGrown, renUnsynced: in.renUnsynced, sizePend: in.sizePend, sizeLow: in.sizeLow, sizePending: in.sizePending, wbAt: in.wbAt, wbIdle: in.wbIdle, wbEarly: in.wbEarly, wbMap: in.wbMap, dirtyAt: in.dirtyAt, syncAt: in.syncAt, writeAt: in.writeAt, pullAt: in.pullAt, commitSize: in.commitSize, syncCommit: in.syncCommit}
+			persistSeq: in.persistSeq, truncSeq: in.truncSeq, truncDur: in.truncDur, lastSyncFailed: in.lastSyncFailed, dirGrown: in.dirGrown, renUnsynced: in.renUnsynced, sizePend: in.sizePend, sizeLow: in.sizeLow, sizePending: in.sizePending, wbAt: in.wbAt, wbIdle: in.wbIdle, wbEarly: in.wbEarly, wbMap: in.wbMap, dirtyAt: in.dirtyAt, syncAt: in.syncAt, writeAt: in.writeAt, pullAt: in.pullAt, commitSize: in.commitSize, syncCommit: in.syncCommit, looseListed: in.looseListed}
 		for k := range in.cache {
 			x.cache[k] = struct{}{}
 		}
@@ -75,6 +75,9 @@ func (fs *FS) Clone(rng *rand.Rand) (*FS, func(*Inode) *Inode) {
 	}
 	for _, in := range fs.sizePend { // the pending sizes, in the same order
 		c.sizePend = append(c.sizePend, cp(in))
+	}
+	for _, in := range fs.loose { // FS.loose, in the same order
+		c.loose = append(c.loose, cp(in))
 	}
 	return c, cp
 }

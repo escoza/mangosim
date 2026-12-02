@@ -28,11 +28,15 @@ import (
 //
 // Every fault injected after arming is recorded in Result.OpFaults as a
 // FaultEvent of an op kind (FDiskEIO, FDiskENOSPC, FNetDrop, FNetReset,
-// FNetLoss) with Op, its index among the eligible ops of its stream. With
+// FNetLoss) with Op, its index among the eligible ops of its stream. A SYN
+// or FIN the profile drops is one too (FSYNDrop, FFINDrop), numbered apart
+// from the data segments. With
 // Ops set, the seeded draws are still made, exactly as without (so an
 // unedited plan reproduces its seed's trace byte for byte), but their
 // outcomes are discarded and the faults listed in Ops are injected instead:
 // removing one removes that fault and nothing else (until the run diverges).
+// A plan older than ctlPlanVersion (OpsVersion) decides no SYN or FIN: those
+// drop as its seed drew them, as in the run that recorded it.
 // A disk pick (Config.DiskPicks, a plan's FDiskPick event) of an armed op
 // wins over Ops and over the forced fault (MinDisk): an =ok pick stays OK.
 type Arm struct {
@@ -43,6 +47,11 @@ type Arm struct {
 	// Ops, if non-nil, replaces the drawn outcomes with these op faults
 	// (only the op kinds are read).
 	Ops []FaultEvent
+	// OpsVersion is the plan version Ops was read from (Plan.Version), 1 to
+	// maxPlanVersion; read only when Ops is set, and refused at any other
+	// value there (Config.check). Below ctlPlanVersion the plan decides no
+	// SYN or FIN: they drop as the seed draws them, unrecorded.
+	OpsVersion int
 	// MinDisk and MinNet (MANGOSIM_FAULTS_MIN=1) guarantee a fault in an armed
 	// run that does any eligible op of that stream: the first eligible disk
 	// op (MinDisk) or the first segment (MinNet) after arming, whichever
@@ -70,12 +79,18 @@ const (
 	FUDPLoss    = "udp-loss"    // the Op'th datagram is lost (Net.DropProb and Net.LossProb both draw this)
 	FUDPReorder = "udp-reorder" // ... skips the per-pair FIFO clamp
 	FUDPDup     = "udp-dup"     // ... is delivered twice
+
+	// A control segment is numbered in a stream of its own (segArm), so a
+	// SYN or FIN never shifts a data segment's number, and draws only a
+	// drop (latencyOp): no loss or reset is drawn for it.
+	FSYNDrop = "syn-drop" // the Op'th SYN after arming (dial) is dropped and retransmitted after RTO
+	FFINDrop = "fin-drop" // the Op'th FIN after arming (sendFIN) is dropped and retransmitted after RTO
 )
 
 // IsOpFault reports whether kind is an op fault kind.
 func IsOpFault(kind string) bool {
 	switch kind {
-	case FDiskEIO, FDiskENOSPC, FNetDrop, FNetReset, FNetLoss, FUDPLoss, FUDPReorder, FUDPDup:
+	case FDiskEIO, FDiskENOSPC, FNetDrop, FNetReset, FNetLoss, FUDPLoss, FUDPReorder, FUDPDup, FSYNDrop, FFINDrop:
 		return true
 	}
 	return false
@@ -88,6 +103,8 @@ type armState struct {
 	diskOps  int             // fault-eligible disk ops since arming (all nodes, in op order)
 	segs     int             // segments sent since arming
 	dgrams   int             // UDP datagrams sent since arming
+	syns     int             // SYNs sent since arming (dial)
+	fins     int             // FINs sent since arming (sendFIN)
 	plan     map[armKey]bool // the op faults to inject (Arm.Ops)
 	opened   bool            // the window opened at least once; at is the first time
 	baseNet  NetConfig       // the Config's own net knobs, restored when the window closes
@@ -102,12 +119,16 @@ type armState struct {
 	// minKind is the seed-derived bits that pick a forced fault's kind:
 	// bit 0 chooses EIO vs ENOSPC, mod 3 the net kind (netMinKinds).
 	minKind uint64
+	// oldPlan: Ops is a plan older than ctlPlanVersion (Arm.OpsVersion). It
+	// decides no SYN or FIN: armCtl numbers none, so those drop as drawn,
+	// unrecorded, as in the run that recorded the plan. false without Ops.
+	oldPlan bool
 }
 
 // armKey names one op fault: a segment can draw a drop and a reset at once,
 // so the kind is part of the key (a plan keyed by op alone loses one of them).
 type armKey struct {
-	stream int // 0 disk, 1 net (TCP), 2 UDP
+	stream int // 0 disk, 1 net (TCP data segments), 2 UDP, 3 SYN, 4 FIN (segArm)
 	// op is the op index among the stream's eligible ops.
 	op int
 	// kind is the op fault kind (FDiskEIO, FNetDrop, ...).
@@ -124,6 +145,7 @@ func (s *Sim) armInit() error {
 	}
 	s.arm = &armState{minKind: splitmix(s.cfg.Seed ^ 0x6d696e666c74)} // "minflt"
 	if a.Ops != nil {
+		s.arm.oldPlan = a.OpsVersion < ctlPlanVersion
 		s.arm.plan = map[armKey]bool{}
 		for _, e := range a.Ops {
 			switch e.Kind {
@@ -133,6 +155,10 @@ func (s *Sim) armInit() error {
 				s.arm.plan[armKey{1, e.Op, e.Kind}] = true
 			case FUDPLoss, FUDPReorder, FUDPDup:
 				s.arm.plan[armKey{2, e.Op, e.Kind}] = true
+			case FSYNDrop:
+				s.arm.plan[armKey{3, e.Op, FSYNDrop}] = true
+			case FFINDrop:
+				s.arm.plan[armKey{4, e.Op, FFINDrop}] = true
 			}
 		}
 	}
@@ -292,6 +318,42 @@ func (s *Sim) armDgram() int {
 	}
 	st.dgrams++
 	return st.dgrams - 1
+}
+
+// segArm is the arm stream and the fault kind of the drop latencyOp decides
+// for a segment it sends, by its what: a data segment ("seg") is a net-drop
+// of stream 1; a SYN or a FIN is numbered in a stream of its own (3, 4), so
+// a control segment never shifts a data segment's op, under a kind of its
+// own. Only a drop is drawn for a control segment.
+func segArm(what string) (stream int, kind string) {
+	switch what {
+	case "SYN":
+		return 3, FSYNDrop
+	case "FIN":
+		return 4, FFINDrop
+	}
+	return 1, FNetDrop
+}
+
+// armCtl numbers a control segment sent after arming, by latencyOp's what:
+// a SYN ("SYN", a dial) in stream 3 and a FIN ("FIN", a sendFIN) in stream
+// 4, each apart from the data segments (armSeg). -1 before (or without Arm),
+// and under a plan older than ctlPlanVersion (oldPlan): the draw then
+// decides the drop, unrecorded (armDecide's op -1 path), as when unarmed.
+func (s *Sim) armCtl(what string) int {
+	st := s.arm
+	if st == nil || !st.armed || st.oldPlan {
+		return -1
+	}
+	switch what {
+	case "SYN":
+		st.syns++
+		return st.syns - 1
+	case "FIN":
+		st.fins++
+		return st.fins - 1
+	}
+	return -1
 }
 
 // netMinKinds are the kinds a forced segment fault is drawn from by seed.

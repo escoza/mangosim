@@ -110,27 +110,45 @@ var releaseCases = []struct {
 	{"v1.2.4-0.20240101000000-abcdef123456", false},
 	{"v1.2.4-rc.1.0.20240101000000-abcdef123456", false},
 	{"v1.2.4-alpha.beta.0.20240101000000-abcdef123456", false},
-	// Near misses are tags: one digit or hex character off, or a base the form
-	// does not allow, or something after the hash.
+	// The revision after the last dash follows Go's rule (golang.org/x/mod's
+	// pseudoVersionRE): one or more ASCII letters and digits, of any length.
+	// An 11- or 13-character hash, an upper-case, mixed-case or one-character
+	// one, and a hash with a letter after it are pseudo-versions too, not tags.
+	{"v0.0.0-20240101000000-abcdef12345", false},
+	{"v0.0.0-20240101000000-abcdef1234567", false},
+	{"v0.0.0-20240101000000-ABCDEF123456", false},
+	{"v0.0.0-20240101000000-abcdef123456x", false},
+	{"v0.0.0-20240101000000-a", false},
+	{"v0.0.0-20240101000000-ab", false},
+	{"v0.0.0-20240101000000-AbCdEf123456", false},
+	// Near misses are tags: the timestamp one digit off (13 or 15 digits), an
+	// empty revision, or a character Go's revision does not allow (a dot, a
+	// dash). An underscore is not allowed either, and releaseRE refuses it too:
+	// not a release, but not because it names a commit.
 	{"v0.0.0-2024010100000-abcdef123456", true},
 	{"v0.0.0-202401010000000-abcdef123456", true},
-	{"v0.0.0-20240101000000-abcdef12345", true},
-	{"v0.0.0-20240101000000-abcdef1234567", true},
-	{"v0.0.0-20240101000000-ABCDEF123456", true},
-	{"v0.0.0-20240101000000-abcdef123456x", true},
+	{"v0.0.0-20240101000000-", true},
+	{"v0.0.0-20240101000000-abcdef12345.6", true},
+	{"v0.0.0-20240101000000-abcdef123456-gui", true},
+	{"v0.0.0-20240101000000-abcdef12345_", false},
+	// Go's rule allows a "+build" suffix after the revision; releaseRE refuses
+	// "+", so such a version is not a release either way.
+	{"v0.0.0-20240101000000-abcdef123456+build.1", false},
 	// A pseudo-version inside a longer pre-release is a tag: the form is anchored.
 	{"v1.2.4-xv0.0.0-20240101000000-abcdef123456", true},
 	{"v1.2.0-20240101000000-abcdef123456", true},
 	{"v1.2.4-0.2024010100000-abcdef123456", true},
 	{"v1.2.4-0.202401010000000-abcdef123456", true},
-	{"v1.2.4-0.20240101000000-abcdef12345", true},
-	{"v1.2.4-0.20240101000000-abcdef1234567", true},
+	// An 11- or 13-character revision on the second form is a pseudo-version too.
+	{"v1.2.4-0.20240101000000-abcdef12345", false},
+	{"v1.2.4-0.20240101000000-abcdef1234567", false},
 	{"v1.2.4-1.20240101000000-abcdef123456", true},
 	{"v1.2.4-rc.1.2024010100000-abcdef123456", true},
 	{"v1.2.4-rc.1.0.2024010100000-abcdef123456", true},
 	{"v1.2.4-rc.1.0.202401010000000-abcdef123456", true},
-	{"v1.2.4-rc.1.0.20240101000000-abcdef12345", true},
-	{"v1.2.4-rc.1.0.20240101000000-abcdef1234567", true},
+	// And on the third form.
+	{"v1.2.4-rc.1.0.20240101000000-abcdef12345", false},
+	{"v1.2.4-rc.1.0.20240101000000-abcdef1234567", false},
 }
 
 func TestReleaseVersion(t *testing.T) {

@@ -264,6 +264,37 @@ var Modules = []Module{
 			"unix_test.go":  {SHA256: "b1d6f1d141c9e8c73776076637cdb08615cefa9aa151d0c354ae95ce55e5a0b9", Line: "//go:build !windows", Test: true},
 		},
 	},
+	// bbolt v1.4.0 and v1.3.12 (bleve and easegress pin them): the v1.5.0
+	// entry's OS layer, where the sizes are the package's own consts (v1.5.0
+	// moved them to internal/common) and upstream's bolt_<arch>.go files are
+	// chosen by GOARCH, which names no wasm. v1.3.12 has no errors package
+	// (ErrTimeout is its own) and its three retagged files keep a "// +build"
+	// line under the "//go:build" one: retag rewrites the latter, which the go
+	// command reads, and the file is left out of the wasip1 build anyway.
+	{
+		Path: "go.etcd.io/bbolt", Version: "v1.4.0",
+		Add: []string{"bolt_wasip1.go", "bolt_wasm.go"},
+		Retag: map[string]Retag{
+			"bolt_unix.go":  {SHA256: "6b0b784b73a4aaf965df93d37e6123160b47a5bfc1267cf9f03faaea8d6ffc5d", Line: "//go:build !windows && !plan9 && !solaris && !aix && !android"},
+			"mlock_unix.go": {SHA256: "1b9fb9fd28f13a3a4ff9be1aa5160cd8f9ddc11b80b53509ac4c976b360b81d9", Line: "//go:build !windows"},
+			"unix_test.go":  {SHA256: "b1d6f1d141c9e8c73776076637cdb08615cefa9aa151d0c354ae95ce55e5a0b9", Line: "//go:build !windows", Test: true},
+		},
+		Kind:   "add",
+		Note:   "bolt_wasip1.go (the v1.5.0 file, maxMapSize for common.MaxMapSize) and bolt_wasm.go (maxMapSize, maxAllocSize: upstream's bolt_<arch>.go files name no wasm); bolt_unix.go and mlock_unix.go retagged",
+		Census: []string{"blevesearch/bleve"},
+	},
+	{
+		Path: "go.etcd.io/bbolt", Version: "v1.3.12",
+		Add: []string{"bolt_wasip1.go", "bolt_wasm.go"},
+		Retag: map[string]Retag{
+			"bolt_unix.go":  {SHA256: "afd70596af6f1d37b68e02eecabda77dfc160c023dc7bf07123b3d60340009c7", Line: "//go:build !windows && !plan9 && !solaris && !aix"},
+			"mlock_unix.go": {SHA256: "5323153b5536a1e2cbc206c1d78961c21fee047cc1ce8424dfe7b0274554471c", Line: "//go:build !windows"},
+			"unix_test.go":  {SHA256: "f5a97bb53a730d8ced002d0f98ab779a6b31ebd58aebb83c896d4b8d6cf39af0", Line: "//go:build !windows", Test: true},
+		},
+		Kind:   "add",
+		Note:   "bolt_wasip1.go (the v1.5.0 file, maxMapSize for common.MaxMapSize and ErrTimeout for errors.ErrTimeout) and bolt_wasm.go (maxMapSize, maxAllocSize); bolt_unix.go and mlock_unix.go retagged",
+		Census: []string{"easegress-io/easegress"},
+	},
 	{
 		Path: "github.com/boltdb/bolt", Version: "v1.3.1",
 		Add: []string{"bolt_wasip1.go", "bolt_wasm.go"},
@@ -425,6 +456,78 @@ var Modules = []Module{
 		Kind:   "add",
 		Note:   "vfs: default_unix.go, errors_unix.go and file_lock_unix.go (flock for fcntl F_SETLK) for wasip1, GetDiskUsage ErrUnsupported, file_lock_generic.go retagged; internal/rawalloc: maxArrayLen for wasm",
 		Census: []string{"cockroachdb/pebble"},
+	},
+	// pebble/v2 v2.1.4 (inngest vendors it): the five pinned upstream files
+	// are byte-identical to v2.1.7's, so it shares that entry's overlay
+	// directory and pins.
+	{
+		Path: "github.com/cockroachdb/pebble/v2", Version: "v2.1.4", Share: "v2.1.7",
+		Add: []string{"vfs/default_wasip1.go", "vfs/errors_wasip1.go", "vfs/disk_usage_wasip1.go", "vfs/file_lock_wasip1.go", "internal/rawalloc/rawalloc_wasm.go"},
+		Pin: map[string]string{
+			"vfs/default_unix.go":                 "eddb79c38f11844c43d0c8bbfbd62e88f0c31a4b8534d26060a2ee13d1a1b2d8",
+			"vfs/errors_unix.go":                  "312ebd9f8abd6ed622379a39c249e206832b51073c49a24f5e5da790bc081160",
+			"vfs/file_lock_unix.go":               "bafe7df6bbebfca6903d85ede25d310113efc3c94ab698e429f912fd73deff30",
+			"internal/rawalloc/rawalloc_64bit.go": "4337fe806a984999c1dcc8e3896df7069966cf4a189fcd8fd08f09edde300380",
+		},
+		Retag: map[string]Retag{
+			"vfs/file_lock_generic.go": {SHA256: "10eec0ccec1b81b7d4d36001629e76bbb7619671074cd5c1a52b7a0ba787e6e7", Line: "//go:build !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows"},
+		},
+		Kind:   "add",
+		Note:   "the v2.1.7 entry's files (upstream's five pinned files are byte-identical): vfs default, errors, file lock and disk usage for wasip1, file_lock_generic.go retagged; internal/rawalloc maxArrayLen for wasm",
+		Census: []string{"inngest/inngest"},
+	},
+	// pebble v1, the module before /v2 (tidb pins v1.1.4-0.20250120151818-5dd133a1e6fb,
+	// cosmos-sdk v1.1.5): the same edits as the v2.1.7 entry on v1's files, whose
+	// five pinned ones are byte-identical between the two releases. v1's
+	// default_unix.go has neither the Stat wrapper nor deviceIDFromFileInfo
+	// that v2 has, so its overlay has its own directory. v1's internal/manual
+	// has the arch list too (v2's has no such constant), which the census
+	// first error, rawalloc's, hid: internal/cache failed on MaxArrayLen next.
+	{
+		Path: "github.com/cockroachdb/pebble", Version: "v1.1.5",
+		Add: []string{"vfs/default_wasip1.go", "vfs/errors_wasip1.go", "vfs/disk_usage_wasip1.go", "vfs/file_lock_wasip1.go", "internal/rawalloc/rawalloc_wasm.go", "internal/manual/manual_wasm.go"},
+		Pin: map[string]string{
+			"vfs/default_unix.go":                 "149b5c5b3fd868f39c74d96c98c90506f604f6e87eaf1a260136453aea174fb8",
+			"vfs/errors_unix.go":                  "fe1876ab5c0f77ffee294e658dfefe4c638d10c2c15b09615989aca8c375b777",
+			"vfs/file_lock_unix.go":               "a378481a76eb8894d3bbcdff33d1dc73c4d526adcc2779e6d66c07abf8f35032",
+			"internal/rawalloc/rawalloc_64bit.go": "a99977fe51d70bb6103de834ee41a2627ebb37954e42f06412314a3a3fd6cdef",
+			"internal/manual/manual_64bit.go":     "37505fce7424317d03d3e8718359151342bdc5d723eb75d23b077f9cecd8dc78",
+		},
+		Retag: map[string]Retag{
+			"vfs/file_lock_generic.go": {SHA256: "adffa8f43ae9609037c5fd6e325f96b933b78f909e8625e822b1c7c08d24ebd6", Line: "//go:build !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows"},
+		},
+		Kind:   "add",
+		Note:   "the v2.1.7 entry's edits on v1's files: vfs: default_unix.go, errors_unix.go and file_lock_unix.go (flock for fcntl F_SETLK) for wasip1, GetDiskUsage ErrUnsupported, file_lock_generic.go retagged; internal/rawalloc and internal/manual: maxArrayLen and MaxArrayLen for wasm",
+		Census: []string{"cosmos/cosmos-sdk"},
+	},
+	{
+		Path: "github.com/cockroachdb/pebble", Version: "v1.1.4-0.20250120151818-5dd133a1e6fb", Share: "v1.1.5",
+		Add: []string{"vfs/default_wasip1.go", "vfs/errors_wasip1.go", "vfs/disk_usage_wasip1.go", "vfs/file_lock_wasip1.go", "internal/rawalloc/rawalloc_wasm.go", "internal/manual/manual_wasm.go"},
+		Pin: map[string]string{
+			"vfs/default_unix.go":                 "149b5c5b3fd868f39c74d96c98c90506f604f6e87eaf1a260136453aea174fb8",
+			"vfs/errors_unix.go":                  "fe1876ab5c0f77ffee294e658dfefe4c638d10c2c15b09615989aca8c375b777",
+			"vfs/file_lock_unix.go":               "a378481a76eb8894d3bbcdff33d1dc73c4d526adcc2779e6d66c07abf8f35032",
+			"internal/rawalloc/rawalloc_64bit.go": "a99977fe51d70bb6103de834ee41a2627ebb37954e42f06412314a3a3fd6cdef",
+			"internal/manual/manual_64bit.go":     "37505fce7424317d03d3e8718359151342bdc5d723eb75d23b077f9cecd8dc78",
+		},
+		Retag: map[string]Retag{
+			"vfs/file_lock_generic.go": {SHA256: "adffa8f43ae9609037c5fd6e325f96b933b78f909e8625e822b1c7c08d24ebd6", Line: "//go:build !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows"},
+		},
+		Kind:   "add",
+		Note:   "the v1.1.5 entry's files (upstream's six pinned files are byte-identical): vfs default, errors, file lock and disk usage for wasip1, file_lock_generic.go retagged; internal/rawalloc and internal/manual maxArrayLen for wasm",
+		Census: []string{"pingcap/tidb"},
+	},
+
+	// prometheus/prometheus v0.309.1 (cortex vendors it): tsdb/fileutil's
+	// flock_unix.go is constrained to the unixes, so newLock has no
+	// definition on wasip1.
+	{
+		Path: "github.com/prometheus/prometheus", Version: "v0.309.1",
+		Add:    []string{"tsdb/fileutil/flock_wasip1.go"},
+		Pin:    map[string]string{"tsdb/fileutil/flock_unix.go": "93c9e0037e25b1c03dec0d10fd73b6e76c7234725d57a4635b6fd4a7da730ad7"},
+		Kind:   "route",
+		Note:   "tsdb/fileutil/flock_unix.go for wasip1, its syscall.Flock call on the mangosim flock table",
+		Census: []string{"cortexproject/cortex"},
 	},
 
 	// prometheus/procfs v0.10.1 (pebble/v2 v2.1.7 pins it, through

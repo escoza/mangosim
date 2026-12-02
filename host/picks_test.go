@@ -155,16 +155,16 @@ func TestDiskPickOverridesArmPlan(t *testing.T) {
 	}
 	f := rec.DiskFaults[0]
 	force := []DiskPick{{Node: f.Node, Op: f.Op, Errno: disk.EIO}}
-	r := pickRun(t, wasm, seed, 0, force, nil, &Arm{On: "RECOVER", Ops: []FaultEvent{}})
+	r := pickRun(t, wasm, seed, 0, force, nil, &Arm{On: "RECOVER", Ops: []FaultEvent{}, OpsVersion: PlanVersion})
 	if len(r.OpFaults) != 1 || r.OpFaults[0].Kind != FDiskEIO || len(r.DiskFaults) != 1 || r.DiskFaults[0].Op != f.Op {
 		t.Fatalf("forced %v under an empty Arm plan: OpFaults %v DiskFaults %v, want the one forced EIO", force[0], r.OpFaults, r.DiskFaults)
 	}
 	plan := []FaultEvent{rec.OpFaults[0]}
-	r = pickRun(t, wasm, seed, 0, nil, nil, &Arm{On: "RECOVER", Ops: plan})
+	r = pickRun(t, wasm, seed, 0, nil, nil, &Arm{On: "RECOVER", Ops: plan, OpsVersion: PlanVersion})
 	if len(r.DiskFaults) == 0 || r.DiskFaults[0] != f {
 		t.Fatalf("plan %v: DiskFaults %v, want %v first", plan, r.DiskFaults, f)
 	}
-	r = pickRun(t, wasm, seed, 0, []DiskPick{f.Pick()}, nil, &Arm{On: "RECOVER", Ops: plan})
+	r = pickRun(t, wasm, seed, 0, []DiskPick{f.Pick()}, nil, &Arm{On: "RECOVER", Ops: plan, OpsVersion: PlanVersion})
 	if len(r.DiskFaults) != 0 || len(r.OpFaults) != 0 {
 		t.Fatalf("pick %v of the planned fault: OpFaults %v DiskFaults %v, want none", f.Pick(), r.OpFaults, r.DiskFaults)
 	}

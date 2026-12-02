@@ -58,13 +58,43 @@ var goGrowBody = []byte{
 const goGrowSplit = 19
 
 // watchGrow returns wasm with runtime.growMemory watched (see above), or
-// wasm itself, unchanged, when the module does not fit the rewrite.
-func watchGrow(wasm []byte) []byte {
+// wasm itself, unchanged, when the module does not fit the rewrite, and the
+// number of functions it appended: the output's function count less the
+// input's (funcCount), so 1 or 0. The Fast rewrite needs it: the appended
+// function has no Go function table entry (locateGoFuncs).
+func watchGrow(wasm []byte) (out []byte, added uint64) {
 	out, err := watchGrowErr(wasm)
 	if err != nil {
-		return wasm
+		return wasm, 0
 	}
-	return out
+	n0, err0 := funcCount(wasm)
+	n1, err1 := funcCount(out)
+	if err0 != nil || err1 != nil || n1 < n0 {
+		return wasm, 0 // not reached: watchGrowErr read both counts
+	}
+	return out, n1 - n0
+}
+
+// funcCount is the count of wasm's function section (the last one; 0 when
+// it has none).
+func funcCount(wasm []byte) (uint64, error) {
+	var n uint64
+	for p := 8; p < len(wasm); {
+		id := wasm[p]
+		p++
+		sz, err := readULEB(wasm, &p)
+		if err != nil || sz > uint64(len(wasm)-p) {
+			return 0, fmt.Errorf("section %d: bad size", id)
+		}
+		if id == 3 {
+			q := p
+			if n, err = readULEB(wasm[:p+int(sz)], &q); err != nil {
+				return 0, fmt.Errorf("function section: count: %w", err)
+			}
+		}
+		p += int(sz)
+	}
+	return n, nil
 }
 
 // watchGrowErr is watchGrow with the reason a module does not fit.

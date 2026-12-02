@@ -39,9 +39,12 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"go.escoza.com/mangosim/internal/exporttree"
 )
@@ -376,24 +379,96 @@ func moduleSetDiff(walked, oracle []string) []string {
 	return msgs
 }
 
-// deadScan runs D1 then D0 on every module under root. It returns a report
+// moduleRuns is what the tool printed on one module.
+type moduleRuns struct {
+	// Out1 is the tool's stdout for D1 (deadcode -test ./...), "" unless
+	// it exited 0.
+	Out1 string
+	// Err1 is D1's error: nil when the tool exited 0, errNoPackages or
+	// errNoMain when it refused the module, else why it did not run.
+	Err1 error
+	// Out0 is the stdout for D0 (deadcode ./...), "" unless it exited 0.
+	Out0 string
+	// Err0 is D0's error, as Err1.
+	Err0 error
+}
+
+// maxScanWorkers caps the runs of the tool in flight: one holds up to about
+// 2 GB (the root module with its tests), whatever GOMAXPROCS says.
+const maxScanWorkers = 4
+
+// scanWorkers is how many runs of the tool are in flight at once: GOMAXPROCS,
+// at most maxScanWorkers. One run keeps about two threads busy (its
+// type-check and SSA build), so a test at GOMAXPROCS=4 runs four at a time.
+func scanWorkers() int {
+	if n := runtime.GOMAXPROCS(0); n < maxScanWorkers {
+		return n
+	}
+	return maxScanWorkers
+}
+
+// limited calls f(i) for every i below n, each in its own goroutine, with at
+// most workers of them running at a time (one when workers is below 1), and
+// returns once every call returned. f must not use a testing.TB: FailNow
+// would end only its own goroutine.
+func limited(n, workers int, f func(i int)) {
+	if workers < 1 {
+		workers = 1
+	}
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			f(i)
+		}()
+	}
+	wg.Wait()
+}
+
+// scanModules runs D1 and D0 on every module of mods (directories relative
+// to root, slash form), scanWorkers() of the runs at a time, and returns what
+// the tool printed on each, in the order of mods. Every run writes its own
+// field, so the order the runs finish in changes nothing.
+func scanModules(bin, root string, mods []string) []moduleRuns {
+	runs := make([]moduleRuns, len(mods))
+	limited(2*len(mods), scanWorkers(), func(i int) {
+		d1 := i%2 == 0
+		args := []string{"./..."}
+		if d1 {
+			args = []string{"-test", "./..."}
+		}
+		out, err := runDeadcode(bin, filepath.Join(root, filepath.FromSlash(mods[i/2])), args...)
+		if d1 {
+			runs[i/2].Out1, runs[i/2].Err1 = out, err
+			return
+		}
+		runs[i/2].Out0, runs[i/2].Err0 = out, err
+	})
+	return runs
+}
+
+// deadScan runs D1 and D0 on every module under root. It returns a report
 // per module the tool ran on, every module it walked (in walk order), and
-// one message per module it refused or that noMain lists wrongly. noMain
-// names the modules that have neither a main package nor a test, with the
-// reason (see noMainModules).
+// one message per module it refused or that noMain lists wrongly, those of
+// the modules in walk order. The runs of every module are started by
+// scanModules and classified below in walk order, so the result does not
+// depend on the order they finish in. noMain names the modules that have
+// neither a main package nor a test, with the reason (see noMainModules).
 func deadScan(t testing.TB, bin, root string, noMain map[string]string) (reports []deadReport, walked, msgs []string) {
 	mods := deadModules(t, root)
+	runs := scanModules(bin, root, mods)
 	seen := map[string]bool{}
-	for _, mod := range mods {
+	for i, mod := range mods {
 		seen[mod] = true
 		walked = append(walked, mod)
 		name := "the root module"
 		if mod != "" {
 			name = "module " + mod
 		}
-		dir := filepath.Join(root, filepath.FromSlash(mod))
-		out1, err1 := runDeadcode(bin, dir, "-test", "./...")
-		out0, err0 := runDeadcode(bin, dir, "./...")
+		out1, out0, err1, err0 := runs[i].Out1, runs[i].Out0, runs[i].Err1, runs[i].Err0
 		_, listed := noMain[mod]
 		switch {
 		case errors.Is(err1, errNoPackages) || errors.Is(err0, errNoPackages):
@@ -739,6 +814,109 @@ func TestModuleSetDiff(t *testing.T) {
 	} {
 		if got := moduleSetDiff(c.walked, c.oracle); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: moduleSetDiff = %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestScanWorkers checks the bound on the runs in flight: GOMAXPROCS up to
+// maxScanWorkers, the cap above it. The rows at 3, 4 and 5 are literal, so
+// the cap's value is this test's too.
+func TestScanWorkers(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
+	for _, c := range []struct{ procs, want int }{
+		{1, 1},
+		{2, 2},
+		{maxScanWorkers - 1, maxScanWorkers - 1},
+		{maxScanWorkers, maxScanWorkers},
+		{maxScanWorkers + 1, maxScanWorkers},
+		{8 * maxScanWorkers, maxScanWorkers},
+		{3, 3},
+		{4, 4},
+		{5, 4},
+	} {
+		runtime.GOMAXPROCS(c.procs)
+		if got := scanWorkers(); got != c.want {
+			t.Errorf("scanWorkers() at GOMAXPROCS=%d = %d, want %d", c.procs, got, c.want)
+		}
+	}
+}
+
+// TestLimited checks the pool over n tasks and a worker count: every task
+// runs once, never more than the workers run at a time, as many run at once
+// as there are workers and tasks, and the pool returns once every task did.
+// The first tasks hold a gate until that many are inside and 50 ms more, so
+// a pool that runs more at a time is seen, and one that runs fewer fails
+// (once the gate opens by itself, after 10 s) instead of hanging.
+func TestLimited(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		n, workers int
+	}{
+		{"no task, one worker", 0, 1},
+		{"no task, more workers than tasks", 0, 4},
+		{"one task, one worker", 1, 1},
+		{"one task, two workers", 1, 2},
+		{"one task, no worker", 1, 0},
+		{"three tasks, no worker", 3, 0},
+		{"three tasks, a negative count", 3, -1},
+		{"two tasks, one worker", 2, 1},
+		{"two tasks, two workers", 2, 2},
+		{"two tasks, three workers", 2, 3},
+		{"five tasks, two workers", 5, 2},
+		{"five tasks, five workers", 5, 5},
+		{"five tasks, six workers", 5, 6},
+		{"seven tasks, three workers", 7, 3},
+		{"four tasks, a negative count", 4, -1},
+	} {
+		want := min(c.workers, c.n)
+		if want < 1 && c.n > 0 {
+			want = 1
+		}
+		var mu sync.Mutex
+		var inside, top int
+		calls := make([]int, c.n)
+		arrived := make(chan struct{}, c.n)
+		gate := make(chan struct{})
+		var once sync.Once
+		open := func() {
+			once.Do(func() { close(gate) })
+		}
+		timer := time.AfterFunc(10*time.Second, open)
+		go func() {
+			for j := 0; j < want; j++ {
+				select {
+				case <-arrived:
+				case <-gate: // the timer opened it: fewer than want run at a time
+					return
+				}
+			}
+			time.Sleep(50 * time.Millisecond) // a pool that runs more than want at a time shows it here
+			open()
+		}()
+		limited(c.n, c.workers, func(i int) {
+			mu.Lock()
+			inside++
+			top = max(top, inside)
+			calls[i]++
+			mu.Unlock()
+			arrived <- struct{}{}
+			<-gate
+			time.Sleep(10 * time.Millisecond) // so a pool that returns early is seen with tasks inside
+			mu.Lock()
+			inside--
+			mu.Unlock()
+		})
+		timer.Stop()
+		mu.Lock()
+		insideAfter, topGot := inside, top
+		mu.Unlock()
+		for i, k := range calls {
+			if k != 1 {
+				t.Errorf("%s: task %d ran %d times, want once", c.name, i, k)
+			}
+		}
+		if topGot != want || insideAfter != 0 {
+			t.Errorf("%s: at most %d tasks were inside at once and %d were inside when the pool returned; want %d and 0", c.name, topGot, insideAfter, want)
 		}
 	}
 }

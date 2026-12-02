@@ -74,6 +74,10 @@ func (fs *FS) Crash() CrashReport {
 	var renLost []uint64 // files that raise TagRenameOverUnsynced if reachable
 	fs.commit(keep)
 	fs.journal, fs.syncMark, fs.commitAt, fs.due, fs.lost, fs.sizePend = nil, 0, 0, 0, nil, nil // the running transaction is lost
+	for _, in := range fs.loose {
+		in.looseListed = false
+	}
+	fs.loose = nil // every size is durable after the loop below (FS.loose)
 	for _, ino := range sortedInos(fs.inodes) {
 		in := fs.inodes[ino]
 		in.cache = map[int64]struct{}{} // power loss empties the page cache

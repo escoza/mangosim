@@ -12,12 +12,16 @@ package host
 //     Go registers (SP, g, PAUSE, ...) and re-enter the Go scheduler loop of a
 //     restored instance.
 //
+// The rewrite finds wasm_pc_f_loop and runtime.poll_oneoff in the Go
+// function table (locateGoFuncs, functab.go), which is data and so in every
+// build, never by the wasm name section, which `go test` strips (-s -w): a
+// stripped and an unstripped build take one path.
+//
 // The code section is untouched, so the guest executes exactly the same
 // instructions; only where the initial bytes of memory come from changes.
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 )
@@ -28,8 +32,9 @@ type wasmInfo struct {
 	minPages      uint32            // declared minimum memory
 	nGlobals      int               // number of (module-defined) globals
 	numImportFns  uint32            // imported functions (offset of defined function indices)
-	funcIdx       map[string]uint32 // defined function index by name, from the wasm "name" custom section
+	funcIdx       map[string]uint32 // function index by name, from the wasm "name" custom section; the rewrite takes no index from it (only the tests' name-section oracle does)
 	pcFPollOneoff uint64            // Go PC_F of the runtime.poll_oneoff wasmimport wrapper
+	fixedSum      [32]byte          // Module.fixedSum of the module this rewrites, set only by (*Compiler).rewrite; zero from rewriteGoWasm alone, which compileGuest refuses
 }
 
 const goFuncValueOffset = 0x1000   // cmd/link/internal/wasm: PC_F = 0x1000 + defined function index
@@ -143,10 +148,25 @@ func skipConstExpr(b []byte, p *int) error {
 }
 
 // rewriteGoWasm parses a Go wasip1 module and returns the stripped module and
-// what the snapshot code needs to know about it. It runs four passes: the
-// section walk (scanSections), the initial memory image (buildInitImage), the
-// new export section (buildExports) and the output module (assembleStripped).
-func rewriteGoWasm(wasm []byte) (*wasmInfo, error) {
+// what the snapshot code needs to know about it, with wasm_pc_f_loop and
+// runtime.poll_oneoff located in the Go function table (tableFuncs). added
+// is how many functions the host appended to the linker's module (watchGrow's
+// count), which have no table entry.
+func rewriteGoWasm(wasm []byte, added uint64) (*wasmInfo, error) {
+	return rewriteGoWasmWith(wasm, tableFuncs(added))
+}
+
+// funcLocator returns the wasm function indices of wasm_pc_f_loop and
+// runtime.poll_oneoff, from a module's walk and its info with initImage set.
+// tableFuncs is the one the host uses; the tests' name-section oracle is the
+// other, for hand-built modules that have no Go function table.
+type funcLocator func(scan *wasmScan, info *wasmInfo) (loop, poll uint32, err error)
+
+// rewriteGoWasmWith runs the rewrite's four passes: the section walk
+// (scanSections), the initial memory image (buildInitImage), the new export
+// section (locate, then buildExports) and the output module
+// (assembleStripped).
+func rewriteGoWasmWith(wasm []byte, locate funcLocator) (*wasmInfo, error) {
 	if len(wasm) < 8 || !bytes.Equal(wasm[:4], []byte("\x00asm")) {
 		return nil, errors.New("not a wasm module")
 	}
@@ -161,12 +181,36 @@ func rewriteGoWasm(wasm []byte) (*wasmInfo, error) {
 	if info.initImage, err = buildInitImage(scan, info.minPages); err != nil {
 		return nil, err
 	}
-	exports, err := buildExports(scan.exportSec, info)
+	loop, poll, err := locate(scan, info)
+	if err != nil {
+		return nil, err
+	}
+	info.pcFPollOneoff = uint64(goFuncValueOffset + poll - info.numImportFns)
+	exports, err := buildExports(scan.exportSec, info, loop)
 	if err != nil {
 		return nil, err
 	}
 	info.stripped = assembleStripped(wasm[:8], scan.secs, exports)
 	return info, nil
+}
+
+// tableFuncs locates the two functions in the Go function table of the
+// module's initial memory (locateGoFuncs), given the module's imported
+// functions, the defined ones its function section (the last one) counts
+// and the added ones among them.
+func tableFuncs(added uint64) funcLocator {
+	return func(scan *wasmScan, info *wasmInfo) (loop, poll uint32, err error) {
+		var defined uint64
+		for _, s := range scan.secs {
+			if s.id == 3 {
+				q := 0
+				if defined, err = readULEB(s.payload, &q); err != nil {
+					return 0, 0, fmt.Errorf("function section: count: %w", err)
+				}
+			}
+		}
+		return locateGoFuncs(info.initImage, info.numImportFns, defined, added)
+	}
 }
 
 // wasmSection is one section of the input module.
@@ -180,6 +224,7 @@ type wasmScan struct {
 	secs        []wasmSection // every section, in file order
 	exportSec   []byte        // payload of the last export section (7); nil = none
 	dataSec     []byte        // payload of the last data section (11); nil = none
+	dataOff     int           // offset of dataSec's first byte in the module; valid when dataSec != nil
 	dataCnt     uint64        // segment count of the data count section (12); valid when haveDataCnt
 	haveDataCnt bool          // false = the module has no data count section
 }
@@ -217,7 +262,7 @@ func scanSections(wasm []byte, info *wasmInfo) (*wasmScan, error) {
 		case 7:
 			scan.exportSec = payload
 		case 11:
-			scan.dataSec = payload
+			scan.dataSec, scan.dataOff = payload, p-len(payload)
 		case 12: // data count: exactly one ULEB, and it must match section 11
 			scan.dataCnt, err = scanDataCountSection(payload)
 			scan.haveDataCnt = true
@@ -388,13 +433,36 @@ func scanDataCountSection(payload []byte) (uint64, error) {
 // of minPages pages and returns that memory: the initial image the Fast path
 // copies into each instance.
 func buildInitImage(scan *wasmScan, minPages uint32) ([]byte, error) {
-	dataSec := scan.dataSec
 	image := make([]byte, uint64(minPages)*65536)
+	segs, err := dataSegments(scan, uint64(len(image)))
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range segs {
+		copy(image[g.memOff:], scan.dataSec[g.at:g.at+int(g.n)])
+	}
+	return image, nil
+}
+
+// dataSegment is one segment of the data section, checked by dataSegments.
+type dataSegment struct {
+	memOff uint64 // where its bytes go in linear memory (the segment's i32.const offset)
+	at     int    // where its bytes start in the data section's payload (wasmScan.dataSec)
+	n      uint64 // its length in bytes
+}
+
+// dataSegments walks the data section and returns its segments in file
+// order, each one checked to be an active segment of memory 0 that lies in
+// a memory of memLen bytes and in the section. A later segment that
+// overlaps an earlier one wins, as in wasm's own data initialisation.
+func dataSegments(scan *wasmScan, memLen uint64) ([]dataSegment, error) {
+	dataSec := scan.dataSec
 	q := 0
 	cnt, err := readULEB(dataSec, &q)
 	if err != nil {
 		return nil, fmt.Errorf("data section: count: %w", err)
 	}
+	var segs []dataSegment
 	for i := uint64(0); i < cnt; i++ {
 		flags, err := readULEB(dataSec, &q)
 		if err != nil {
@@ -425,13 +493,13 @@ func buildInitImage(scan *wasmScan, minPages uint32) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("data segment %d: size: %w", i, err)
 		}
-		if off < 0 || uint64(off) > uint64(len(image)) || n > uint64(len(image))-uint64(off) {
-			return nil, fmt.Errorf("data segment %d: offset %d size %d beyond initial memory of %d bytes", i, off, n, len(image))
+		if off < 0 || uint64(off) > memLen || n > memLen-uint64(off) {
+			return nil, fmt.Errorf("data segment %d: offset %d size %d beyond initial memory of %d bytes", i, off, n, memLen)
 		}
 		if n > uint64(len(dataSec)-q) {
 			return nil, fmt.Errorf("data segment %d: size %d runs past end of section (%d bytes left)", i, n, len(dataSec)-q)
 		}
-		copy(image[off:], dataSec[q:q+int(n)])
+		segs = append(segs, dataSegment{memOff: uint64(off), at: q, n: n})
 		q += int(n)
 	}
 	// The data section is stripped from the output and the data count
@@ -445,23 +513,13 @@ func buildInitImage(scan *wasmScan, minPages uint32) ([]byte, error) {
 	if scan.haveDataCnt && scan.dataCnt != cnt {
 		return nil, fmt.Errorf("data count section says %d segments, data section has %d", scan.dataCnt, cnt)
 	}
-	return image, nil
+	return segs, nil
 }
 
 // buildExports returns the new export section's payload: the module's own
-// exports, then wasm_pc_f_loop as "mangosim.pc_f_loop" and every global i as
-// "mangosim.g<i>". It also sets info.pcFPollOneoff, so info.funcIdx,
-// info.numImportFns and info.nGlobals must be final.
-func buildExports(exportSec []byte, info *wasmInfo) ([]byte, error) {
-	loop, ok := info.funcIdx["wasm_pc_f_loop"]
-	if !ok {
-		return nil, errors.New("no wasm_pc_f_loop in name section (not a Go wasm module?)")
-	}
-	poll, ok := info.funcIdx["runtime.poll_oneoff"]
-	if !ok {
-		return nil, errors.New("no runtime.poll_oneoff in name section")
-	}
-	info.pcFPollOneoff = uint64(goFuncValueOffset + poll - info.numImportFns)
+// exports, then function loop (wasm_pc_f_loop) as "mangosim.pc_f_loop" and
+// every global i as "mangosim.g<i>"; info.nGlobals must be final.
+func buildExports(exportSec []byte, info *wasmInfo, loop uint32) ([]byte, error) {
 	q := 0
 	ecnt, err := readULEB(exportSec, &q)
 	if err != nil {
@@ -508,32 +566,59 @@ func assembleStripped(header []byte, secs []wasmSection, exports []byte) []byte 
 	return out
 }
 
-// rewrite is the Fast rewrite of wasm, made once per module per Compiler.
-// The caller holds c.mu.
-func (c *Compiler) rewrite(wasm []byte) (*wasmInfo, error) {
-	k := sha256.Sum256(wasm)
+// rewrite is the Fast rewrite of the module m, made once per module per
+// Compiler and stamped with m's sum, which compileGuest checks. It is the
+// host's one rewriteGoWasm call (TestOneGuestCompileSite). The caller holds
+// c.mu.
+func (c *Compiler) rewrite(m *Module) (*wasmInfo, error) {
+	if err := checkModule(m); err != nil {
+		return nil, err
+	}
+	k := m.fixedSum
 	if w := c.rewrites[k]; w != nil {
 		return w, nil
 	}
-	w, err := rewriteGoWasm(watchGrow(wasm)) // memgrow.go: the hit at any cap
+	w, err := rewriteGoWasm(watchGrow(m.fixedBytes)) // memgrow.go: the hit at any cap; watchGrow's appended count
 	if err != nil {
 		return nil, err
 	}
+	w.fixedSum = k
 	c.rewrites[k] = w
 	return w, nil
 }
 
-// CanFast reports whether Config.Fast works for wasm: it needs the Go
-// runtime's function names (the name section), which `go test` and
-// `go run` strip by default (-ldflags=-s). A module that cannot be fast
-// gives the same traces with Fast off, only slower. The rewrite is kept in
-// DefaultCompiler().
-func CanFast(wasm []byte) bool {
-	c := DefaultCompiler()
+// CanFast reports whether Config.Fast works for wasm on c: the rewrite needs
+// the Go function table to name wasm_pc_f_loop and runtime.poll_oneoff
+// (locateGoFuncs), which a Go wasip1 module has whatever its link flags, so a
+// `go test` binary stripped of its name section is Fast too. A module that
+// cannot be fast gives the same traces with Fast off, only slower. A method
+// on the Compiler the runs will use, so the rewrite lands in that one's
+// cache and is made once, not again on another Compiler (SPEC-compile.md).
+// The module is hashed once per call (ModuleHashes); a process that holds a
+// Module asks FastErrModule.
+func (c *Compiler) CanFast(wasm []byte) bool {
+	return c.FastErr(wasm) == nil
+}
+
+// FastErr is why Config.Fast does not work for wasm on c, nil when it does
+// (CanFast). The rewrite is kept in c. The module is hashed once per call
+// (ModuleHashes).
+func (c *Compiler) FastErr(wasm []byte) error {
+	return c.FastErrModule(loadModule(wasm))
+}
+
+// FastErrModule is FastErr of a Module made by Load: the same verdict, the
+// rewrite kept in c, and no hash (ModuleHashes).
+//
+// Experimental: as Module.
+func (c *Compiler) FastErrModule(m *Module) error {
+	if err := checkModule(m); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, err := c.rewrite(wasm)
-	return err == nil
+	_, err := c.rewrite(m)
+	return err
 }
 
 // SchedRandom is the mode name of a guest built with the stdoverlay "sched"

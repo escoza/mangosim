@@ -50,16 +50,14 @@ func (m FaultMix) total() int {
 	return t
 }
 
-// planRandom draws Config.RandFaults faults from the seed (netRng) and
-// appends them to the explicit fault lists. Every planned fault is traced.
-// With Config.Plan, the seeded draw the plan was generated from is made and
-// discarded (so every random stream stays as it was), and the plan's events
-// are applied instead.
+// planRandom draws Config.RandFaults faults from the seed (planRng, stream
+// faultPlanStream) and appends them to the explicit fault lists. Every
+// planned fault is traced. With Config.Plan the plan's events are applied
+// instead and nothing is drawn: no other consumer is on faultPlanStream, so
+// skipping the draw moves no stream (a version 1 plan's host made the draw
+// on netStream and discarded it; StreamLayout 2 has nothing to keep in step).
 func (s *Sim) planRandom() {
 	if p := s.cfg.Plan; p != nil {
-		if p.Gen != nil {
-			genFaults(s.netRng, *p.Gen)
-		}
 		s.applyFaults(byID(p.Faults))
 		return
 	}
@@ -67,7 +65,7 @@ func (s *Sim) planRandom() {
 	if !ok {
 		return
 	}
-	s.applyFaults(genFaults(s.netRng, g))
+	s.applyFaults(genFaults(s.planRng, g))
 }
 
 // scheduleFaults turns pauses, clock steps and leader isolations into events.

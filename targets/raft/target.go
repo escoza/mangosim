@@ -221,7 +221,7 @@ func RunBounded(b sim.Bounds, parent context.Context, wasm []byte, seed uint64, 
 		var wd *host.WatchdogError
 		switch {
 		case errors.As(err, &wd):
-			err = fmt.Errorf("watchdog: seed %d stopped by the D4 watchdog (bound %v): %w", seed, b.Watchdog, err)
+			err = fmt.Errorf("watchdog: seed %d stopped by the watchdog (bound %v): %w", seed, b.Watchdog, err)
 		case errors.Is(err, host.ErrWallLimit):
 			err = fmt.Errorf("wall limit: seed %d did not finish within %v of wall time and was stopped at a scheduler step (-seed-timeout; a runaway seed, or a limit too short for it): %w", seed, b.WallLimit, err)
 		case errors.Is(err, host.ErrStopped):

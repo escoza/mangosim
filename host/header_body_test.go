@@ -9,18 +9,18 @@ import (
 	"go.escoza.com/mangosim/disk"
 )
 
-// ParseTraceFile refuses a body whose sha256 is not the header's
+// ReadTraceFile refuses a body whose sha256 is not the header's
 // trace_sha256 (R1 of the 11-25 replay hunt): a damaged file was replayed
 // and reported as "not deterministic" with two equal hashes. Every writer
 // sets trace_sha256 (Header.Marshal), so a header without it is refused too.
-func TestParseTraceFileBodyCheck(t *testing.T) {
+func TestReadTraceFileBodyCheck(t *testing.T) {
 	var body []byte
 	for i := range 300 {
 		body = fmt.Appendf(body, "%d.%09d n0.0 step\n", i/100, i)
 	}
 	good := NewHeader([]byte("w"), 1, []string{"-seed", "1"}, disk.Strict).Marshal(body)
 	line, _, _ := bytes.Cut(good, []byte("\n"))
-	h, _, err := ParseTraceFile(good)
+	h, _, err := ReadTraceFile(good, TraceForRerun)
 	if err != nil {
 		t.Fatalf("intact file refused: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestParseTraceFileBodyCheck(t *testing.T) {
 		{"header without trace_sha256", noSHA, "trace header has no trace_sha256"},
 		{"header trace_sha256 not the body's", bytes.Replace(good, []byte(h.TraceSHA256), []byte(strings.Repeat("0", 64)), 1), refused},
 	} {
-		_, _, err := ParseTraceFile(tc.file)
+		_, _, err := ReadTraceFile(tc.file, TraceForRerun)
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("%s: %v, want accepted", tc.name, err)

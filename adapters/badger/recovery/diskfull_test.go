@@ -14,6 +14,12 @@ package recovery
 // arm c, ext4). The seeds' schedules are pinned to this guest build; if one
 // stops reaching its trigger the test says so instead of passing on a run that
 // is no longer the case.
+//
+// Stream layout 2 moved the fault plans: seeds 23 and 36 no longer reach "RETRY
+// open try" or an injected ENOSPC, and seed 42 draws no injected EIO. Of seeds
+// 1-120 (search streams3f5-badger-search), bucket A's trigger holds on a clean
+// run at 3, 5, 13, 19, 31, 34, 37, ... and bucket B's at 1, 4, 6, 7, 9, ...
+// (44 too). The cases are now 3, 5, 13 (A) and 1, 44 (B).
 
 import (
 	"strings"
@@ -41,10 +47,10 @@ func TestScenarioDiskFullHarnessArtifacts(t *testing.T) {
 		// and what must not be in the trace
 		never string
 	}{
+		{3, "RETRY open try", "FATAL"},
 		{5, "RETRY open try", "FATAL"},
-		{23, "RETRY open try", "FATAL"},
-		{36, "RETRY open try", "FATAL"},
-		{42, "disk: EIO", "FATAL open"},
+		{13, "RETRY open try", "FATAL"},
+		{1, "disk: EIO", "FATAL open"},
 		{44, "disk: EIO", "FATAL open"},
 	}
 	for _, c := range cases {

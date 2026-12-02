@@ -59,7 +59,7 @@ func contextDeadline() error { return errors.New("context deadline exceeded") }
 // it or turn it off) and the timeout that did not fire, and the error's own
 // line plus the kept trace tail as the record's output lines.
 func TestExecWatchdogClass(t *testing.T) {
-	o := classify("TestBusy", nil, wdErr(), "60s", "10s")
+	o := classify(withErrMarks, "TestBusy", nil, wdErr(), "60s", "10s")
 	if o.Class != clsWatchdog {
 		t.Fatalf("class %q (%s), want %q", o.Class, o.Reason, clsWatchdog)
 	}
@@ -71,10 +71,10 @@ func TestExecWatchdogClass(t *testing.T) {
 			t.Errorf("reason %q does not name %q", o.Reason, want)
 		}
 	}
-	if len(o.Out) == 0 || !strings.HasPrefix(o.Out[0], "watchdog: host: watchdog: no yield for 10s on node n0") {
-		t.Errorf("first output line is not the watchdog detail:\n%q", o.Out)
+	if len(o.Out.asWritten()) == 0 || !strings.HasPrefix(o.Out.asWritten()[0], "watchdog: host: watchdog: no yield for 10s on node n0") {
+		t.Errorf("first output line is not the watchdog detail:\n%q", o.Out.asWritten())
 	}
-	tail := strings.Join(o.Out[1:], "\n")
+	tail := strings.Join(o.Out.asWritten()[1:], "\n")
 	for _, want := range []string{"sim start", "=== RUN   TestBusy", "net drop seg 1"} {
 		if !strings.Contains(tail, want) {
 			t.Errorf("output does not keep the trace tail line %q:\n%q", want, tail)
@@ -89,7 +89,7 @@ func TestExecWatchdogClass(t *testing.T) {
 // armed-but-starved run (the designed answer on a starved box) from a
 // watchdog that was never armed, load-independently.
 func TestExecWatchdogTimeoutNamesStarved(t *testing.T) {
-	o := classify("TestBusy", nil, stopErr(true), "12s", "2s")
+	o := classify(withErrMarks, "TestBusy", nil, stopErr(true), "12s", "2s")
 	if o.Class != clsTimeout {
 		t.Fatalf("class %q (%s), want %q", o.Class, o.Reason, clsTimeout)
 	}
@@ -98,14 +98,14 @@ func TestExecWatchdogTimeoutNamesStarved(t *testing.T) {
 			t.Errorf("starved reason %q does not name %q", o.Reason, want)
 		}
 	}
-	o = classify("TestBusy", nil, stopErr(false), "12s", "0s")
+	o = classify(withErrMarks, "TestBusy", nil, stopErr(false), "12s", "0s")
 	if o.Class != clsTimeout || strings.Contains(o.Reason, "starved") {
 		t.Errorf("unstarved, watchdog off: class %q reason %q, want a plain timeout with no starved clause", o.Class, o.Reason)
 	}
 	// Armed but unstarved: the note is earned by the starved suffix in the run
 	// error, not by the knob being armed (an armed watchdog on a quiet box
 	// simply never saw the window exceeded, and MANGOSIM_TIMEOUT stopped the run).
-	o = classify("TestBusy", nil, stopErr(false), "12s", "2s")
+	o = classify(withErrMarks, "TestBusy", nil, stopErr(false), "12s", "2s")
 	if o.Class != clsTimeout {
 		t.Fatalf("armed, unstarved: class %q (%s), want %q", o.Class, o.Reason, clsTimeout)
 	}
@@ -170,7 +170,7 @@ func TestExecWatchdogReachesHostConfig(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg := (&execPlan{o: o}).hostConfig(context.Background(), 7, nil, nil, nil)
+		cfg := (&execPlan{o: o, comp: host.DefaultCompiler()}).hostConfig(context.Background(), 7, nil, nil, nil)
 		if cfg.Watchdog != tc.want {
 			t.Errorf("MANGOSIM_WATCHDOG=%q: the run carries host.Config.Watchdog=%v, want %v (as parsed, 0 = off)", tc.set, cfg.Watchdog, tc.want)
 		}
@@ -215,7 +215,7 @@ func TestExecWatchdogReachesShrinkHostConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Header.Exec[watchdog]=%q: %v, want %v", tc.set, err, tc.want)
 		}
-		cfg := (&execRun{h: host.Header{Seed: 7}, watchdog: wd}).hostConfig(context.Background(), nil, nil)
+		cfg := (&execRun{h: host.Header{Seed: 7}, watchdog: wd, comp: host.DefaultCompiler()}).hostConfig(context.Background(), nil, nil)
 		if cfg.Watchdog != tc.want {
 			t.Errorf("Header.Exec[watchdog]=%q: the re-run carries host.Config.Watchdog=%v, want %v (as parsed, 0 = off)", tc.set, cfg.Watchdog, tc.want)
 		}

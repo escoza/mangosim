@@ -1,6 +1,6 @@
 exit 2
 --- stdout
 --- stderr
-refusing to replay $SCRATCH/sweep/raft/sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/$RAFT_SHARD/fail/3/trace.txt (seed 3): the build differs from the one that wrote it
+refusing to replay $SCRATCH/sweep/raft/sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/$RAFT_SHARD/fail/15/trace.txt (seed 15): the build differs from the one that wrote it
   guest_sha256: trace has $RAFT_GUEST, this build has $EXEC_GUEST
 (replay with the mangosim of the same commit, or the container image that ran the sweep: podman run --entrypoint /mangosim <image> replay ...)

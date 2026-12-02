@@ -10,13 +10,14 @@ import (
 )
 
 // drawnFaults runs planFaults exactly the way Run and GeneratePlan do (same
-// net stream, same call) and returns the partitions and kills it drew plus
-// one draw from the stream after it (the tail), without running anything.
+// streams, initStreams; same call) and returns the partitions and kills it
+// drew plus one draw from its stream (legacyPlanStream) after it (the
+// tail), without running anything.
 func drawnFaults(c Config) (parts []Partition, kills []Kill, tail uint64) {
 	s := &Sim{cfg: c, pcg: map[*rand.Rand]*rand.PCG{}}
-	s.netRng = s.newRand(c.Seed, netStream)
+	s.initStreams()
 	s.planFaults()
-	return s.parts, s.cfg.Kills, s.netRng.Uint64()
+	return s.parts, s.cfg.Kills, s.legacyPlanRng.Uint64()
 }
 
 // With Servers=2 on 3 nodes the legacy random partitions and kills target
@@ -63,11 +64,11 @@ func TestPlanFaultsTargetServersOnly(t *testing.T) {
 	t.Logf("300 seeds: partitions n0=%d n1=%d, kills of n1=%d", sides[0], sides[1], kills1)
 }
 
-// H1, at the unit the fix touches: the net stream's draw sequence (count,
+// H1, at the unit the fix touches: the legacy plan stream's draw sequence (count,
 // order and values) is part of the trace contract. The full drawn plan for
 // seeds 7 and 8 — each partition's From/To and side node, each kill's node,
 // At and RestartAt — plus one draw from the stream after planFaults is
-// pinned to what origin/main draws with Servers=3 (== Nodes, the default):
+// pinned to what legacyPlanStream draws (StreamLayout 2) with Servers=3 (== Nodes, the default):
 // an extra draw at the end of planFaults leaves the plan values alone but
 // moves the tail draw, and a missing, reordered or re-ranged draw (a from
 // swapped for a duration, a different IntN bound) moves the plan values
@@ -95,36 +96,36 @@ func TestPlanFaultsDrawSequencePinned(t *testing.T) {
 		}
 		got = append(got, fmt.Sprintf("tail %d", tail))
 		if g, w := strings.Join(got, "\n"), pinnedPlan[seed]; g != w {
-			t.Fatalf("seed %d draw sequence moved:\ngot:\n%s\nwant:\n%s", seed, g, w)
+			t.Errorf("seed %d draw sequence moved:\ngot:\n%s\nwant:\n%s", seed, g, w)
 		}
 	}
 }
 
-// pinnedPlan holds the pinned draw sequences (seed → lines) that origin/main
+// pinnedPlan holds the pinned draw sequences (seed → lines) legacyPlanStream
 // draws; to re-record, empty it and paste the test's got block.
 var pinnedPlan = map[uint64]string{
-	7: `part 939.137833ms..2.004893604s n0
-part 71.008919ms..642.975827ms n2
-part 93.593993ms..423.017149ms n2
-part 1.299084584s..1.47147s n2
-part 1.228172054s..2.308753561s n2
-part 159.255458ms..309.674317ms n1
-kill n2 at 1.297131555s restart 1.806680624s
-kill n1 at 665.936813ms restart 1.112214175s
-kill n2 at 328.972859ms restart 575.726482ms
-kill n2 at 259.366018ms restart 325.622918ms
-tail 6778275968593342320`,
-	8: `part 1.2171997s..2.196094298s n1
-part 118.165262ms..226.86627ms n1
-part 521.1563ms..833.127692ms n0
-part 162.083924ms..1.048839739s n1
-part 548.99099ms..691.09229ms n0
-part 783.686914ms..1.131077502s n0
-kill n1 at 1.149981025s restart 1.669609799s
-kill n2 at 807.424056ms restart 1.000477152s
-kill n1 at 432.328007ms restart 860.245969ms
-kill n1 at 1.059095194s restart 1.513522655s
-tail 14974303253656361617`,
+	7: `part 1.152193489s..2.150286549s n1
+part 1.311233245s..1.799400763s n0
+part 1.026439634s..1.23281273s n2
+part 1.397426345s..1.588297096s n1
+part 102.244449ms..925.955207ms n1
+part 467.908314ms..1.357203427s n2
+kill n1 at 101.26465ms restart 284.521763ms
+kill n2 at 101.362925ms restart 512.090341ms
+kill n2 at 306.794391ms restart 452.798262ms
+kill n2 at 681.761089ms restart 953.202409ms
+tail 6660786825720301044`,
+	8: `part 94.01953ms..1.156337771s n2
+part 458.492139ms..1.061362541s n2
+part 401.89525ms..1.432576797s n2
+part 190.593941ms..914.791558ms n1
+part 374.674769ms..1.155937944s n0
+part 1.123480081s..1.537615439s n2
+kill n2 at 1.107782581s restart 1.250623708s
+kill n2 at 1.209730568s restart 1.493048533s
+kill n2 at 658.007311ms restart 1.049265233s
+kill n2 at 754.920094ms restart 883.078669ms
+tail 242867477223298354`,
 }
 
 // Servers == Nodes keeps every trace byte-identical to the default (H1):

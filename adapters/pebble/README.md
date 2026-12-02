@@ -16,7 +16,7 @@ checks below. Everything it reports is **untriaged**.
 | `targets/pebble/arms_test.go`, `arms.sh` | `TestArm`: one fault arm over a seed range through the real path, with a total by class |
 | `targets/pebble/target.go` | the registry target the sweep runs (`mangosim sweep -target pebble`; `scripts/sweep_lib.sh` TARGET=pebble, KIND=mangosim): runs seeds and judges each with `check.Check` |
 | `targets/pebble/{main,faults,stop,record}_test.go` | scenario tests through `scenario.Run` |
-| `verify.sh` | `tests`, `lint` and `pin` (the CI determinism gate) in the CI environment |
+| `verify.sh` | `tests`, `lint`, `pin` (the CI determinism gate) and `seeds` (the fsync-cost plan's two arm seeds through `mangosim sweep`) in the CI environment |
 
 ## Workload and promises
 

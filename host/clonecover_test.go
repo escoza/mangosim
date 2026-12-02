@@ -33,6 +33,14 @@ var simCloneShared = map[string]string{
 	"trace":           "re-copied in clone (bytesBufferCopy)",
 	"schedRng":        "rebuilt by cloner (k.rng over a copied PCG)",
 	"netRng":          "rebuilt by cloner (k.rng)",
+	"planRng":         "rebuilt by cloner (k.rng)",
+	"legacyPlanRng":   "rebuilt by cloner (k.rng)",
+	"netDropRng":      "rebuilt by cloner (k.rng)",
+	"netLossRng":      "rebuilt by cloner (k.rng)",
+	"netResetRng":     "rebuilt by cloner (k.rng)",
+	"udpLossRng":      "rebuilt by cloner (k.rng)",
+	"udpReorderRng":   "rebuilt by cloner (k.rng)",
+	"udpDupRng":       "rebuilt by cloner (k.rng)",
 	"schedChaosRng":   "rebuilt by cloner (k.rng)",
 	"yieldRng":        "rebuilt by cloner (k.rng)",
 	"clk.clockRng":    "rebuilt by cloner (k.rng)",
@@ -786,10 +794,7 @@ func runCloneClaimLeg(t *testing.T, name string, branchAt time.Duration, wasm []
 	var snap *Snapshot
 	var cerr error
 	fresh := Sim{cfg: cfg, byName: map[string]*node{}, lis: map[string]*listener{}, udps: map[string]*udpSock{}, udpLast: map[[2]int]int64{}, ctx: bgCtx, wall0: time.Now(), prof: simProf{plast: time.Now()}, pcg: map[*rand.Rand]*rand.PCG{}}
-	fresh.schedRng = fresh.newRand(cfg.Seed, schedStream)
-	fresh.netRng = fresh.newRand(cfg.Seed, netStream)
-	fresh.schedChaosRng = fresh.newRand(cfg.Seed, schedChaosStream)
-	fresh.yieldRng = fresh.newRand(cfg.Seed, yieldStream)
+	fresh.initStreams()
 	fresh.initClockCharge()
 	fresh.initClockPhase()
 	fresh.br.capture = func(s *Sim) bool {
@@ -803,7 +808,7 @@ func runCloneClaimLeg(t *testing.T, name string, branchAt time.Duration, wasm []
 		}
 		return true
 	}
-	if _, err := fresh.run(wasm, nil); err != nil {
+	if _, err := fresh.run(loadModule(wasm), nil); err != nil {
 		t.Fatalf("%s leg: run: %v", name, err)
 	}
 	if cerr != nil {
@@ -1402,7 +1407,7 @@ func checkPCGRegistered(t *testing.T, name string, clone *Sim) {
 	t.Helper()
 	cv := reflect.ValueOf(*clone)
 	var rngs []namedVal
-	for _, f := range []string{"schedRng", "netRng", "schedChaosRng", "yieldRng", "clk.clockRng"} {
+	for _, f := range []string{"schedRng", "netRng", "planRng", "legacyPlanRng", "netDropRng", "netLossRng", "netResetRng", "udpLossRng", "udpReorderRng", "udpDupRng", "schedChaosRng", "yieldRng", "clk.clockRng"} {
 		if r := claimField(t, cv, f); !r.IsNil() {
 			rngs = append(rngs, namedVal{f, r})
 		}

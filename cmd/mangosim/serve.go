@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strings"
 
+	"go.escoza.com/mangosim/host"
 	"go.escoza.com/mangosim/viewer"
 )
 
@@ -104,9 +105,9 @@ func bundleBody(fsys fs.FS, b *bundle, f bundleFile) ([]byte, error) {
 var policyRE = regexp.MustCompile(`<meta http-equiv="Content-Security-Policy" content="([^"]*)">`)
 
 // reportHandler answers the reportRoutes of bundle b, whose files are in
-// fsys, to requests whose Host is host (the listen address): GET and HEAD
+// fsys, to requests whose Host is addr (the listen address): GET and HEAD
 // only, no Last-Modified, never cached, never sniffed.
-func reportHandler(fsys fs.FS, b *bundle, host string) http.Handler {
+func reportHandler(fsys fs.FS, b *bundle, addr string) http.Handler {
 	routes := map[string]reportRoute{}
 	for _, r := range reportRoutes {
 		routes["/"+r.name] = r
@@ -115,8 +116,8 @@ func reportHandler(fsys fs.FS, b *bundle, host string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
-		if req.Host != host {
-			http.Error(w, "this server answers only to "+host, http.StatusMisdirectedRequest)
+		if req.Host != addr {
+			http.Error(w, "this server answers only to "+addr, http.StatusMisdirectedRequest)
 			return
 		}
 		if req.Method != http.MethodGet && req.Method != http.MethodHead {
@@ -211,7 +212,7 @@ func serveParse(args []string, stderr io.Writer) (*servePlan, error) {
 	} else if err := loopbackAddr(p.addr); err != nil {
 		return nil, err
 	}
-	b, err := loadBundle(p.dir)
+	b, err := loadBundle(p.dir, host.TraceForView) // serve shows the bundle; it runs nothing
 	if err != nil {
 		return nil, err
 	}

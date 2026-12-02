@@ -61,7 +61,7 @@ Fenced shell examples in the five user pages (`README.md`, `quickstart.md`, `exe
 | [style.md](style.md) | contributor | the style guide: determinism, shape and size, naming, comments, errors, tests, dependencies | exported |
 | [adding-a-target.md](adding-a-target.md) | contributor | add a target to the registry step by step: guest, checker, registry entry, fault kinds, first run, tests; and the checklist every new or changed guest or checker satisfies before its first sweep | exported |
 | [harness-checklist.md](harness-checklist.md) | contributor | the internal checklist behind the pre-sweep rules of adding-a-target.md, kept for links from internal tooling | exported (the user-facing version is adding-a-target.md) |
-| [reproducing-695.md](reproducing-695.md) | user, contributor | walk-through of hashicorp/raft #695 on seed 1: build the guest, run the seed, read the trace | exported |
+| [reproducing-695.md](reproducing-695.md) | user, contributor | walk-through of hashicorp/raft #695 on seed 415: build the guest, run the seed, read the trace | exported |
 
 ## Files outside docs/ that a user meets
 

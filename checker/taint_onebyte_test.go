@@ -158,13 +158,26 @@ func TestOneByteEditOfJoinLineGatesEveryJoin(t *testing.T) {
 	// n2's APPEND and CHAIN, and a dump block with its LOG lines (the LOG at
 	// 5 term 2 matches the APPEND, past the block's commit: silent for every
 	// ack at term 3): the line kinds the join reads that idxBase itself
-	// lacks, each well formed, so the base stays clean.
+	// lacks, each well formed, so the base stays clean. The APPEND is also
+	// "leader completeness"'s fourth violation of the base: idxBase has APPLY
+	// lines and no APPEND, so the bound at index 5 is 0 (no APPEND term before
+	// the first APPLY) and n2.0's stale (5, t2) at 1.8 s is above it. A real
+	// trace prints the committed entry's APPEND before its APPLY, which makes
+	// the bound the commit term; here the acked-write joins are what is tested.
+	const lost5 = "leader completeness: index 5 applied as (t3,9ad7d83b) by n1.0, then stored as (t2,0/aa) by n2.0"
+	// lGate: a refused line that gates the joins also gates "leader completeness" at
+	// index 5 (the base's would-be violation, lost5): its "not decided" line comes
+	// after the join gates (the rule is a pass after the parse) and names the first
+	// refused line.
+	lGate := func(l string) string {
+		return "leader completeness at index 5 not decided: a refused line may be the missing fact: " + l
+	}
 	b := cat(idxBase(), []string{
 		line(1.8, "n2.0", "APPEND 5 2 0 aa"),
 		line(1.8, "n2.0", "CHAIN 5 aa"),
 	}, dumpBlock(19, "n2.0", "DUMP first=4 last=5 commit=4 applied=4 snap=0 term=3 state=Follower", true, "LOG 4 2 0 aaaa", "LOG 5 2 0 aa"))
-	if r := check(t, b...); len(r.Unreadable) != 0 || !slices.Contains(Texts(r.Violations), lost9) || len(r.Violations) != 3 {
-		t.Fatalf("base: violations %q, unreadable %q, want 2 state machine safety and %q", Texts(r.Violations), r.Unreadable, lost9)
+	if r := check(t, b...); len(r.Unreadable) != 0 || !slices.Contains(Texts(r.Violations), lost9) || !slices.Contains(Texts(r.Violations), lost5) || len(r.Violations) != 4 {
+		t.Fatalf("base: violations %q, unreadable %q, want 2 state machine safety, %q and %q", Texts(r.Violations), r.Unreadable, lost9, lost5)
 	}
 	alpha := editAlphabet()
 	nEdits, nGates := 0, 0
@@ -245,7 +258,7 @@ func TestOneByteEditOfJoinLineGatesEveryJoin(t *testing.T) {
 		if !tc.bar {
 			reason = neitherReason + tc.l
 		}
-		want := []string{reason, gate("1", tc.l), gate("2", tc.l), gate("3", tc.l)}
+		want := []string{reason, gate("1", tc.l), gate("2", tc.l), gate("3", tc.l), lGate(tc.l)}
 		if !slices.Equal(r.Unreadable, want) {
 			t.Errorf("%s: Unreadable %q, want %q", tc.name, r.Unreadable, want)
 		}
@@ -260,7 +273,7 @@ func TestOneByteEditOfJoinLineGatesEveryJoin(t *testing.T) {
 	// read its empty message and gated nothing).
 	empt := padEdit(line(1.9, "n3.0", ""), 'x')
 	r := check(t, cat(b, []string{empt})...)
-	want := []string{prefixReason + empt, gate("1", empt), gate("2", empt), gate("3", empt)}
+	want := []string{prefixReason + empt, gate("1", empt), gate("2", empt), gate("3", empt), lGate(empt)}
 	if !slices.Equal(r.Unreadable, want) {
 		t.Errorf("empty message: Unreadable %q, want %q", r.Unreadable, want)
 	}
@@ -273,7 +286,7 @@ func TestOneByteEditOfJoinLineGatesEveryJoin(t *testing.T) {
 	l1 := sepDeleted(line(1.8, "n2.0", "APPEND 5 2 0 aa"))
 	l2 := sepDeleted(line(1.85, "n2.0", "CHAIN 5 aa"))
 	r = check(t, cat(b, []string{l1, l2})...)
-	want = []string{neitherReason + l1, neitherReason + l2, gate("1", l1), gate("2", l1), gate("3", l1)}
+	want = []string{neitherReason + l1, neitherReason + l2, gate("1", l1), gate("2", l1), gate("3", l1), lGate(l1)}
 	if !slices.Equal(r.Unreadable, want) {
 		t.Errorf("two refused lines: Unreadable %q, want %q", r.Unreadable, want)
 	}

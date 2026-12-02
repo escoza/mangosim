@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+--- stderr
+usage: mangosim version  (no arguments; mangosim -version prints the same line)

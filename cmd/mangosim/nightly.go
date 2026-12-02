@@ -221,7 +221,7 @@ func (n *nightlyRun) run() int {
 			n.state.BuildFailures++
 			n.alarm("the wasip1 build failed at %s (%d consecutive failures); nothing was run. A compile break upstream is itself a signal.", short12(rep.Upstream.Commit), n.state.BuildFailures)
 			if n.state.BuildFailures >= 7 {
-				n.alarm("7 consecutive build failures: the plan pauses this target (3.9, noise control); pausing is not automated in N1, a human pauses it")
+				n.alarm("7 consecutive build failures: the plan's noise-control rule pauses this target; pausing is not automated, a human pauses it")
 			}
 		}
 		rep.Build.Failures = n.state.BuildFailures
@@ -418,10 +418,11 @@ func short12(s string) string {
 // caseSpec is a case with its resolved options.
 type caseSpec struct {
 	nightly.Case
-	role string          // control or regression
-	opts sim.RaftOptions // the case's resolved options (the target's flags parsed with the plan's and the case's args); Fast and Compiler are set
-	seed uint64          // the seed the case runs: the case's, or its plan's
-	plan *host.Plan      // the case's parsed plan (Plan), nil when it has none
+	role     string          // control or regression
+	opts     sim.RaftOptions // the case's resolved options (the target's flags parsed with the plan's and the case's args); Fast and Compiler are set
+	seed     uint64          // the seed the case runs: the case's, or its plan's
+	plan     *host.Plan      // the case's parsed plan (Plan), nil when it has none
+	planNote host.PlanNote   // the case's plan note (host.ParsePlan): how a run of a plan older than this host writes differs; "" = none. runCases logs it before the case runs
 	// target is the registry name of the target whose flags parsed opts and
 	// whose scenario ran (the night's registry target, resolveCase's rt); it
 	// is the Header.Target of the case's trace. Empty only in a hand-built
@@ -437,13 +438,15 @@ func resolveCase(rt sim.Target, root string, k nightly.Case, role string) (*case
 	fs.SetOutput(io.Discard)
 	o, resolve := rt.Flags(fs)
 	if k.Plan != "" {
+		var note host.PlanNote
 		b, err := os.ReadFile(filepath.Join(root, k.Plan))
 		if err == nil {
-			c.plan, err = host.ParsePlan(b)
+			c.plan, note, err = host.ParsePlan(b)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", role, k.Name, err)
 		}
+		c.planNote = note // resolveCase has no log; runCases prints it before the case runs
 		// The plan's options first, the case's args on top, as raftsim -plan does.
 		if err := fs.Parse(c.plan.Args); err != nil {
 			return nil, fmt.Errorf("%s %s: plan args: %w", role, k.Name, err)
@@ -574,6 +577,11 @@ func (n *nightlyRun) runCases(ctx context.Context) {
 	}
 	if len(cases) == 0 {
 		return
+	}
+	for _, c := range cases {
+		if c.planNote != "" { // a stored plan older than this host writes: said once per case, before it runs
+			n.logf("%s %s: %s", c.role, c.Name, c.planNote)
+		}
 	}
 	t := &caseTarget{parent: ctx, wasm: n.wasm, cases: cases, bounds: nightBounds(cfg.SeedTimeout, cfg.Watchdog), runs: map[int]*caseRun{}}
 	spec := shard.Spec{Target: t, Identity: n.identity, A: 0, B: uint64(len(cases) - 1), Jobs: min(n.jobs, len(cases))}
@@ -889,7 +897,7 @@ func (n *nightlyRun) fileHits(ctx context.Context, db *nightly.DB) {
 			ok, viol, traceSHA, detail, confirmed := n.confirmOutcome(filepath.Join(f.dir, "trace.txt"))
 			if !ok {
 				rep.NonDeterministic = append(rep.NonDeterministic, nightly.NonDeterministic{Seed: f.seed, Detail: detail})
-				n.alarm("determinism break (P0, not a finding): seed %d failed in the sweep but did not replay twice to the same trace: %s", f.seed, detail)
+				n.alarm("determinism break (a top-priority simulator bug, not a finding): seed %d failed in the sweep but did not replay twice to the same trace: %s", f.seed, detail)
 				continue
 			}
 			h := nightly.Hit{Run: n.runID, Commit: rep.Upstream.Commit, GuestSHA: rep.Build.GuestSHA, Seed: f.seed, TraceSHA: traceSHA, Violations: checker.Texts(viol)}
@@ -1157,15 +1165,19 @@ func (n *nightlyRun) shrinkClass(rec *nightly.HitRecord, class, out string) (boo
 }
 
 // planKinds are the fault kinds of a plan, by its path under the run
-// directory (nil if it does not read).
+// directory (nil if it does not read). The plan is listed, not run, but its
+// note is logged as at every reader, so no ParsePlan caller drops it.
 func (n *nightlyRun) planKinds(rel string) []string {
 	b, err := os.ReadFile(filepath.Join(n.runDir, filepath.FromSlash(rel)))
 	if err != nil {
 		return nil
 	}
-	p, err := host.ParsePlan(b)
+	p, note, err := host.ParsePlan(b)
 	if err != nil {
 		return nil
+	}
+	if note != "" {
+		n.logf("%s: %s", rel, note)
 	}
 	var kinds []string
 	for _, f := range p.Faults {

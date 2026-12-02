@@ -14,7 +14,7 @@ import (
 	"go.escoza.com/mangosim/targets"
 )
 
-// shrinkStart writes the plan shrink starts from: seed 4's swarm draw under
+// shrinkStart writes the plan shrink starts from: seed 2's swarm draw under
 // the planted nosync bug (the same start TestShrinkPlanCommandLineBeatsPlanArgs
 // shrinks), with target as the plan's Target field ("" leaves it as
 // scenario.PlanFor wrote it). The plan needs the guest to draw; shrinking it
@@ -23,7 +23,7 @@ func shrinkStart(t *testing.T, dir, wasmPath string, wasm []byte, target string)
 	t.Helper()
 	base := sim.Defaults()
 	base.Swarm, base.Bugs, base.GOGC = true, "nosync", "400"
-	p, err := scenario.PlanFor(4, base, scenario.GuestOf(wasm))
+	p, err := scenario.PlanFor(2, base, scenario.GuestOf(wasm))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestShrinkTargetRaftMatchesNoFlag(t *testing.T) {
 	if !bytes.Equal(b1, b3) {
 		t.Fatalf("a plan with Target %q shrank differently from the same plan with an empty Target:\n%s\n%s", defaultTargetName, b1, b3)
 	}
-	p, err := host.ParsePlan(b3)
+	p, _, err := host.ParsePlan(b3)
 	if err != nil {
 		t.Fatal(err)
 	}

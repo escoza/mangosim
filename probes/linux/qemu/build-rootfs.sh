@@ -40,6 +40,7 @@ mkdir -p "$T/eprobe/bin" "$T/eprobe/mod/probes/linux/disk" "$T/usr/local/bin"
 (cd "$G" && CGO_ENABLED=0 go build -trimpath -o "$T/eprobe/bin/d2" ./probes/linux/disk/d2)
 (cd "$G" && CGO_ENABLED=0 go build -trimpath -o "$T/eprobe/bin/b5" ./probes/linux/disk/b5)
 (cd "$G" && CGO_ENABLED=0 go build -trimpath -o "$T/eprobe/bin/l1" ./probes/linux/disk/l1)
+(cd "$G" && CGO_ENABLED=0 go build -trimpath -o "$T/eprobe/bin/pageend" ./probes/linux/disk/pageend)
 (cd "$G" && CGO_ENABLED=0 go build -trimpath -o "$T/eprobe/bin/replay" ./probes/linux/disk/replay)
 cp "$G"/probes/linux/disk/*.sh "$T/eprobe/mod/probes/linux/disk/"
 if [ "${NET:-0}" = 1 ]; then

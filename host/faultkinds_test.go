@@ -111,7 +111,7 @@ func TestFaultKindsTable(t *testing.T) {
 	if TimedKinds()[0] != FPartition || tk[0] != "changed" {
 		t.Error("TimedKinds shares its slice with the caller")
 	}
-	for _, k := range []string{FDiskEIO, FDiskENOSPC, FNetDrop, FNetReset, FNetLoss, FUDPLoss, FUDPReorder, FUDPDup, FDiskPick, "no-such-kind", ""} {
+	for _, k := range []string{FDiskEIO, FDiskENOSPC, FNetDrop, FNetReset, FNetLoss, FUDPLoss, FUDPReorder, FUDPDup, FSYNDrop, FFINDrop, FDiskPick, "no-such-kind", ""} {
 		if IsDiskState(k) || IsWindow(k) || IsTimed(k) {
 			t.Errorf("%q: IsDiskState=%v IsWindow=%v IsTimed=%v, want all false", k, IsDiskState(k), IsWindow(k), IsTimed(k))
 		}

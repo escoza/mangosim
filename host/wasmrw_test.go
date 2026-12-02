@@ -31,9 +31,11 @@ import (
 )
 
 func TestRewriteGoWasmIdentity(t *testing.T) {
+	// The hand-built module has no Go function table: it goes through the
+	// name-section locator, the spin guest through the host's.
 	for i, wasm := range [][]byte{spinGuest(t), miniGoWasm()} {
 		label := []string{"spin", "miniGoWasm"}[i]
-		after, err := rewriteGoWasm(wasm)
+		after, err := []func([]byte) (*wasmInfo, error){rewriteUnwatched, rewriteByNames}[i](wasm)
 		if err != nil {
 			t.Fatalf("%s: rewriteGoWasm rejected a valid module: %v", label, err)
 		}
@@ -50,8 +52,9 @@ func TestRewriteGoWasmIdentity(t *testing.T) {
 	}
 }
 
-// rewriteErr calls rewriteGoWasm with a recover: a panic fails the test
-// naming label, and the error (nil or not) comes back to the caller.
+// rewriteErr calls rewriteByNames (the hand-built modules have no Go
+// function table) with a recover: a panic fails the test naming label, and
+// the error (nil or not) comes back to the caller.
 func rewriteErr(t *testing.T, wasm []byte, label string) error {
 	t.Helper()
 	var err error
@@ -61,7 +64,7 @@ func rewriteErr(t *testing.T, wasm []byte, label string) error {
 				t.Fatalf("%s: rewriteGoWasm panicked: %v", label, r)
 			}
 		}()
-		_, err = rewriteGoWasm(wasm)
+		_, err = rewriteByNames(wasm)
 	}()
 	return err
 }
@@ -101,7 +104,7 @@ func sectionCuts(wasm []byte) []int {
 
 func TestRewriteGoWasmTruncatedPrefixes(t *testing.T) {
 	wasm := spinGuest(t)
-	if _, err := rewriteGoWasm(wasm); err != nil {
+	if _, err := rewriteUnwatched(wasm); err != nil {
 		t.Fatalf("setup: whole module must rewrite: %v", err)
 	}
 	cutSet := map[int]bool{}
@@ -227,7 +230,7 @@ func miniGoWasm() []byte {
 
 func TestRewriteGoWasmValidHandBuilt(t *testing.T) {
 	wasm := miniGoWasm()
-	info, err := rewriteGoWasm(wasm)
+	info, err := rewriteByNames(wasm)
 	if err != nil {
 		t.Fatalf("rewriteGoWasm(valid hand-built module): %v", err)
 	}
@@ -706,7 +709,7 @@ func TestRewriteGoWasmSectionPayloadCuts(t *testing.T) {
 	}{{"defined-memory", propModule1()}, {"imported-memory", propModule2()}}
 	for _, mod := range mods {
 		full := assemble(mod.secs)
-		info, err := rewriteGoWasm(full)
+		info, err := rewriteByNames(full)
 		if err != nil {
 			t.Fatalf("%s: uncut module must rewrite: %v", mod.name, err)
 		}
@@ -730,7 +733,7 @@ func TestRewriteGoWasmSectionPayloadCuts(t *testing.T) {
 					// Only the name custom section can lose whole trailing
 					// subsections to a cut; the names it needs stay in
 					// subsection 1. What is accepted must still be valid.
-					info, _ := rewriteGoWasm(assemble(secs))
+					info, _ := rewriteByNames(assemble(secs))
 					if err := compilesUnderWazero(t, info.stripped); err != nil {
 						t.Fatalf("%s: accepted, but the stripped output does not compile: %v", label, err)
 					}
@@ -762,7 +765,7 @@ func TestRewriteGoWasmBoundaryValues(t *testing.T) {
 			{5, mem}, {7, uleb(0)}, {11, append(uleb(1), dataSeg(0, []byte{1, 2, 3, 4})...)},
 			{0, buildNameCustom(spinNames())},
 		})
-		info, err := rewriteGoWasm(w)
+		info, err := rewriteByNames(w)
 		if err != nil {
 			t.Fatalf("65536 pages (exactly the wasm maximum) must be accepted: %v", err)
 		}
@@ -776,7 +779,7 @@ func TestRewriteGoWasmBoundaryValues(t *testing.T) {
 			{5, memOnePage}, {7, uleb(0)}, {11, append(uleb(1), dataSeg(65532, []byte{9, 9, 9, 9})...)},
 			{0, buildNameCustom(spinNames())},
 		})
-		info, err := rewriteGoWasm(w)
+		info, err := rewriteByNames(w)
 		if err != nil {
 			t.Fatalf("a segment ending exactly at the end of memory must be accepted: %v", err)
 		}
@@ -789,7 +792,7 @@ func TestRewriteGoWasmBoundaryValues(t *testing.T) {
 			{5, memOnePage}, {7, uleb(0)}, {11, append(uleb(1), dataSeg(65536, nil)...)},
 			{0, buildNameCustom(spinNames())},
 		})
-		if _, err := rewriteGoWasm(w); err != nil {
+		if _, err := rewriteByNames(w); err != nil {
 			t.Fatalf("a zero-length segment at offset == memory size must be accepted: %v", err)
 		}
 	})
@@ -881,7 +884,7 @@ func TestRewriteGoWasmGuestsIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatalf("setup: origRewriteGoWasm: %v", err)
 			}
-			after, err := rewriteGoWasm(wasm)
+			after, err := rewriteUnwatched(wasm)
 			if err != nil {
 				t.Fatalf("rewriteGoWasm rejected a valid guest: %v", err)
 			}
@@ -1127,15 +1130,29 @@ func rewriteRecover(rewrite func([]byte) (*wasmInfo, error), wasm []byte) (info 
 // reorder or reword without touching any valid module's output.
 func TestRewriteGoWasmSplitIdentity(t *testing.T) {
 	cs := splitCorpus(t)
-	nErr := 0
+	nErr, nTab := 0, 0
+	spinImports := moduleTable(t, spinGuest(t)).info.numImportFns
 	for _, c := range cs {
 		want, wantErr := rewriteRecover(preSplitRewriteGoWasm, c.wasm)
 		if wantErr != nil && strings.HasPrefix(wantErr.Error(), "PANIC") {
 			t.Fatalf("%s: preSplitRewriteGoWasm panicked: %v", c.label, wantErr)
 		}
-		got, gotErr := rewriteRecover(rewriteGoWasm, c.wasm)
+		got, gotErr := rewriteRecover(rewriteByNames, c.wasm)
 		if (wantErr == nil) != (gotErr == nil) || (wantErr != nil && wantErr.Error() != gotErr.Error()) {
 			t.Fatalf("%s: error %v, want %v", c.label, gotErr, wantErr)
+		}
+		// The host's locator (the Go function table) on the same module:
+		// never a panic, and where both locators succeed on a module with
+		// the guest's imported-function count, the same rewrite. (A
+		// mutation that changes that count leaves the name section's
+		// absolute indices stale; the table's are imports + entry.)
+		tab, tabErr := rewriteRecover(rewriteUnwatched, c.wasm)
+		if tabErr != nil && strings.HasPrefix(tabErr.Error(), "PANIC") {
+			t.Fatalf("%s: rewriteGoWasm: %v", c.label, tabErr)
+		}
+		if tabErr == nil && gotErr == nil && tab.numImportFns == spinImports {
+			nTab++
+			sameRewriteOut(t, c.label+" (table vs names)", got, tab)
 		}
 		if wantErr != nil {
 			nErr++
@@ -1147,7 +1164,10 @@ func TestRewriteGoWasmSplitIdentity(t *testing.T) {
 	if nErr == 0 || nErr == len(cs) {
 		t.Fatalf("corpus of %d modules gave %d errors: want both outcomes", len(cs), nErr)
 	}
-	t.Logf("%d modules, %d rejected with the same error, %d accepted with the same output", len(cs), nErr, len(cs)-nErr)
+	if nTab == 0 {
+		t.Fatal("no module of the corpus rewrote by both locators")
+	}
+	t.Logf("%d modules, %d rejected with the same error, %d accepted with the same output, %d of them by the table too", len(cs), nErr, len(cs)-nErr, nTab)
 }
 
 // --- Byte-identity oracle: the pre-change code, frozen verbatim from

@@ -59,6 +59,7 @@ var tpDirSPDX = map[string]string{
 	"logrus":             "MIT",
 	"pebble":             "BSD-3-Clause",
 	"procfs":             "Apache-2.0",
+	"prometheus":         "Apache-2.0",
 	"ristretto":          "Apache-2.0",
 	"speakeasy":          "MIT",
 	"x-sys":              "BSD-3-Clause",

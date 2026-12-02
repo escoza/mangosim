@@ -102,7 +102,8 @@ func sweepCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	// Compile once before the workers start, so they do not all compile.
 	cacheBefore := countFiles(*cacheDir)
-	if err := host.Warm(wasm, o.Fast, comp); err != nil {
+	mod := host.Load(wasm) // the process's one hash of the module (host.ModuleHashes)
+	if err := host.WarmModule(mod, o.Fast, comp); err != nil {
 		return fail(err)
 	}
 	if *cacheDir != "" {
@@ -110,7 +111,7 @@ func sweepCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "warning: compile cache miss: compiled the guest and added %d entries to %s (the baked cache does not match this guest, wazero version or CPU features); every shard on this machine pays the compile\n", n, *cacheDir)
 		}
 	}
-	hdr := host.NewHeader(wasm, 0, nil, disk.Strict) // build identity only
+	hdr := host.NewModuleHeader(mod, 0, nil, disk.Strict) // build identity only
 	id := shard.Identity{Image: *imageDigest, GuestSHA256: hdr.GuestSHA256, Host: hdr.Host, Go: hdr.Go}
 	runner := tgt.Seed(sim.SeedSpec{Wasm: wasm, O: *o, NoRelax: *noRelax, Bounds: *bounds})
 	spec := shard.Spec{Target: runner, Identity: id, A: a, B: b, Jobs: *jobs}

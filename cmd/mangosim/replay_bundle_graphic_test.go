@@ -177,11 +177,11 @@ func TestReplayBundleGraphicFields(t *testing.T) {
 		})
 	}
 
-	h, _, err := host.ParseTraceFile([]byte(mustRead(t, filepath.Join(dir, bundleName(roleTrace)))))
+	h, _, err := host.ReadTraceFile([]byte(mustRead(t, filepath.Join(dir, bundleName(roleTrace)))), host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Header fields host.ParseTraceFile checks itself, with the refusal it
+	// Header fields host.ReadTraceFile checks itself, with the refusal it
 	// prints (the value %q-quoted).
 	parserRefuses := map[string]string{
 		"disk":         "bad trace header (written by another mangosim?): unknown disk model ",

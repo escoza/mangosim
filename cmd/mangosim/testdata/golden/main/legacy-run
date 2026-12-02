@@ -1,6 +1,6 @@
 exit 0
 --- stdout
-seed=1 trace_sha256=326a843c831bf1e4b010df86a16f9f8d19fa75a752bd37dbabbc2d65d1c43f8b lines=188 steps=148 events=128 virt=2s wall=WALL compile=WALL diverged=true
+seed=1 trace_sha256=33b9350aba11802497ebfa19c532e959559f24a6fb7939111db0c54a72dad524 lines=187 steps=148 events=128 virt=2s wall=WALL compile=WALL diverged=true
   n0 FINAL 
   n1 FINAL 
   n2 FINAL 

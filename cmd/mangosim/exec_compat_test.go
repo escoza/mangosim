@@ -316,7 +316,7 @@ func TestExecWarnsStaleEnv(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		h, _, err := host.ParseTraceFile(tb)
+		h, _, err := host.ReadTraceFile(tb, host.TraceForView)
 		if err != nil || h.Exec["compat"] != wantCompat || (h.Exec["compat_stale"] == "true") != stale {
 			t.Errorf("%s: header exec %v (%v), want compat %q, compat_stale %v", name, h.Exec, err, wantCompat, stale)
 		}

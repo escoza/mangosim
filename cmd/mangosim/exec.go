@@ -11,6 +11,7 @@ package main
 // summary, writes a report, and exits honestly (exitHelp).
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -42,14 +43,20 @@ type execRecord struct {
 	Baseline       string `json:"baseline,omitempty"`    // class of the faults-off re-run (attribute); "" when none was made
 	Tag            string `json:"tag,omitempty"`         // tagFaultSurfaced when the injected fault surfaced in the guest's output; "" otherwise
 	PlanReplay     string `json:"plan_replay,omitempty"` // the shell command that re-runs the seed under MANGOSIM_PLAN; "" when there is no plan
-	// out is the run's output, kept for the report. A record holds nothing
-	// else of its run: a *host.Result's Disks reach the run's Sim (the
+	// Emulated is the fixed tables this run's guest read (host.Result.Emulated):
+	// "rlimit" for a getrlimit or setrlimit, "uname" for a uname. nil = none.
+	Emulated []string `json:"emulated,omitempty"`
+	// A record holds nothing else of its run: a *host.Result's Disks reach the run's Sim (the
 	// disks' Clock), and with it the decoded wasm module, so records that
 	// held one kept every run's host alive until the report (about 10 MB a
 	// run for golang.org/x/time/rate; 20 seeds of its 37 tests were
 	// OOM-killed). TestExecRunsReleased checks a record keeps no run's
 	// *host.Result, the faults-off baseline re-run's included.
-	out []string
+	out []string // the run's output as plain go test -v prints it (guestOut.plain), for the report
+	// rawOut is the same output as written, for the go test -json print
+	// (execPlan.json). Its lines sit behind a func, so fmt prints an
+	// address and not the marker bytes (TestGuestOutNoMarkerBytes).
+	rawOut guestOut
 }
 
 type execTest struct {
@@ -60,6 +67,9 @@ type execTest struct {
 	Failing []uint64     `json:"failing_seeds,omitempty"` // the seeds of its fail and fault-fail records, in seed order
 	Replay  string       `json:"replay,omitempty"`        // a failing seed's replay command, else the first seed's that has one; "" when none
 	Seeds   []execRecord `json:"seeds"`                   // one record per (test, seed), in seed order
+	// Emulated is the fixed tables any of the seeds' guests read: the union
+	// of the seeds' emulated, sorted, each once. nil = none.
+	Emulated []string `json:"emulated,omitempty"`
 }
 
 type execReport struct {
@@ -71,7 +81,7 @@ type execReport struct {
 	// not Dir (a -trimpath binary), else "".
 	GuestDir    string `json:"guest_dir,omitempty"`
 	ZoneinfoSHA string `json:"zoneinfo_sha256,omitempty"` // sha256 of the zoneinfo file copied into the snapshot; "" when none
-	zoneSrc     string // the zoneinfo database's path on the host; "" when none
+	zoneSrc     string // the zoneinfo database's absolute path on the host (execZoneinfo); "" when none
 	pkgRel      string // Package's directory relative to the module root, "." for the root
 	zoneGuest   string // the zoneinfo database's path the guest sees; "" when none
 	Host        string `json:"host"`                  // host version the run ran on (host.HostVersion)
@@ -130,13 +140,28 @@ func execMain(args []string, getenv func(string) string, stdout, stderr io.Write
 }
 
 // execSteps runs the steps of execMain after the help and replay forms; an
-// error is a runner error (exit 2).
+// error is a runner error (exit 2). The process's Compiler comes from
+// MANGOSIM_CACHE (compilerForEnv, the sim.Run rule), and the guest's first
+// compile is made before the first run of either path (execFirstCompile).
+// compilerForEnv's warning is held (heldWarn) through execPrepare, which
+// drops it on a refused test binary (heldWarn.refuse), so that one prints
+// its refusal alone (TestExecRefusesNonWasm); on every other exit of
+// execPrepare, error or not, heldWarn.flush prints it first.
 func execSteps(args []string, getenv func(string) string, stdout, stderr io.Writer) (int, error) {
-	x, err := execPrepare(args, getenv, stderr)
+	held := &heldWarn{w: stderr}
+	comp, err := compilerForEnv(getenv, &held.buf)
+	if err != nil {
+		return 0, err
+	}
+	x, err := execPrepare(args, getenv, held, comp)
+	held.flush()
 	if err != nil {
 		return 0, err
 	}
 	if x.list != "" {
+		if err := x.firstCompile(stderr); err != nil {
+			return 0, err
+		}
 		return x.userList(stdout)
 	}
 	// Every refusal is above (R22): only a run that goes ahead writes the
@@ -156,9 +181,21 @@ func execSteps(args []string, getenv func(string) string, stdout, stderr io.Writ
 	if why := packageUnsupported(x.wasm); why != "" {
 		return x.unsupported(why, stdout)
 	}
+	if err := x.firstCompile(stderr); err != nil {
+		return 0, err
+	}
 	tests, err := x.listTests(stderr)
 	if err != nil {
 		return 0, err
+	}
+	// The module has loaded: compiled (firstCompile), and in the per-test
+	// mode run once to list its tests. Only now is "the same results,
+	// several times slower" true of what is left, so the not-fast warning
+	// (planGuest) is said here and nowhere earlier: a file with the wasm
+	// magic that is no test binary compiles or not, and fails before this
+	// point with its own error alone (TestExecNotFastSaidOnceLoaded).
+	if x.notFast != "" {
+		fmt.Fprintf(stderr, execNotFastWarning, x.notFast)
 	}
 	recs, err := x.runTests(tests)
 	if err != nil {
@@ -172,19 +209,60 @@ func execSteps(args []string, getenv func(string) string, stdout, stderr io.Writ
 type execPlan struct {
 	o        *execOpts       // the options (MANGOSIM_*), o.out resolved by execOutDir
 	wasm     []byte          // the test binary
+	mod      *host.Module    // wasm loaded once (host.Load): its sum for the report, and what every run and the first compile take; never hashed again
 	name     string          // its path as given (args[0])
 	trimmed  bool            // built with -trimpath (wasmTrimpath)
 	guestDir string          // the package directory as the guest sees it
 	zoneinfo string          // the time zone database's host path, "" if none
 	env      []string        // the guest's environment
-	fast     bool            // host.CanFast(wasm)
+	comp     *host.Compiler  // the Compiler of every run and of the first compile (compilerForEnv: MANGOSIM_CACHE; never nil, execHostConfig refuses nil)
+	fast     bool            // comp.CanFast(wasm)
+	notFast  string          // why the binary cannot take the fast path (Compiler.FastErr, planGuest); "" when fast. execSteps says it (execNotFastWarning) once the module has loaded
+	marks    errMarks        // guestErrMarks(wasm): its testing marks a t.Error line with ^O under -test.v=test2json; false = the plain rule (any test log line before the memory cap is a fail)
 	imp      map[string]bool // the binary's import names (fastImportNames)
 	argv0    string          // the guest's argv[0] (execSelf)
 	files    []host.File     // the disk: the package snapshot, plus the binary for os/exec
 	base     []string        // the test flags every run gets (execArgs)
 	userRun  string          // -test.run, "" if none
 	verbose  bool            // -test.v: print the output of passing tests too
+	json     bool            // go test -json asked for -test.v=test2json: print the guest's framed lines as written, which its test2json reads; false = print them plain
 	list     string          // -test.list, "" if none
 	rep      *execReport     // the report, filled as the run goes
 	wasmCopy string          // the copy of the binary in o.out that replays run; set before any test runs
+}
+
+// heldWarn is the stderr of execPrepare (execSteps): it writes to w, but
+// first prints what buf holds, a warning (compilerForEnv's) that must not
+// reach stderr on its own.
+type heldWarn struct {
+	w   io.Writer    // the process's stderr
+	buf bytes.Buffer // the held warning, empty once flushed or dropped
+}
+
+// flush prints the held warning. It is the one place a held warning reaches
+// stderr, and it holds the rule of every exit of execPrepare: the warnings
+// earned so far print in the order they were earned, the held one first, and
+// then the error, if any (execMain prints it). The one exception is a
+// refusal of the binary itself (refuse), which drops the held warning so the
+// refusal prints alone (TestExecWarnOrder, TestExecRefusesNonWasm).
+func (h *heldWarn) flush() {
+	if h.buf.Len() > 0 {
+		_, _ = h.w.Write(h.buf.Bytes())
+		h.buf.Reset()
+	}
+}
+
+// refuse is err, with the held warning dropped: execPrepare's refusals of the
+// test binary (readWasm, execEnvModule) return through it, so a binary that
+// cannot run prints its refusal alone and no warning of the run it never was.
+func (h *heldWarn) refuse(err error) error {
+	h.buf.Reset()
+	return err
+}
+
+// Write prints the held warning, then p: the first warning printed after the
+// binary is accepted brings the held one out ahead of it.
+func (h *heldWarn) Write(p []byte) (int, error) {
+	h.flush()
+	return h.w.Write(p)
 }

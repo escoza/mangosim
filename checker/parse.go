@@ -66,23 +66,25 @@ func why(tabs ...string) string {
 // parsed is the parse of one raft trace: the derived tables the checks
 // read, and the parse's own state.
 type parsed struct {
-	rep          *Report             // the report the parse fills (Unreadable, counters, in-line violations)
-	t            taint               // the tables a refused line may have left incomplete
-	am           *amnesia            // amnesiac boots, for the violation tags
-	ops          map[int]*Op         // client op by id
-	opTaint      map[int]string      // op id -> the first refused H line that names it (SPEC.md invariant 22): the op's joins are undecided
-	idxTaint     map[uint64]string   // log index -> the first refused APPLY line that names it (SPEC.md invariant 22): the joins at that index are undecided
-	anyIdx       string              // the first refused line that names no index (one trace.Parse refuses, whatever it holds, or a refused APPLY whose index is at no known field or does not parse), "" = none: the joins at every index are undecided
-	order        []int               // op ids in invocation order
-	applies      map[uint64]apply    // first APPLY per log index
-	appends      map[[2]uint64]apply // first APPEND per (index, term)
-	chains       map[uint64]apply    // first CHAIN head per index
-	seenConflict map[[2]uint64]bool  // (index, term) already reported as a log matching conflict
-	leaderAt     map[uint64]int64    // raft term -> virtual ns of rep.Leaders[term]'s LEADER line
-	dumps        []*Dump             // every DUMP block, in trace order
-	cur          map[int]*Dump       // the open DUMP block per node; nil = none
-	last         int64               // virtual ns of the last guest line
-	dumpAsked    bool                // the client printed a DUMPREQ line: it asked the servers for their final logs (raftguest/workload)
+	rep           *Report             // the report the parse fills (Unreadable, counters, in-line violations)
+	t             taint               // the tables a refused line may have left incomplete
+	am            *amnesia            // amnesiac boots, for the violation tags
+	ops           map[int]*Op         // client op by id
+	opTaint       map[int]string      // op id -> the first refused H line that names it (SPEC.md invariant 22): the op's joins are undecided
+	idxTaint      map[uint64]string   // log index -> the first refused APPLY line that names it (SPEC.md invariant 22): the joins at that index are undecided
+	anyIdx        string              // the first refused line that names no index (one trace.Parse refuses, whatever it holds, or a refused APPLY whose index is at no known field or does not parse), "" = none: the joins at every index are undecided
+	order         []int               // op ids in invocation order
+	applies       map[uint64]apply    // first APPLY per log index
+	appends       map[[2]uint64]apply // first APPEND per (index, term)
+	applyBound    map[uint64]uint64   // log index -> maxAppendTerm at its first APPLY: the rule "leader completeness" bound B, the highest APPEND term the trace shows before that APPLY; absent = the index was never applied
+	chains        map[uint64]apply    // first CHAIN head per index
+	seenConflict  map[[2]uint64]bool  // (index, term) already reported as a log matching conflict
+	leaderAt      map[uint64]int64    // raft term -> virtual ns of rep.Leaders[term]'s LEADER line
+	dumps         []*Dump             // every DUMP block, in trace order
+	cur           map[int]*Dump       // the open DUMP block per node; nil = none
+	last          int64               // virtual ns of the last guest line
+	dumpAsked     bool                // the client printed a DUMPREQ line: it asked the servers for their final logs (raftguest/workload)
+	maxAppendTerm uint64              // the highest term of the APPEND lines parsed so far (count of terms, running; a refused APPEND does not raise it); 0 = no APPEND parsed
 }
 
 // viol raises a raft safety or client-history violation whose evidence is
@@ -98,7 +100,7 @@ var raftVerb = map[string]bool{"H": true, "LEADER": true, "APPEND": true, "APPLY
 // parseTrace reads every line of trace into the derived tables.
 func parseTrace(trace []byte, servers int, rep *Report) *parsed {
 	p := &parsed{rep: rep, am: newAmnesia(servers), ops: map[int]*Op{}, opTaint: map[int]string{}, idxTaint: map[uint64]string{},
-		applies: map[uint64]apply{}, appends: map[[2]uint64]apply{}, chains: map[uint64]apply{},
+		applies: map[uint64]apply{}, appends: map[[2]uint64]apply{}, applyBound: map[uint64]uint64{}, chains: map[uint64]apply{},
 		seenConflict: map[[2]uint64]bool{}, leaderAt: map[uint64]int64{}, cur: map[int]*Dump{}}
 	for _, line := range strings.Split(string(trace), "\n") {
 		pre, msg, guest, ok, hasBar := splitGuest(line)
@@ -435,6 +437,9 @@ func (p *parsed) parseEntry(f []string, line, who string, t int64) {
 			refuse("server line with a malformed entry hash")
 			return
 		}
+		// Every parsed APPEND raises the running maximum that the first
+		// APPLY of an index records as its bound (checkLeaderCompleteness).
+		p.maxAppendTerm = max(p.maxAppendTerm, term)
 		key := [2]uint64{idx, term}
 		a := apply{term, f[3] + "/" + f[4], who, t}
 		if prev, ok := p.appends[key]; !ok {
@@ -458,6 +463,7 @@ func (p *parsed) parseEntry(f []string, line, who string, t int64) {
 		a := apply{term, f[3], who, t}
 		if prev, ok := p.applies[idx]; !ok {
 			p.applies[idx] = a
+			p.applyBound[idx] = p.maxAppendTerm // the first APPLY fixes the bound; a later APPLY never moves it
 		} else if prev.term != a.term || prev.hash != a.hash {
 			p.viol([]ref{whoRef(prev.who, prev.t), whoRef(who, t)}, "state machine safety: index %d applied as (t%d,%s) by %s and (t%d,%s) by %s",
 				idx, prev.term, prev.hash, prev.who, a.term, a.hash, a.who)

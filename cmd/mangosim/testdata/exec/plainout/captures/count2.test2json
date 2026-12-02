@@ -1,0 +1,389 @@
+testmain: before
+=== RUN   TestFlat
+=== ATTR  TestFlat kind plainout
+    plainout_test.go:32: raw ctrl-O: and raw esc: and raw ctrl-V: end
+    plainout_test.go:33: second
+--- PASS: TestFlat (0.00s)
+=== NAME  
+=== RUN   TestErr
+    plainout_test.go:37: plain error
+        second line
+--- FAIL: TestErr (0.00s)
+=== NAME  
+=== RUN   TestSiblings
+    plainout_test.go:43: parent before
+=== RUN   TestSiblings/a
+    plainout_test.go:44: in a
+--- PASS: TestSiblings/a (0.00s)
+=== NAME  TestSiblings
+=== RUN   TestSiblings/b_fails
+    plainout_test.go:45: b fails
+        with two lines
+--- FAIL: TestSiblings/b_fails (0.00s)
+=== NAME  TestSiblings
+    plainout_test.go:46: parent between
+=== RUN   TestSiblings/c
+=== RUN   TestSiblings/c/deep
+    plainout_test.go:48: deep log
+--- PASS: TestSiblings/c/deep (0.00s)
+=== NAME  TestSiblings/c
+--- PASS: TestSiblings/c (0.00s)
+=== NAME  TestSiblings
+    plainout_test.go:50: parent after
+--- FAIL: TestSiblings (0.00s)
+=== NAME  
+=== RUN   TestDeep
+    plainout_test.go:56: level 1 before
+=== RUN   TestDeep/l2
+    plainout_test.go:58: level 2 before
+=== RUN   TestDeep/l2/l3
+    plainout_test.go:60: level 3 before
+=== RUN   TestDeep/l2/l3/l4
+    plainout_test.go:61: level 4 log
+--- PASS: TestDeep/l2/l3/l4 (0.00s)
+=== NAME  TestDeep/l2/l3
+    plainout_test.go:62: level 3 after
+--- PASS: TestDeep/l2/l3 (0.00s)
+=== NAME  TestDeep/l2
+    plainout_test.go:64: level 2 fails after its children
+--- FAIL: TestDeep/l2 (0.00s)
+=== NAME  TestDeep
+    plainout_test.go:66: level 1 after
+--- FAIL: TestDeep (0.00s)
+=== NAME  
+=== RUN   TestSkips
+=== RUN   TestSkips/skipped_sub
+    plainout_test.go:71: sub skip reason
+--- SKIP: TestSkips/skipped_sub (0.00s)
+=== NAME  TestSkips
+=== RUN   TestSkips/runs
+    plainout_test.go:72: ran
+--- PASS: TestSkips/runs (0.00s)
+=== NAME  TestSkips
+--- PASS: TestSkips (0.00s)
+=== NAME  
+=== RUN   TestSkipTop
+    plainout_test.go:76: top skip reason
+--- SKIP: TestSkipTop (0.00s)
+=== NAME  
+=== RUN   TestFatal
+=== RUN   TestFatal/fatal
+    plainout_test.go:81: before the fatal
+    plainout_test.go:82: fatal here
+--- FAIL: TestFatal/fatal (0.00s)
+=== NAME  TestFatal
+=== RUN   TestFatal/after
+    plainout_test.go:84: after the fatal sibling
+--- PASS: TestFatal/after (0.00s)
+=== NAME  TestFatal
+--- FAIL: TestFatal (0.00s)
+=== NAME  
+=== RUN   TestCleanup
+=== RUN   TestCleanup/sub
+    plainout_test.go:93: sub body
+    plainout_test.go:92: sub cleanup
+--- PASS: TestCleanup/sub (0.00s)
+=== NAME  TestCleanup
+    plainout_test.go:90: top cleanup
+--- PASS: TestCleanup (0.00s)
+=== NAME  
+=== RUN   TestParallel
+    plainout_test.go:101: parent before
+=== RUN   TestParallel/a
+=== RUN   TestParallel/a/p
+    plainout_test.go:105: p before the pause
+=== PAUSE TestParallel/a/p
+=== NAME  TestParallel/a
+    plainout_test.go:109: a after its parallel child paused
+=== CONT  TestParallel/a/p
+    plainout_test.go:107: p after the cont
+--- PASS: TestParallel/a/p (0.00s)
+--- PASS: TestParallel/a (0.00s)
+=== NAME  TestParallel
+=== RUN   TestParallel/b
+=== RUN   TestParallel/b/p
+    plainout_test.go:105: p before the pause
+=== PAUSE TestParallel/b/p
+=== NAME  TestParallel/b
+    plainout_test.go:109: b after its parallel child paused
+=== CONT  TestParallel/b/p
+    plainout_test.go:107: p after the cont
+--- PASS: TestParallel/b/p (0.00s)
+--- PASS: TestParallel/b (0.00s)
+=== NAME  TestParallel
+    plainout_test.go:112: parent after
+--- PASS: TestParallel (0.00s)
+=== NAME  
+=== RUN   TestTopParallel
+    plainout_test.go:118: top before the pause
+=== PAUSE TestTopParallel
+=== NAME  
+=== RUN   TestSlashFlatFirst
+=== RUN   TestSlashFlatFirst/a/b
+    plainout_test.go:130: flat a/b
+--- PASS: TestSlashFlatFirst/a/b (0.00s)
+=== NAME  TestSlashFlatFirst
+=== RUN   TestSlashFlatFirst/a
+=== RUN   TestSlashFlatFirst/a/b#01
+    plainout_test.go:132: nested a/b
+--- PASS: TestSlashFlatFirst/a/b#01 (0.00s)
+=== NAME  TestSlashFlatFirst/a
+--- PASS: TestSlashFlatFirst/a (0.00s)
+=== NAME  TestSlashFlatFirst
+--- PASS: TestSlashFlatFirst (0.00s)
+=== NAME  
+=== RUN   TestSlashNestedFirst
+=== RUN   TestSlashNestedFirst/a
+=== RUN   TestSlashNestedFirst/a/b
+    plainout_test.go:138: nested a/b
+--- PASS: TestSlashNestedFirst/a/b (0.00s)
+=== NAME  TestSlashNestedFirst/a
+--- PASS: TestSlashNestedFirst/a (0.00s)
+=== NAME  TestSlashNestedFirst
+=== RUN   TestSlashNestedFirst/a/b#01
+    plainout_test.go:140: flat a/b
+--- PASS: TestSlashNestedFirst/a/b#01 (0.00s)
+=== NAME  TestSlashNestedFirst
+--- PASS: TestSlashNestedFirst (0.00s)
+=== NAME  
+=== RUN   TestDup
+=== RUN   TestDup/dup
+    plainout_test.go:145: first dup
+--- PASS: TestDup/dup (0.00s)
+=== NAME  TestDup
+=== RUN   TestDup/dup#01
+    plainout_test.go:146: second dup
+--- PASS: TestDup/dup#01 (0.00s)
+=== NAME  TestDup
+--- PASS: TestDup (0.00s)
+=== NAME  
+=== RUN   TestRaw
+raw between subtests
+=== RUN   TestRaw/x
+raw partial     plainout_test.go:157: after the partial
+raw before the verdict--- PASS: TestRaw/x (0.00s)
+=== NAME  TestRaw
+raw    four spaces inside, not at the start
+=== RUN   TestRaw/y
+    plainout_test.go:161: in y
+--- PASS: TestRaw/y (0.00s)
+=== NAME  TestRaw
+raw ansi [31m red [0m end
+--- PASS: TestRaw (0.00s)
+=== NAME  
+=== RUN   TestMarkers
+    plainout_test.go:168: ctrl-O: ctrl-V: ctrl-N: esc: end
+    plainout_test.go:169: ansi [31m red [0m end
+    plainout_test.go:170: err with markers  and
+         a second line
+--- FAIL: TestMarkers (0.00s)
+=== NAME  
+=== RUN   TestCountNames
+=== RUN   TestCountNames/iter1
+    plainout_test.go:252: iteration 1
+--- PASS: TestCountNames/iter1 (0.00s)
+=== NAME  TestCountNames
+--- PASS: TestCountNames (0.00s)
+=== NAME  
+=== CONT  TestTopParallel
+    plainout_test.go:120: top after the cont
+=== RUN   TestTopParallel/sub
+    plainout_test.go:121: sub of a parallel top
+--- PASS: TestTopParallel/sub (0.00s)
+=== NAME  TestTopParallel
+--- PASS: TestTopParallel (0.00s)
+=== RUN   TestFlat
+=== ATTR  TestFlat kind plainout
+    plainout_test.go:32: raw ctrl-O: and raw esc: and raw ctrl-V: end
+    plainout_test.go:33: second
+--- PASS: TestFlat (0.00s)
+=== NAME  
+=== RUN   TestErr
+    plainout_test.go:37: plain error
+        second line
+--- FAIL: TestErr (0.00s)
+=== NAME  
+=== RUN   TestSiblings
+    plainout_test.go:43: parent before
+=== RUN   TestSiblings/a
+    plainout_test.go:44: in a
+--- PASS: TestSiblings/a (0.00s)
+=== NAME  TestSiblings
+=== RUN   TestSiblings/b_fails
+    plainout_test.go:45: b fails
+        with two lines
+--- FAIL: TestSiblings/b_fails (0.00s)
+=== NAME  TestSiblings
+    plainout_test.go:46: parent between
+=== RUN   TestSiblings/c
+=== RUN   TestSiblings/c/deep
+    plainout_test.go:48: deep log
+--- PASS: TestSiblings/c/deep (0.00s)
+=== NAME  TestSiblings/c
+--- PASS: TestSiblings/c (0.00s)
+=== NAME  TestSiblings
+    plainout_test.go:50: parent after
+--- FAIL: TestSiblings (0.00s)
+=== NAME  
+=== RUN   TestDeep
+    plainout_test.go:56: level 1 before
+=== RUN   TestDeep/l2
+    plainout_test.go:58: level 2 before
+=== RUN   TestDeep/l2/l3
+    plainout_test.go:60: level 3 before
+=== RUN   TestDeep/l2/l3/l4
+    plainout_test.go:61: level 4 log
+--- PASS: TestDeep/l2/l3/l4 (0.00s)
+=== NAME  TestDeep/l2/l3
+    plainout_test.go:62: level 3 after
+--- PASS: TestDeep/l2/l3 (0.00s)
+=== NAME  TestDeep/l2
+    plainout_test.go:64: level 2 fails after its children
+--- FAIL: TestDeep/l2 (0.00s)
+=== NAME  TestDeep
+    plainout_test.go:66: level 1 after
+--- FAIL: TestDeep (0.00s)
+=== NAME  
+=== RUN   TestSkips
+=== RUN   TestSkips/skipped_sub
+    plainout_test.go:71: sub skip reason
+--- SKIP: TestSkips/skipped_sub (0.00s)
+=== NAME  TestSkips
+=== RUN   TestSkips/runs
+    plainout_test.go:72: ran
+--- PASS: TestSkips/runs (0.00s)
+=== NAME  TestSkips
+--- PASS: TestSkips (0.00s)
+=== NAME  
+=== RUN   TestSkipTop
+    plainout_test.go:76: top skip reason
+--- SKIP: TestSkipTop (0.00s)
+=== NAME  
+=== RUN   TestFatal
+=== RUN   TestFatal/fatal
+    plainout_test.go:81: before the fatal
+    plainout_test.go:82: fatal here
+--- FAIL: TestFatal/fatal (0.00s)
+=== NAME  TestFatal
+=== RUN   TestFatal/after
+    plainout_test.go:84: after the fatal sibling
+--- PASS: TestFatal/after (0.00s)
+=== NAME  TestFatal
+--- FAIL: TestFatal (0.00s)
+=== NAME  
+=== RUN   TestCleanup
+=== RUN   TestCleanup/sub
+    plainout_test.go:93: sub body
+    plainout_test.go:92: sub cleanup
+--- PASS: TestCleanup/sub (0.00s)
+=== NAME  TestCleanup
+    plainout_test.go:90: top cleanup
+--- PASS: TestCleanup (0.00s)
+=== NAME  
+=== RUN   TestParallel
+    plainout_test.go:101: parent before
+=== RUN   TestParallel/a
+=== RUN   TestParallel/a/p
+    plainout_test.go:105: p before the pause
+=== PAUSE TestParallel/a/p
+=== NAME  TestParallel/a
+    plainout_test.go:109: a after its parallel child paused
+=== CONT  TestParallel/a/p
+    plainout_test.go:107: p after the cont
+--- PASS: TestParallel/a/p (0.00s)
+--- PASS: TestParallel/a (0.00s)
+=== NAME  TestParallel
+=== RUN   TestParallel/b
+=== RUN   TestParallel/b/p
+    plainout_test.go:105: p before the pause
+=== PAUSE TestParallel/b/p
+=== NAME  TestParallel/b
+    plainout_test.go:109: b after its parallel child paused
+=== CONT  TestParallel/b/p
+    plainout_test.go:107: p after the cont
+--- PASS: TestParallel/b/p (0.00s)
+--- PASS: TestParallel/b (0.00s)
+=== NAME  TestParallel
+    plainout_test.go:112: parent after
+--- PASS: TestParallel (0.00s)
+=== NAME  
+=== RUN   TestTopParallel
+    plainout_test.go:118: top before the pause
+=== PAUSE TestTopParallel
+=== NAME  
+=== RUN   TestSlashFlatFirst
+=== RUN   TestSlashFlatFirst/a/b
+    plainout_test.go:130: flat a/b
+--- PASS: TestSlashFlatFirst/a/b (0.00s)
+=== NAME  TestSlashFlatFirst
+=== RUN   TestSlashFlatFirst/a
+=== RUN   TestSlashFlatFirst/a/b#01
+    plainout_test.go:132: nested a/b
+--- PASS: TestSlashFlatFirst/a/b#01 (0.00s)
+=== NAME  TestSlashFlatFirst/a
+--- PASS: TestSlashFlatFirst/a (0.00s)
+=== NAME  TestSlashFlatFirst
+--- PASS: TestSlashFlatFirst (0.00s)
+=== NAME  
+=== RUN   TestSlashNestedFirst
+=== RUN   TestSlashNestedFirst/a
+=== RUN   TestSlashNestedFirst/a/b
+    plainout_test.go:138: nested a/b
+--- PASS: TestSlashNestedFirst/a/b (0.00s)
+=== NAME  TestSlashNestedFirst/a
+--- PASS: TestSlashNestedFirst/a (0.00s)
+=== NAME  TestSlashNestedFirst
+=== RUN   TestSlashNestedFirst/a/b#01
+    plainout_test.go:140: flat a/b
+--- PASS: TestSlashNestedFirst/a/b#01 (0.00s)
+=== NAME  TestSlashNestedFirst
+--- PASS: TestSlashNestedFirst (0.00s)
+=== NAME  
+=== RUN   TestDup
+=== RUN   TestDup/dup
+    plainout_test.go:145: first dup
+--- PASS: TestDup/dup (0.00s)
+=== NAME  TestDup
+=== RUN   TestDup/dup#01
+    plainout_test.go:146: second dup
+--- PASS: TestDup/dup#01 (0.00s)
+=== NAME  TestDup
+--- PASS: TestDup (0.00s)
+=== NAME  
+=== RUN   TestRaw
+raw between subtests
+=== RUN   TestRaw/x
+raw partial     plainout_test.go:157: after the partial
+raw before the verdict--- PASS: TestRaw/x (0.00s)
+=== NAME  TestRaw
+raw    four spaces inside, not at the start
+=== RUN   TestRaw/y
+    plainout_test.go:161: in y
+--- PASS: TestRaw/y (0.00s)
+=== NAME  TestRaw
+raw ansi [31m red [0m end
+--- PASS: TestRaw (0.00s)
+=== NAME  
+=== RUN   TestMarkers
+    plainout_test.go:168: ctrl-O: ctrl-V: ctrl-N: esc: end
+    plainout_test.go:169: ansi [31m red [0m end
+    plainout_test.go:170: err with markers  and
+         a second line
+--- FAIL: TestMarkers (0.00s)
+=== NAME  
+=== RUN   TestCountNames
+=== RUN   TestCountNames/iter2
+    plainout_test.go:252: iteration 2
+--- PASS: TestCountNames/iter2 (0.00s)
+=== NAME  TestCountNames
+--- PASS: TestCountNames (0.00s)
+=== NAME  
+=== CONT  TestTopParallel
+    plainout_test.go:120: top after the cont
+=== RUN   TestTopParallel/sub
+    plainout_test.go:121: sub of a parallel top
+--- PASS: TestTopParallel/sub (0.00s)
+=== NAME  TestTopParallel
+--- PASS: TestTopParallel (0.00s)
+FAIL
+testmain: after

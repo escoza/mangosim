@@ -61,11 +61,18 @@ func shapeBase() []shapeLine {
 		{2.7, "n3.0", "H inv 6 1 put k2 0.4 n0", "vviivssn", false},
 		{2.71, "n0.0", "APPLY 7 2 " + CmdHash("k2", "0.4"), "vuux", false},
 		{2.72, "n3.0", "H ok 6 7 -", "vviuv", true},
-		{19, "n0.0", "DUMP first=5 last=5 commit=5 applied=5 snap=0 term=2 state=Leader", "vKKKKKKS", true},
+		// The final logs hold 5..7, both acked puts' indices: a log that
+		// lacked index 7 is "acked write lost everywhere" (checkAckedEverywhere),
+		// and this base must read clean.
+		{19, "n0.0", "DUMP first=5 last=7 commit=7 applied=7 snap=0 term=2 state=Leader", "vKKKKKKS", true},
 		{19, "n0.0", "LOG 5 2 0 " + h, "vuuux", false},
+		{19, "n0.0", "LOG 6 2 1 " + head[:8], "vuuux", false},
+		{19, "n0.0", "LOG 7 2 0 " + CmdHash("k2", "0.4"), "vuuux", false},
 		{19, "n0.0", `FSM {"k0":"0.1"}`, "vs*", false},
-		{19, "n1.0", "DUMP first=5 last=5 commit=5 applied=5 snap=0 term=2", "vKKKKKK", false},
+		{19, "n1.0", "DUMP first=5 last=7 commit=7 applied=7 snap=0 term=2", "vKKKKKK", false},
 		{19, "n1.0", "LOG 5 2 0 " + h, "vuuux", false},
+		{19, "n1.0", "LOG 6 2 1 " + head[:8], "vuuux", false},
+		{19, "n1.0", "LOG 7 2 0 " + CmdHash("k2", "0.4"), "vuuux", false},
 		{19, "n1.0", "FSM height=5 head=" + head, "vs*", false},
 	}
 }

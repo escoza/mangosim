@@ -70,6 +70,13 @@ type Result struct {
 	// DiskFaults are the run's injected disk errors in op order (metadata,
 	// never traced): the node and op number a DiskPick needs.
 	DiskFaults []InjectedFault
+	// DiskCrashes is the number of disk crashes the run traced: one per
+	// host "disk crash:" line in Trace (each a power loss, Kill.PowerLoss,
+	// which plan kinds FPowerLoss and FPowerLossAll apply as, on a node
+	// whose process is live or down), so it equals the count of those
+	// lines. A crash with nothing to lose counts. Metadata, never traced.
+	// 0 = no disk crashed.
+	DiskCrashes int
 	// MemCapHit names the incarnations ("n0.3") whose memory.grow the
 	// Config.MemPages cap refused (at MemPages 0, the 4 GiB wasm32 limit;
 	// memgrow.go), or whose module's declared minimum was already past it
@@ -81,6 +88,11 @@ type Result struct {
 	// (their maximum, not the last one's); 0 = no instance was granted
 	// memory. Metadata, never traced.
 	PeakMemPages uint32
+	// Emulated names the fixed tables the guest read (host/xsys.go):
+	// "rlimit" for a getrlimit or setrlimit, "uname" for a uname; each once,
+	// in emulatedTables order. nil = the guest read none. Metadata, never
+	// traced (H1, R15): the guest itself saw the values.
+	Emulated []string
 }
 
 // ---- tracing ----
@@ -165,8 +177,21 @@ func (s *Sim) closeLeftovers() {
 	s.closeChildMods()
 }
 
-// Run executes one simulation of wasm with cfg.
+// Run executes one simulation of wasm with cfg. The module is hashed once
+// per call (ModuleHashes); a process that runs it many times loads it once
+// (Load) and calls RunModule.
 func Run(wasm []byte, cfg Config) (*Result, error) {
+	return RunModule(loadModule(wasm), cfg)
+}
+
+// RunModule is Run of a Module made by Load: the same simulation, and no
+// hash of the module (ModuleHashes).
+//
+// Experimental: as Module.
+func RunModule(m *Module, cfg Config) (*Result, error) {
+	if err := checkModule(m); err != nil {
+		return nil, err
+	}
 	if cfg.Nodes == 0 {
 		cfg.Nodes = 3
 	}
@@ -184,14 +209,11 @@ func Run(wasm []byte, cfg Config) (*Result, error) {
 		prof:    simProf{plast: time.Now()},
 		pcg:     map[*rand.Rand]*rand.PCG{},
 	}
-	fresh.schedRng = fresh.newRand(cfg.Seed, schedStream)
-	fresh.netRng = fresh.newRand(cfg.Seed, netStream)
-	fresh.schedChaosRng = fresh.newRand(cfg.Seed, schedChaosStream)
-	fresh.yieldRng = fresh.newRand(cfg.Seed, yieldStream)
+	fresh.initStreams()
 	fresh.initClockCharge()
 	fresh.initClockPhase()
 	fresh.initNetSched()
-	return fresh.run(wasm, nil)
+	return fresh.run(m, nil)
 }
 
 // newRand creates a registered PCG stream.
@@ -202,10 +224,55 @@ func (s *Sim) newRand(a, b uint64) *rand.Rand {
 	return r
 }
 
+// simStream is one row of simStreams.
+type simStream struct {
+	field  func(s *Sim) **rand.Rand // the Sim field the stream lives in
+	create func(s *Sim) *rand.Rand  // creates the stream from s.cfg.Seed and its registry stream; nil when a knob-gated init creates it instead (initClockCharge)
+}
+
+// simStreams lists every random stream Sim holds as a field, its own or in
+// a struct group (clk): the twelve every run has, then the clock-charge
+// stream. initStreams creates the rows with a constructor and clone copies
+// every row (snapshot.go); TestSnapshotCopiesEveryStream holds the list to
+// the struct, so a new *rand.Rand field of Sim fails that test until it has
+// a row here. The branch re-seed (applyBranch) stays one Seed call per
+// stream, which TestBranchReseedsEveryStream reads. Each constructor names
+// its registry stream (streams.go, R10).
+var simStreams = [...]simStream{
+	{func(s *Sim) **rand.Rand { return &s.schedRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, schedStream) }},
+	{func(s *Sim) **rand.Rand { return &s.netRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, netStream) }},
+	{func(s *Sim) **rand.Rand { return &s.schedChaosRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, schedChaosStream) }},
+	{func(s *Sim) **rand.Rand { return &s.yieldRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, yieldStream) }},
+	{func(s *Sim) **rand.Rand { return &s.planRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, faultPlanStream) }},
+	{func(s *Sim) **rand.Rand { return &s.legacyPlanRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, legacyPlanStream) }},
+	{func(s *Sim) **rand.Rand { return &s.netDropRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, netDropStream) }},
+	{func(s *Sim) **rand.Rand { return &s.netLossRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, netLossStream) }},
+	{func(s *Sim) **rand.Rand { return &s.netResetRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, netResetStream) }},
+	{func(s *Sim) **rand.Rand { return &s.udpLossRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, udpLossStream) }},
+	{func(s *Sim) **rand.Rand { return &s.udpReorderRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, udpReorderStream) }},
+	{func(s *Sim) **rand.Rand { return &s.udpDupRng }, func(s *Sim) *rand.Rand { return s.newRand(s.cfg.Seed, udpDupStream) }},
+	// initClockCharge creates it only when Config.ClockCharge > 0 (clockcharge.go); else it stays nil, here and in a fork
+	{func(s *Sim) **rand.Rand { return &s.clk.clockRng }, nil},
+}
+
+// initStreams creates the streams every Sim has, whatever its config: the
+// simStreams rows with a constructor, from Config.Seed. Run, TakeSnapshot
+// and GeneratePlan each build their Sim through it; a stream that depends
+// on a knob has its own init (initClockCharge, initNetSched).
+func (s *Sim) initStreams() {
+	for _, st := range simStreams {
+		if st.create != nil {
+			*st.field(s) = st.create(s)
+		}
+	}
+}
+
 // run sets up a runtime for the Sim and either starts it from time 0
-// (from == nil) or continues a snapshot copy (snapshot.go).
-func (fresh Sim) run(wasm []byte, from *Snapshot) (*Result, error) {
-	if err := checkImports(wasm); err != nil {
+// (from == nil) or continues a snapshot copy (snapshot.go). The module is
+// made (Load, or loadModule in the []byte entry points) before run, so
+// nothing here hashes it.
+func (fresh Sim) run(mod *Module, from *Snapshot) (*Result, error) {
+	if err := checkImports(mod.fixedBytes); err != nil {
 		return nil, err
 	}
 	wall := time.Now()
@@ -220,7 +287,7 @@ func (fresh Sim) run(wasm []byte, from *Snapshot) (*Result, error) {
 		// across runs. The pooled Sim struct is reset in place, so the host
 		// functions (method values bound to it) see the new run.
 		tc := time.Now()
-		e, err := comp.get(wasm, cfg)
+		e, err := comp.getModule(mod, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -259,7 +326,7 @@ func (fresh Sim) run(wasm []byte, from *Snapshot) (*Result, error) {
 		comp.mu.Lock()
 		comp.compiles++
 		tc := time.Now()
-		m, err = s.rt.CompileModule(cctx, watchGrow(wasm))
+		m, err = compileGuest(cctx, s.rt, mod, nil)
 		compile = time.Since(tc)
 		comp.mu.Unlock()
 		if err != nil {
@@ -375,12 +442,19 @@ func (s *Sim) finish(wall time.Time, compile time.Duration) *Result {
 	}
 	res := &Result{Trace: s.trace.Bytes(), Steps: s.steps, Events: s.events, VirtEnd: time.Duration(s.now), Disks: s.disks, FastCalls: s.fp.fastCalls, FastBytes: s.fp.fastBytes, Unsupported: s.unsup, ArmedAt: s.arm.armedAt(),
 		DiskModel: disk.Models(s.disks), StrictTags: disk.StrictTags(s.disks), DiskFaults: s.diskFaults}
+	// Each "disk crash:" line was one disk.FS.Crash, which the disk counts
+	// (Stats.Crashes). A fork's disks carry the count of the run it forked
+	// from (FS.Clone copies Stats), as its trace carries the lines.
+	for _, d := range s.disks {
+		res.DiskCrashes += d.Stats.Crashes
+	}
 	if s.arm != nil {
 		res.OpFaults, res.PlanUntaken = s.arm.injected, s.arm.untaken
 	}
 	sum := sha256.Sum256(res.Trace)
 	res.GuestMem = gmem
 	res.MemCapHit, res.PeakMemPages = s.mem.memCapHit, uint32(s.mem.memPeak>>16)
+	res.Emulated = s.emulated()
 	res.TraceHash = hex.EncodeToString(sum[:])
 	res.Final, res.Diverged = finals(res.Trace, cfg.Nodes)
 	res.Wall = time.Since(wall)
@@ -395,6 +469,8 @@ func (s *Sim) finish(wall time.Time, compile time.Duration) *Result {
 	return res
 }
 
+// planFaults draws the kv harness's random partitions (Net.RandPartitions)
+// and kills (RandKills) from legacyPlanStream, and traces each one.
 func (s *Sim) planFaults() {
 	srv := s.cfg.Servers // Servers = Nodes unless set: the draws below are then as before
 	s.parts = append(s.parts, s.cfg.Net.Partitions...)
@@ -403,9 +479,9 @@ func (s *Sim) planFaults() {
 		if w == 0 {
 			w = 1500 * time.Millisecond
 		}
-		from := time.Duration(s.netRng.Int64N(int64(w)))
-		dur := 100*time.Millisecond + time.Duration(s.netRng.Int64N(int64(time.Second)))
-		side := []int{s.netRng.IntN(srv)}
+		from := time.Duration(s.legacyPlanRng.Int64N(int64(w)))
+		dur := 100*time.Millisecond + time.Duration(s.legacyPlanRng.Int64N(int64(time.Second)))
+		side := []int{s.legacyPlanRng.IntN(srv)}
 		s.parts = append(s.parts, Partition{From: from, To: from + dur, Side: side})
 		s.tracef("sim", trace.FmtPlanPartition, side, from, from+dur)
 	}
@@ -414,9 +490,9 @@ func (s *Sim) planFaults() {
 		killWin = 1200 * time.Millisecond
 	}
 	for i := 0; i < s.cfg.RandKills; i++ {
-		nd := 1 + s.netRng.IntN(srv-1)
-		at := 100*time.Millisecond + time.Duration(s.netRng.Int64N(int64(killWin)))
-		down := 50*time.Millisecond + time.Duration(s.netRng.Int64N(int64(500*time.Millisecond)))
+		nd := 1 + s.legacyPlanRng.IntN(srv-1)
+		at := 100*time.Millisecond + time.Duration(s.legacyPlanRng.Int64N(int64(killWin)))
+		down := 50*time.Millisecond + time.Duration(s.legacyPlanRng.Int64N(int64(500*time.Millisecond)))
 		s.cfg.Kills = append(s.cfg.Kills, Kill{Node: nd, At: at, RestartAt: at + down})
 		s.tracef("sim", trace.FmtPlanKill, nd, at, at+down)
 	}

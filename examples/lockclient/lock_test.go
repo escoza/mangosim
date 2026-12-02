@@ -13,7 +13,7 @@ import (
 
 // bugSeed is a seed on which the buggy build violates lease exclusivity, and
 // the fixed build is clean.
-const bugSeed = 1
+const bugSeed = 5
 
 func scenario(fixed bool) sim.Scenario {
 	name := "lockclient-buggy"

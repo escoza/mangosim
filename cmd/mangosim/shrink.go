@@ -31,7 +31,7 @@ func shrinkCmd(args []string, stdout, stderr io.Writer) int {
 		// has no header is left to shrinkExecCmd's own refusal.
 		if len(args) > 1 {
 			if raw, err := os.ReadFile(args[1]); err == nil {
-				if _, _, err := parseTraceChecked(raw); errors.Is(err, errHeaderText) {
+				if _, _, err := parseTraceChecked(raw, host.TraceForRerun); errors.Is(err, errHeaderText) {
 					fmt.Fprintf(stderr, "mangosim shrink: %s: %v\n", args[1], err)
 					return 2
 				}
@@ -137,6 +137,12 @@ func shrinkRun1(args []string, stdout, stderr io.Writer, lim shrinkLimits, timed
 		return fail(err)
 	}
 	v := registerShrink(fs, rt)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: mangosim shrink [-seed N] [-class C] [-budget N] [-o shrunk.json] [raft options]")
+		fmt.Fprintln(stderr, "       mangosim shrink -plan faults.json [-class C] [-budget N] [-o shrunk.json] [raft options]")
+		fmt.Fprintln(stderr, "       "+shrinkExecUsage)
+		fs.PrintDefaults()
+	}
 	wasmPath, seed, planPath := v.wasmPath, v.seed, v.planPath
 	class, budget, outPath := v.class, v.budget, v.outPath
 	cacheDir, quiet, unrandomise, merge := v.cacheDir, v.quiet, v.unrandomise, v.merge
@@ -146,12 +152,16 @@ func shrinkRun1(args []string, stdout, stderr io.Writer, lim shrinkLimits, timed
 	// the command line parsed once (so a repeatable -faultpick is not counted
 	// twice): -plan is found by a scan that changes nothing.
 	if sv, ok := scenario.ScanFlags(fs, args, "plan"); ok && sv["plan"] != "" {
+		var note host.PlanNote // the plan's caveat (host.ParsePlan): printed, then the shrink runs the plan as written
 		b, err := os.ReadFile(sv["plan"])
 		if err == nil {
-			start, err = host.ParsePlan(b)
+			start, note, err = host.ParsePlan(b)
 		}
 		if err != nil {
 			return fail(err)
+		}
+		if note != "" {
+			fmt.Fprintln(stderr, "mangosim shrink: warning:", note)
 		}
 		if fs.Parse(start.Args) != nil {
 			return 2
@@ -343,10 +353,15 @@ func shrinkRun1(args []string, stdout, stderr io.Writer, lim shrinkLimits, timed
 	}
 
 	// Replay check: the written file, parsed back with its own args exactly
-	// as `raftsim -plan` does, gives the trace the shrinker accepted.
-	p, err := host.ParsePlan(file)
+	// as `raftsim -plan` does, gives the trace the shrinker accepted. The
+	// shrinker keeps its start's version, so a start of an older plan writes
+	// one: its note is printed, as it was for the start.
+	p, note, err := host.ParsePlan(file)
 	if err != nil {
 		return fail(err)
+	}
+	if note != "" {
+		fmt.Fprintln(stderr, "mangosim shrink: warning:", note)
 	}
 	rfs := flag.NewFlagSet("replay", flag.ContinueOnError)
 	rfs.SetOutput(io.Discard)

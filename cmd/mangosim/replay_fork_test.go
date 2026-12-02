@@ -124,7 +124,7 @@ func TestReplayFrom(t *testing.T) {
 	}
 	// A body that is not what the run produces: DIFFERS, exit 3.
 	raw, _ := os.ReadFile(trace)
-	h, body, err := host.ParseTraceFile(raw)
+	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,13 +144,13 @@ func TestReplayFrom(t *testing.T) {
 	// The other writer: a failing trace from `mangosim sweep --shard` resumes with
 	// exit 1 (reproduced, and it violates), as the plain replay does.
 	dir := t.TempDir()
-	if rc, so, se := sweep(t, wasmPath, dir, "1:3", planted); rc != 0 {
+	if rc, so, se := sweep(t, wasmPath, dir, "8:10", planted); rc != 0 {
 		t.Fatalf("sweep: %d %s %s", rc, so, se)
 	}
 	sd := shardDirs(t, dir)
 	seeds := failSeeds(t, sd[0])
 	if len(seeds) == 0 {
-		t.Fatal("planted bug found nothing in seeds 1:3")
+		t.Fatal("planted bug found nothing in seeds 8:10")
 	}
 	shardTrace := filepath.Join(sd[0], "fail", seeds[0], "trace.txt")
 	rc, so, se = replayArgs(t, wasmPath, "-from", shardTrace, "-at", "2s")
@@ -173,7 +173,7 @@ func TestReplayFromTargetRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, body, err := host.ParseTraceFile(raw)
+	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestBranchEqualsFreshBranch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, body, err := host.ParseTraceFile(raw)
+		h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -309,7 +309,7 @@ func TestReplayForkTrace(t *testing.T) {
 	// tampered
 	f := filepath.Join(dir, "fork-2-2s-1.trace")
 	raw, _ := os.ReadFile(f)
-	h, body, _ := host.ParseTraceFile(raw)
+	h, body, _ := host.ReadTraceFile(raw, host.TraceForView)
 	bad := filepath.Join(t.TempDir(), "bad.trace")
 	os.WriteFile(bad, h.Marshal(append(body[:len(body):len(body)], []byte("9.000000000 sim tampered\n")...)), 0o644)
 	if rc, so, _ := replayArgs(t, wasmPath, bad); rc != 3 || !strings.Contains(so, "DIFFERS") {
@@ -478,7 +478,7 @@ func TestBranchForkKeepsSched(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fh, body, err := host.ParseTraceFile(raw)
+		fh, body, err := host.ReadTraceFile(raw, host.TraceForView)
 		if err != nil {
 			t.Fatal(err)
 		}

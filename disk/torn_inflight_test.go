@@ -137,10 +137,26 @@ func TestInFlightRule2(t *testing.T) {
 			t.Errorf("fs %d: a directory fsync marked the directory in flight", fsp)
 		}
 	}
-	fs, _ := tornFS(FSExt4, 1, 0)
+	// The default-cost row: FsyncLat 0 on ext4 and xfs waits the profile's
+	// fixed syncCost, which puts the file in flight as a drawn wait does
+	// until Sync; posix (cost 0) has no wait and no mark.
+	for _, fsp := range []FSProfile{FSExt4, FSXFS} {
+		fs, now := tornFS(fsp, 1, 0)
+		*now = 100 * sec
+		f := mustOpen(t, fs, "f", create)
+		fs.WriteAt(f, []byte("x"), 0)
+		if d := fs.SyncBegin(f, 1); d != fsProfiles[fsp].syncCost || d == 0 || f.syncAt == 0 || !fs.inFlight(f, *now) {
+			t.Errorf("fs %d default cost: delay %v syncAt %d inFlight %v", fsp, d, f.syncAt, fs.inFlight(f, *now))
+		}
+		fs.Sync(f)
+		if f.syncAt != 0 {
+			t.Errorf("fs %d default cost: Sync left syncAt=%d", fsp, f.syncAt)
+		}
+	}
+	fs, _ := tornFS(FSPosix, 1, 0)
 	f := mustOpen(t, fs, "f", create)
 	if d := fs.SyncBegin(f, 1); d != 0 || f.syncAt != 0 {
-		t.Errorf("zero latency: delay %v syncAt %d", d, f.syncAt)
+		t.Errorf("posix zero latency: delay %v syncAt %d", d, f.syncAt)
 	}
 	// An fsync that fails, or is lost, still ends the device wait: Sync
 	// clears the mark on every path, not only through persistFile.
@@ -429,28 +445,33 @@ func TestInFlightRule3Truncate(t *testing.T) {
 // writeback persisted, never a tear of the rewrite.
 func TestInFlightKillMidFsyncWriteback(t *testing.T) {
 	a, b := bytes.Repeat([]byte{'a'}, 9000), bytes.Repeat([]byte{'b'}, 9000)
-	for _, fsp := range []FSProfile{FSExt4, FSXFS} {
-		for seed := uint64(0); seed < 32; seed++ {
-			fs, now := tornFS(fsp, seed, time.Millisecond)
-			*now = 100 * sec
-			f := mustOpen(t, fs, "f", create)
-			fs.Fsync(fs.Root())
-			fs.WriteAt(f, a, 0)
-			if fs.SyncBegin(f, 1) == 0 || f.syncAt == 0 {
-				t.Fatalf("fs %d seed %d: setup: SyncBegin set no mark", fsp, seed)
-			}
-			// The process is killed in the device wait: Sync never runs.
-			// Past f's writeback draw, a late draw's phase included; max
-			// guards it: the setup leaves now at 100 s already, and the
-			// clock never moves back (review 1222).
-			*now = max(*now, f.wbAt+sec)
-			fs.WriteAt(f, b, 0) // ticks first: the writeback persists a
-			if !bytes.Equal(f.dur, a) || f.syncAt != 0 {
-				t.Fatalf("fs %d seed %d: after the writeback dur=%d bytes syncAt=%d, want a and 0", fsp, seed, len(f.dur), f.syncAt)
-			}
-			fs.Crash()
-			if got := fs.Dump()["f"]; got != string(a) {
-				t.Fatalf("fs %d seed %d: idle rewrite torn after a killed fsync (%d bytes are the rewrite)", fsp, seed, bytes.Count([]byte(got), []byte{'b'}))
+	// lat 0 is the default-cost pass (the state matrix's child-process
+	// kill and writeback-timer rows): FsyncLat 0 waits the profile's fixed
+	// syncCost and leaves the same mark as a drawn wait.
+	for _, lat := range []time.Duration{time.Millisecond, 0} {
+		for _, fsp := range []FSProfile{FSExt4, FSXFS} {
+			for seed := uint64(0); seed < 32; seed++ {
+				fs, now := tornFS(fsp, seed, lat)
+				*now = 100 * sec
+				f := mustOpen(t, fs, "f", create)
+				fs.Fsync(fs.Root())
+				fs.WriteAt(f, a, 0)
+				if fs.SyncBegin(f, 1) == 0 || f.syncAt == 0 {
+					t.Fatalf("fs %d lat %v seed %d: setup: SyncBegin set no mark", fsp, lat, seed)
+				}
+				// The process is killed in the device wait: Sync never runs.
+				// Past f's writeback draw, a late draw's phase included; max
+				// guards it: the setup leaves now at 100 s already, and the
+				// clock never moves back (review 1222).
+				*now = max(*now, f.wbAt+sec)
+				fs.WriteAt(f, b, 0) // ticks first: the writeback persists a
+				if !bytes.Equal(f.dur, a) || f.syncAt != 0 {
+					t.Fatalf("fs %d seed %d: after the writeback dur=%d bytes syncAt=%d, want a and 0", fsp, seed, len(f.dur), f.syncAt)
+				}
+				fs.Crash()
+				if got := fs.Dump()["f"]; got != string(a) {
+					t.Fatalf("fs %d lat %v seed %d: idle rewrite torn after a killed fsync (%d bytes are the rewrite)", fsp, lat, seed, bytes.Count([]byte(got), []byte{'b'}))
+				}
 			}
 		}
 	}

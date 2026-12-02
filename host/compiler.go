@@ -1,13 +1,17 @@
 package host
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/experimental"
@@ -121,6 +125,12 @@ func (c *Compiler) CacheDirOK() bool {
 	}
 	return true
 }
+
+// CacheDir is the absolute, cleaned directory c keeps compiled modules in,
+// "" for an in-memory Compiler. A caller that must say which it got (a first
+// compile that failed on a dir Compiler falls back to an in-memory one and
+// names the dir) reads it here, not off a second copy of the rule.
+func (c *Compiler) CacheDir() string { return c.dir }
 
 var (
 	defaultMu       sync.Mutex                                       // guards defaultCompiler
@@ -330,11 +340,13 @@ func (c *Compiler) profCacheStats() (held, made int) {
 	return len(c.profCaches), c.profCachesMade
 }
 
-// get takes an idle runtime for wasm and cfg from the pool, or makes one.
-func (c *Compiler) get(wasm []byte, cfg Config) (*pooled, error) {
+// getModule takes an idle runtime for m and cfg from the pool, or makes
+// one. m is a Module already made (Load, or loadModule in the []byte forms):
+// it is not hashed again here, whatever the seed count.
+func (c *Compiler) getModule(m *Module, cfg Config) (*pooled, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	info, err := c.rewrite(wasm)
+	info, err := c.rewrite(m)
 	if err != nil {
 		return nil, err
 	}
@@ -365,10 +377,116 @@ func (c *Compiler) get(wasm []byte, cfg Config) (*pooled, error) {
 		return nil, err
 	}
 	c.compiles++
-	if e.mod, err = e.rt.CompileModule(ctx, info.stripped); err != nil {
+	if e.mod, err = compileGuest(ctx, e.rt, m, info); err != nil {
 		return nil, err
 	}
 	return e, nil
+}
+
+// Module is a guest module as the host compiles it: the bytes, and their
+// sha256. Load makes one from a private copy of the caller's bytes, so no
+// write to the caller's slice after Load reaches the compile or the sum,
+// and the entry points that take a Module (RunModule, PrecompileModule,
+// WarmModule, NewModuleHeader, Compiler.FastErrModule) never hash it again:
+// a process that runs many seeds of one Module hashes it once (ModuleHashes;
+// TestExecHashesModuleOnce in cmd/mangosim). The []byte forms (Run,
+// Precompile, Warm, NewHeader, Compiler.FastErr) make a Module per call
+// without the copy and hash per call, so a caller not converted to Load is
+// slower, never wrong. The zero value is not a Module: every Module entry
+// point refuses one that loadModule did not make (checkModule).
+// A record with no methods on purpose: other packages pass it through
+// their signatures (Code of code B1, B4).
+//
+// Experimental: the once-per-process module hash of the exec-speed plan;
+// marked experimental in SPEC-compile.md until a release lists it.
+type Module struct {
+	fixedBytes []byte   // the module to compile: Load's private copy, or the caller's slice for a []byte form (never written by the host); nil in the zero value
+	fixedSum   [32]byte // sha256 of fixedBytes, taken in loadModule through moduleSum; zero = not made there (the zero value, or a sum set by hand)
+}
+
+// errNotLoaded refuses a Module that loadModule did not make (checkModule).
+var errNotLoaded = errors.New("host: guest module not made by Load")
+
+// errNilModule is the panic value of a Module entry point handed nil, a
+// programmer error at the API boundary (R21), for the forms that return no
+// error.
+var errNilModule = errors.New("host: nil Module (not made by Load)")
+
+// checkModule refuses a Module that loadModule did not make: nil, the zero
+// value, or one whose fields were set by hand. Every Module entry point calls
+// it before any side effect (R22): RunModule, PrecompileModule,
+// Compiler.FastErrModule and NewModuleHeader (which panics with it), then
+// (*Compiler).rewrite and compileGuest again, so a load path that skips the
+// one hashing site fails before it compiles or writes a header.
+func checkModule(m *Module) error {
+	if m == nil || m.fixedSum == ([32]byte{}) {
+		return errNotLoaded
+	}
+	return nil
+}
+
+// moduleHashes is the process-wide count of moduleSum's calls; read through
+// ModuleHashes.
+var moduleHashes atomic.Int64
+
+// ModuleHashes is how many times this process has hashed a guest module
+// whole (moduleSum). Process-wide, like Compiles. Every full-module sha256
+// in host and cmd/mangosim goes through moduleSum (TestOneModuleHashSite):
+// Load and each []byte entry point add one per call, a child image's key
+// and its compile add one each (proc.go), and the Module entry points add
+// none. A test or a log uses it to see whether a step hashed the module
+// again (TestExecHashesModuleOnce in cmd/mangosim).
+func ModuleHashes() int64 { return moduleHashes.Load() }
+
+// moduleSum is the host's one sha256 of a whole guest module, counted
+// (ModuleHashes). A hash of the module written anywhere else would sit
+// outside the count, which TestOneModuleHashSite refuses. Not for a trace
+// body, a file of the mount or the host executable: those are not modules
+// and hash where they are.
+func moduleSum(wasm []byte) [32]byte {
+	moduleHashes.Add(1)
+	return sha256.Sum256(wasm)
+}
+
+// Load makes the Module of wasm: one hash of it (ModuleHashes) and one copy
+// of it, so a write to the caller's slice afterwards changes neither what
+// compiles nor the header's guest_sha256 (TestModuleCopy). A process that
+// runs the module many times loads it once and uses the Module entry points.
+//
+// Experimental: as Module.
+func Load(wasm []byte) *Module {
+	return loadModule(bytes.Clone(wasm))
+}
+
+// loadModule is Load without the copy: the one place a Module is made or
+// its fields written (TestOneGuestCompileSite). The []byte entry points
+// call it on the caller's slice, which the host never writes; Load calls it
+// on the copy, so the sum is of the very bytes that compile.
+func loadModule(wasm []byte) *Module {
+	return &Module{fixedBytes: wasm, fixedSum: moduleSum(wasm)}
+}
+
+// compileGuest compiles a guest module on rt: m with runtime.growMemory
+// watched (watchGrow, memgrow.go), or with fast its Fast form,
+// fast.stripped, which rewrite made from the watched module. m must come
+// from loadModule and fast from (*Compiler).rewrite of m; compileGuest
+// refuses anything else, so neither raw bytes nor a rewrite of raw bytes
+// compiles. It is the host's one CompileModule call for guests
+// (TestOneGuestCompileSite).
+func compileGuest(ctx context.Context, rt wazero.Runtime, m *Module, fast *wasmInfo) (wazero.CompiledModule, error) {
+	if err := checkModule(m); err != nil {
+		return nil, err
+	}
+	var b []byte
+	if fast == nil {
+		b, _ = watchGrow(m.fixedBytes)
+	} else {
+		if fast.fixedSum != m.fixedSum {
+			return nil, errors.New("host: Fast module is not (*Compiler).rewrite of this Module")
+		}
+		b = fast.stripped
+	}
+	return rt.CompileModule(ctx, b)
 }
 
 // put returns e to the pool (or closes it if c is retired, or if the entry's
@@ -430,8 +548,19 @@ func (c *Compiler) newRuntime(ctx context.Context, cfg Config) (wazero.Runtime, 
 // Precompile compiles wasm for runs of cfg (with cfg.Fast it also leaves a
 // ready runtime in the pool of cfg's Compiler) without running anything:
 // parallel workers do not all compile, and a guest that spins at start
-// cannot hang it.
+// cannot hang it. The module is hashed once per call (ModuleHashes).
 func Precompile(wasm []byte, cfg Config) error {
+	return PrecompileModule(loadModule(wasm), cfg)
+}
+
+// PrecompileModule is Precompile of a Module made by Load: the same compile,
+// and no hash (ModuleHashes).
+//
+// Experimental: as Module.
+func PrecompileModule(m *Module, cfg Config) error {
+	if err := checkModule(m); err != nil {
+		return err
+	}
 	c := cfg.compiler()
 	if !cfg.Fast {
 		rt, err := c.newRuntime(bgCtx, cfg)
@@ -442,10 +571,10 @@ func Precompile(wasm []byte, cfg Config) error {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.compiles++
-		_, err = rt.CompileModule(bgCtx, watchGrow(wasm))
+		_, err = compileGuest(bgCtx, rt, m, nil)
 		return err
 	}
-	e, err := c.get(wasm, cfg)
+	e, err := c.getModule(m, cfg)
 	if err != nil {
 		return err
 	}

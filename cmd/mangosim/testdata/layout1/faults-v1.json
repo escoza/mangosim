@@ -1,0 +1,1 @@
+{"format":"mangosim-fault-plan","version":1,"target":"exec:TestWriteFsyncRead","seed":3,"args":["MANGOSIM_FAULTS=disk"],"faults":[{"id":0,"at":"2.943934ms","kind":"disk-eio","nodes":[0],"op":20}]}

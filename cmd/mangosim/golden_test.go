@@ -59,7 +59,7 @@ import (
 // asks for -update. -update writes nothing when the two runs disagree.
 // Every golden file must be tracked by git and not git-ignored
 // (goldenGitProblems), or a fresh checkout would miss it.
-var updateGolden = flag.Bool("update", false, "rewrite testdata/golden/ from this run (TestGoldenCLI)")
+var updateGolden = flag.Bool("update", false, "rewrite testdata/golden/ from this run (TestGoldenCLI) and the plainout captures (TestPlainOutCaptured)")
 
 // goldenDir holds one file per output, under <command>/.
 const goldenDir = "testdata/golden"
@@ -176,7 +176,7 @@ func goldenNormaliser(t *testing.T, fx goldenFixtures, scratch string) func(key,
 		sha := goldenGuestSHA(t, g.wasm)
 		lit = append(lit, [2]string{sha, "$" + g.name + "_GUEST"}, [2]string{sha[:12], "$" + g.name + "_GUEST12"})
 		if g.name == "RAFT" {
-			lit = append(lit, [2]string{goldenShardID(t, sha, 1, 4, planted), "$RAFT_SHARD"})
+			lit = append(lit, [2]string{goldenShardID(t, sha, 13, 16, planted), "$RAFT_SHARD"})
 		}
 	}
 	sort.SliceStable(lit, func(i, j int) bool { return len(lit[i][0]) > len(lit[j][0]) })
@@ -308,6 +308,9 @@ func goldenOutputs(t *testing.T, fx goldenFixtures) map[string]string {
 	got["shrink/stdout"] = fmt.Sprintf("exit %d\n%s", rc, so.String())
 	got["shrink/stderr"] = se.String()
 	got["shrink/plan.json"] = readOut(t, plan)
+	// mangosim shrink -exec TRACE -h, through the binary: the usage of the
+	// exec flag set (help/shrink is `mangosim shrink -h`, the raft one).
+	got["shrink/exec-h"] = goldenRun(t, fx.bin, scratch, nil, "shrink", "-exec", rec.Trace, "-h")
 
 	// mangosim replay of the exec trace.
 	so.Reset()
@@ -316,9 +319,12 @@ func goldenOutputs(t *testing.T, fx goldenFixtures) map[string]string {
 	got["replay/exec-stdout"] = fmt.Sprintf("exit %d\n%s", rc, so.String())
 	got["replay/exec-stderr"] = se.String()
 
-	// mangosim sweep: one shard of the planted-bug raft target.
+	// mangosim sweep: one shard of the planted-bug raft target. 13:16 at stream
+	// layout 3 (8:11 before it): its first failing seed, 13, prints all three
+	// violation classes the replay goldens pin (state machine safety, acked
+	// write lost, linearizability) in 5 lines, and 14 and 16 pass.
 	sweepOut := filepath.Join(scratch, "sweep")
-	rc, sso, sse := sweep(t, raftWasm, sweepOut, "1:4", planted) // the shard goldenShardID(.., 1, 4, planted) names
+	rc, sso, sse := sweep(t, raftWasm, sweepOut, "13:16", planted) // the shard goldenShardID(.., 13, 16, planted) names
 	got["sweep/stdout"] = fmt.Sprintf("exit %d\n%s", rc, sso)
 	got["sweep/stderr"] = sse
 	dirs := shardDirs(t, sweepOut)
@@ -329,7 +335,7 @@ func goldenOutputs(t *testing.T, fx goldenFixtures) map[string]string {
 	fails := failSeeds(t, dirs[0])
 	got["sweep/fail-seeds"] = strings.Join(fails, "\n") + "\n"
 	if len(fails) == 0 {
-		t.Fatalf("planted-bug sweep 1:4 has no failing seed:\n%s", sso)
+		t.Fatalf("planted-bug sweep 13:16 has no failing seed:\n%s", sso)
 	}
 	failDir := filepath.Join(dirs[0], "fail", fails[0])
 	ents, _ := os.ReadDir(failDir)

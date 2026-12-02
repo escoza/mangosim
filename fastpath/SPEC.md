@@ -111,7 +111,7 @@ tables, such as Koopman, are unchanged.
   overlay, and this host with it. Raft seed 1 was `e1deb213…`, then CI's pin (WANT_SEED1 then), in
   all three (measured before #218 moved the guest). Since the arrival-time partition check, seed 1 is
   layout-sensitive under the strict disk model, so the pin moved to seed 109; since WP4 made ext4+linux
-  the default, the pin is raft seed 1 (`PIN_SEED`, `WANT_PIN` `5093a7a6…` in ci.yml), which
+  the default, the pin is raft seed 415 (`PIN_SEED`, `WANT_PIN` `52210d74…` in ci.yml), which
   hashcheck-fastpath.sh checks in every build. `TestFastpathSameTraces` (host: kv, scenario: raft, with at least
   one host call per run) and `TestBuildFastpath` (cmd/mangosim) are the go test
   versions, which do not need CI.

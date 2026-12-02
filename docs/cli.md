@@ -27,7 +27,7 @@ Flags:
 
 ## mangosim exec
 
-Runs a wasip1 `go test` binary under the deterministic host: each test runs in its own guest instance once per seed, with virtual time and seeded scheduling. `go test` calls it as its `-exec` program. [exec.md](exec.md) is the full reference: every setting, the output, the classes, the exit codes and the guarantees.
+Runs a wasip1 `go test` binary under the deterministic host: each test runs in its own guest instance once per seed, with virtual time and seeded scheduling. `go test` calls it as its `-exec` program. It prints the test output in the layout `go test -v` prints, and the test2json frames only under `go test -json`. [exec.md](exec.md) is the full reference: every setting, the output, the classes, the exit codes and the guarantees.
 
 ```text
 usage: mangosim exec <test.wasm> [-test.* flags]
@@ -68,6 +68,7 @@ Given a report bundle directory (written by `mangosim report`), it replays the b
 usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] <trace>
        mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]
        mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]
+       mangosim replay <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
 ```
 
 Flags:
@@ -165,7 +166,9 @@ Flags:
 Shrinks a failing raft seed, or a fault plan given with `-plan`, to a minimal fault plan that still fails with the same class. The result is written with `-o`. When `-budget` runs out before every step has run, the summary line ends with `(budget reached: may not be minimal; raise -budget)` and the plan is the smallest found so far.
 
 ```text
-usage: mangosim shrink [flags]
+usage: mangosim shrink [-seed N] [-class C] [-budget N] [-o shrunk.json] [raft options]
+       mangosim shrink -plan faults.json [-class C] [-budget N] [-o shrunk.json] [raft options]
+       mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q] [-merge]
 ```
 
 Flags:
@@ -179,13 +182,13 @@ Flags:
 - `-clockphase value`: realtime clock start: none (2026-01-01T00:00:00Z in every run) or seed (plus a per-seed phase in [0, 180 days); the monotonic clock is unchanged (default none)
 - `-drop float`: per-segment probability of a hard network drop (the connection resets after the RTO)
 - `-eio float`: per-op probability of an injected disk EIO
-- `-enospc float`: per-op probability of an injected disk ENOSPC (writes, creates)
+- `-enospc float`: per-op probability of an injected disk ENOSPC (a write or fallocate that needs a new block, a mkdir, and a create or rename as the -fs profile lets a full disk fail them)
 - `-ext4`: file fsync also commits directory ops
 - `-faultpick value`: replace the outcome of one disk op, `n<node>:<op>=ok|eio|enospc` (repeatable): `ok` suppresses the injected error that the run's "disk fault" listing names, `eio` or `enospc` forces one.
 - `-faults int`: random faults per run (default 6)
 - `-fs value`: filesystem crash profile: `posix`, `ext4` or `xfs` (default `ext4`). `posix` is strict POSIX, stricter than Linux: a new name needs a directory fsync, and data and names that are not fsynced are never committed. `ext4` and `xfs` model when those filesystems commit names and data (kernels 6.1, 6.18 and 7.2, measured). The full timing rules are in the command's `-h` text.
 - `-fsyncerr value`: failed-fsync model: posix (a retry can persist), linux (fsyncgate: the failed writeback is dropped, a retry returns OK and persists the size with zeros over it); btrfs is an alias of linux (default linux)
-- `-fsynclat duration`: mean fsync latency in virtual time, e.g. 2ms
+- `-fsynclat duration`: mean fsync latency in virtual time, e.g. 2ms, drawn per fsync. With no value (0), an fsync under `-fs ext4` or `xfs` takes a fixed 1 ms with no draw, and under `-fs posix` no time; a value replaces that cost, it is not added to it
 - `-getput`: the client sends puts as GET: net/http retries a GET after a connection reset, which gives false linearizability violations under `-drop` and `-partdrop`.
 - `-gogc string`: guest GOGC: 100, 400, 800, off (default: none set, an empty guest environ; any non-empty environ, even 100, can change raft traces)
 - `-keepalive duration`: with -netpower silent: the TCP keepalive that notices a dead peer, e.g. 40s (0 = Go's default, 150 s; -1 = never)
@@ -216,6 +219,7 @@ Flags:
 - `-stop duration`: virtual run length (default 20s)
 - `-swarm`: draw this seed's configuration (fault rates, mix, fault count, servers, clients) from the seed; the drawn flags are written to the trace header and the plan, so a replay needs no -swarm
 - `-swarm-modes string`: with -swarm, also draw these opt-in modes: fsyncerr, tornprofile, persistent, sched (comma-separated)
+- `-synreturn`: handshakes need the return path: a SYN whose SYN-ACK (or a closed port's RST) would cross a cut is lost and retried on Linux's SYN schedule, so a one-way cut delays the connect to the first retransmit after the heal. Off by default: only the SYN's own direction is checked, and every earlier trace is kept.
 - `-target string`: target to run: memberlist, nsq, pebble, raft (default "raft")
 - `-torn`: torn writes on power loss (default true)
 - `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered` or `writeback` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix. `writeback` models ext4 data=writeback: lost appended sectors hold garbage.
@@ -227,7 +231,7 @@ Flags:
 With `-exec` the command shrinks the fault plan of a failing `mangosim exec` trace instead of a raft seed: it reruns the trace's test binary with smaller plans and keeps the faults the failure needs ([guide](guide/06-shrink.md#shrink-an-exec-run-that-failed-under-faults)).
 
 ```text
-usage: mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q]
+usage: mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q] [-merge]
 ```
 
 Flags:
@@ -255,14 +259,14 @@ Flags:
 - `-clockphase value`: realtime clock start: none (2026-01-01T00:00:00Z in every run) or seed (plus a per-seed phase in [0, 180 days); the monotonic clock is unchanged (default none)
 - `-drop float`: per-segment probability of a hard network drop (the connection resets after the RTO)
 - `-eio float`: per-op probability of an injected disk EIO
-- `-enospc float`: per-op probability of an injected disk ENOSPC (writes, creates)
+- `-enospc float`: per-op probability of an injected disk ENOSPC (a write or fallocate that needs a new block, a mkdir, and a create or rename as the -fs profile lets a full disk fail them)
 - `-ext4`: file fsync also commits directory ops
 - `-fast`: fast instantiation (the slow path is the reference) (default true)
 - `-faultpick value`: replace the outcome of one disk op, `n<node>:<op>=ok|eio|enospc` (repeatable): `ok` suppresses the injected error that the run's "disk fault" listing names, `eio` or `enospc` forces one.
 - `-faults int`: random faults per run (default 6)
 - `-fs value`: filesystem crash profile: `posix`, `ext4` or `xfs` (default `ext4`). `posix` is strict POSIX, stricter than Linux: a new name needs a directory fsync, and data and names that are not fsynced are never committed. `ext4` and `xfs` model when those filesystems commit names and data (kernels 6.1, 6.18 and 7.2, measured). The full timing rules are in the command's `-h` text.
 - `-fsyncerr value`: failed-fsync model: posix (a retry can persist), linux (fsyncgate: the failed writeback is dropped, a retry returns OK and persists the size with zeros over it); btrfs is an alias of linux (default linux)
-- `-fsynclat duration`: mean fsync latency in virtual time, e.g. 2ms
+- `-fsynclat duration`: mean fsync latency in virtual time, e.g. 2ms, drawn per fsync. With no value (0), an fsync under `-fs ext4` or `xfs` takes a fixed 1 ms with no draw, and under `-fs posix` no time; a value replaces that cost, it is not added to it
 - `-getput`: the client sends puts as GET: net/http retries a GET after a connection reset, which gives false linearizability violations under `-drop` and `-partdrop`.
 - `-gogc string`: guest GOGC: 100, 400, 800, off (default: none set, an empty guest environ; any non-empty environ, even 100, can change raft traces)
 - `-j int`: parallel runs (default NCPU)
@@ -295,6 +299,7 @@ Flags:
 - `-stop duration`: virtual run length (default 20s)
 - `-swarm`: draw this seed's configuration (fault rates, mix, fault count, servers, clients) from the seed; the drawn flags are written to the trace header and the plan, so a replay needs no -swarm
 - `-swarm-modes string`: with -swarm, also draw these opt-in modes: fsyncerr, tornprofile, persistent, sched (comma-separated)
+- `-synreturn`: handshakes need the return path: a SYN whose SYN-ACK (or a closed port's RST) would cross a cut is lost and retried on Linux's SYN schedule, so a one-way cut delays the connect to the first retransmit after the heal. Off by default: only the SYN's own direction is checked, and every earlier trace is kept.
 - `-target string`: target to run: memberlist, nsq, pebble, raft (default "raft")
 - `-torn`: torn writes on power loss (default true)
 - `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered` or `writeback` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix. `writeback` models ext4 data=writeback: lost appended sectors hold garbage.
@@ -307,7 +312,9 @@ Flags:
 Runs one raft seed (`-seed`), a seed sweep (`-sweep a:b`) or a replay (`-replay`) of the built-in raft target, and checks each run.
 
 ```text
-usage: mangosim raftsim [flags]  (-seed N, -sweep a:b or -replay FILE)
+usage: mangosim raftsim [-wasm raft.wasm] [-seed N] [-trace FILE] [-prof] [raft options]
+       mangosim raftsim [-wasm raft.wasm] -sweep a:b [-j N] [-stop-first] [-hashes FILE] [-traces DIR]
+       mangosim raftsim [-wasm raft.wasm] -replay FILE [-strict-host]
 ```
 
 Flags:
@@ -323,7 +330,7 @@ Flags:
 - `-drop float`: per-segment probability of a hard network drop (the connection resets after the RTO)
 - `-dropfaults`: run the seed's fault plan with its timed faults removed and its generator kept: the control for "does this failure need a timed fault" (-faults 0 is not: it also changes every message delay); the per-op faults (-eio, -enospc, -lostfsync, -drop, -faultpick) stay as set, because zeroing one stops its random draws and so changes the run: zero them by hand for a fault-free run, a different run; with -plan, empty that plan's faults; with -faultsout, write the emptied plan
 - `-eio float`: per-op probability of an injected disk EIO
-- `-enospc float`: per-op probability of an injected disk ENOSPC (writes, creates)
+- `-enospc float`: per-op probability of an injected disk ENOSPC (a write or fallocate that needs a new block, a mkdir, and a create or rename as the -fs profile lets a full disk fail them)
 - `-ext4`: file fsync also commits directory ops
 - `-fast`: fast instantiation: stripped data segments, cached memory image, pooled runtimes (-fast=false for the slow reference path) (default true)
 - `-faultpick value`: replace the outcome of one disk op, `n<node>:<op>=ok|eio|enospc` (repeatable): `ok` suppresses the injected error that the run's "disk fault" listing names, `eio` or `enospc` forces one.
@@ -332,7 +339,7 @@ Flags:
 - `-fork`: with -branch in a sweep: run the prefix once and fork every seed from a snapshot
 - `-fs value`: filesystem crash profile: `posix`, `ext4` or `xfs` (default `ext4`). `posix` is strict POSIX, stricter than Linux: a new name needs a directory fsync, and data and names that are not fsynced are never committed. `ext4` and `xfs` model when those filesystems commit names and data (kernels 6.1, 6.18 and 7.2, measured). The full timing rules are in the command's `-h` text.
 - `-fsyncerr value`: failed-fsync model: posix (a retry can persist), linux (fsyncgate: the failed writeback is dropped, a retry returns OK and persists the size with zeros over it); btrfs is an alias of linux (default linux)
-- `-fsynclat duration`: mean fsync latency in virtual time, e.g. 2ms
+- `-fsynclat duration`: mean fsync latency in virtual time, e.g. 2ms, drawn per fsync. With no value (0), an fsync under `-fs ext4` or `xfs` takes a fixed 1 ms with no draw, and under `-fs posix` no time; a value replaces that cost, it is not added to it
 - `-getput`: the client sends puts as GET: net/http retries a GET after a connection reset, which gives false linearizability violations under `-drop` and `-partdrop`.
 - `-gogc string`: guest GOGC: 100, 400, 800, off (default: none set, an empty guest environ; any non-empty environ, even 100, can change raft traces)
 - `-guestprof duration`: sample guest wasm stacks every PERIOD (e.g. 1ms) and print a top-20 table; slows the guest several times
@@ -370,6 +377,7 @@ Flags:
 - `-swarm`: draw this seed's configuration (fault rates, mix, fault count, servers, clients) from the seed; the drawn flags are written to the trace header and the plan, so a replay needs no -swarm
 - `-swarm-modes string`: with -swarm, also draw these opt-in modes: fsyncerr, tornprofile, persistent, sched (comma-separated)
 - `-sweep string`: seed range a:b (inclusive)
+- `-synreturn`: handshakes need the return path: a SYN whose SYN-ACK (or a closed port's RST) would cross a cut is lost and retried on Linux's SYN schedule, so a one-way cut delays the connect to the first retransmit after the heal. Off by default: only the SYN's own direction is checked, and every earlier trace is kept.
 - `-torn`: torn writes on power loss (default true)
 - `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered` or `writeback` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix. `writeback` models ext4 data=writeback: lost appended sectors hold garbage.
 - `-trace string`: write the trace of a single run here
@@ -419,14 +427,14 @@ Flags:
 - `-cpu duration`: stop at the first batch boundary after this much process CPU (user+sys), e.g. 3h; the equal-cost budget
 - `-drop float`: per-segment probability of a hard network drop (the connection resets after the RTO)
 - `-eio float`: per-op probability of an injected disk EIO
-- `-enospc float`: per-op probability of an injected disk ENOSPC (writes, creates)
+- `-enospc float`: per-op probability of an injected disk ENOSPC (a write or fallocate that needs a new block, a mkdir, and a create or rename as the -fs profile lets a full disk fail them)
 - `-ext4`: file fsync also commits directory ops
 - `-faultpick value`: replace the outcome of one disk op, `n<node>:<op>=ok|eio|enospc` (repeatable): `ok` suppresses the injected error that the run's "disk fault" listing names, `eio` or `enospc` forces one.
 - `-faults int`: random faults per run (default 6)
 - `-first uint`: first fresh seed (default 1)
 - `-fs value`: filesystem crash profile: `posix`, `ext4` or `xfs` (default `ext4`). `posix` is strict POSIX, stricter than Linux: a new name needs a directory fsync, and data and names that are not fsynced are never committed. `ext4` and `xfs` model when those filesystems commit names and data (kernels 6.1, 6.18 and 7.2, measured). The full timing rules are in the command's `-h` text.
 - `-fsyncerr value`: failed-fsync model: posix (a retry can persist), linux (fsyncgate: the failed writeback is dropped, a retry returns OK and persists the size with zeros over it); btrfs is an alias of linux (default linux)
-- `-fsynclat duration`: mean fsync latency in virtual time, e.g. 2ms
+- `-fsynclat duration`: mean fsync latency in virtual time, e.g. 2ms, drawn per fsync. With no value (0), an fsync under `-fs ext4` or `xfs` takes a fixed 1 ms with no draw, and under `-fs posix` no time; a value replaces that cost, it is not added to it
 - `-getput`: the client sends puts as GET: net/http retries a GET after a connection reset, which gives false linearizability violations under `-drop` and `-partdrop`.
 - `-gogc string`: guest GOGC: 100, 400, 800, off (default: none set, an empty guest environ; any non-empty environ, even 100, can change raft traces)
 - `-guide-seed uint`: seed of the search's own choices (default 1)
@@ -462,6 +470,7 @@ Flags:
 - `-stop duration`: virtual run length (default 20s)
 - `-swarm`: draw this seed's configuration (fault rates, mix, fault count, servers, clients) from the seed; the drawn flags are written to the trace header and the plan, so a replay needs no -swarm
 - `-swarm-modes string`: with -swarm, also draw these opt-in modes: fsyncerr, tornprofile, persistent, sched (comma-separated)
+- `-synreturn`: handshakes need the return path: a SYN whose SYN-ACK (or a closed port's RST) would cross a cut is lost and retried on Linux's SYN schedule, so a one-way cut delays the connect to the first retransmit after the heal. Off by default: only the SYN's own direction is checked, and every earlier trace is kept.
 - `-target string`: target to run: memberlist, nsq, pebble, raft (default "raft")
 - `-torn`: torn writes on power loss (default true)
 - `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered` or `writeback` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix. `writeback` models ext4 data=writeback: lost appended sectors hold garbage.
@@ -513,7 +522,7 @@ Flags:
 Runs scenario benchmarks: slowdown against native, and a guest profile.
 
 ```text
-usage: mangosim bench [flags]
+usage: mangosim bench [-only raft,kv,net,cpu] [-j N] [-raft-seeds N] [-kv-seeds N] [-src DIR] [-cache DIR] [-prof] [-guestprof 1ms]
 ```
 
 Flags:
@@ -541,3 +550,11 @@ Flags:
 - `-schedmode string`: run-queue order for every row: `fifo`, `random` or `pct:<d>` (default: each guest's own order). An explicit mode needs a guest built with the `sched` set, so pass one with `-raft-wasm` or `-kv-wasm`. On the stock bench build, which has none, `fifo` or `pct:<d>` is an error for the raft rows (`random` is accepted), and the kv rows print a note and run their own order.
 - `-src string`: the mangosim module directory (guests are built from here) (default ".")
 - `-wakes`: also print poll_oneoff and wakeup statistics for raft, kv and the net-bound run (extra pass over -prof-seeds seeds)
+
+## mangosim version
+
+Prints one line naming the build, `mangosim <module version> <build revision> <go version> <GOOS>/<GOARCH>`. The build revision is the version linked into `host.BuildRev` when the build set one (`-ldflags "-X go.escoza.com/mangosim/host.BuildRev=<version>"`: how `scripts/release_build.sh` and the Dockerfile build, so a release binary prints `mangosim (devel) v0.1.1 go1.27.3 linux/amd64`), whole, as in every trace header's `host` field; else the first 12 characters of the VCS revision, `+dirty` when the tree was modified. A fact the binary does not carry prints as a word and is no error: `(devel)` for the module version (a build from a checkout before Go 1.24, or `-buildvcs=false`), `unknown` for the build revision (`go run`, a test binary, `-buildvcs=false` without a linked version; a release installed with `go install go.escoza.com/mangosim/cmd/mangosim@v0.1.2` prints `mangosim v0.1.2 unknown go1.27.3 linux/amd64`) or the Go version. `mangosim -version` (or `--version`) prints the same line. It takes no flags: exit 0, also on `-h`; 2 for a flag or an argument.
+
+```text
+usage: mangosim version  (no arguments; mangosim -version prints the same line)
+```

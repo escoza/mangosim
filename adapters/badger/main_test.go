@@ -52,6 +52,13 @@ func TestKillOnlyClean(t *testing.T) {
 // was applied twice. A failed or timed-out put now ends as kv.info and is never
 // resent under its id. Both seeds are clean with the fix, as is seed 4 with the
 // EIO at n0:1160 suppressed.
+//
+// Stream layout 2 moved the fault plans. Seed 44 (posix) now ends in a restart
+// failure with no injected fault ("FATAL open /data: while opening memtables"),
+// the strict model's power-loss class that 19 of posix seeds 1-40 hit at layout
+// 1 and 16 at layout 2 (searches streams3f5-badger-put-main, -search). The posix
+// case is now seed 6, the lowest of 1-80 that is clean, injects an EIO (n0:130,
+// fsync ino=8) and has an unknown put (search streams3f5-badger-search).
 func preflightOpts(t *testing.T, fs disk.FSProfile) sim.RaftOptions {
 	o := harness.Opts(t, 4, "kill=3,power=3,slowdisk=1,clock=1")
 	o.EIO = 0.0002
@@ -67,7 +74,7 @@ func TestPutErrorIsUnknownNotRetried(t *testing.T) {
 		pick string
 	}{
 		{"seed4-ext4", 4, disk.FSExt4, ""},
-		{"seed44-posix", 44, disk.FSPosix, ""},
+		{"seed6-posix", 6, disk.FSPosix, ""},
 		{"seed4-ext4-pick", 4, disk.FSExt4, "n0:1160=ok"},
 	}
 	for _, c := range cases {
@@ -106,7 +113,7 @@ func TestPutErrorIsUnknownNotRetried(t *testing.T) {
 			t.Errorf("%s: no kv.inv in the trace (vacuous)", c.name)
 		}
 		// The case must have happened: a put whose outcome is unknown (kv.info). Without one the
-		// no-resend assertion above holds for any client. All three cases have 56 to 74 in the current schedule.
+		// no-resend assertion above holds for any client. At stream layout 2 the cases have 55, 27 and 55.
 		t.Logf("%s: %d ops, %d unknown puts", c.name, len(seen), unknown)
 		if unknown == 0 {
 			t.Errorf("%s: no put ended as kv.info, so the no-resend check is vacuous (the seed no longer reaches an unknown put?)", c.name)

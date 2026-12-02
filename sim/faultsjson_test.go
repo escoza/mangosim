@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"testing"
 
+	"go.escoza.com/mangosim/host"
 	"go.escoza.com/mangosim/shard"
 )
 
@@ -16,7 +17,11 @@ func TestFaultsJSONViolationsNullWithoutViolations(t *testing.T) {
 	t.Setenv("MANGOSIM_CACHE", "off") // config() builds no on-disk compile cache
 	s := kv(false)
 	s.Name = "kv-null-violations"
-	tg := &runTarget{s: s, dir: t.TempDir()}
+	// The scenario never ran, so the target's Module is Load of no bytes:
+	// Artifacts writes trace.txt's header through it (host.NewModuleHeader
+	// panics on a nil Module), and that is the header host.NewHeader(nil)
+	// wrote for this target before.
+	tg := &runTarget{s: s, mod: host.Load(nil), dir: t.TempDir()}
 	a := tg.Artifacts(7, &shard.Outcome{Inconclusive: []string{"porcupine gave up on the history"}})
 	fj := a["faults.json"]
 	if !bytes.Contains(fj, []byte(`"violations": null`)) {
@@ -34,7 +39,7 @@ func TestFaultsJSONViolationsNullWithoutViolations(t *testing.T) {
 // of both still fails on a code name or on a note that calls the file a plan.
 func TestFaultsJSONNote(t *testing.T) {
 	t.Setenv("MANGOSIM_CACHE", "off")
-	tg := &runTarget{s: kv(false), dir: t.TempDir()}
+	tg := &runTarget{s: kv(false), mod: host.Load(nil), dir: t.TempDir()} // a scenario that never ran: no bytes, as above
 	var fj struct {
 		Note string   `json:"note"`
 		Plan []string `json:"plan"`

@@ -386,7 +386,7 @@ func TestUnfinishedDumpIsInconclusive(t *testing.T) {
 		{"full range, no terminator", dumpBlock(19, "n0.0", dump, false, "LOG 5 2 0 "+h, "LOG 6 2 0 cccc"), "unfinished dump: n0 announced first=5 last=6, but no FSM line ended the block"},
 		{"with a hole, no terminator", dumpBlock(19, "n0.0", dump, false, "LOG 5 2 0 "+h), "unfinished dump: n0 announced first=5 last=6"},
 		{"no LOG lines, no terminator", dumpBlock(19, "n0.0", dump, false), "unfinished dump: n0 announced first=5 last=6"},
-		{"empty range with a LOG line", dumpBlock(19, "n0.0", "DUMP first=0 last=0 commit=0 applied=0 snap=0 term=2 state=Follower", true, "LOG 5 2 0 "+h), "incomplete dump: n0 announced first=0 last=0, its LOG lines hold 1 indices"},
+		{"empty range with a LOG line", dumpBlock(19, "n0.0", "DUMP first=0 last=0 commit=0 applied=0 snap=0 term=2 state=Follower", true, "LOG 5 2 0 "+h), "incomplete dump: n0 announced first=0 last=0 snap=0, its LOG lines hold 1 indices (every index above snap=0 must be held, and none outside the range)"},
 		{"last before first", dumpBlock(19, "n0.0", "DUMP first=7 last=5 commit=5 applied=5 snap=0 term=2 state=Follower", true, "LOG 5 2 0 "+h, "LOG 6 2 0 cccc", "LOG 7 2 0 dddd"), "incomplete dump: n0 announced first=7 last=5"},
 	} {
 		r := check(t, append(base(), tc.lines...)...)

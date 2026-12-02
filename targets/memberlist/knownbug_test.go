@@ -137,13 +137,20 @@ func TestJudgeKnownSyntheticRows(t *testing.T) {
 	}
 }
 
-// runReal is Run on the real guest, seed 1, with the command line args and
+// runReal is Run on the real guest with the seed, the command line args and
 // registry reg, as the sweep runs it.
-func runReal(t *testing.T, reg knownbug.Registry, args ...string) (*shard.Outcome, error) {
+func runReal(t *testing.T, seed uint64, reg knownbug.Registry, args ...string) (*shard.Outcome, error) {
 	t.Helper()
 	tg := newTarget(sim.SeedSpec{Wasm: wasm, O: parsed(t, args), Bounds: sim.Bounds{WallLimit: 2 * time.Minute}}, reg, nil)
-	return tg.Run(1)
+	return tg.Run(seed)
 }
+
+// canarySeed is the -bug nosuspect canary's seed in TestRunSeedKnownRows:
+// a violating run with two or more classes. Seed 1 had them up to stream
+// layout 2; at layout 3 (the per-operation network coins on their own
+// streams) seed 1 has only false-death, and seed 3 is the lowest of 1-20
+// with false-death and convergence (scan job streams4-c1-tscan2).
+const canarySeed = 3
 
 // rowsFor is one synthetic memberlist row ("ml-<class>") per class of cs.
 func rowsFor(cs ...string) knownbug.Registry {
@@ -163,7 +170,7 @@ func classesOf(rep *check.Report) []string { return rep.Classes() }
 // inconclusive, errored or clean seed, changes nothing.
 func TestRunSeedKnownRows(t *testing.T) {
 	canary := []string{"-faults", "0", "-bug", "nosuspect"}
-	plain, err := runReal(t, nil, canary...)
+	plain, err := runReal(t, canarySeed, nil, canary...)
 	if err != nil || !plain.Bad || plain.Known != nil || len(classesOf(check.Check(plain.Trace, check.Config{Servers: 5}))) < 2 {
 		t.Fatalf("canary without a row: err %v outcome %+v, want bad with two or more classes and no known ids", err, plain)
 	}
@@ -176,25 +183,26 @@ func TestRunSeedKnownRows(t *testing.T) {
 	otherTarget[0].Target = "nats"
 	for _, c := range []struct {
 		name string
+		seed uint64 // canarySeed for the canary rows; the other rows keep seed 1
 		args []string
 		reg  func(first *shard.Outcome) knownbug.Registry
 		want string // the mlsim driver verdict the outcome must reproduce
 	}{
-		{"every class has a row", canary, func(f *shard.Outcome) knownbug.Registry {
+		{"every class has a row", canarySeed, canary, func(f *shard.Outcome) knownbug.Registry {
 			return rowsFor(classesOf(check.Check(f.Trace, check.Config{Servers: 5}))...)
 		}, driver.Known},
-		{"one class uncovered", canary, func(f *shard.Outcome) knownbug.Registry {
+		{"one class uncovered", canarySeed, canary, func(f *shard.Outcome) knownbug.Registry {
 			return rowsFor(classesOf(check.Check(f.Trace, check.Config{Servers: 5}))...)[1:]
 		}, driver.Violating},
-		{"row of another target", canary, func(*shard.Outcome) knownbug.Registry { return otherTarget }, driver.Violating},
-		{"no registry", canary, func(*shard.Outcome) knownbug.Registry { return nil }, driver.Violating},
-		{"inconclusive with rows", []string{"-faults", "0", "-stop", "5s"}, func(f *shard.Outcome) knownbug.Registry { return rowsFor(f.Inconclusive...) }, driver.Inconclusive},
-		{"errored with rows", []string{"-faults", "0", "-stop", "1ms"}, func(*shard.Outcome) knownbug.Registry { return all }, driver.Errored},
-		{"clean with rows", []string{"-faults", "0"}, func(*shard.Outcome) knownbug.Registry { return all }, driver.Clean},
+		{"row of another target", canarySeed, canary, func(*shard.Outcome) knownbug.Registry { return otherTarget }, driver.Violating},
+		{"no registry", canarySeed, canary, func(*shard.Outcome) knownbug.Registry { return nil }, driver.Violating},
+		{"inconclusive with rows", 1, []string{"-faults", "0", "-stop", "5s"}, func(f *shard.Outcome) knownbug.Registry { return rowsFor(f.Inconclusive...) }, driver.Inconclusive},
+		{"errored with rows", 1, []string{"-faults", "0", "-stop", "1ms"}, func(*shard.Outcome) knownbug.Registry { return all }, driver.Errored},
+		{"clean with rows", 1, []string{"-faults", "0"}, func(*shard.Outcome) knownbug.Registry { return all }, driver.Clean},
 	} {
 		// The rows come from the seed's own first run without a registry
 		// (the run is deterministic).
-		first, ferr := runReal(t, nil, c.args...)
+		first, ferr := runReal(t, c.seed, nil, c.args...)
 		var reg knownbug.Registry
 		switch {
 		case ferr != nil:
@@ -202,7 +210,7 @@ func TestRunSeedKnownRows(t *testing.T) {
 		default:
 			reg = c.reg(first)
 		}
-		r, rerr := runReal(t, reg, c.args...)
+		r, rerr := runReal(t, c.seed, reg, c.args...)
 		if got := outcomeVerdict(r, rerr); got != c.want {
 			t.Errorf("%s: verdict %s, want %s (outcome %+v err %v)", c.name, got, c.want, r, rerr)
 		}
@@ -216,7 +224,7 @@ func TestRunSeedKnownRows(t *testing.T) {
 	}
 	// The known seed: its ids in registry order, one known= field, and
 	// nothing else different from the violating seed's summary.
-	k, err := runReal(t, all, canary...)
+	k, err := runReal(t, canarySeed, all, canary...)
 	if err != nil {
 		t.Fatal(err)
 	}

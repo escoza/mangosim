@@ -520,6 +520,13 @@ func missingClasses() []byte {
 		line(1.10, "n3.0", "H ok 4 7"), // acked at index 7, never applied
 		line(1.3, "n3.0", "H inv 3 1 get k0 barrier n1"),
 		line(1.4, "n3.0", "H ok 3 0 -"), // missing after a completed write: not linearizable
+		line(1.5, "n3.0", "H inv 5 0 put k2 0.3 n0"),
+		line(1.51, "n0.0", "APPEND 9 2 0 "+checker.CmdHash("k2", "0.3")),
+		line(1.52, "n0.0", "APPLY 9 2 "+checker.CmdHash("k2", "0.3")),
+		line(1.53, "n3.0", "H ok 5 9"), // acked at index 9, which no final dump holds or covers
+		line(1.54, "n2.0", "APPEND 10 2 0 "+checker.CmdHash("k3", "0.4")),
+		line(1.55, "n2.0", "APPLY 10 2 "+checker.CmdHash("k3", "0.4")),
+		line(1.56, "n1.0", "APPEND 10 4 1 abcd"), // leader completeness: another entry at an applied index, term 4 above the bound 3
 		line(19, "n0.0", "DUMP first=4 last=6 commit=6 applied=6 snap=0 term=2 state=Follower"),
 		line(19, "n0.0", "LOG 4 2 0 aaaa"),
 		line(19, "n0.0", "LOG 5 2 0 aaaa"), // acked write lost in the final log, and a committed entry lost

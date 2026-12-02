@@ -31,7 +31,8 @@ func sweepOpts(t *testing.T) sim.RaftOptions {
 }
 
 // startupEIO is one forced startup failure: on seed, the restart n0.1 of the
-// server (after the kill at 3.4 s, or the first fault of the seed) runs its
+// server (after the seed's first fault: on both seeds at stream layouts 2 and 3 a
+// power loss, at 5.26 s on seed 288 and 3.16 s on seed 4287) runs its
 // first commit as fault-eligible disk op number op of node 0. Forcing that op
 // to EIO with -faultpick n0:<op>=eio makes the failure independent of the
 // seed's random draws (the 2026-11-05 sweep found it by a draw that the disk
@@ -40,10 +41,23 @@ func sweepOpts(t *testing.T) sim.RaftOptions {
 // (Result.Disks[0].Ops()) when the guest's or the disk's op sequence changes:
 // the preconditions below then fail loudly instead of the test passing.
 // The ops below are from 4096-byte DB pages (the stdoverlay syscall set's
-// Getpagesize): stopped at n0.1's spawn, node 0's disk had seen 1079 ops on
-// seed 288 and 4351 on seed 4287; the start's next op (the meta page 0 read,
-// cached) is not fault-eligible, then come the first commit's write and fsync.
-// With wasm's 64 KiB pages they were 893/894 and 4178/4179.
+// Getpagesize), at stream layout 3 with an fsync costing 1 ms of virtual
+// time (ext4). Node 0's disk has seen 2189 ops on seed 288 and 877 on seed
+// 4287 before n0.1's start (5.62 s and 4.57 s). n0.1 follows a power loss, so
+// the start's first op, the meta page 0 read, is uncached and fault-eligible
+// (op 2189 and 877; an EIO there is the page-size probe's failure, not these
+// tests'). Then come the first commit's write and fsync. A run stopped just
+// after the spawn instant counts the read and the write (2191 and 879 ops;
+// the fsync ends 1 ms later), so the ops were found by forcing one EIO at
+// each op near that count and reading which restart-failed-<kind> n0.1 acks
+// (job f2-scanA, the same scan as streams4-c5a-scan-bb: 2190 and 2191, 878
+// and 879, ack write and sync). The seeds' plans did not move with the cost
+// (same spawn instants); their op counts did, because the puts before the
+// power loss changed. Before the cost (stream layout 3) the ops were
+// 2345/2346 and 950/951 (job streams4-c5a-scan-bb); at stream layout 2
+// 2192/2193 and 783/784 (job streams3f4-bbolt-pick); at stream layout 1,
+// n0.1 followed a kill (meta read cached) and the ops were 1080/1081 and
+// 4352/4353; with wasm's 64 KiB pages 893/894 and 4178/4179.
 type startupEIO struct {
 	seed uint64
 	op   int
@@ -51,12 +65,13 @@ type startupEIO struct {
 }
 
 var startupEIOCases = []startupEIO{
-	{288, 1080, "write"}, {288, 1081, "sync"},
-	{4287, 4352, "write"}, {4287, 4353, "sync"},
+	{288, 2190, "write"}, {288, 2191, "sync"},
+	{4287, 878, "write"}, {4287, 879, "sync"},
 }
 
 // failSpan is how many restarts from n0.1 on the "every restart fails" run
-// forces to EIO: more than the two (seed 288) or three (seed 4287) a plan has.
+// forces to EIO: as many as the four restarts seed 288's plan has (n0.1 to
+// n0.4), and more than seed 4287's three (n0.1 to n0.3).
 const failSpan = 4
 
 // pickStride is the op distance from one restart's failing op to the next:
@@ -66,8 +81,9 @@ const failSpan = 4
 // may open anyway), not the write or fsync failure these tests are about.
 // The read is not always cached: a power loss that lands while the previous
 // incarnation is down empties the page cache (host #580), so the next start
-// reads meta page 0 from the device and a pick on it fires (seed 4287's power
-// loss at 9.91 s lands in n0.1's dead window 9.54-10.63 s).
+// reads meta page 0 from the device and a pick on it fires (seed 288's plan
+// has a power loss at 6.34 s, after n0.1's start at 5.62 s and before n0.2's
+// at 8.29 s, so with n0.1's start failed it lands in n0.1's dead window).
 const pickStride = 2
 
 func (c startupEIO) name() string { return fmt.Sprintf("seed%d-%s", c.seed, c.kind) }

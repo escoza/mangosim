@@ -29,7 +29,7 @@ import (
 // here and in the doc in the same change.
 var groundingRows = []string{
 	"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D13", "D14", "D15", "D16",
-	"D17", "D18", "D19", "D20", "D21",
+	"D17", "D18", "D19", "D20", "D21", "D22",
 	"L1",
 	"N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9",
 	"C1", "P1", "P2", "P3",

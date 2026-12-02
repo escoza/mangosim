@@ -61,6 +61,21 @@ var xsysRlimits = [rlimNlimits][2]uint64{
 // "mangosim" and Linux's "(none)" for an unset domain name.
 var xsysUname = [6]string{"Linux", "mangosim", "6.8.0-mangosim", "#1 SMP PREEMPT_DYNAMIC mangosim", "x86_64", "(none)"}
 
+// emulatedTables names, in the order Result.Emulated lists them, the fixed
+// tables a guest reads through the calls above: a getrlimit or setrlimit
+// whose answer the node's limits give (emulRlimit), a uname (emulUname). A
+// host function sets its Sim.emul slot where it consults the table. An
+// answer that consults none (a resource outside the table, an unreadable
+// pointer, a Cur above Max) sets nothing and clears nothing. The run
+// reports the names, and nothing else uses them.
+var emulatedTables = [emulCount]string{"rlimit", "uname"}
+
+const (
+	emulRlimit = iota // getrlimit or setrlimit answered from the node's limits (xsysRlimits unless set)
+	emulUname         // uname answered from xsysUname
+	emulCount         // number of emulated tables
+)
+
 // xsysTTYRequests are the ioctl requests that act on a terminal (or, for
 // BLKGETSIZE64, a block device). No descriptor in the simulation is either,
 // so each is ENOTTY on an open descriptor, as Linux answers for a file, a
@@ -96,7 +111,8 @@ func (n *node) rlimit(r int) [2]uint64 {
 	return xsysRlimits[r]
 }
 
-// xsysGetrlimit(resource, ptr) stores {Cur, Max uint64} at ptr.
+// xsysGetrlimit(resource, ptr) stores {Cur, Max uint64} at ptr. Only the
+// stored answer reads the table (emulRlimit); EINVAL and EFAULT read none.
 func (s *Sim) xsysGetrlimit(ctx context.Context, m api.Module, st []uint64) {
 	n := s.node(m)
 	r := int(int32(st[0]))
@@ -115,6 +131,7 @@ func (s *Sim) xsysGetrlimit(ctx context.Context, m api.Module, st []uint64) {
 		st[0] = errnoFAULT
 		return
 	}
+	s.emul[emulRlimit] = true
 	s.tracef(n.name, trace.FmtXsysGetrlimit, r, rlimText(l[0]), rlimText(l[1]))
 	st[0] = 0
 }
@@ -123,6 +140,9 @@ func (s *Sim) xsysGetrlimit(ctx context.Context, m api.Module, st []uint64) {
 // with Linux's checks for an unprivileged process: Cur above Max is EINVAL,
 // raising Max is EPERM. The limits last for the incarnation (a restarted
 // node, or a child process, starts from xsysRlimits) and are not enforced.
+// An accepted call and the EPERM read the node's limits (emulRlimit): that
+// is where their answer comes from. Cur above Max is checked on the guest's
+// two words alone, so it, the other EINVAL and EFAULT read none.
 func (s *Sim) xsysSetrlimit(ctx context.Context, m api.Module, st []uint64) {
 	n := s.node(m)
 	r := int(int32(st[0]))
@@ -139,13 +159,16 @@ func (s *Sim) xsysSetrlimit(ctx context.Context, m api.Module, st []uint64) {
 		return
 	}
 	l := [2]uint64{binary.LittleEndian.Uint64(b[0:]), binary.LittleEndian.Uint64(b[8:])}
+	if l[0] > l[1] {
+		s.tracef(n.name, trace.FmtXsysSetrlimit, r, rlimText(l[0]), rlimText(l[1]), "EINVAL")
+		st[0] = errnoINVAL
+		return
+	}
+	s.emul[emulRlimit] = true
 	e, res := uint64(0), "ok"
-	switch {
-	case l[0] > l[1]:
-		e, res = errnoINVAL, "EINVAL"
-	case l[1] > n.rlimit(r)[1]:
+	if l[1] > n.rlimit(r)[1] {
 		e, res = errnoPERM, "EPERM"
-	default:
+	} else {
 		n.rlim[r], n.rlimSet[r] = l, true
 	}
 	s.tracef(n.name, trace.FmtXsysSetrlimit, r, rlimText(l[0]), rlimText(l[1]), res)
@@ -159,7 +182,8 @@ func rlimText(v uint64) string {
 	return fmt.Sprint(v)
 }
 
-// xsysUname(ptr) stores a Linux struct utsname (six 65-byte fields).
+// xsysUname(ptr) stores a Linux struct utsname (six 65-byte fields). Only
+// the stored answer reads the table (emulUname); EFAULT reads none.
 func (s *Sim) xsysUname(ctx context.Context, m api.Module, st []uint64) {
 	n := s.node(m)
 	var b [6 * 65]byte
@@ -170,8 +194,21 @@ func (s *Sim) xsysUname(ctx context.Context, m api.Module, st []uint64) {
 		st[0] = errnoFAULT
 		return
 	}
+	s.emul[emulUname] = true
 	s.tracef(n.name, trace.FmtXsysUname)
 	st[0] = 0
+}
+
+// emulated lists the fixed tables the guest read so far, by emulatedTables
+// (Result.Emulated); nil = none.
+func (s *Sim) emulated() []string {
+	var names []string
+	for i, read := range s.emul {
+		if read {
+			names = append(names, emulatedTables[i])
+		}
+	}
+	return names
 }
 
 // xsysIoctl(fd, req) answers a terminal request on an open descriptor with

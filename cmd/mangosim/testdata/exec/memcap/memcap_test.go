@@ -60,6 +60,15 @@ func TestSubFailThenCap(t *testing.T) {
 	slabs(64, 4032)
 }
 
+// TestSubBareFailThenCap: a subtest fails with no message (t.Fail), then
+// the parent hits the limit. Plain -test.v holds the subtest's --- FAIL in
+// the parent's buffer, which the cap loses; test2json prints it when the
+// subtest ends.
+func TestSubBareFailThenCap(t *testing.T) {
+	t.Run("sub", func(t *testing.T) { t.Fail() })
+	slabs(64, 4032)
+}
+
 // TestLogThenCap only logs, then hits the limit.
 func TestLogThenCap(t *testing.T) {
 	t.Log("note: not a failure")

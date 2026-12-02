@@ -391,7 +391,7 @@ func TestRunSeedHook(t *testing.T) {
 	if b, err := os.ReadFile(h); err != nil || !strings.HasPrefix(string(b), "1 hook-sha violating") || !strings.Contains(string(b), "\n2  errored -\n") {
 		t.Errorf("-hashes %q (%v), want the hook's sha on seed 1 and the errored row", b, err)
 	}
-	hd, body, err := host.ParseTraceFile(mustRead(t, filepath.Join(dir, "fail", "1", "trace.txt")))
+	hd, body, err := host.ReadTraceFile(mustRead(t, filepath.Join(dir, "fail", "1", "trace.txt")), host.TraceForView)
 	if err != nil {
 		t.Fatalf("hook's trace not written to -out: %v", err)
 	}
@@ -805,7 +805,7 @@ func TestWriteSeedTargetHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, _, err := host.ParseTraceFile(raw)
+	h, _, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}

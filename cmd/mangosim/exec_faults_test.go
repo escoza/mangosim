@@ -152,7 +152,7 @@ func checkPlanPickOK(t *testing.T, wasm string, rec *execRecord) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := host.ParsePlan(b)
+	p, _, err := host.ParsePlan(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestExecFaultsShrink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := host.ParsePlan(b)
+	p, _, err := host.ParsePlan(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +424,7 @@ func planKinds(t *testing.T, file string) map[string]bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := host.ParsePlan(b)
+	p, _, err := host.ParsePlan(b)
 	if err != nil {
 		t.Fatal(err)
 	}

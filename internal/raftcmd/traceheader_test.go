@@ -30,7 +30,7 @@ func TestTraceFileTargetHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, body, err := host.ParseTraceFile(raw)
+	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}

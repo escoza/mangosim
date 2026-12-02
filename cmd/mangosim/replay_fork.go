@@ -52,7 +52,7 @@ func loadFrom(rf replayFromFlags, wasmPath, cacheDir string, stderr io.Writer) (
 		fmt.Fprintln(stderr, err)
 		return want, nil, nil, nil, 2
 	}
-	want, wantBody, err = parseTraceChecked(raw)
+	want, wantBody, err = parseTraceChecked(raw, host.TraceForRerun)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return want, nil, nil, nil, 2

@@ -599,6 +599,9 @@ func classify(variant string, b []byte) string {
 	if probe.IsTrunc(variant) {
 		return probe.ClassifyTrunc(variant, b) // row D9
 	}
+	if probe.IsPageEnd(variant) {
+		return probe.ClassifyPageEnd(variant, b) // the page-end probe (../pageend)
+	}
 	if variant == probe.ClnDirtyRename && len(b) == 4096 && b[0] == probe.ClnByte &&
 		bytes.Equal(b[1:], bytes.Repeat([]byte{'A'}, 4095)) {
 		return "dirty" // row D21's 1-byte write landed

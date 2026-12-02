@@ -12,6 +12,7 @@ commands:
   replay   replay a failing trace (raft or sim.Run) byte for byte; exit 0 clean, 1 violates, 2 refused, 3 differs
   view     render a trace as one self-contained HTML file
   build    build a guest for wasip1; on failure list each failing package with its class and fix
+  version  print the version: module version, vcs revision, go version, platform (also: mangosim -version)
 
 more: mangosim help -all   (experimental commands and the no-command kv mode)
 docs: https://github.com/escoza/mangosim/blob/main/docs/README.md

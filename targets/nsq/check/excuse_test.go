@@ -906,8 +906,8 @@ const (
 // fsyncB2 edits base (seed 1009's trace, or an edit of it) into the B2
 // shape: after the line at, the host's EIO fsync line and nsqd's failed sync
 // of file sync, both at at's time; the plain kill at 7 s and its restart;
-// and, after the restart's channel creation, the zero read of file zero and
-// its jump.
+// and, after the restart's channel creation, the zero read of file zero, its
+// jump and the tail depth (1) that bounds its drop to the one loss.
 func fsyncB2(base []string, at, sync, zero string) []string {
 	const chn = "12.699772118 n0.2  | nsqd INFO: TOPIC(t): new channel(ch)"
 	ts := strings.Fields(at)[0]
@@ -915,7 +915,8 @@ func fsyncB2(base []string, at, sync, zero string) []string {
 		ts+" n0.0  | nsqd ERROR: DISKQUEUE(t) failed to sync - sync "+sync+": input/output error")
 	ls = after(ls, fsyncB2Late, "7.000000000 n0.0  KILL", "7.000000000 n0.0  exit 137", "7.100000000 n0.1  spawn")
 	return after(ls, chn, "12.699772118 n0.2  | nsqd ERROR: DISKQUEUE(t) reading at 4065 of "+zero+" - invalid message read size (0)",
-		"12.699772118 n0.2  | nsqd WARNING: DISKQUEUE(t) jump to next file and saving bad file as "+zero+".bad")
+		"12.699772118 n0.2  | nsqd WARNING: DISKQUEUE(t) jump to next file and saving bad file as "+zero+".bad",
+		"12.699772118 n0.2  | nsqd ERROR: DISKQUEUE(t) positive depth at tail (1), data loss, resetting 0...")
 }
 
 // Seed 1009 with TestRule1StaysOrderedAfterPlainKill's plain kill keeps its

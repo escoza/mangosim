@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"go.escoza.com/mangosim/host"
 	"go.escoza.com/mangosim/viewer"
 )
 
@@ -35,7 +36,7 @@ func serveFixture(t *testing.T, zone bool) (string, *bundle) {
 		z = []byte("PK zone database")
 	}
 	dir, _ := synthBundle(t, synthHeader(), []byte("line one\nline two\n"), z)
-	b, err := loadBundle(dir)
+	b, err := loadBundle(dir, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +487,7 @@ func TestExportEqualsServe(t *testing.T) {
 		if got := dirNames(t, parent); !slices.Equal(got, []string{"site"}) {
 			t.Errorf("zone %v: beside the export: %q", zone, got)
 		}
-		if _, err := loadBundle(out); err != nil {
+		if _, err := loadBundle(out, host.TraceForView); err != nil {
 			t.Errorf("zone %v: the export is not a bundle: %v", zone, err)
 		}
 	}

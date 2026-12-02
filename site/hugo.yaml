@@ -28,7 +28,8 @@ menu:
     - {name: GitHub, url: "https://github.com/escoza/mangosim", weight: 50, params: {icon: github}}
 
 params:
-  # The home page's meta description and the text a shared link shows; other pages use their own summary.
+  # The home page's meta description and the text a shared link shows; other pages carry the description
+  # gen.py writes from their first paragraph.
   description: Run your Go tests and services under a deterministic simulator. A failing seed leaves a trace that mangosim replay re-runs to the same trace.
   images: [og.png]              # the shared-link card (static/og.png, 1200x630)
   release: v0.1.1               # the footer's "latest release"

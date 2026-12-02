@@ -36,6 +36,7 @@ const (
 	FmtConnResendBackoff        = "conn=%d resend %dB n%d->n%d still cut, next due %v (RTO backoff %d)"
 	FmtConnResendBehindChain    = "conn=%d resend %dB n%d->n%d due %v (behind the resend chain)"
 	FmtConnResendRTO            = "conn=%d resend %dB n%d->n%d due %v (RTO)"
+	FmtConnSYNACKLostPartition  = "conn=%d SYN-ACK lost to partition (send %d)"
 	FmtConnSYNArrived           = "conn=%d SYN arrived at %s"
 	FmtConnSYNLostPartition     = "conn=%d SYN lost to partition (send %d)"
 	FmtConnSYNPoweredOffLost    = "conn=%d SYN to powered-off %s lost (send %d)"
@@ -191,6 +192,7 @@ var Kinds = []HostKind{
 	{Name: "ConnResendBackoff", Format: FmtConnResendBackoff, Doc: "A resend finds the partition still cut and the host backs its next one off."},
 	{Name: "ConnResendBehindChain", Format: FmtConnResendBehindChain, Doc: "A dropped segment's resend waits behind the socket's earlier resend chain."},
 	{Name: "ConnResendRTO", Format: FmtConnResendRTO, Doc: "A dropped segment's resend starts the socket's resend chain one RTO out."},
+	{Name: "ConnSYNACKLostPartition", Format: FmtConnSYNACKLostPartition, Doc: "A partition of the return path loses the answer to one send of a SYN."},
 	{Name: "ConnSYNArrived", Format: FmtConnSYNArrived, Doc: "A SYN arrives at a listening socket and the host records it."},
 	{Name: "ConnSYNLostPartition", Format: FmtConnSYNLostPartition, Doc: "A partition loses one send of a SYN."},
 	{Name: "ConnSYNPoweredOffLost", Format: FmtConnSYNPoweredOffLost, Doc: "A send of a SYN reaches a powered-off host and is lost."},

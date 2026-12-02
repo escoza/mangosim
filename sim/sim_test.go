@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +92,8 @@ func TestRunPassesOnFixedKV(t *testing.T) {
 }
 
 // The buggy build fails, prints a replay command, writes the artifacts, and
-// the printed replay reproduces the trace byte for byte and fails again.
+// the printed replay reproduces the trace byte for byte and fails again,
+// hashing the module once (host.Load; exec speed PR 3).
 func TestRunFailsOnBuggyKVWithReplay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a wasm guest and sweeps")
@@ -153,11 +155,15 @@ func TestRunFailsOnBuggyKVWithReplay(t *testing.T) {
 		return rr, string(b)
 	}
 	trace := filepath.Join(dir, "trace.txt")
+	n := host.ModuleHashes() // a replay hashes the module once: host.Load; the header check and the re-run take the Module
 	rr, st := replayAs(s, trace)
 	joined := strings.Join(rr.logs, "\n")
 	if !strings.Contains(joined, "reproduces") || len(rr.errs) != 1 || !strings.Contains(rr.errs[0], "did not converge") ||
 		!strings.Contains(rr.errs[0], "REPRODUCED the failure") || st != "1 identical-violating\n" {
 		t.Fatalf("replay did not reproduce the failure: logs %q errs %q status %q", rr.logs, rr.errs, st)
+	}
+	if got := host.ModuleHashes() - n; got != 1 {
+		t.Fatalf("the replay hashed the module %d times, want 1 (host.Load in the replay; a hash in its header check or its re-run would count here)", got)
 	}
 	// The same trace without the check that fires: identical and clean, the
 	// test passes (status 0).
@@ -168,13 +174,22 @@ func TestRunFailsOnBuggyKVWithReplay(t *testing.T) {
 	}
 	// A different guest build is refused, naming the field (status 2).
 	raw, _ := os.ReadFile(trace)
-	h, body, _ := host.ParseTraceFile(raw)
+	h, body, _ := host.ReadTraceFile(raw, host.TraceForView)
 	hb := h
 	hb.GuestSHA256 = strings.Repeat("0", 64)
 	bad := filepath.Join(t.TempDir(), "trace.txt")
 	os.WriteFile(bad, hb.Marshal(body), 0o644)
 	if rr, st := replayAs(s, bad); len(rr.errs) != 1 || !strings.Contains(rr.errs[0], "refusing to replay") || !strings.Contains(rr.errs[0], "guest_sha256") || st != "2 refused\n" {
 		t.Fatalf("mismatched guest not refused: %q status %q", rr.errs, st)
+	}
+	// A trace of stream layout 1 (a 0.1.x recording, no streams key) is
+	// refused before the run starts (status 2), with the layout message.
+	h1 := h
+	h1.Streams = 0
+	old := filepath.Join(t.TempDir(), "trace.txt")
+	os.WriteFile(old, h1.Marshal(body), 0o644)
+	if rr, st := replayAs(s, old); len(rr.errs) != 1 || !strings.Contains(rr.errs[0], "random-stream layout 1 (mangosim 0.1.x)") || st != "2 refused\n" {
+		t.Fatalf("layout 1 trace not refused: %q status %q", rr.errs, st)
 	}
 	// A body the run does not produce: DIFFERS (status 3).
 	tampered := filepath.Join(t.TempDir(), "trace.txt")
@@ -411,6 +426,59 @@ func TestCompileCache(t *testing.T) {
 	})
 	if n == 0 {
 		t.Fatalf("no compile cache entries under %s", testCache)
+	}
+}
+
+// TestCacheDirFrom: CacheDir reads the process environment through
+// CacheDirFrom, the form mangosim exec calls with its own getenv, so the two
+// apply one rule. Every other shape of the value is a directory made
+// absolute: only the exact words "off" and "" are special. The default (unset)
+// is read through the getenv too, never the process environment (R8): the
+// process's XDG_CACHE_HOME and HOME below are decoys no getenv row may reach.
+func TestCacheDirFrom(t *testing.T) {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
+		t.Skip("the default rows are the Linux rule ($XDG_CACHE_HOME, $HOME/.cache)")
+	}
+	t.Setenv("XDG_CACHE_HOME", "/decoy/xdg")
+	t.Setenv("HOME", "/decoy/home")
+	t.Setenv("MANGOSIM_CACHE", "off")
+	if d, _ := CacheDirFrom(os.Getenv); d != "" {
+		t.Fatalf("off through os.Getenv: %q", d)
+	}
+	t.Setenv("MANGOSIM_CACHE", "")
+	if d, err := CacheDir(); err != nil || d != "/decoy/xdg/mangosim/wazero" {
+		t.Fatalf("CacheDir unset: %q, %v; want the process XDG_CACHE_HOME's", d, err)
+	}
+	cwd, _ := os.Getwd()
+	// The rows after the three plain ones are the malformed shapes of the
+	// word "off": each is a directory made absolute, as any other value is.
+	// Then the default: XDG_CACHE_HOME (absolute) wins over HOME/.cache; a
+	// relative XDG_CACHE_HOME and neither variable are errors.
+	for _, tc := range []struct{ value, xdg, home, want, err string }{
+		{"off", "/x", "/h", "", ""},
+		{"rel/dir", "", "", filepath.Join(cwd, "rel/dir"), ""},
+		{"/abs/dir", "", "", "/abs/dir", ""},
+		{"/abs/../dir", "", "", "/dir", ""},
+		{"Off", "", "", filepath.Join(cwd, "Off"), ""},
+		{"off ", "", "", filepath.Join(cwd, "off "), ""},
+		{"offx", "", "", filepath.Join(cwd, "offx"), ""},
+		{" off", "", "", filepath.Join(cwd, " off"), ""},
+		{"off\n", "", "", filepath.Join(cwd, "off\n"), ""},
+		{"", "/x", "/h", "/x/mangosim/wazero", ""},
+		{"", "/x", "", "/x/mangosim/wazero", ""},
+		{"", "", "/h", "/h/.cache/mangosim/wazero", ""},
+		{"", "rel", "/h", "", "relative"},
+		{"", "", "", "", "neither"},
+	} {
+		env := map[string]string{"MANGOSIM_CACHE": tc.value, "XDG_CACHE_HOME": tc.xdg, "HOME": tc.home}
+		d, err := CacheDirFrom(func(k string) string { return env[k] })
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) || d != "" {
+				t.Errorf("%q: %q, %v; want an error with %q", env, d, err, tc.err)
+			}
+		} else if err != nil || d != tc.want {
+			t.Errorf("%q: %q, %v; want %q", env, d, err, tc.want)
+		}
 	}
 }
 

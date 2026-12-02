@@ -186,7 +186,9 @@ wiring() { # kind(hashcheck|hashcheck-fastpath) file form(old|new) std: rc 0 whe
       fns "$f" baseform valid gb
     else
       printf 'out=%q basedir=%q nkv=5 ncpu=3 nraft=4 J=2 hit= FASTPATH_NOCACHE=1\n' "$o/head" "$o/base"
-      fns "$f" baseform valid gb die sweep
+      # std=pin: the pin (5) is above nraft and replayed alone by the base block too
+      if [ "$std" = pin ]; then echo 'pin=5 pinf=pin'; else echo 'pin=3 pinf=raft'; fi
+      fns "$f" baseform valid gb die sweep pinrun validpin pinsok
     fi
     echo 'publish() { :; }; prune() { :; }; load() { return 1; }'
     block "$f"
@@ -206,6 +208,12 @@ wiring() { # kind(hashcheck|hashcheck-fastpath) file form(old|new) std: rc 0 whe
     for v in off on; do
       chkf "base-$v-kv" base-mangosim kv 5 && chkf "base-$v-cpu" base-mangosim cpu 3 &&
         chkf "base-$v-raft" "$hostid" kv 4 || return 1
+      if [ "$std" = pin ]; then
+        cmp -s "$o/head/base-$v-pin" <(want "$hostid" kv 5 | tail -1) ||
+          { WERR="base-$v-pin is not from '$hostid' seed 5"; return 1; }
+      elif [ -e "$o/head/base-$v-pin" ]; then
+        WERR="base-$v-pin written for an in-range pin"; return 1
+      fi
     done
   fi
   [ -s "$o/log" ] || { WERR="the base block ran no host"; return 1; }
@@ -222,13 +230,13 @@ wiring() { # kind(hashcheck|hashcheck-fastpath) file form(old|new) std: rc 0 whe
 }
 wcases() { # hcfile fpfile: one "kind:file:form:std" per case
   printf '%s\n' "hashcheck:$1:old:" "hashcheck:$1:new:" "hashcheck:$1:old:1" "hashcheck:$1:new:1" \
-    "hashcheck-fastpath:$2:old:" "hashcheck-fastpath:$2:new:"
+    "hashcheck-fastpath:$2:old:" "hashcheck-fastpath:$2:new:" "hashcheck-fastpath:$2:old:pin" "hashcheck-fastpath:$2:new:pin"
 }
 while IFS=: read -r kind f form std; do
   if wiring "$kind" "$f" "$form" "$std"; then
-    ok "base wiring ($kind, $form form${std:+, STD=1}): every base file from the base host"
+    ok "base wiring ($kind, $form form${std:+, ${std/1/STD=1}}): every base file from the base host"
   else
-    no "base wiring ($kind, $form form${std:+, STD=1}): $WERR"
+    no "base wiring ($kind, $form form${std:+, ${std/1/STD=1}}): $WERR"
   fi
 done < <(wcases "$hc" "$fp")
 
@@ -326,6 +334,8 @@ wmut fp-first-sweep-is-head hashcheck-fastpath "$fp" 'sweep base-off "$out/base-
 wmut fp-last-sweep-is-head hashcheck-fastpath "$fp" 'sweep base-on "$out/base-mangosim" "$basehost"' 'sweep base-on "$out/mangosim" "$basehost"'
 wmut hc-new-host-no-word hashcheck "$hc" 'basehost="$out/base-mangosim raftsim"' 'basehost="$out/base-mangosim"'
 wmut fp-new-host-no-word hashcheck-fastpath "$fp" 'basehost="$out/base-mangosim raftsim"' 'basehost="$out/base-mangosim"'
+wmut fp-pin-replay-is-head hashcheck-fastpath "$fp" '|| pinrun "$1" "$3" "$5"' '|| pinrun "$1" "$out/mangosim raftsim" "$5"'
+wmut fp-pin-replay-no-word hashcheck-fastpath "$fp" '|| pinrun "$1" "$3" "$5"' '|| pinrun "$1" "$2" "$5"'
 wmut hc-raft-base-is-kv-host hashcheck "$hc" 'base "$basehost" "$braft" $nraft' 'base "$out/base-mangosim" "$braft" $nraft'
 
 # baseextract (both scripts, kept identical): the base module is extracted from REF at the module's
@@ -358,6 +368,231 @@ for lay in sub root; do
       no "baseextract $tag $lay layout: rc=$rc root '$got'" err
     fi
   done
+done
+
+# --- The pin above RAFT_SEEDS (#1723): the whole hashcheck-fastpath.sh, end to end, on fakes. ---
+# A fake go (build, env -json, version) and a fake mangosim / fastimports run the whole
+# script over a synthetic head and base tree, with KV_SEEDS=CPU_SEEDS=RAFT_SEEDS=60.
+# Every build hashes a seed the same (a table of sha256("lane|seed")), so a clean script
+# passes; knobs on the fake raft host break the pin's replay (a `-sweep N:N` raftsim run)
+# for the builds whose wasm matches a regexp (a wasm holds "go|fastpath <dir>/<pkg>"; the
+# padded tree is <out>/padtree): FK_RC (exit FK_RC_CODE), FK_NOFILE (no -hashes file),
+# FK_EXTRA (a 2nd line), FK_OTHER (seed+1's line instead), FK_SENS (a wrong sha for the
+# pin), FK_RAW (the file holds exactly $FK_RAW_TEXT). Each row is one whole run; the mutants below must each fail some row.
+fb=$t/fpbin
+mkdir -p "$fb"
+python3 - "$t/fptab" <<'PY'
+import hashlib, sys
+with open(sys.argv[1], "w") as f:
+    for lane in ("kv", "cpu", "raft", "sens"):
+        for s in range(1, 71):
+            f.write("%s %d %s\n" % (lane, s, hashlib.sha256(("%s|%d" % (lane, s)).encode()).hexdigest()))
+PY
+cat >"$t/fpfake" <<'FK'
+#!/usr/bin/env bash
+# fake mangosim (and fastimports, by name)
+if [ "${0##*/}" = fastimports ]; then case $(cat "$1") in fastpath*) echo mangosim.sha256_block ;; esac; exit 0; fi
+if [ "${1:-}" = build ]; then
+  o= pkg=; shift
+  while [ $# -gt 0 ]; do case $1 in -o) o=$2; shift ;; -std | -modfile) shift ;; -*) ;; *) pkg=$1 ;; esac; shift; done
+  [ -d "$PWD/${pkg#./}" ] || { echo "fake mangosim build: no $pkg in $PWD" >&2; exit 1; }
+  echo "fastpath $PWD/${pkg#./}" >"$o"; exit 0
+fi
+lane=kv
+[ "${1:-}" = raftsim ] && { lane=raft; shift; }
+w= r= hs=
+while [ $# -gt 0 ]; do case $1 in -wasm) w=$2; shift ;; -mode) lane=$2; shift ;; -sweep) r=$2; shift ;; -hashes) hs=$2; shift ;; -j) shift ;; esac; shift; done
+case $r in *:*) a=${r%%:*} b=${r##*:} ;; *) a=1 b=$r ;; esac
+wc=$(cat "$w")
+m() { [ -n "${!1:-}" ] && [ "$lane" = raft ] && [ "$a" = "$b" ] && [[ $wc =~ ${!1} ]]; }
+hl() { awk -v l="$1" -v s="$2" '$1==l && $2==s {print $2, $3}' "$FK_TAB"; }
+if m FK_NOFILE; then :
+elif m FK_RAW; then printf '%s' "$FK_RAW_TEXT" >"$hs"
+elif m FK_OTHER; then hl "$lane" $((a + 1)) >"$hs"
+elif m FK_SENS; then hl sens "$a" >"$hs"
+elif m FK_EXTRA; then { hl "$lane" "$a"; hl "$lane" $((a + 1)); } >"$hs"
+else awk -v l="$lane" -v a="$a" -v b="$b" '$1==l && $2+0>=a && $2+0<=b {print $2, $3}' "$FK_TAB" >"$hs"
+fi
+echo "sweep $a:$b runs=$((b - a + 1))"
+m FK_RC && exit "$FK_RC_CODE"
+exit 0
+FK
+cat >"$fb/go" <<FG
+#!/usr/bin/env bash
+# fake go for the whole-script rows: build, env -json, version; anything else fails
+case \${1:-} in
+  version) echo "go version go1.27.3 fake/amd64"; exit 0 ;;
+  env) echo '{ "GOVERSION": "go1.27.3", "GOOS": "'"\${GOOS:-linux}"'" }'; exit 0 ;;
+  build) ;;
+  *) echo "fake go: refusing \$*" >&2; exit 1 ;;
+esac
+shift; o= pkg=
+while [ \$# -gt 0 ]; do case \$1 in -o) o=\$2; shift ;; -*) ;; *) pkg=\$1 ;; esac; shift; done
+[ -n "\$o" ] && [ -d "\$PWD/\${pkg#./}" ] || { echo "fake go: no -o or no \$pkg in \$PWD" >&2; exit 1; }
+case \$pkg in
+  ./cmd/mangosim | ./lab/cmd/fastimports) cp "$t/fpfake" "\$o" ;;
+  *) echo "go \$PWD/\${pkg#./}" >"\$o" ;;
+esac
+chmod +x "\$o"
+FG
+chmod +x "$t/fpfake" "$fb/go"
+if [ "$(PATH=$fb:$PATH command -v go)" != "$fb/go" ]; then
+  echo "FAIL the whole-script fake go is not the go on PATH; refusing to run the pin rows"
+  echo "hashcheck-basetest: FAIL"
+  exit 1
+fi
+fptree() { # dir: a synthetic module tree (new base form: internal/raftcmd)
+  mkdir -p "$1/guest" "$1/raftguest" "$1/cmd/mangosim" "$1/lab/cmd/fastimports" "$1/targets/raft/modfiles" "$1/internal/raftcmd"
+  echo 'package main' >"$1/guest/main.go"; echo 'package main' >"$1/raftguest/main.go"
+  : >"$1/targets/raft/modfiles/raft-4c8f61a.mod"; : >"$1/internal/raftcmd/raftcmd.go"
+}
+rm -rf "$t/fph" "$t/fpb"; fptree "$t/fph"; fptree "$t/fpb"
+cp "$hc" "$t/fph/hashcheck.sh" # keyenv is read from the hashcheck.sh next to the script
+fph() { awk -v s="$1" '$1=="raft" && $2==s {print $3}' "$t/fptab"; }
+FPOUT=
+fprun() { # script pin want env...: a copy of script as the head's hashcheck-fastpath.sh; rc, FPOUT
+  local f=$1 p=$2 w=$3 rc=0
+  shift 3
+  cp "$f" "$t/fph/hashcheck-fastpath.sh"
+  FPOUT=$(cd "$t" && env PATH="$fb:$PATH" FK_TAB="$t/fptab" FASTPATH_CACHE="${FPCACHE:-$t/fpcache-none}" \
+    KV_SEEDS=60 CPU_SEEDS=60 RAFT_SEEDS=60 J=2 PIN_SEED="$p" WANT_PIN="$w" "$@" \
+    bash "$t/fph/hashcheck-fastpath.sh" "$t/fpb" 2>&1) || rc=$?
+  return "$rc"
+}
+PINERR=
+pinrow() { # script want-rc pattern pin want env...: one uncached whole-script run; rc 0 when it holds
+  local f=$1 wrc=$2 pat=$3 p=$4 w=$5 rc=0
+  shift 5
+  fprun "$f" "$p" "$w" FASTPATH_NOCACHE=1 "$@" || rc=$?
+  PINERR="rc $rc: $(printf '%s\n' "$FPOUT" | grep 'hashcheck-fastpath' | tail -1)"
+  [ "$rc" = "$wrc" ] && printf '%s\n' "$FPOUT" | grep -Eq -- "$pat"
+}
+WOFF="^go $t/fpb/raftguest\$" WON="^fastpath .*/fph/raftguest\$" WPADON="^fastpath .*/padtree/raftguest\$"
+P64=$(fph 64) P50=$(fph 50) P60=$(fph 60) P65=$(fph 65) P63=$(fph 63) P59=$(fph 59) P61=$(fph 61)
+# the wasm of each of the six builds the pin is replayed on, by tag
+declare -A TAGW=([base-off]="$WOFF" [base-on]="^fastpath $t/fpb/raftguest\$" [off]="^go .*/fph/raftguest\$"
+  [on]="$WON" [pad-off]="^go .*/padtree/raftguest\$" [pad-on]="$WPADON")
+TAGS="base-off base-on off on pad-off pad-on"
+tagerr() { # tag: the refusal for a bad pin file of tag (the base's are checked before the cache)
+  case $1 in base-*) echo 'a base pin replay \(raft 64\) is missing or malformed; not cached$' ;;
+    *) echo 'a pin replay \(raft 64\) is missing or malformed$' ;; esac
+}
+replays() { printf '%s\n' "$FPOUT" | grep -c 'replayed alone (above raft 1-60)$'; }
+F=
+frow() { # name why: report a failing row; with PINSTOP=1 the first one ends pinrows
+  echo "FAILROW $1: $2"; F=1
+}
+pinrows() { # script: every row; prints "FAILROW <name>: <why>" per failing row (none: all hold)
+  local f=$1 n c=$t/fpc rc e g
+  F=
+  st() { [ -n "$F" ] && [ "${PINSTOP:-}" = 1 ]; }
+  pinrow "$f" 0 'raft seed 50 = [0-9a-f]{16}$' 50 "$P50" && [ "$(replays)" = 0 ] || frow in-range "$PINERR replays=$(replays)"; st && return
+  # the boundary: RAFT_SEEDS-1 and RAFT_SEEDS are read from the raft sweeps, RAFT_SEEDS+1 is replayed alone
+  pinrow "$f" 0 'raft seed 59 = [0-9a-f]{16}$' 59 "$P59" && [ "$(replays)" = 0 ] || frow in-range-below "$PINERR replays=$(replays)"; st && return
+  pinrow "$f" 0 'raft seed 60 = [0-9a-f]{16}$' 60 "$P60" && [ "$(replays)" = 0 ] || frow in-range-edge "$PINERR replays=$(replays)"; st && return
+  pinrow "$f" 0 'raft seed 61 = [0-9a-f]{16} \(replayed alone: above raft 1-60\)$' 61 "$P61" && [ "$(replays)" = 6 ] || frow above-edge "$PINERR replays=$(replays)"; st && return
+  pinrow "$f" 0 'raft seed 64 = [0-9a-f]{16} \(replayed alone: above raft 1-60\)$' 64 "$P64" && [ "$(replays)" = 6 ] || frow above "$PINERR replays=$(replays)"; st && return
+  pinrow "$f" 1 "raft seed 64 \(base-off\): $P64, want $P65" 64 "$P65" || frow above-clean "$PINERR"; st && return
+  pinrow "$f" 1 'raft pin 64 \(base-off\): the replay exited 2' 64 "$P64" FK_RC=. FK_RC_CODE=2 || frow above-errors "$PINERR"; st && return
+  # every exit code but 0 dies: 1 (a failure), 3 (any other), on all builds and on one build
+  for e in 1 3; do
+    pinrow "$f" 1 "raft pin 64 \\(base-off\\): the replay exited $e" 64 "$P64" FK_RC=. FK_RC_CODE=$e || frow "above-exit-$e" "$PINERR"; st && return
+    pinrow "$f" 1 "raft pin 64 \\(pad-on\\): the replay exited $e" 64 "$P64" FK_RC="$WPADON" FK_RC_CODE=$e || frow "above-exit-$e-pad-on" "$PINERR"; st && return
+  done
+  # each of the six tags' pin file missing in turn
+  for g in $TAGS; do
+    pinrow "$f" 1 "$(tagerr "$g")" 64 "$P64" FK_NOFILE="${TAGW[$g]}" || frow "nofile-$g" "$PINERR"; st && return
+  done
+  # a seed only a substring match would accept, on the tags whose hash is not compared to WANT_PIN
+  for g in base-on pad-off pad-on; do
+    for e in "164 $P64" "640 $P64"; do
+      pinrow "$f" 1 "$(tagerr "$g")" 64 "$P64" FK_RAW="${TAGW[$g]}" FK_RAW_TEXT="$e"$'\n' || frow "superseed-$g '${e%% *}'" "$PINERR"; st && return
+    done
+  done
+  # the parser's malformed inputs, on pad-off: each file is refused
+  for e in '' $'\n' "6 $P64"$'\n' "64 ${P64}junk"$'\n' "64 ${P64}0"$'\n' "64 ${P64:0:63}"$'\n' "64 $P64 "$'\n' \
+    "64 $P64"$'\r\n' " 64 $P64"$'\n' "64 $P64 x"$'\n' "64"$'\n' "$P64 64"$'\n' "64  $P64"$'\n' "64 $P64"; do
+    n=${e//$P64/HASH}; n=${n//${P64:0:63}/HASH63} # the row's name: the text, the pin's hash spelled HASH
+    pinrow "$f" 1 "$(tagerr pad-off)" 64 "$P64" FK_RAW="${TAGW[pad-off]}" FK_RAW_TEXT="$e" || frow "malformed-pad-off $(printf '%q' "$n")" "$PINERR"; st && return
+  done
+  # the same knob with a well-formed line passes (the malformed rows fail on the text, not the knob)
+  pinrow "$f" 0 'raft seed 64 = [0-9a-f]{16} \(replayed alone' 64 "$P64" FK_RAW="${TAGW[pad-off]}" FK_RAW_TEXT="64 $P64"$'\n' || frow raw-control "$PINERR"; st && return
+  pinrow "$f" 1 'a pin replay \(raft 64\) is missing or malformed$' 64 "$P64" FK_EXTRA="$WON" || frow extra-line "$PINERR"; st && return
+  pinrow "$f" 1 'a pin replay \(raft 64\) is missing or malformed$' 64 "$P64" FK_OTHER="$WON" || frow other-seed "$PINERR"; st && return
+  for n in "^fastpath $t/fpb/raftguest\$" "^go .*/padtree/raftguest\$" "$WPADON"; do
+    pinrow "$f" 1 'raft seed 64 \(the pin\) is layout-sensitive' 64 "$P64" FK_SENS="$n" || frow "sens $n" "$PINERR"; st && return
+  done
+  # the cache: a hit carries the pin files, a pin change is a new key, a forged pin file is refused
+  rm -rf "$c"; mkdir -p "$c"
+  rc=0; FPCACHE=$c fprun "$f" 64 "$P64" || rc=$?
+  [ "$rc" = 0 ] || frow cache-fill "rc $rc $(printf '%s\n' "$FPOUT" | tail -1)"; st && return
+  rc=0; FPCACHE=$c fprun "$f" 64 "$P64" || rc=$?
+  [ "$rc" = 0 ] && printf '%s\n' "$FPOUT" | grep -q 'base from cache' || frow cache-hit "rc $rc $(printf '%s\n' "$FPOUT" | grep hashcheck-fastpath | tail -1)"; st && return
+  rc=0; FPCACHE=$c fprun "$f" 63 "$P63" || rc=$?
+  [ "$rc" = 0 ] && ! printf '%s\n' "$FPOUT" | grep -q 'corrupt\|base from cache' || frow cache-new-pin "rc $rc $(printf '%s\n' "$FPOUT" | grep hashcheck-fastpath | head -2)"; st && return
+  # forge the pin-64 entry: one base pin file gets a 2nd line and the manifest is re-signed
+  for g in base-off-pin base-on-pin; do
+    e=$(grep -l '^pin replay 64$' "$c"/*/manifest 2>/dev/null | head -1); e=${e%/manifest}
+    if [ -z "$e" ] || [ ! -f "$e/$g" ]; then frow "cache-forged $g" "no cache entry for pin 64 holding $g"; st && return; continue; fi
+    echo "65 $P65" >>"$e/$g"
+    { sed '/^---$/,$d' "$e/manifest"; echo ---
+      (cd "$e" && sha256sum $(sed -n '/^---$/,$p' manifest | sed 1d | awk '{print $2}')); } >"$t/m2" && mv "$t/m2" "$e/manifest"
+    rc=0; FPCACHE=$c fprun "$f" 64 "$P64" || rc=$?
+    [ "$rc" = 0 ] && printf '%s\n' "$FPOUT" | grep -q 'is corrupt or does not match its key; recomputing' ||
+      frow "cache-forged $g" "rc $rc $(printf '%s\n' "$FPOUT" | grep hashcheck-fastpath | head -2)"; st && return
+  done
+}
+pinout=$(pinrows "$fp")
+if [ -z "$pinout" ]; then ok "pin rows (in range, above RAFT_SEEDS, clean, errored, missing, malformed, layout-sensitive, cache): all hold"
+else printf '%s\n' "$pinout" | sed 's/^/FAIL /'; fail=1; fi
+# the replay code removed (the pinrun call, or the pin-replay line): the above-range pin fails closed
+for rmline in '  [ "$pinf" = raft ] || pinrun "$1" "$3" "$5"' '[ "$pin" -le "$nraft" ] || pinf=pin # pin-replay: a PIN_SEED above RAFT_SEEDS is replayed alone (repin.sh checks this line)'; do
+  plant "$fp" "$rmline"$'\n' '' || continue
+  if pinrow "$t/mut.sh" 1 'is missing or malformed|raft seed 64 \(base-off\): , want' 64 "$P64"; then
+    ok "replay removed ('${rmline:0:44}...'): the above-range pin fails closed ($PINERR)"
+  else no "replay removed ('${rmline:0:44}...'): $PINERR"; fi
+done
+# mutants: each planted copy must fail some row (PINSTOP: the first failing row is enough)
+pmut() { # name old new
+  local o
+  plant "$fp" "$2" "$3" || return 0
+  o=$(PINSTOP=1 pinrows "$t/mut.sh")
+  if [ -n "$o" ]; then ok "mutant caught ($1): $(printf '%s\n' "$o" | head -1 | cut -c1-200)"
+  else no "mutant survives ($1): every pin row holds on the copy"; fi
+}
+pmut pin-always-replayed '[ "$pin" -le "$nraft" ] || pinf=pin #' 'pinf=pin #'
+pmut pin-range-lt '[ "$pin" -le "$nraft" ] || pinf=pin #' '[ "$pin" -lt "$nraft" ] || pinf=pin #'
+pmut basefiles-no-pin '[ "$pinf" = raft ] || BASEFILES="$BASEFILES base-off-pin base-on-pin"' ':'
+pmut key-no-pin '  [ "$pinf" = raft ] || echo "pin replay $pin"' '  :'
+pmut load-no-pincheck '    { [ "$pinf" = raft ] || { validpin "$out/cached-base-off-pin" && validpin "$out/cached-base-on-pin"; }; }' '    :'
+pmut load-pincheck-first-only '{ validpin "$out/cached-base-off-pin" && validpin "$out/cached-base-on-pin"; }' '{ validpin "$out/cached-base-off-pin"; }'
+pmut load-pincheck-last-only '{ validpin "$out/cached-base-off-pin" && validpin "$out/cached-base-on-pin"; }' '{ validpin "$out/cached-base-on-pin"; }'
+pmut replay-rc-ignored '  [ "$rc" = 0 ] || { tail -5' '  true || { tail -5'
+pmut replay-range-wide '-sweep "$pin:$pin" -j 1' '-sweep "1:$pin" -j 1'
+pmut replay-call-dropped '  [ "$pinf" = raft ] || pinrun "$1" "$3" "$5"' '  :'
+pmut base-pinsok-dropped '  pinsok base-off base-on || die' '  true || die'
+pmut head-pinsok-dropped 'pinsok base-off base-on off on pad-off pad-on || die' 'true || die'
+pmut pinsok-first-only '  for v in "$@"; do validpin' '  for v in "$1"; do validpin'
+pmut pinsok-last-only '  for v in "$@"; do validpin' '  for v in "${@: -1}"; do validpin'
+pmut pinsok-in-range-guard-off '  [ "$pinf" = pin ] || return 0' '  return 0'
+pmut validpin-count-off '[ -f "$1" ] && [ "$(wc -l <"$1")" = 1 ] && grep' '[ -f "$1" ] && grep'
+pmut validpin-any-seed 'grep -Eqx "$pin [0-9a-f]{64}"' 'grep -Eqx "[0-9]+ [0-9a-f]{64}"'
+pmut sens-no-pin-lane '[ "$pinf" = raft ] || lanes="$lanes pin"' ':'
+pmut sens-reads-raft 'grep -qx "$pin" "$out/sens-$pinf"' 'grep -qx "$pin" "$out/sens-raft"'
+pmut hash-reads-raft '"$out/$v-$pinf")' '"$out/$v-raft")'
+# fix round 1 (review 3890): the boundary, malformed-input, exit-code and per-element classes
+pmut pin-range-plus1 '[ "$pin" -le "$nraft" ] || pinf=pin #' '[ "$pin" -le "$((nraft + 1))" ] || pinf=pin #'
+pmut pin-range-minus1 '[ "$pin" -le "$nraft" ] || pinf=pin #' '[ "$pin" -le "$((nraft - 1))" ] || pinf=pin #'
+pmut validpin-no-x 'grep -Eqx "$pin [0-9a-f]{64}"' 'grep -Eq "$pin [0-9a-f]{64}"'
+pmut validpin-hash-any-length 'grep -Eqx "$pin [0-9a-f]{64}"' 'grep -Eqx "$pin [0-9a-f]+"'
+pmut validpin-seed-suffix 'grep -Eqx "$pin [0-9a-f]{64}"' 'grep -Eqx "[0-9]*$pin [0-9a-f]{64}"'
+pmut validpin-tail-any 'grep -Eqx "$pin [0-9a-f]{64}"' 'grep -Eqx "$pin [0-9a-f]{64}.*"'
+pmut validpin-count-le1 '[ "$(wc -l <"$1")" = 1 ]' '[ "$(wc -l <"$1")" -le 1 ]'
+pmut replay-rc-not2 '  [ "$rc" = 0 ] || { tail -5' '  [ "$rc" != 2 ] || { tail -5'
+pmut replay-rc-lt2 '  [ "$rc" = 0 ] || { tail -5' '  [ "$rc" -lt 2 ] || { tail -5'
+pmut replay-rc-not1 '  [ "$rc" = 0 ] || { tail -5' '  [ "$rc" != 1 ] || { tail -5'
+for g in off on pad-off pad-on; do # base-off and base-on: the base pinsok checks them (equivalent)
+  pmut "head-pinsok-no-$g" 'pinsok base-off base-on off on pad-off pad-on || die' "pinsok $(echo " $TAGS " | sed "s/ $g / /; s/^ //; s/ \$//") || die"
 done
 
 if [ -n "$fail" ]; then echo "hashcheck-basetest: FAIL"; exit 1; fi

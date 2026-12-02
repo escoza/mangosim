@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,10 +15,15 @@ import (
 
 // A header is refused as newer when its version, or its embedded plan's, is
 // above what this release reads, before any other check; a negative version
-// is a bad header; absent, 0 and 1 read as version 1. Each row runs through
-// ParseTraceFile and through CheckTraceVersion on the line alone.
+// is a bad header; absent, 0 and 1 read as version 1. This release reads
+// header version 2 (the streams key) and plan versions 1 to 3, and writes
+// header version 2 and plan version 3. Each row runs through ReadTraceFile for a rerun and
+// through CheckTraceVersion on the line alone. Every row carries this
+// release's stream layout ("streams":3), so a rerun read gets past
+// CheckStreams and the row tests the version gate alone; the layout refusal
+// has its own rows (TestTraceStreamsRows).
 func TestTraceVersionRows(t *testing.T) {
-	const base = `"guest_sha256":"g","host":"h1","go":"go1","seed":1,"args":null`
+	const base = `"streams":3,"guest_sha256":"g","host":"h1","go":"go1","seed":1,"args":null`
 	newer := "recorded by a newer mangosim (header version "
 	for _, tc := range []struct {
 		name, json, want string // want: "" accepted, else a substring of the error
@@ -26,38 +32,42 @@ func TestTraceVersionRows(t *testing.T) {
 		{"version -1", `{"version":-1,` + base + `}`, "bad trace header: version -1"},
 		{"version 0", `{"version":0,` + base + `}`, ""},
 		{"version 1", `{"version":1,` + base + `}`, ""},
-		{"version 2", `{"version":2,` + base + `}`, newer + "2, this one reads up to 1); replay it with the release that recorded it (host h1)"},
-		{"version 3", `{"version":3,` + base + `}`, newer + "3,"},
+		{"version 2", `{"version":2,` + base + `}`, ""},
+		{"version 3", `{"version":3,` + base + `}`, newer + "3, this one reads up to 2); replay it with the release that recorded it (host h1)"},
 		// Far above: a guard that refuses only the next few versions fails
 		// these. 2^63 overflows int, so the loose decode fails: a bad header.
-		{"version 1000", `{"version":1000,` + base + `}`, newer + "1000, this one reads up to 1)"},
+		{"version 1000", `{"version":1000,` + base + `}`, newer + "1000, this one reads up to 2)"},
 		{"version MaxInt64", `{"version":9223372036854775807,` + base + `}`, newer + "9223372036854775807,"},
 		{"version 2^63", `{"version":9223372036854775808,` + base + `}`, "bad trace header: json: cannot unmarshal number 9223372036854775808"},
-		{"version 2, unknown disk model", `{"version":2,` + base + `,"disk":"zfs+linux"}`, newer + "2,"},
-		{"version 2, unknown key", `{"version":2,` + base + `,"newkey":{"a":1}}`, newer + "2,"},
+		{"version 3, unknown disk model", `{"version":3,` + base + `,"disk":"zfs+linux"}`, newer + "3,"},
+		{"version 3, unknown key", `{"version":3,` + base + `,"newkey":{"a":1}}`, newer + "3,"},
+		{"version 2, unknown disk model", `{"version":2,` + base + `,"disk":"zfs+linux"}`, "bad trace header (written by another mangosim?)"},
+		{"version 2, unknown key", `{"version":2,` + base + `,"newkey":{"a":1}}`, ""},
 		{"version 1, unknown disk model", `{"version":1,` + base + `,"disk":"zfs+linux"}`, "bad trace header (written by another mangosim?)"},
-		{"plan version 2", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":2,"seed":1,"faults":[]}}`, "recorded by a newer mangosim (embedded plan version 2, this one reads up to 1)"},
-		{"header 1, plan version 2", `{"version":1,` + base + `,"plan":{"format":"mangosim-fault-plan","version":2,"seed":1,"faults":[]}}`, "embedded plan version 2,"},
-		{"plan version 3", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":3,"seed":1,"faults":[]}}`, "embedded plan version 3,"},
-		{"plan version 1000", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":1000,"seed":1,"faults":[]}}`, "embedded plan version 1000, this one reads up to 1)"},
+		{"plan version 4", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":4,"seed":1,"faults":[]}}`, "recorded by a newer mangosim (embedded plan version 4, this one reads up to 3)"},
+		{"header 1, plan version 4", `{"version":1,` + base + `,"plan":{"format":"mangosim-fault-plan","version":4,"seed":1,"faults":[]}}`, "embedded plan version 4,"},
+		{"plan version 1000", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":1000,"seed":1,"faults":[]}}`, "embedded plan version 1000, this one reads up to 3)"},
 		{"plan version MaxInt64", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":9223372036854775807,"seed":1,"faults":[]}}`, "embedded plan version 9223372036854775807,"},
 		{"plan version 2^63", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":9223372036854775808,"seed":1,"faults":[]}}`, "bad trace header: json: cannot unmarshal number 9223372036854775808"},
+		{"plan version 3", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":3,"seed":1,"faults":[]}}`, ""},
+		{"plan version 2", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":2,"seed":1,"faults":[]}}`, ""},
 		{"plan version 1", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":1,"seed":1,"faults":[]}}`, ""},
 		{"plan version 0", `{` + base + `,"plan":{"seed":1,"faults":[]}}`, ""},
 		{"plan null", `{` + base + `,"plan":null}`, ""},
 		{"version a string", `{"version":"2",` + base + `}`, "bad trace header: "},
 		{"version a float", `{"version":2.5,` + base + `}`, "bad trace header: "},
 		{"not JSON", `version 2`, "bad trace header: "},
-		{"CRLF", `{"version":2,` + base + "}\r", newer + "2,"},
+		{"CRLF", `{"version":3,` + base + "}\r", newer + "3,"},
+		{"CRLF, version 2", `{"version":2,` + base + "}\r", ""},
 		{"trailing space", `{"version":1,` + base + `} `, ""},
 		{"trailing comment", `{"version":1,` + base + `} # c`, "bad trace header: "},
 		{"two objects", `{"version":1,` + base + `} {"version":2}`, "bad trace header: "},
 	} {
-		_, _, err := ParseTraceFile(headerLine(tc.json))
+		_, _, err := ReadTraceFile(headerLine(tc.json), TraceForRerun)
 		line := []byte(headerPrefix + tc.json)
-		got := map[string]error{"ParseTraceFile": err, "CheckTraceVersion": CheckTraceVersion(line)}
+		got := map[string]error{"ReadTraceFile": err, "CheckTraceVersion": CheckTraceVersion(line)}
 		if strings.Contains(tc.want, "another mangosim") && got["CheckTraceVersion"] == nil {
-			delete(got, "CheckTraceVersion") // the disk model is ParseTraceFile's check, after the version
+			delete(got, "CheckTraceVersion") // the disk model is ReadTraceFile's check, after the version
 		}
 		for name, e := range got {
 			switch {
@@ -75,10 +85,12 @@ func TestTraceVersionRows(t *testing.T) {
 	}
 }
 
-// A plan of this format with a version above PlanVersion is refused as
+// A plan of this format with a version above maxPlanVersion is refused as
 // newer whatever keys it holds; every other plan goes through the strict
-// decode as before. Rows: format {this, other, absent} x version {0, 1, 2},
-// with and without an unknown key.
+// decode as before. Rows: format {this, other, absent} x version {-1, 0, 1,
+// 2, 3, 4, far above}, with and without an unknown key. This release reads
+// versions 1 to 3 and writes 3, so an accepted version 1 plan carries
+// PlanNoteV1 and every other row no note.
 func TestPlanVersionRows(t *testing.T) {
 	newer := "fault plan: written by a newer mangosim (plan version "
 	for _, tc := range []struct {
@@ -86,11 +98,13 @@ func TestPlanVersionRows(t *testing.T) {
 		version       string // the version as written in the JSON
 		want          string // "" accepted, else a substring of the error
 	}{
-		{`"format":"mangosim-fault-plan",`, "", "0", "version 0, this host reads version 1"},
+		{`"format":"mangosim-fault-plan",`, "", "-1", "version -1, this host reads versions 1 to 3"},
+		{`"format":"mangosim-fault-plan",`, "", "0", "version 0, this host reads versions 1 to 3"},
 		{`"format":"mangosim-fault-plan",`, "", "1", ""},
-		{`"format":"mangosim-fault-plan",`, "", "2", newer + "2, this one reads up to 1)"},
-		{`"format":"mangosim-fault-plan",`, "", "3", newer + "3,"},
-		{`"format":"mangosim-fault-plan",`, "", "1000", newer + "1000, this one reads up to 1)"},
+		{`"format":"mangosim-fault-plan",`, "", "2", ""},
+		{`"format":"mangosim-fault-plan",`, "", "3", ""},
+		{`"format":"mangosim-fault-plan",`, "", "4", newer + "4, this one reads up to 3)"},
+		{`"format":"mangosim-fault-plan",`, "", "1000", newer + "1000, this one reads up to 3"},
 		{`"format":"mangosim-fault-plan",`, "", "9223372036854775807", newer + "9223372036854775807,"},
 		{`"format":"mangosim-fault-plan",`, "", "9223372036854775808", "fault plan: json: cannot unmarshal number 9223372036854775808"},
 		{`"format":"mangosim-fault-plan",`, `,"newkey":1`, "1000", newer + "1000,"},
@@ -98,14 +112,19 @@ func TestPlanVersionRows(t *testing.T) {
 		{`"format":"mangosim-fault-plan",`, `,"newkey":1`, "9223372036854775808", "fault plan: json: cannot unmarshal number 9223372036854775808"},
 		{`"format":"mangosim-fault-plan",`, `,"newkey":1`, "0", "unknown field"},
 		{`"format":"mangosim-fault-plan",`, `,"newkey":1`, "1", "unknown field"},
-		{`"format":"mangosim-fault-plan",`, `,"newkey":1`, "2", newer + "2,"},
-		{`"format":"mangosim-fault-plan",`, `,"faults":"later"`, "2", newer + "2,"},
+		{`"format":"mangosim-fault-plan",`, `,"newkey":1`, "2", "unknown field"},
+		{`"format":"mangosim-fault-plan",`, `,"newkey":1`, "3", "unknown field"},
+		{`"format":"mangosim-fault-plan",`, `,"newkey":1`, "4", newer + "4,"},
+		{`"format":"mangosim-fault-plan",`, `,"faults":"later"`, "4", newer + "4,"},
 		{`"format":"other",`, "", "0", `format "other"`},
 		{`"format":"other",`, "", "1", `format "other"`},
 		{`"format":"other",`, "", "2", `format "other"`},
-		{`"format":"other",`, `,"newkey":1`, "2", "unknown field"},
+		{`"format":"other",`, "", "3", `format "other"`},
+		{`"format":"other",`, "", "4", `format "other"`},
+		{`"format":"other",`, `,"newkey":1`, "4", "unknown field"},
 		{``, "", "1", `format ""`},
 		{``, "", "2", `format ""`},
+		{``, "", "4", `format ""`},
 		{`"format":"mangosim-fault-plan2",`, "", "2", `format "mangosim-fault-plan2"`},
 		{`"format":"mangosim-fault-pla",`, "", "2", `format "mangosim-fault-pla"`},
 	} {
@@ -114,25 +133,34 @@ func TestPlanVersionRows(t *testing.T) {
 			b += `,"faults":[]`
 		}
 		b += tc.extra + `}`
-		_, err := ParsePlan([]byte(b))
+		p, note, err := ParsePlan([]byte(b))
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("%s: %v, want accepted", b, err)
 		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
 			t.Errorf("%s: %v, want %q", b, err, tc.want)
 		}
+		wantNote := PlanNote("")
+		if err == nil && tc.version == "1" {
+			wantNote = PlanNoteV1
+		}
+		if note != wantNote || (err == nil) != (p != nil) {
+			t.Errorf("%s: plan %v, note %q, err %v: want note %q (an accepted version 1 plan only), and a plan comes with no error or not at all", b, p, note, err, wantNote)
+		}
 	}
 	// A version that is not a number fails the loose decode and goes to
 	// the strict one.
-	if _, err := ParsePlan([]byte(`{"format":"mangosim-fault-plan","version":"2","seed":3,"faults":[]}`)); err == nil || strings.Contains(err.Error(), "newer") {
+	if _, _, err := ParsePlan([]byte(`{"format":"mangosim-fault-plan","version":"2","seed":3,"faults":[]}`)); err == nil || strings.Contains(err.Error(), "newer") {
 		t.Errorf("string version: %v, want a decode error", err)
 	}
 }
 
 // Marshal writes no "version" key at version 1, even when the caller set
 // Version, so every trace file keeps its bytes; with a table whose hard key
-// is from version 2 it writes "version":2 in a header that uses that key,
-// and this release refuses the file it wrote.
+// is from the version above the one this release reads it writes that
+// version in a header that uses the key, and this release refuses the file
+// it wrote. The streams key is this release's version 2 key: a header that
+// sets it is written as version 2 and read back (TestTraceStreamsRows).
 func TestHeaderMarshalVersion(t *testing.T) {
 	topKeys := func(file []byte) map[string]json.RawMessage {
 		t.Helper()
@@ -146,6 +174,10 @@ func TestHeaderMarshalVersion(t *testing.T) {
 	body := []byte("0.000000000 sim x\n")
 	h := NewHeader([]byte("w"), 1, []string{"-x"}, disk.Linux)
 	h.Plan = &Plan{Format: PlanFormat, Version: PlanVersion, Seed: 1}
+	// NewHeader sets the streams key (layout 3), which alone makes a version 2
+	// header; the version-1 bytes are checked without it, and the streams key
+	// last, below.
+	h.Streams = 0
 	for _, v := range []int{0, 1, 2} {
 		h.Version = v
 		if _, ok := topKeys(h.Marshal(body))["version"]; ok {
@@ -165,22 +197,33 @@ func TestHeaderMarshalVersion(t *testing.T) {
 	rows := append([]headerKey(nil), headerKeys...)
 	for i := range rows {
 		if rows[i].key == "disk" {
-			rows[i].since = 2
+			rows[i].since = HeaderVersion + 1
 		}
 	}
 	file := h.marshal(body, rows)
-	if string(topKeys(file)["version"]) != "2" {
-		t.Fatalf("a since-2 hard key in use: %s", file)
+	if string(topKeys(file)["version"]) != "3" {
+		t.Fatalf("a since-3 hard key in use: %s", file)
 	}
-	if _, _, err := ParseTraceFile(file); err == nil || !strings.Contains(err.Error(), "header version 2") {
-		t.Errorf("ParseTraceFile of a version 2 file: %v", err)
+	if _, _, err := ReadTraceFile(file, TraceForRerun); err == nil || !strings.Contains(err.Error(), "header version 3") {
+		t.Errorf("ReadTraceFile of a version 3 file: %v", err)
 	}
 	h.Disk = ""
 	if _, ok := topKeys(h.marshal(body, rows))["version"]; ok {
-		t.Error("the since-2 key empty: Marshal wrote a version key")
+		t.Error("the since-3 key empty: Marshal wrote a version key")
 	}
 	if !bytes.Equal(h.marshal(body, headerKeys), h.Marshal(body)) {
 		t.Error("marshal with headerKeys differs from Marshal")
+	}
+	// The streams key with the real table: set, it is a version 2 header
+	// (the 0.2.0 form, every header this release writes: NewHeader sets
+	// it); unset, no key and no version, the 0.1.x form.
+	h.Streams = 2
+	if keys := topKeys(h.Marshal(body)); string(keys["version"]) != "2" || string(keys["streams"]) != "2" {
+		t.Errorf("Streams 2: Marshal wrote %s", h.Marshal(body))
+	}
+	h.Streams = 0
+	if keys := topKeys(h.Marshal(body)); keys["streams"] != nil || keys["version"] != nil {
+		t.Errorf("Streams 0: Marshal wrote a streams or version key: %s", h.Marshal(body))
 	}
 }
 
@@ -229,5 +272,36 @@ func TestHeaderKeysTable(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("headerKeys keys %v, want Header's JSON keys %v", got, want)
+	}
+}
+
+// TestEmbeddedPlanBound: a trace whose embedded plan is at maxPlanVersion is
+// read, for both uses and by CheckTraceVersion on the line alone; one at
+// maxPlanVersion+1 is refused as newer, with the whole error text. The rows
+// name the constant, so they move with it, and they sit on both sides of the
+// bound: a guard of >= for >, or one on the wrong field, changes a row.
+func TestEmbeddedPlanBound(t *testing.T) {
+	const base = `"streams":3,"guest_sha256":"g","host":"h1","go":"go1","seed":1,"args":null` // this release's layout, so the rerun read tests the plan bound alone
+	refused := fmt.Sprintf("trace header: recorded by a newer mangosim (embedded plan version %d, this one reads up to %d); replay it with the release that recorded it (host h1)", maxPlanVersion+1, maxPlanVersion)
+	for _, tc := range []struct {
+		name string
+		v    int
+		want string // "" accepted, else the whole error
+	}{
+		{"maxPlanVersion-1", maxPlanVersion - 1, ""},
+		{"maxPlanVersion", maxPlanVersion, ""},
+		{"maxPlanVersion+1", maxPlanVersion + 1, refused},
+	} {
+		j := fmt.Sprintf(`{`+base+`,"plan":{"format":"mangosim-fault-plan","version":%d,"seed":1,"faults":[]}}`, tc.v)
+		_, _, errRerun := ReadTraceFile(headerLine(j), TraceForRerun)
+		_, _, errView := ReadTraceFile(headerLine(j), TraceForView)
+		for name, err := range map[string]error{"rerun": errRerun, "view": errView, "CheckTraceVersion": CheckTraceVersion([]byte(headerPrefix + j))} {
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("%s: %s: %v, want accepted", tc.name, name, err)
+			case tc.want != "" && (err == nil || err.Error() != tc.want):
+				t.Errorf("%s: %s: %v, want %q", tc.name, name, err, tc.want)
+			}
+		}
 	}
 }

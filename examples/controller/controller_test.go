@@ -13,7 +13,7 @@ import (
 
 // bugSeed is a seed on which the buggy build over-creates pods, and the fixed
 // build is clean.
-const bugSeed = 1
+const bugSeed = 2
 
 func scenario(fixed bool) sim.Scenario {
 	name := "controller-buggy"

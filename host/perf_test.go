@@ -636,7 +636,7 @@ func TestGuestProfStopClosesAllPooled(t *testing.T) {
 	c.Compiler, c.Fast, c.GuestProf = comp, true, gp
 	var entries []*pooled
 	for i := 0; i < 3; i++ {
-		e, err := comp.get(guestWasm, c)
+		e, err := comp.getModule(loadModule(guestWasm), c)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -697,7 +697,7 @@ func TestGuestProfStopPoolHitWindow(t *testing.T) {
 		gp := NewGuestProf(200 * time.Microsecond)
 		c := cfg(9, true, false)
 		c.Compiler, c.Fast, c.GuestProf = comp, true, gp
-		e0, err := comp.get(guestWasm, c) // registers gp, compiles with its listeners
+		e0, err := comp.getModule(loadModule(guestWasm), c) // registers gp, compiles with its listeners
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -710,7 +710,7 @@ func TestGuestProfStopPoolHitWindow(t *testing.T) {
 		comp.mu.Lock() // get blocks here until the test unlocks, after Stop
 		got := make(chan *pooled, 1)
 		go func() {
-			e, err := comp.get(guestWasm, c)
+			e, err := comp.getModule(loadModule(guestWasm), c)
 			if err != nil {
 				t.Error(err)
 			}
@@ -821,7 +821,7 @@ func TestGuestProfStopReleasesOnlyItsOwn(t *testing.T) {
 		gets := func(c Config, k int) []*pooled {
 			var es []*pooled
 			for j := 0; j < k; j++ {
-				e, err := comp.get(guestWasm, c)
+				e, err := comp.getModule(loadModule(guestWasm), c)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -871,14 +871,14 @@ func TestGuestProfStopReleasesOnlyItsOwn(t *testing.T) {
 	}
 	for i, comp := range comps {
 		ca.Compiler, cb.Compiler = comp, comp
-		if e, err := comp.get(guestWasm, ca); err != nil {
+		if e, err := comp.getModule(loadModule(guestWasm), ca); err != nil {
 			t.Fatal(err)
 		} else if e != aEnt[i][nA-1] {
 			t.Fatalf("Compiler %d: A's pool hit returned a runtime other than A's last pooled entry", i)
 		} else {
 			comp.put(e) // back at the tail: A's list is as it was
 		}
-		if e, err := comp.get(guestWasm, cb); err != nil {
+		if e, err := comp.getModule(loadModule(guestWasm), cb); err != nil {
 			t.Fatal(err)
 		} else if e != bEnt[i][nB-1] {
 			t.Fatalf("Compiler %d: B's pool hit returned a runtime other than B's last pooled entry", i)
@@ -910,7 +910,7 @@ func TestGuestProfStopReleasesOnlyItsOwn(t *testing.T) {
 		before := comp.Compiles()
 		var took []*pooled
 		for j := 0; j < nN; j++ {
-			e, err := comp.get(guestWasm, cn)
+			e, err := comp.getModule(loadModule(guestWasm), cn)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -978,7 +978,7 @@ func TestGuestProfStopReleasesOnlyItsOwn(t *testing.T) {
 		cb.Compiler = comp
 		var hits []*pooled
 		for j := 0; j < nB; j++ {
-			e, err := comp.get(guestWasm, cb) // pool hit: B's own pooled entries, tail first
+			e, err := comp.getModule(loadModule(guestWasm), cb) // pool hit: B's own pooled entries, tail first
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -987,7 +987,7 @@ func TestGuestProfStopReleasesOnlyItsOwn(t *testing.T) {
 			}
 			hits = append(hits, e)
 		}
-		e2, err := comp.get(guestWasm, cb) // pool miss: compiles on B's held cache
+		e2, err := comp.getModule(loadModule(guestWasm), cb) // pool miss: compiles on B's held cache
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -16,36 +16,50 @@ import (
 // ---- engine state ----
 
 type Sim struct {
-	cfg      Config                // the run's Config
-	now      int64                 // the virtual clock, ns
-	seq      uint64                // counts pushes; events at equal at pop in push order (event.go)
-	evq      evHeap                // the event queue, a heap ordered by (at, seq)
-	nodes    []*node               // current incarnation per id
-	byName   map[string]*node      // module name ("n<id>.<inc>", a child "n<id>.<inc>/p<pid>", node.go, proc.go) to its node; a dead node's entry stays
-	lis      map[string]*listener  // "nX:port"
-	udps     map[string]*udpSock   // "nX:port" (udp.go)
-	udpLast  map[[2]int]int64      // last scheduled datagram arrival per (src node, dst node): the quiet-network FIFO
-	connID   int                   // ids handed to new connections, shown in trace lines (tcp.go)
-	trace    bytes.Buffer          // the run's trace lines (Result.Trace)
-	schedRng *rand.Rand            // stream (Seed, schedStream): which runnable node runs next
-	netRng   *rand.Rand            // stream (Seed, netStream): link latency, drops, resets and generated fault plans
-	netSched *netSched             // message-order search state (Config.NetSched); nil = off
-	parts    []Partition           // the partitions in effect (Net.Partitions); sends and receives check them for a cut (tcp.go)
-	rt       wazero.Runtime        // the wazero runtime this run's modules compile and instantiate under
-	mod      wazero.CompiledModule // the run's compiled image: nodes instantiate it; a child without its own image reuses it (proc.go)
-	info     *wasmInfo             // Fast / snapshot mode
-	comp     *Compiler             // the run's Compiler (Config.compiler): the cache and lock child modules compile under
-	ctx      context.Context       // the context compile, instantiate, call and close run under: Config.Ctx with preemption, else Background
-	steps    int                   // scheduler steps so far (Result.Steps)
-	wall0    time.Time             // wall instant the run started; with Config.WallClockLeak both clocks add time.Since it (wasi.go)
-	events   int                   // events processed so far (Result.Events)
-	disks    []*disk.FS            // one disk.FS per node id: that node's filesystem
+	cfg      Config               // the run's Config
+	now      int64                // the virtual clock, ns
+	seq      uint64               // counts pushes; events at equal at pop in push order (event.go)
+	evq      evHeap               // the event queue, a heap ordered by (at, seq)
+	nodes    []*node              // current incarnation per id
+	byName   map[string]*node     // module name ("n<id>.<inc>", a child "n<id>.<inc>/p<pid>", node.go, proc.go) to its node; a dead node's entry stays
+	lis      map[string]*listener // "nX:port"
+	udps     map[string]*udpSock  // "nX:port" (udp.go)
+	udpLast  map[[2]int]int64     // last scheduled datagram arrival per (src node, dst node): the quiet-network FIFO
+	connID   int                  // ids handed to new connections, shown in trace lines (tcp.go)
+	trace    bytes.Buffer         // the run's trace lines (Result.Trace)
+	schedRng *rand.Rand           // stream (Seed, schedStream): which runnable node runs next
+	netRng   *rand.Rand           // stream (Seed, netStream): link latency and the slow coin; nil until initStreams
+	planRng  *rand.Rand           // stream (Seed, faultPlanStream): the timed fault plan (planRandom, GeneratePlan); nil until initStreams
+	// legacyPlanRng is stream (Seed, legacyPlanStream): the kv harness's
+	// random partitions and kills (planFaults); nil until initStreams.
+	legacyPlanRng *rand.Rand
+	// The per-operation network coins, one stream each (StreamLayout 3);
+	// nil until initStreams. A coin draws only while its probability is
+	// above 0, and nothing else draws from its stream.
+	netDropRng    *rand.Rand            // stream (Seed, netDropStream): the TCP drop coin
+	netLossRng    *rand.Rand            // stream (Seed, netLossStream): the TCP loss coin
+	netResetRng   *rand.Rand            // stream (Seed, netResetStream): the TCP reset coin
+	udpLossRng    *rand.Rand            // stream (Seed, udpLossStream): a datagram's drop and loss coins
+	udpReorderRng *rand.Rand            // stream (Seed, udpReorderStream): a datagram's reorder coin
+	udpDupRng     *rand.Rand            // stream (Seed, udpDupStream): a datagram's dup coin and the dup's latency
+	netSched      *netSched             // message-order search state (Config.NetSched); nil = off
+	parts         []Partition           // the partitions in effect (Net.Partitions); sends and receives check them for a cut (tcp.go)
+	rt            wazero.Runtime        // the wazero runtime this run's modules compile and instantiate under
+	mod           wazero.CompiledModule // the run's compiled image: nodes instantiate it; a child without its own image reuses it (proc.go)
+	info          *wasmInfo             // Fast / snapshot mode
+	comp          *Compiler             // the run's Compiler (Config.compiler): the cache and lock child modules compile under
+	ctx           context.Context       // the context compile, instantiate, call and close run under: Config.Ctx with preemption, else Background
+	steps         int                   // scheduler steps so far (Result.Steps)
+	wall0         time.Time             // wall instant the run started; with Config.WallClockLeak both clocks add time.Since it (wasi.go)
+	events        int                   // events processed so far (Result.Events)
+	disks         []*disk.FS            // one disk.FS per node id: that node's filesystem
 	// diskFaults are the injected disk errors so far (Result.DiskFaults).
 	diskFaults []InjectedFault
 	leader     int                      // last node to print "LEADER <term>", -1 if none
 	pcg        map[*rand.Rand]*rand.PCG // every random stream, for snapshot and re-seed
 	done       <-chan struct{}          // Config.Ctx.Done(); nil when the run cannot be stopped
 	unsup      *Unsupported             // Result.Unsupported
+	emul       [emulCount]bool          // Result.Emulated: the fixed tables the guest read so far, by emulatedTables (xsys.go); all false = none
 	arm        *armState                // Config.Arm (arm.go)
 	stopped    bool                     // the loop saw done and abandoned the run
 	wk         *wakeRun                 // Config.Wakes accumulator for this run

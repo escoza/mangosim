@@ -31,7 +31,7 @@ import (
 func TestReplayOfShardTrace(t *testing.T) {
 	wasmPath, wasm := buildRaft(t)
 	dir := t.TempDir()
-	rc, so, se := sweep(t, wasmPath, dir, "1:3", planted)
+	rc, so, se := sweep(t, wasmPath, dir, "8:10", planted)
 	if rc != 0 {
 		t.Fatalf("sweep: %d %s %s", rc, so, se)
 	}
@@ -41,7 +41,7 @@ func TestReplayOfShardTrace(t *testing.T) {
 	}
 	seeds := failSeeds(t, sd[0])
 	if len(seeds) == 0 {
-		t.Fatalf("planted bug found nothing in seeds 1:3: %s", so)
+		t.Fatalf("planted bug found nothing in seeds 8:10: %s", so)
 	}
 	trace := filepath.Join(sd[0], "fail", seeds[0], "trace.txt")
 	// Put the guest where findWasm looks: three directories above the trace.
@@ -56,7 +56,7 @@ func TestReplayOfShardTrace(t *testing.T) {
 
 	// A body that is not what the run produces: exit 3.
 	raw, _ := os.ReadFile(trace)
-	h, body, err := host.ParseTraceFile(raw)
+	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestReplayTargetDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, body, err := host.ParseTraceFile(raw)
+	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +472,7 @@ func TestReplayDiskFaultListing(t *testing.T) {
 	// The replay still runs the same seed and options, so it still injects
 	// the same faults.
 	raw, _ := os.ReadFile(cleanT)
-	ch, cbody, err := host.ParseTraceFile(raw)
+	ch, cbody, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,18 +526,36 @@ func TestReplayDiskFaultListing(t *testing.T) {
 	// the first fork whose own run injected faults; re-running the fork
 	// independently (a fresh Run with the branch options, as
 	// TestBranchEqualsFreshBranch) gives the expected listing.
-	forkDir := t.TempDir()
-	{
+	//
+	// The branch point is the first of a few times at which no node is in a
+	// host wait: since the fsync cost, a node can be mid-fsync at any given
+	// instant, and the snapshot refuses that (HostWaitError).
+	forkDir, forkAt := "", ""
+	var ats []string
+	for ms := 250; ms <= 12000; ms += 250 {
+		ats = append(ats, (time.Duration(ms) * time.Millisecond).String())
+	}
+	for _, at := range ats {
+		dir := t.TempDir()
 		var so, se bytes.Buffer
-		if rc := replayCmd([]string{"-wasm", wasmPath, "-from", incT, "-at", "2s", "-branch", "1:3", "-out", forkDir}, &so, &se); rc != 0 && rc != 1 {
-			t.Fatalf("-branch: rc=%d\n%s\n%s", rc, so.String(), se.String())
+		rc := replayCmd([]string{"-wasm", wasmPath, "-from", incT, "-at", at, "-branch", "1:3", "-out", dir}, &so, &se)
+		if rc == 0 || rc == 1 {
+			forkDir, forkAt = dir, at
+			break
 		}
+		t.Logf("-branch at %s refused: %s", at, strings.TrimSpace(se.String()+so.String()))
+		if !strings.Contains(se.String()+so.String(), "is waiting") {
+			t.Fatalf("-branch at %s: rc=%d\n%s\n%s", at, rc, so.String(), se.String())
+		}
+	}
+	if forkDir == "" {
+		t.Fatal("-branch: every candidate branch point has a node in a host wait")
 	}
 	var forkT string
 	var forkF []host.InjectedFault
 	var forkOut *scenario.Outcome
 	for s := uint64(1); s <= 3; s++ {
-		name := filepath.Join(forkDir, fmt.Sprintf("fork-*-2s-%d.trace", s))
+		name := filepath.Join(forkDir, fmt.Sprintf("fork-*-%s-%d.trace", forkAt, s))
 		g, err := filepath.Glob(name)
 		if err != nil || len(g) != 1 {
 			t.Fatalf("fork glob %s: %v %v", name, g, err)
@@ -546,7 +564,7 @@ func TestReplayDiskFaultListing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fh, _, err := host.ParseTraceFile(fraw)
+		fh, _, err := host.ReadTraceFile(fraw, host.TraceForView)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -572,7 +590,7 @@ func TestReplayDiskFaultListing(t *testing.T) {
 	}
 	// A fork trace whose header's fork field and args disagree: refused.
 	fraw, _ := os.ReadFile(forkT)
-	fh, fbody, _ := host.ParseTraceFile(fraw)
+	fh, fbody, _ := host.ReadTraceFile(fraw, host.TraceForView)
 	badFork := fh
 	badFork.Args = []string{"-seed", "9", "-branch", "2s", "-base", "1"}
 	forkDisagreeT := writeHeaderTrace(badFork, fbody)

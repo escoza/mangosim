@@ -35,7 +35,7 @@ func TestExecClockPhaseOptions(t *testing.T) {
 	}
 	// the one builder (R1) carries the mode into host.Config
 	for _, m := range []host.ClockPhaseMode{host.ClockPhaseNone, host.ClockPhaseSeed} {
-		if cfg := execHostConfig(context.Background(), false, execHostSpec{clockPhase: m}, 1, nil, "", nil, nil, nil, nil); cfg.ClockPhase != m {
+		if cfg := execHostConfig(context.Background(), host.DefaultCompiler(), false, execHostSpec{clockPhase: m}, 1, nil, "", nil, nil, nil, nil); cfg.ClockPhase != m {
 			t.Errorf("execHostConfig: ClockPhase %v, want %v", cfg.ClockPhase, m)
 		}
 	}

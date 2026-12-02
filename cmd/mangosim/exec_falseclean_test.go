@@ -124,7 +124,7 @@ func TestExecClassifyUnsupported(t *testing.T) {
 		{"pass", tr("| === RUN   TestX", "| --- PASS: TestX (0.00s)", "| PASS", "exit 0"), clsPass},
 		{"no verdict exit 0", tr("| testing: warning: no tests to run", "exit 0"), clsInconclusive},
 	} {
-		if o := classify("TestX", c.r, nil, "1s", "0s"); o.Class != c.class {
+		if o := classify(withErrMarks, "TestX", c.r, nil, "1s", "0s"); o.Class != c.class {
 			t.Errorf("%s: %s (%s), want %s", c.name, o.Class, o.Reason, c.class)
 		}
 	}
@@ -155,7 +155,7 @@ func TestExecStrictUnsupported(t *testing.T) {
 			},
 		}
 		r, err := host.Run(wasm, cfg)
-		return r, classify(test, r, err, "10m", "0s")
+		return r, classify(withErrMarks, test, r, err, "10m", "0s")
 	}
 	for _, c := range []struct{ test, call string }{
 		{"TestSymlinkFallbackThenLogFatal", "fs: path_symlink"},
@@ -308,7 +308,7 @@ func TestExecReplayTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, body, err := host.ParseTraceFile(raw)
+	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestExecReplayUnsupported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, body, err := host.ParseTraceFile(raw)
+	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}

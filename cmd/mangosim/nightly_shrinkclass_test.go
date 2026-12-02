@@ -46,6 +46,10 @@ func showsClass(classes []string, want string) bool {
 //     -class, mangosim shrink would keep the plan's first class instead and
 //     succeed, so the nightly would sign and file the asked class with
 //     another class's minimal plan.
+//
+// Seed 2: at stream layout 3 seed 1's plan shows no violation; seed 2, the
+// lowest of 1-30 that shows one, shows state machine safety, acked write
+// lost and linearizability, and not election safety.
 func TestNightlyShrinkClassRealGuest(t *testing.T) {
 	// The shrink and every planClasses run check in this process, so raise
 	// the checker's 20 s porcupine budget, which a loaded box can outrun
@@ -63,21 +67,21 @@ func TestNightlyShrinkClassRealGuest(t *testing.T) {
 	if err := resolve(); err != nil {
 		t.Fatal(err)
 	}
-	start, err := scenario.PlanFor(1, o, scenario.GuestOf(wasm))
+	start, err := scenario.PlanFor(2, o, scenario.GuestOf(wasm))
 	if err != nil {
 		t.Fatal(err)
 	}
 	classes := planClasses(t, wasm, start)
 	if len(classes) == 0 {
-		t.Fatal("seed 1 under -bug nosync -mix powerall=1 shows no violation: the test needs one")
+		t.Fatal("seed 2 under -bug nosync -mix powerall=1 shows no violation: the test needs one")
 	}
 	t.Logf("seed plan shows %q", classes)
 
 	n := &nightlyRun{cfg: &nightly.Config{ShrinkBudget: 6, SeedTimeout: 5 * time.Minute}, runDir: t.TempDir(), runID: "n1",
 		wasmPath: wasmPath, cache: nightlyCache(), ctx: context.Background(), hitDeadline: time.Now().Add(time.Hour)}
-	rec := &nightly.HitRecord{Hit: nightly.Hit{Run: "n1", Seed: 1}, Dir: "hits/seed-1"}
+	rec := &nightly.HitRecord{Hit: nightly.Hit{Run: "n1", Seed: 2}, Dir: "hits/seed-2"}
 	writePlan(t, n, path.Join(rec.Dir, "faults.json"), start)
-	file := func(name string) string { return filepath.Join(n.runDir, "hits", "seed-1", name) }
+	file := func(name string) string { return filepath.Join(n.runDir, "hits", "seed-2", name) }
 
 	// Shown classes: the first one into shrunk.json, the last one (the
 	// first again when there is only one) into shrunk.2.json.
@@ -100,7 +104,7 @@ func TestNightlyShrinkClassRealGuest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: plan not written at %s: %v", tc.class, tc.out, err)
 		}
-		p, err := host.ParsePlan(b)
+		p, _, err := host.ParsePlan(b)
 		if err != nil {
 			t.Fatal(err)
 		}

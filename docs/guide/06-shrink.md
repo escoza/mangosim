@@ -113,20 +113,19 @@ Exit code 2. To shrink it, run the test again with a fault profile set, as above
 
 The raft commands need the raft guest, `raft.wasm`, in the directory you run them from. Build it once from the module root, with the line from [resuming and forking a run](../concepts.md#resuming-and-forking-a-run), then shrink a seed (or a plan you already have, with `-plan`):
 
-<!-- doccheck: not run: the shrink takes over a minute; output copied from a recorded run -->
+<!-- doccheck: not run: the shrink takes about two minutes; output copied from a recorded run -->
 ```sh
 GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false -modfile=targets/raft/modfiles/raft-4c8f61a.mod -o raft.wasm ./raftguest
-mangosim shrink -target raft -seed 1 -o shrunk.json
+mangosim shrink -target raft -seed 415 -o shrunk.json
 ```
 
 The shrink prints one line per run, then a summary (the wall time varies):
 
 ```text
-shrunk 6 -> 2 fault(s) in 26 runs (25 shrinking + 1 replay check), wall 1m14.262s, keeping "log matching (stored entries)"
-NOT A SUBSET of the original run (merged or moved faults, or a reset knob that shapes the seeded draw: merge faults 5+4 (isolate-leader) into id 4 at 2.237850983s for 3.309272303s, fault 3 moved -150ms); -merge=false keeps to subsets
+shrunk 6 -> 6 fault(s) in 41 runs (40 shrinking + 1 replay check), wall 1m57.03s, keeping "log matching (stored entries)"
 ```
 
-Exit code 0. Then run the shrunk plan:
+Exit code 0. Every fault of seed 415 stayed: dropping any one of them lost the violation. The shrink still halved one power-loss window (three times) and stopped the client at 13.6 s instead of the end of the run, so the plan is smaller than the seed even though the fault count is not. Then run the shrunk plan:
 
 <!-- doccheck: not run: needs raft.wasm and the shrunk.json written above -->
 ```sh
@@ -134,10 +133,11 @@ mangosim raftsim -plan shrunk.json
 ```
 
 ```text
-  VIOLATION log matching: entry (index 61, term 4) stored as type/hash 4/811c9dc5 by n0.0 and 0/b18f3ab5 by n2.0
+  VIOLATION log matching: entry (index 274, term 6) stored as type/hash 0/ff97a20b by n2.1 and 0/025f3ed2 by n1.1
+  VIOLATION log matching: entry (index 275, term 6) stored as type/hash 0/9ea199dc by n2.1 and 0/2948179a by n1.1
 ```
 
-Exit code 1: the violation reproduced from the two faults. Other registered targets are refused with `has no mangosim shrink yet`.
+Exit code 1: the violation reproduced from the shrunk plan. Other registered targets are refused with `has no mangosim shrink yet`.
 
 ## What shrinking does and what it may not do
 

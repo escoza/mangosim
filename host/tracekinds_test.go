@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -146,6 +147,7 @@ func tkFamilies() []tkFamily {
 			{"plan 1", tkGuest, func(*testing.T) Config { return tkQuiet(planCfg(1)) }, nil}, // TestPlanEqualsSeed
 			{"plan 2", tkGuest, func(*testing.T) Config { return tkQuiet(planCfg(2)) }, nil},
 			{"plan 3", tkGuest, func(*testing.T) Config { return tkQuiet(planCfg(3)) }, nil},
+			{"plan 4", tkGuest, func(*testing.T) Config { return tkQuiet(planCfg(4)) }, nil}, // layout 2: the lowest planCfg seed with a oneway fault
 		}},
 		{"liveness", []tkRun{
 			{"liveness 42", tkGuest, func(*testing.T) Config { return tkQuiet(liveCfg(42, true, nil)) }, nil}, // TestLivenessHashStable
@@ -182,6 +184,12 @@ func tkFamilies() []tkFamily {
 				nc := npNet(PowerLossSilent, 0)
 				nc.Partitions = []Partition{{From: 2500 * time.Millisecond, To: 4500 * time.Millisecond, Side: []int{0}}}
 				return npCfg(1, "dial", nc, 200*time.Second, []string{"-at", "2s"}, npRestart3)
+			}, nil},
+			{"SYN-ACK lost to a return cut", netrealismWasm, func(*testing.T) Config { // TestSYNReturnCutCells, 2.5 s, drops=false
+				nc := npNet(PowerLossSilent, 0)
+				nc.SYNReturn = true
+				nc.Partitions = []Partition{retCut(time.Second, 4500*time.Millisecond)}
+				return npCfg(1, "dial", nc, 60*time.Second, []string{"-at", "2s"})
 			}, nil},
 		}},
 		{"disk", []tkRun{
@@ -450,10 +458,32 @@ func tkLines(tr []byte) string {
 	return b.String()
 }
 
+// tkModeErr is nil when r names one mode only, and otherwise an error that
+// names r. A guest is wasm and cfg; a Sim is sim. Any other shape is wrong
+// in tkFamilyText: a run that names both gets the Sim branch, so its guest
+// never runs and its golden text is the Sim's; one that names neither, or
+// half a guest, is a nil call.
+func tkModeErr(r tkRun) error {
+	w, c, s := r.wasm != nil, r.cfg != nil, r.sim != nil
+	switch {
+	case s && (w || c):
+		return fmt.Errorf("tracekinds run %q names both a guest and a Sim: keep one", r.name)
+	case !s && !(w && c):
+		return fmt.Errorf("tracekinds run %q names neither a whole guest (wasm and cfg) nor a Sim", r.name)
+	}
+	return nil
+}
+
 // tkFamilyText runs f's runs and returns its golden file's text: per run,
-// a "== <name>" line, then tkLines of its trace.
+// a "== <name>" line, then tkLines of its trace. A run tkModeErr refuses
+// ends the test by name, before any of the family's runs goes.
 func tkFamilyText(t *testing.T, f tkFamily) string {
 	t.Helper()
+	for _, r := range f.runs {
+		if err := tkModeErr(r); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var b strings.Builder
 	for _, r := range f.runs {
 		if r.sim != nil {
@@ -600,5 +630,112 @@ func TestTkLines(t *testing.T) {
 	}
 	if d := tkFirstDiff("a\n", "a\n\n"); d != `line 3: got "", want ""` {
 		t.Errorf("tkFirstDiff extra empty line = %q", d)
+	}
+}
+
+// TestTraceKindsModes pins tkModeErr over every shape of tkRun's three
+// funcs: a guest (wasm and cfg) and a Sim alone are taken; a run that names
+// both, half a guest or nothing is refused, by name.
+func TestTraceKindsModes(t *testing.T) {
+	bytesOf := func(*testing.T) []byte { return nil }
+	cfgOf := func(*testing.T) Config { return Config{} }
+	for _, c := range []struct {
+		wasm, cfg, sim bool
+		refused        string // "" taken; else a word of the refusal
+	}{
+		{wasm: true, cfg: true},
+		{sim: true},
+		{wasm: true, cfg: true, sim: true, refused: "both"},
+		{wasm: true, sim: true, refused: "both"},
+		{cfg: true, sim: true, refused: "both"},
+		{wasm: true, refused: "neither"},
+		{cfg: true, refused: "neither"},
+		{refused: "neither"},
+	} {
+		r := tkRun{name: fmt.Sprintf("wasm=%t cfg=%t sim=%t", c.wasm, c.cfg, c.sim)}
+		if c.wasm {
+			r.wasm = bytesOf
+		}
+		if c.cfg {
+			r.cfg = cfgOf
+		}
+		if c.sim {
+			r.sim = bytesOf
+		}
+		err := tkModeErr(r)
+		switch {
+		case c.refused == "" && err != nil:
+			t.Errorf("%s: tkModeErr = %v, want nil", r.name, err)
+		case c.refused != "" && err == nil:
+			t.Errorf("%s: tkModeErr = nil, want a refusal naming the run", r.name)
+		case err != nil && (!strings.Contains(err.Error(), r.name) || !strings.Contains(err.Error(), c.refused)):
+			t.Errorf("%s: tkModeErr = %v, want it to name the run and say %q", r.name, err, c.refused)
+		}
+	}
+}
+
+// tkWent starts the line a run of a tkBothFamilies family prints when it goes.
+const tkWent = "went: "
+
+// tkBothFamilies is one family per place of a run that names both a guest
+// and a Sim, in a family of three: first, middle and last, so a check that
+// reads the first or the last run only lets one through. The other two runs
+// are Sims. No run builds or runs anything: one that goes prints a tkWent
+// line.
+func tkBothFamilies() []tkFamily {
+	var fs []tkFamily
+	for i, pos := range []string{"first", "middle", "last"} {
+		var runs []tkRun
+		for j := 0; j < 3; j++ {
+			if j == i {
+				runs = append(runs, tkRun{
+					name: "both " + pos,
+					wasm: func(*testing.T) []byte { fmt.Println(tkWent + "both " + pos + " wasm"); return nil },
+					cfg:  func(*testing.T) Config { fmt.Println(tkWent + "both " + pos + " cfg"); return Config{} },
+					sim:  func(*testing.T) []byte { fmt.Println(tkWent + "both " + pos + " sim"); return nil },
+				})
+				continue
+			}
+			runs = append(runs, tkRun{name: "valid", sim: func(*testing.T) []byte { fmt.Println(tkWent + "valid"); return nil }})
+		}
+		fs = append(fs, tkFamily{name: pos, runs: runs})
+	}
+	return fs
+}
+
+// TestTraceKindsBothRejected starts this test binary again with
+// MANGOSIM_TK_BOTH_CHILD=1: the child gives tkFamilyText each tkBothFamilies
+// family. Each must fail the child naming its run, and no run may go first:
+// the check reads every run, before the loop.
+func TestTraceKindsBothRejected(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTraceKindsBothChild$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "MANGOSIM_TK_BOTH_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("the child did not finish within 2m (killed):\n%s", out)
+	}
+	if err == nil {
+		t.Errorf("tkFamilyText took a family with a run that names both a guest and a Sim:\n%s", out)
+	}
+	for _, n := range []string{"both first", "both middle", "both last"} {
+		if !strings.Contains(string(out), `tracekinds run "`+n+`"`) {
+			t.Errorf("the child does not refuse %s by name:\n%s", n, out)
+		}
+	}
+	if strings.Contains(string(out), tkWent) {
+		t.Errorf("a run went before or despite the refusal:\n%s", out)
+	}
+}
+
+// TestTraceKindsBothChild is the body TestTraceKindsBothRejected runs; on
+// its own it skips.
+func TestTraceKindsBothChild(t *testing.T) {
+	if os.Getenv("MANGOSIM_TK_BOTH_CHILD") != "1" {
+		t.Skip("run by TestTraceKindsBothRejected")
+	}
+	for _, f := range tkBothFamilies() {
+		t.Run(f.name, func(t *testing.T) { tkFamilyText(t, f) })
 	}
 }

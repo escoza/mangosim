@@ -22,7 +22,7 @@ import (
 
 // checkHeaderModel is the writer property every trace writer must hold: the
 // header of the trace file it wrote (read as every replay site reads it,
-// host.ParseTraceFile) records ran, the disk model the run ran, which is not
+// host.ReadTraceFile) records ran, the disk model the run ran, which is not
 // disk.Strict (a strict run cannot tell a writer that records the model from
 // one that drops it); and the model its replay site re-derives from that
 // header (rederive) is the recorded one, so the replay's Diff has no disk
@@ -34,7 +34,7 @@ func checkHeaderModel(t *testing.T, writer string, file []byte, ran disk.Model, 
 	if ran == disk.Strict {
 		t.Fatalf("%s: the run is strict, so the check cannot tell the models apart", writer)
 	}
-	h, _, err := host.ParseTraceFile(file)
+	h, _, err := host.ReadTraceFile(file, host.TraceForView)
 	if err != nil {
 		t.Fatalf("%s: %v", writer, err)
 	}
@@ -73,7 +73,7 @@ func raftRederive(h host.Header) (disk.Model, error) {
 // drops the field makes its traces read as pre-step-7 raft traces.
 func checkHeaderTarget(t *testing.T, writer string, file []byte, want string) {
 	t.Helper()
-	h, _, err := host.ParseTraceFile(file)
+	h, _, err := host.ReadTraceFile(file, host.TraceForView)
 	if err != nil {
 		t.Fatalf("%s: %v", writer, err)
 	}
@@ -175,11 +175,11 @@ func TestExecReplayRecordedModel(t *testing.T) {
 	raw := readTraceBytes(t, trace)
 	ran := execModel(execProfiles["disk-linux"])
 	checkHeaderModel(t, "exec disk-linux", raw, ran, execReplayModel)
-	h, body, err := host.ParseTraceFile(raw)
+	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := loadExecRun(trace, h, "")
+	x, err := loadExecRun(trace, h, "", io.Discard)
 	if err != nil {
 		t.Fatalf("loadExecRun of a fresh disk-linux trace: %v", err)
 	}
@@ -200,11 +200,11 @@ func TestExecReplayRecordedModel(t *testing.T) {
 	if err := os.WriteFile(p, h2.Marshal(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h2, body2, err := host.ParseTraceFile(readTraceBytes(t, p))
+	h2, body2, err := host.ReadTraceFile(readTraceBytes(t, p), host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err = loadExecRun(p, h2, "")
+	x, err = loadExecRun(p, h2, "", io.Discard)
 	if err != nil {
 		t.Fatalf("loadExecRun of a header recording %v: %v", other, err)
 	}

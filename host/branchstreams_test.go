@@ -209,7 +209,8 @@ func TestBranchReseedsEveryStream(t *testing.T) {
 
 // TestBranchReseedSeedsEachRng is the same promise from the running side, for
 // the four rngs the hand-built yieldTestSim Sim wires (sched, net, schedChaos
-// and yield; it has no disks, no nodes and a nil clock rng): after
+// and yield; it has no disks, no nodes and a nil clock rng) and the six coin
+// rngs this test adds to it: after
 // applyBranch each of them draws the first value of rand.NewPCG(seed, its own
 // stream). The node and child-process rngs are checked the same way by
 // TestApplyBranchChildStream (snapshot_bughunt_test.go), and the clock rng by
@@ -218,6 +219,8 @@ func TestBranchReseedsEveryStream(t *testing.T) {
 // cannot catch a stream handed to another rng's PCG.
 func TestBranchReseedSeedsEachRng(t *testing.T) {
 	used, _ := yieldTestSim(7, 30)
+	used.netDropRng, used.netLossRng, used.netResetRng = used.newRand(7, netDropStream), used.newRand(7, netLossStream), used.newRand(7, netResetStream)
+	used.udpLossRng, used.udpReorderRng, used.udpDupRng = used.newRand(7, udpLossStream), used.newRand(7, udpReorderStream), used.newRand(7, udpDupStream)
 	used.cfg.Branch = &Branch{Seed: 11}
 	used.applyBranch(11)
 	for name, p := range map[string]struct {
@@ -228,6 +231,12 @@ func TestBranchReseedSeedsEachRng(t *testing.T) {
 		"net":        {used.netRng, netStream},
 		"schedChaos": {used.schedChaosRng, schedChaosStream},
 		"yield":      {used.yieldRng, yieldStream},
+		"netDrop":    {used.netDropRng, netDropStream},
+		"netLoss":    {used.netLossRng, netLossStream},
+		"netReset":   {used.netResetRng, netResetStream},
+		"udpLoss":    {used.udpLossRng, udpLossStream},
+		"udpReorder": {used.udpReorderRng, udpReorderStream},
+		"udpDup":     {used.udpDupRng, udpDupStream},
 	} {
 		if used.pcg[p.r] == nil {
 			t.Errorf("%s rng has no pcg", name)

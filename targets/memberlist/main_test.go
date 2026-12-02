@@ -240,20 +240,24 @@ func TestLeaveState(t *testing.T) {
 			t.Fatalf("kill seed %d: nobody marked node2 failed: the dead case is vacuous", seed)
 		}
 	}
-	// Incarnation above 1: in seed 2795 (the sweep's mix) node4 refutes n3's
-	// failure verdict (incarnation 1) just before its leave, so it leaves at
-	// 2. The mirror must read 2 on the leaver's line and 1 on the verdict, not
-	// a constant or another field.
-	out, r := run(t, 2795, opts(t, 4, sweepMix, ""))
+	// Incarnation above 1: in seed 3228 (the sweep's mix) n1 and n0 mark
+	// node4 failed (incarnation 1) and node4 refutes just before its leave,
+	// so it leaves at 2. The mirror must read 2 on the leaver's line and 1 on
+	// the verdict, not a constant or another field. Seed 2795 before stream
+	// layout 2, 863 at layout 2 (jobs streams3r4-ml, streams3r5-ml). At
+	// layout 3 no seed of 1-1000 shows it (job streams4-c1-tscan2); 3228 is
+	// the lowest of 1001-5500 where node4 refutes, leaves at 2 and two
+	// observers keep the verdict at 1 (job streams4-c2-scan).
+	out, r := run(t, 3228, opts(t, 4, sweepMix, ""))
 	leaves, _ := leaveLines(out.Result.Trace)
-	t.Logf("refute seed 2795: %s; leaves %v", r.Summary(), leaves)
-	for _, l := range []string{"n4.0 node4 state=left inc=2", "n0.0 node4 state=left inc=2", "n3.0 node4 state=dead inc=1", "n0.0 node4 state=dead inc=1"} {
+	t.Logf("refute seed 3228: %s; leaves %v", r.Summary(), leaves)
+	for _, l := range []string{"n4.0 node4 state=left inc=2", "n3.0 node4 state=left inc=2", "n1.0 node4 state=dead inc=1", "n0.0 node4 state=dead inc=1"} {
 		if !slices.Contains(leaves, l) {
-			t.Fatalf("refute seed 2795: no leave %q in %q", l, leaves)
+			t.Fatalf("refute seed 3228: no leave %q in %q", l, leaves)
 		}
 	}
 	if !bytes.Contains(out.Result.Trace, []byte(" n4.0  | ML WARN Refuting a suspect message")) {
-		t.Fatalf("refute seed 2795: node4 never refuted, so incarnation 2 is not shown")
+		t.Fatalf("refute seed 3228: node4 never refuted, so incarnation 2 is not shown")
 	}
 }
 

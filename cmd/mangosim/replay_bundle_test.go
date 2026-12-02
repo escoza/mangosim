@@ -66,7 +66,7 @@ func runReplay(args ...string) (int, string, string) {
 func editBundle(t *testing.T, dir string, editTrace func([]byte) []byte, editDoc func(*viewer.Report)) {
 	t.Helper()
 	forgeBundle(t, dir, editTrace, editDoc)
-	if _, err := loadBundle(dir); err != nil {
+	if _, err := loadBundle(dir, host.TraceForView); err != nil {
 		t.Fatalf("the edited bundle does not load: %v", err)
 	}
 }
@@ -99,11 +99,11 @@ func forgeBundle(t *testing.T, dir string, editTrace func([]byte) []byte, editDo
 		// A consistent edit (the header's trace_sha256 is the new body's,
 		// as Marshal writes it) carries that hash into the document's
 		// copy (docHeaderPairs); a forged header hash is left for the
-		// refusal under test: host.ParseTraceFile's (takeTrace), the
+		// refusal under test: host.ReadTraceFile's (takeTrace), the
 		// only check of trace.txt's body against its header. The hash is
-		// compared here too, not taken from ParseTraceFile's verdict, so
+		// compared here too, not taken from ReadTraceFile's verdict, so
 		// the forge does not depend on the parser under test.
-		if h, body, err := host.ParseTraceFile(nb); err == nil && fileRow("", body).SHA256 == h.TraceSHA256 {
+		if h, body, err := host.ReadTraceFile(nb, host.TraceForView); err == nil && fileRow("", body).SHA256 == h.TraceSHA256 {
 			doc.Hashes.Trace = h.TraceSHA256
 		}
 	}
@@ -120,7 +120,7 @@ func forgeBundle(t *testing.T, dir string, editTrace func([]byte) []byte, editDo
 // consistent bundle whose replay differs.
 func flipBody(t *testing.T) func([]byte) []byte {
 	return func(b []byte) []byte {
-		h, body, err := host.ParseTraceFile(b)
+		h, body, err := host.ReadTraceFile(b, host.TraceForView)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,7 +131,7 @@ func flipBody(t *testing.T) func([]byte) []byte {
 // setHeader is an editTrace that changes the trace header with f and keeps the body.
 func setHeader(t *testing.T, f func(*host.Header)) func([]byte) []byte {
 	return func(b []byte) []byte {
-		h, body, err := host.ParseTraceFile(b)
+		h, body, err := host.ReadTraceFile(b, host.TraceForView)
 		if err != nil {
 			t.Fatal(err)
 		}

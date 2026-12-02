@@ -27,11 +27,12 @@ var simGroups = map[string]string{
 var simFlat = map[string]bool{
 	"now": true, "seq": true, "evq": true, "nodes": true, "byName": true,
 	"lis": true, "udps": true, "udpLast": true, "connID": true, "trace": true,
-	"schedRng": true, "netRng": true, "netSched": true, "parts": true,
+	"schedRng": true, "netRng": true, "planRng": true, "legacyPlanRng": true, "netSched": true, "parts": true,
+	"netDropRng": true, "netLossRng": true, "netResetRng": true, "udpLossRng": true, "udpReorderRng": true, "udpDupRng": true,
 	"rt": true, "mod": true, "info": true, "comp": true, "ctx": true,
 	"steps": true, "wall0": true, "events": true, "disks": true,
 	"diskFaults": true, "leader": true, "pcg": true, "done": true,
-	"unsup": true, "arm": true, "stopped": true, "wk": true,
+	"unsup": true, "emul": true, "arm": true, "stopped": true, "wk": true,
 	"powerLoss": true, "schedChaosRng": true, "yieldRng": true, "live": true,
 }
 

@@ -210,7 +210,7 @@ func TestInternalErrorExitsTwo(t *testing.T) {
 		{"instantiate failure", hostTrace("| === RUN   TestX", `error module[mangosim] import "env.foo": unresolved`, "exit 255"), nil},
 		{"host.Run error", nil, os.ErrInvalid},
 	} {
-		o := classify("TestX", c.r, c.err, "1s", "0s")
+		o := classify(withErrMarks, "TestX", c.r, c.err, "1s", "0s")
 		if o.Class != clsInternal || !strings.HasPrefix(o.Reason, "host: ") {
 			t.Errorf("%s: classify %s (%s), want %s", c.name, o.Class, o.Reason, clsInternal)
 		}
@@ -292,13 +292,13 @@ func TestGuestTrapNeedsNoRecoveredPanic(t *testing.T) {
 		{"host panic quoting a trap", hostTrace("| === RUN   TestX", "| wasm error: unreachable", `error "wasm error: unreachable (recovered by wazero)\nwasm stack trace:\n\tmain.f()"`, "exit 255")},
 		{"host panic then guest output", hostTrace("| === RUN   TestX", "error mangosim.fd_read: bad (recovered by wazero)", "| wasm error: unreachable", "exit 255")},
 	} {
-		o := classify("TestX", c.r, nil, "1s", "0s")
+		o := classify(withErrMarks, "TestX", c.r, nil, "1s", "0s")
 		if o.Class != clsInternal {
 			t.Errorf("%s: %s (%s), want %s", c.name, o.Class, o.Reason, clsInternal)
 		}
 	}
 	// negative: a real trap, with the same guest output, is still a fail
-	if o := classify("TestX", hostTrace("| === RUN   TestX", "| wasm error: spoof", "error wasm error: unreachable", "exit 255"), nil, "1s", "0s"); o.Class != clsFail {
+	if o := classify(withErrMarks, "TestX", hostTrace("| === RUN   TestX", "| wasm error: spoof", "error wasm error: unreachable", "exit 255"), nil, "1s", "0s"); o.Class != clsFail {
 		t.Errorf("real trap: %s (%s), want fail", o.Class, o.Reason)
 	}
 }

@@ -1,0 +1,12 @@
+testmain: before
+=== RUN   TestExit2
+=== RUN   TestExit2/a
+=== RUN   TestExit2/a/x
+    plainout_test.go:234: x passes
+--- PASS: TestExit2 (0.00s)
+    --- PASS: TestExit2/a (0.00s)
+        --- PASS: TestExit2/a/x (0.00s)
+=== RUN   TestExit2
+=== RUN   TestExit2/a
+=== RUN   TestExit2/a/x
+    plainout_test.go:234: x passes

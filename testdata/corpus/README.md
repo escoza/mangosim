@@ -41,6 +41,14 @@ made path-independent. Rerecording from another directory changes the guest sha 
 
 ## Known gaps and notes
 
+- **Stream layout 2.** Every run here was recorded at stream layout 1 (mangosim 0.1.x, `host.StreamLayout`), where
+  the fault plan drew from the message delays' stream. The readers under test read the records, never re-run a
+  seed, so the records stay as recorded. Re-running a faulted seed at layout 2 gives another run: `raft/viol2-s1`,
+  `raft/viol1-s8` and `raft-main/viol2-s1` come back clean, `nutsdb/viol-s29` violates once instead of 21 times,
+  and `nats/inconclusive-s1` violates (measured when the plan's
+  streams moved); the five clean rows keep their verdict. A record is a fact about its recorded commit, which git
+  keeps: to see one again, replay it there.
+
 - Refactor step 15 PR-4 added the record fields the sweep readers read (`client_ops` on every record with a
   workload, `amnesia_tagged`/`amnesia_untagged`/`liveness_damaged` on every record, `classes` beside a
   violation count) to every mangosim `summary.jsonl` here by hand, like the kit_ops edit below: the recorded

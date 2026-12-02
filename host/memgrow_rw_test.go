@@ -15,7 +15,7 @@ func TestWatchGrowFits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("memhog does not fit: %v", err)
 	}
-	if _, err := rewriteGoWasm(out); err != nil {
+	if _, err := rewriteGoWasm(out, 1); err != nil {
 		t.Fatalf("the watched module does not rewrite: %v", err)
 	}
 	if n := bytes.Count(w, goGrowBody); n != 1 {
@@ -38,7 +38,7 @@ func TestWatchGrowFits(t *testing.T) {
 		"no body":  bytes.Replace(w, goGrowBody, append(append([]byte(nil), goGrowBody[:14]...), append([]byte{0x01, 0x01}, goGrowBody[16:]...)...), 1),
 		"not wasm": w[1:],
 	} {
-		if got := watchGrow(m); !bytes.Equal(got, m) {
+		if got, added := watchGrow(m); !bytes.Equal(got, m) || added != 0 {
 			t.Errorf("%s: watchGrow changed a module that does not fit", name)
 		}
 	}

@@ -655,7 +655,7 @@ func (g *GuestProf) Report(w io.Writer, n int, profiled, plain time.Duration) {
 			callFams[fam] += c
 		}
 	}
-	fmt.Fprintf(w, "scheduler families (P8; %s share of guest cpu, raw in brackets, calls):\n", which)
+	fmt.Fprintf(w, "scheduler families (%s share of guest cpu, raw in brackets, calls):\n", which)
 	var famE, famR, famC float64
 	for _, r := range familyRules {
 		famE, famR, famC = famE+fams[r.fam], famR+rawFams[r.fam], famC+callFams[r.fam]

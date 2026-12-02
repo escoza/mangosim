@@ -111,7 +111,7 @@ func TestArmPlanUntakenResult(t *testing.T) {
 		ops = append(ops, FaultEvent{ID: 100 + i, Kind: FDiskENOSPC, Op: i, Nodes: []int{0}})
 	}
 	cfg := diskStateCfg(disk.Mode{FS: disk.FSExt4}, nil)
-	cfg.Arm = &Arm{On: "READY", Ops: ops}
+	cfg.Arm = &Arm{On: "READY", Ops: ops, OpsVersion: PlanVersion}
 	r, err := Run(wasm, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,9 @@ func TestArmPlanUntakenResult(t *testing.T) {
 // posix the same plan injects it. A disk pick of ENOSPC on that op keeps
 // the SetPicks contract: OK, no fault, nothing untaken.
 func TestArmPlanENOSPCUntaken(t *testing.T) {
-	plan := func() *Arm { return &Arm{Ops: []FaultEvent{{ID: 7, Kind: FDiskENOSPC, Op: 0, Nodes: []int{0}}}} }
+	plan := func() *Arm {
+		return &Arm{Ops: []FaultEvent{{ID: 7, Kind: FDiskENOSPC, Op: 0, Nodes: []int{0}}}, OpsVersion: PlanVersion}
+	}
 	s, fs := armDisk(t, disk.FSExt4, plan(), 1, nil)
 	if e := armCreate(fs, "n"); e != disk.OK {
 		t.Fatalf("ext4 create with room under a planned ENOSPC: %v, want ok", e)
@@ -148,7 +150,7 @@ func TestArmPlanENOSPCUntaken(t *testing.T) {
 		t.Fatalf("posix: injected %v untaken %v", got, s.arm.untaken)
 	}
 	// The pick: a plan exists (empty), so only !picked keeps it out of untaken.
-	s, fs = armDisk(t, disk.FSExt4, &Arm{Ops: []FaultEvent{}}, 1, map[int]disk.Errno{0: disk.ENOSPC})
+	s, fs = armDisk(t, disk.FSExt4, &Arm{Ops: []FaultEvent{}, OpsVersion: PlanVersion}, 1, map[int]disk.Errno{0: disk.ENOSPC})
 	if e := armCreate(fs, "n"); e != disk.OK {
 		t.Fatalf("ext4 create picked ENOSPC: %v, want ok (SetPicks: dropped)", e)
 	}

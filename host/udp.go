@@ -200,7 +200,7 @@ func (s *Sim) udpWrite(n *node, u *udpSock, bufs [][]byte) (uint32, uint32) {
 	op := s.armDgram()
 	// DropProb and LossProb are one fault for a datagram (nothing retransmits
 	// it); the draws short-circuit as they always did.
-	if s.armUDP(op, FUDPLoss, (c.DropProb > 0 && s.netRng.Float64() < c.DropProb) || (c.LossProb > 0 && s.netRng.Float64() < c.LossProb), n.id) {
+	if s.armUDP(op, FUDPLoss, (c.DropProb > 0 && s.udpLossRng.Float64() < c.DropProb) || (c.LossProb > 0 && s.udpLossRng.Float64() < c.LossProb), n.id) {
 		s.tracef("net", trace.FmtUDPLost, len(payload), n.id, u.port, dst, dport)
 		return sent, 0
 	}
@@ -227,7 +227,7 @@ func (s *Sim) udpWrite(n *node, u *udpSock, bufs [][]byte) (uint32, uint32) {
 	h := fnv(payload)
 	at := s.now + lat
 	pair := [2]int{n.id, dst}
-	if s.armUDP(op, FUDPReorder, c.UDPReorderProb > 0 && s.netRng.Float64() < c.UDPReorderProb, n.id) {
+	if s.armUDP(op, FUDPReorder, c.UDPReorderProb > 0 && s.udpReorderRng.Float64() < c.UDPReorderProb, n.id) {
 		s.tracef("net", trace.FmtUDPReorder, len(payload), n.id, u.port, dst, dport)
 	} else {
 		if at < s.udpLast[pair] {
@@ -237,10 +237,10 @@ func (s *Sim) udpWrite(n *node, u *udpSock, bufs [][]byte) (uint32, uint32) {
 	}
 	s.push(at, &event{kind: evUDP, idx: n.id, cid: dst, addr: keyFor(dst, dport), buf: fr, h: h})
 	s.tracef(n.name, trace.FmtUDPSend, u.key, dst, dport, len(payload), h)
-	if s.armUDP(op, FUDPDup, c.UDPDupProb > 0 && s.netRng.Float64() < c.UDPDupProb, n.id) {
+	if s.armUDP(op, FUDPDup, c.UDPDupProb > 0 && s.udpDupRng.Float64() < c.UDPDupProb, n.id) {
 		d := int64(c.MinLat)
 		if c.MaxLat > c.MinLat {
-			d += s.netRng.Int64N(int64(c.MaxLat - c.MinLat))
+			d += s.udpDupRng.Int64N(int64(c.MaxLat - c.MinLat))
 		}
 		if dst == n.id {
 			d = 1000

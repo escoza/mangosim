@@ -7,13 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"go.escoza.com/mangosim/diag"
-	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/host"
 	"go.escoza.com/mangosim/viewer"
 )
@@ -40,7 +41,11 @@ func (x *execPlan) report(tests []string, recs [][]execRecord, stdout io.Writer)
 		rep.Tests = append(rep.Tests, t)
 		if x.verbose || t.Rollup != rollStablePass {
 			if i := shownSeed(recs[ti]); i >= 0 {
-				for _, l := range trimFooter(recs[ti][i].out) {
+				out := recs[ti][i].out
+				if x.json {
+					out = recs[ti][i].rawOut.framed() // the one raw print: go test -json's test2json reads the frames
+				}
+				for _, l := range trimFooter(out) {
 					fmt.Fprintln(stdout, l)
 				}
 			}
@@ -64,14 +69,16 @@ func (x *execPlan) report(tests []string, recs [][]execRecord, stdout io.Writer)
 }
 
 // rollTest is one test's report entry: its roll-up, the fault-surfaced tag
-// of a fault-fail, the failing seeds, and a replay command (a failing
-// seed's, else the first seed's that has one).
+// of a fault-fail, the failing seeds, a replay command (a failing seed's,
+// else the first seed's that has one) and the emulated tables its seeds
+// read.
 func rollTest(test string, recs []execRecord) execTest {
 	t := execTest{Name: displayName(test), Seeds: recs}
 	t.Rollup, t.Reason = rollup(recs)
 	if t.Rollup == rollFaultFail {
 		t.Tag = faultSurfacedTag(recs)
 	}
+	t.Emulated = emulatedRead(recs)
 	for _, r := range recs {
 		if r.Class == clsFail || r.Class == clsFaultFail {
 			t.Failing = append(t.Failing, r.Seed)
@@ -89,6 +96,25 @@ func rollTest(test string, recs []execRecord) execTest {
 		}
 	}
 	return t
+}
+
+// emulatedDoc is where the summary's note on an emulated read points: the
+// limits of exec mode, which name the fixed tables the host answers from.
+const emulatedDoc = diag.DocsBase + "docs/exec.md#limits-of-exec-mode"
+
+// emulatedRead is the union of the records' Emulated: the fixed tables any
+// of the test's seeds read, sorted, each once; nil = none.
+func emulatedRead(recs []execRecord) []string {
+	var names []string
+	for _, r := range recs {
+		for _, n := range r.Emulated {
+			if !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // shownSeed is the index of the seed whose output mangosim exec prints for a
@@ -487,7 +513,7 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 	if o.arm != nil {
 		plan = opPlan(o, test, seed, r)
 	}
-	h := host.Header{GuestSHA256: rep.GuestSHA256, Host: host.HostVersion(), Go: goVersion(), Seed: seed, Args: guestArgs,
+	h := host.Header{GuestSHA256: rep.GuestSHA256, Host: host.HostVersion(), Go: goVersion(), Seed: seed, Args: guestArgs, Streams: host.StreamLayout,
 		Target: "exec:" + displayName(test), Replay: "mangosim replay " + shellQuote(p), Env: env, Plan: plan,
 		Exec: map[string]string{"wasm": wasmCopy, "dir": rep.Dir, "mount_sha256": rep.MountSHA256, "zoneinfo_src": rep.zoneSrc, "zoneinfo_guest": rep.zoneGuest, "zoneinfo_sha256": rep.ZoneinfoSHA, "virtual_limit": o.vlimit.String(),
 			"timeout": o.timeout.String(), "watchdog": o.watchdog.String(), "faults": o.faults, "test": test},
@@ -545,10 +571,29 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 			return err
 		}
 		rec.FaultPlan = f
-		rec.PlanReplay = fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s MANGOSIM_OUT=%s%s mangosim exec %s %s", shellQuote(rep.Dir), shellQuote(f),
-			shellQuote(filepath.Join(d, "plan-replay")), replayEnvPrefix(h), shellQuote(wasmCopy), shellJoin(guestArgs))
+		// The line goes through mangosim exec, which picks the pasting shell's
+		// time zone database: it names the one this run mounted
+		// (replayZoneinfo).
+		rec.PlanReplay = fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s MANGOSIM_OUT=%s%s%s mangosim exec %s %s", shellQuote(rep.Dir), shellQuote(f),
+			shellQuote(filepath.Join(d, "plan-replay")), replayEnvPrefix(h), replayZoneinfo(rep.zoneSrc), shellQuote(wasmCopy), shellJoin(planReplayArgs(guestArgs)))
 	}
 	return nil
+}
+
+// planReplayArgs is a run's guest args as the plan_replay command a user
+// types at a terminal passes them: -test.v=test2json becomes -test.v=true,
+// so exec prints the plain layout (execPlan.json is false). A guest with
+// error marks still runs under -test.v=test2json (execArgs), so its re-run
+// is the recorded one; one without them runs unframed, which changes only
+// its output's framing.
+func planReplayArgs(args []string) []string {
+	out := slices.Clone(args)
+	for i, a := range out {
+		if a == "-test.v=test2json" {
+			out[i] = "-test.v=true"
+		}
+	}
+	return out
 }
 
 // execReplayKnobs is every knob of mangosim exec that a trace header's exec
@@ -601,7 +646,33 @@ func replayEnvPrefix(h host.Header) string {
 	return b.String()
 }
 
-func goVersion() string { return host.NewHeader(nil, 0, nil, disk.Strict).Go }
+// replayZoneinfo is the " ZONEINFO=<path>" a plan replay line sets before
+// `mangosim exec` ("" when the run mounted no database): zoneinfo is the time
+// zone database file the recorded run mounted (the header's
+// exec.zoneinfo_src; "" when it mounted none). The line names it whenever
+// there is one, whatever the printing process's environment holds: the line
+// is pasted in a shell the printer cannot see, and mangosim exec picks that
+// shell's database (execZoneinfo: $ZONEINFO, else $GOROOT/lib/time/
+// zoneinfo.zip), which is the recorded one only by luck. The recording
+// process and the printing one are the same process with the same
+// environment, so a comparison of the two could never find a difference. The
+// path is absolute (execZoneinfo made both of its sources so, zoneAbs; this
+// is the recorded zoneinfo_src, which execZoneBeside never reaches), so the
+// line's cd cannot move it.
+// Both printers of a plan replay line
+// (writeExecTrace, shrinkExecCmd) take it from here; neither names the
+// database by a rule of its own.
+func replayZoneinfo(zoneinfo string) string {
+	if zoneinfo == "" {
+		return ""
+	}
+	return " ZONEINFO=" + shellQuote(zoneinfo)
+}
+
+// goVersion is the Go version a header records (host.Header.Go is
+// runtime.Version() too): read here directly, since a NewHeader call would
+// count as a module hash (host.ModuleHashes) for the sake of one field.
+func goVersion() string { return runtime.Version() }
 
 // replayExec re-runs one recorded mangosim exec (test, seed): exit 0 when it
 // now passes, 1 when it reproduces a failing class, 2 when refused (the test
@@ -611,7 +682,7 @@ func goVersion() string { return host.NewHeader(nil, 0, nil, disk.Strict).Go }
 // failure; see replayExecExit).
 func replayExec(file string, h host.Header, body []byte, wasmPath string, stdout, stderr io.Writer) int {
 	return replayExecWith(h, body, func() (runOnce, error) {
-		x, err := loadExecRun(file, h, wasmPath)
+		x, err := loadExecRun(file, h, wasmPath, stderr)
 		if err != nil {
 			return nil, err
 		}
@@ -769,7 +840,9 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 		fmt.Fprintf(w, "mangosim exec: faults: %d of %d tests had no fault injected at any seed (their passes say nothing about faults)\n", none, len(rep.Tests))
 	}
 	for _, t := range rep.Tests {
-		if t.Rollup == rollStablePass {
+		// A stable pass that read an emulated table gets a row too: only
+		// under a row can its note be printed.
+		if t.Rollup == rollStablePass && len(t.Emulated) == 0 {
 			continue
 		}
 		cls := t.Rollup
@@ -784,6 +857,9 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 			fmt.Fprintf(w, ": %s", t.Reason)
 		}
 		fmt.Fprintln(w)
+		if len(t.Emulated) > 0 {
+			fmt.Fprintf(w, "mangosim exec:     note: emulated %s (fixed values; see %s)\n", strings.Join(t.Emulated, ", "), emulatedDoc)
+		}
 		if t.Replay != "" {
 			fmt.Fprintf(w, "mangosim exec:     replay: %s\n", t.Replay)
 		}

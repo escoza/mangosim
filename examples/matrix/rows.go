@@ -57,6 +57,7 @@ var rows = []Row{
 	gap("N-partdrop-giveup", "Net.PartDropGiveUp (TCP_USER_TIMEOUT budget)", "M2 fireforget: needs an example whose bug shows only once a sender gives up inside a cut shorter than tcp_retries2", "net.PartDropGiveUp"),
 	gap("N-drop", "Net.DropProb", "M2: measure examples/httpretry with DropProb only", "net.DropProb"),
 	gap("N-netclose", "Net.Close", "M2 earlyclose, gated on E", "net.Close"),
+	gap("N-synreturn", "Net.SYNReturn (-synreturn)", "M2 failover: needs an example whose bug shows only when a connect waits out a one-way cut", "net.SYNReturn"),
 	gap("N-netpower", "Net.PowerLoss and Net.KeepAlive", "M2 readhang", "net.PowerLoss", "net.KeepAlive"),
 	gap("T-clockstep", "FClockStep", "M2 leaselapse", "plan.clock-step", "mix.ClockStep"),
 	gap("P-pause", "FPause", "M2 leaselapse", "plan.pause", "mix.Pause"),

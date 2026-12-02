@@ -458,6 +458,10 @@ func benchCmd(args []string, out, errw io.Writer) int {
 	hashes := fs.String("hashes", "", "write per-seed trace hashes of the widest raft and kv rows to PREFIX-raft and PREFIX-kv")
 	cacheDir := fs.String("cache", "", "persistent wazero compilation cache dir")
 	fast := fs.Bool("fastpath", false, "build the wasm guests with the host fast paths (go.escoza.com/mangosim/fastpath: sha256, crc32)")
+	fs.Usage = func() {
+		fmt.Fprintln(errw, "usage: mangosim bench [-only raft,kv,net,cpu] [-j N] [-raft-seeds N] [-kv-seeds N] [-src DIR] [-cache DIR] [-prof] [-guestprof 1ms]")
+		fs.PrintDefaults()
+	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

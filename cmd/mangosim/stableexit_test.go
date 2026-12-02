@@ -389,6 +389,7 @@ func stdSetProblems(page string, tiers map[string]bool, accepted []string) []str
 // stdAccepted is every name stdSets accepts alone: the stdoverlay sets, and
 // "none".
 func stdAccepted(t *testing.T) []string {
+	t.Helper()
 	out := []string{"none"}
 	for _, s := range stdoverlay.Sets {
 		if _, err := stdSets(s.Name); err != nil {

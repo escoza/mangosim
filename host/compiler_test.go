@@ -22,7 +22,7 @@ func TestPoolPutRefusesRuntimeWithOpenModule(t *testing.T) {
 	c := privateCompiler(t)
 	cfg := spinCfg("never", nil)
 	cfg.Compiler = c
-	e, err := c.get(wasm, cfg)
+	e, err := c.getModule(loadModule(wasm), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestUseCompileCacheDir(t *testing.T) {
 	wasm := spinGuest(t)
 	cfg := spinCfg("never", nil)
 	old := DefaultCompiler()
-	inUse, err := old.get(wasm, cfg) // a runtime "in use" across the swap
+	inUse, err := old.getModule(loadModule(wasm), cfg) // a runtime "in use" across the swap
 	if err != nil {
 		t.Fatal(err)
 	}

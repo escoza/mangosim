@@ -61,7 +61,7 @@ func schedSeed(t *testing.T, rep *execReport, seed uint64, out string) (*execRec
 	if !bytes.Contains(tr, []byte(wmreproMsg)) {
 		t.Errorf("seed %d trace has no %q", seed, wmreproMsg)
 	}
-	h, _, err := host.ParseTraceFile(tr)
+	h, _, err := host.ReadTraceFile(tr, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}

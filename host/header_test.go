@@ -17,7 +17,7 @@ func TestHeaderMismatch(t *testing.T) {
 	args := []string{"-seed", "5"}
 	file := NewHeader(guestWasm, 5, args, disk.Strict).Marshal(r.Trace)
 
-	got, body, err := ParseTraceFile(file)
+	got, body, err := ReadTraceFile(file, TraceForRerun)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestHeaderMismatch(t *testing.T) {
 		t.Fatalf("DiffSplit guest = %q %q", hard, soft)
 	}
 	// A pre-D1 trace with no header cannot be checked.
-	if _, _, err := ParseTraceFile(r.Trace); err == nil {
+	if _, _, err := ReadTraceFile(r.Trace, TraceForRerun); err == nil {
 		t.Fatal("headerless trace accepted")
 	}
 }

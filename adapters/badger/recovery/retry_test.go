@@ -170,9 +170,13 @@ func TestScenarioNotExcused(t *testing.T) {
 // Class C: an EIO inside the dump's db.Close (open data/000001.sst at 16.08 s).
 // Badger retries the failed flush every 1 s, so the dump answers about 1 s late,
 // past the old 900 ms window and inside the 3 s one. The run is clean and the
-// dump reads back every acked put.
+// dump reads back every acked put. The pick is that open's op number at stream
+// layout 3 (job streams4-c5a-scan-dw: a forced EIO at each op from the 2414
+// ops before 16.07 s hits "open data/000001.sst" at 16.08 s at op 2414, the
+// first op of the dump's close). It was 2558 before the network's drop coin
+// left the net stream, which changed the puts before the dump (1193 now).
 func TestScenarioDumpWindow(t *testing.T) {
-	out, r, trace := pickRun(t, 1, []int{2558}, 0, 180*time.Second)
+	out, r, trace := pickRun(t, 1, []int{2414}, 0, 180*time.Second)
 	if !strings.Contains(trace, "disk: EIO open data/000001.sst") {
 		t.Fatalf("the pick did not hit open data/000001.sst: op numbers moved")
 	}

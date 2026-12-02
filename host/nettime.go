@@ -133,8 +133,9 @@ func (m *PowerLossMode) UnmarshalText(b []byte) error {
 
 // checkNet validates the D11 options: an unknown mode, a KeepAlive below -1,
 // a KeepAlive without PowerLossSilent or a PartDropGiveUp without
-// PartitionDrops (where nothing reads it), or a negative PartDropGiveUp is
-// an error, not a silent default.
+// PartitionDrops (where nothing reads it), a negative PartDropGiveUp, or a
+// negative RTO (a resend due before its drop) is an error, not a silent
+// default.
 func checkNet(c NetConfig) error {
 	if c.PowerLoss > PowerLossSilent {
 		return fmt.Errorf("unknown power-loss mode %d", uint8(c.PowerLoss))
@@ -144,6 +145,9 @@ func checkNet(c NetConfig) error {
 	}
 	if c.KeepAlive != 0 && c.PowerLoss != PowerLossSilent {
 		return fmt.Errorf("net keepalive %v needs power-loss mode silent (the reset mode resets the peers at once)", c.KeepAlive)
+	}
+	if c.RTO < 0 {
+		return fmt.Errorf("net rto %v: want 0 or a positive duration", c.RTO)
 	}
 	if c.PartDropGiveUp < 0 || c.PartDropGiveUp != 0 && !c.PartitionDrops {
 		return fmt.Errorf("net partdrop give-up %v: want 0 (Linux tcp_retries2) or a positive duration with partition drops on", c.PartDropGiveUp)
@@ -283,7 +287,7 @@ func (s *Sim) fireTimer(e *event) {
 	}
 	if !s.stillOff(ep.peer.owner) {
 		if s.cutEither(ep.owner.id, ep.peer.owner.id) {
-			// Like a SYN retransmit (synToPoweredOff), a probe or
+			// Like a SYN retransmit (synLost), a probe or
 			// retransmit across a partition is lost: the restarted
 			// kernel never sees it, or its RST never comes back.
 			s.tracef("net", trace.FmtConnLostToPartition, ep.conn, what, k)
@@ -311,16 +315,24 @@ func (s *Sim) cutEither(a, b int) bool {
 	return ab || ba
 }
 
-// synToPoweredOff handles send e.idx of a SYN that reaches a powered-off
-// host: it is lost, and the client retransmits it after synWait (a new
-// evSYN, which synArrive handles like the first: a restarted host answers
-// it) or, after the last one, gives up with ETIMEDOUT tcpSynTimeout after
-// the first [C34, C140]. A retransmit is not sent once the client endpoint
-// is closed, reset or its node is dead (Linux sends nothing after a close in
-// SYN_SENT; the first SYN is already on the wire when dial returns), and one
-// across a partition is lost like a SYN to a powered-off host (simnet holds
-// only the first SYN, in latency). It reports whether it handled the SYN.
-func (s *Sim) synToPoweredOff(e *event) bool {
+// synLost handles send e.idx of a SYN that is lost, and reports whether it
+// handled the SYN. The client retransmits a lost SYN after synWait (a new
+// evSYN, which synArrive handles like the first) or, after the last one,
+// gives up with ETIMEDOUT tcpSynTimeout after the first [C34, C140]. A
+// retransmit is not sent once the client endpoint is closed, reset or its
+// node is dead (Linux sends nothing after a close in SYN_SENT; the first SYN
+// is already on the wire when dial returns). The three causes, in order:
+//   - a retransmit across a cut forward path is lost (simnet holds only the
+//     first SYN, in latency);
+//   - a SYN that reaches a powered-off host is lost (a restarted host answers
+//     the next one); tested before the return path, so a power-loss run's
+//     trace does not depend on it;
+//   - with NetConfig.SYNReturn only, a SYN whose answer (the SYN-ACK, or a
+//     closed port's RST) would cross a cut return path is lost, the first
+//     send included: Linux completes neither connect nor accept until a
+//     retransmit finds both directions open (the server queues a child for
+//     accept only on the final ACK).
+func (s *Sim) synLost(e *event) bool {
 	c, srv := e.a, e.b
 	if e.idx > 0 {
 		if c.closed || c.reset || c.owner.state == stDead {
@@ -339,13 +351,18 @@ func (s *Sim) synToPoweredOff(e *event) bool {
 			return true
 		}
 	}
-	if !s.stillOff(srv.owner) {
-		c.syn = 0 // connect or refusal: the held segments go to the server
-		return false
+	if s.stillOff(srv.owner) {
+		s.tracef("net", trace.FmtConnSYNPoweredOffLost, c.conn, srv.owner.name, e.idx+1)
+		s.retrySYN(e)
+		return true
 	}
-	s.tracef("net", trace.FmtConnSYNPoweredOffLost, c.conn, srv.owner.name, e.idx+1)
-	s.retrySYN(e)
-	return true
+	if _, cut := s.cut(srv.owner.id, c.owner.id, s.now); cut && s.cfg.Net.SYNReturn {
+		s.tracef("net", trace.FmtConnSYNACKLostPartition, c.conn, e.idx+1)
+		s.retrySYN(e)
+		return true
+	}
+	c.syn = 0 // connect or refusal: the held segments go to the server
+	return false
 }
 
 // retrySYN schedules the send after the lost SYN e: the next retransmit or,

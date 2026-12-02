@@ -82,7 +82,7 @@ func TestHeaderSched(t *testing.T) {
 	if !bytes.Contains(file, []byte(`"sched":"random"`)) {
 		t.Errorf("header lacks sched:\n%s", file)
 	}
-	got, b, err := ParseTraceFile(file)
+	got, b, err := ReadTraceFile(file, TraceForRerun)
 	if err != nil || got.Sched != SchedRandom || !bytes.Equal(b, body) {
 		t.Fatalf("round trip: %+v %q %v", got, b, err)
 	}

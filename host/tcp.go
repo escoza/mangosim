@@ -59,16 +59,20 @@ func (s *Sim) cutAt(a, b int, t int64) (int64, bool) {
 	return heal, heal >= 0
 }
 
-// latency is latencyOp for a segment without an arm op (-1). Its second
-// result says a partition held the send to the heal (see latencyOp).
+// latency is latencyOp for a control segment, what "SYN" (a dial) or "FIN"
+// (a sendFIN): numbered in an arm stream of its own (armCtl), so the drop
+// the profile draws on it is a recorded op fault, as a data segment's is.
+// Its second result says a partition held the send to the heal (see
+// latencyOp).
 func (s *Sim) latency(from, to int, what string) (int64, bool) {
-	return s.latencyOp(from, to, what, -1)
+	return s.latencyOp(from, to, what, s.armCtl(what))
 }
 
-// latencyOp is latency for segment op (armSeg; -1 for none). Its second
-// result says a partition cut the path at send: the arrival is then fixed to
-// the heal plus the latency (a hold), which the caller stamps on the sending
-// endpoint (noteCut; sendFIN ignores it: a FIN carries no progress).
+// latencyOp is latency for segment op (armSeg, or armCtl for a SYN or FIN;
+// -1 for none). Its second result says a partition cut the path at send: the
+// arrival is then fixed to the heal plus the latency (a hold), which the
+// caller stamps on the sending endpoint (noteCut; sendFIN ignores it: a FIN
+// carries no progress).
 func (s *Sim) latencyOp(from, to int, what string, op int) (int64, bool) {
 	c := s.cfg.Net
 	lat := int64(c.MinLat)
@@ -83,7 +87,8 @@ func (s *Sim) latencyOp(from, to int, what string, op int) (int64, bool) {
 	if c.SlowProb > 0 && s.netRng.Float64() < c.SlowProb {
 		lat += int64(c.SlowLat)
 	}
-	if s.armNet(op, FNetDrop, c.DropProb > 0 && s.netRng.Float64() < c.DropProb, from) {
+	stream, kind := segArm(what)
+	if s.armDecide(stream, op, kind, c.DropProb > 0 && s.netDropRng.Float64() < c.DropProb, from) {
 		s.tracef("net", trace.FmtDropRetransmit, what, from, to, c.RTO)
 		lat += int64(c.RTO)
 	}
@@ -127,7 +132,7 @@ func (s *Sim) heldAtArrival(e *event) bool {
 		return false // no partition, or a local reset that crosses no link
 	}
 	if e.kind == evSYN && e.idx > 0 {
-		return false // a SYN retransmit across a cut is lost, not held (synToPoweredOff)
+		return false // a SYN retransmit across a cut is lost, not held (synLost)
 	}
 	ep, from, to := e.a, e.a.owner.id, e.b.owner.id
 	if ep.partAbort != 0 && (e.kind == evDeliver || e.kind == evFIN) {
@@ -184,10 +189,15 @@ func (s *Sim) dial(n *node, addr string) (int32, uint32) {
 	}
 	fmt.Sscanf(addr, "n%d:%d", &target, &tport)
 	_, cut := s.cut(n.id, target, s.now)
+	if s.cfg.Net.SYNReturn {
+		cut = s.cutEither(n.id, target)
+	}
 	if (l == nil || l.dead) && !cut && !s.nodes[target].poweredOff {
 		// Simplification: an unpartitioned dial to a closed port fails
 		// synchronously (real TCP would take one RTT). Across a partition
-		// the SYN is held and the refusal happens on arrival.
+		// the SYN is held and the refusal happens on arrival; with
+		// SYNReturn a cut return path counts too, and the refusal comes
+		// once its RST can get back (synLost).
 		s.tracef(n.name, trace.FmtDialRefused, guestStr(addr))
 		return 0, errnoCONNREFUSED
 	}
@@ -214,7 +224,7 @@ func (s *Sim) synArrive(e *event) {
 		l = cur // a restarted node may have re-listened
 		srv.owner, srv.listening = l.owner, l
 	}
-	if s.synToPoweredOff(e) {
+	if s.synLost(e) {
 		return
 	}
 	// No aborted client here: only a resend (partDrop, under !synWait)
@@ -245,7 +255,7 @@ func (s *Sim) send(ep *endpoint, data []byte) {
 		}
 	}
 	op := s.armSeg()
-	if s.armNet(op, FNetLoss, s.cfg.Net.LossProb > 0 && s.netRng.Float64() < s.cfg.Net.LossProb, ep.owner.id) {
+	if s.armNet(op, FNetLoss, s.cfg.Net.LossProb > 0 && s.netLossRng.Float64() < s.cfg.Net.LossProb, ep.owner.id) {
 		s.tracef("net", trace.FmtConnLOSTReset, ep.conn, len(data), ep.owner.id, p.owner.id, s.cfg.Net.RTO)
 		ep.lost = true
 		s.push(s.now+int64(s.cfg.Net.RTO), &event{kind: evReset, a: ep, b: p})
@@ -263,7 +273,7 @@ func (s *Sim) send(ep *endpoint, data []byte) {
 	}
 	buf := append([]byte(nil), data...)
 	h := fnv(buf)
-	if s.armNet(op, FNetReset, s.cfg.Net.ResetProb > 0 && s.netRng.Float64() < s.cfg.Net.ResetProb, ep.owner.id) {
+	if s.armNet(op, FNetReset, s.cfg.Net.ResetProb > 0 && s.netResetRng.Float64() < s.cfg.Net.ResetProb, ep.owner.id) {
 		s.tracef("net", trace.FmtConnRESETFault, ep.conn)
 		s.push(at, &event{kind: evReset, a: ep, b: p})
 		return
@@ -351,7 +361,7 @@ func (s *Sim) partDrop(e *event, why string) int64 {
 		s.tracef("net", trace.FmtConnResendBehindChain, ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, time.Duration(ep.retxAt))
 		return ep.retxAt
 	}
-	t := s.now + int64(s.cfg.Net.RTO)
+	t := s.now + int64(s.partDropRTO())
 	s.tracef("net", trace.FmtConnResendRTO, ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, time.Duration(t))
 	ep.retxFrom, ep.retxN = s.now, 0
 	s.partDropDue(ep, t)
@@ -376,6 +386,17 @@ func (s *Sim) partDropBudget() time.Duration {
 	return tcpRetransTimeout
 }
 
+// partDropRTO is the RTO a resend chain starts from: NetConfig.RTO, else
+// (0) Linux's floor tcpRTOMin. A zero RTO would put every resend at its
+// drop instant and the backoff (0 doubled) there too, so a chain on a cut
+// path would re-fire at one virtual instant until the wall deadline.
+func (s *Sim) partDropRTO() time.Duration {
+	if r := s.cfg.Net.RTO; r > 0 {
+		return r
+	}
+	return tcpRTOMin
+}
+
 // partDropTick handles resend e, the head of its sender's chain, lost to
 // a cut at its due time with budget left, as Linux's tcp_retransmit_timer:
 // the next resend is due one RTO later, the RTO doubling per lost resend
@@ -385,7 +406,7 @@ func (s *Sim) partDropBudget() time.Duration {
 func (s *Sim) partDropTick(e *event) {
 	ep := e.a
 	ep.retxN++
-	wait := partDropWait(s.cfg.Net.RTO, ep.retxN)
+	wait := partDropWait(s.partDropRTO(), ep.retxN)
 	if g := s.cfg.Net.PartDropGiveUp; g > 0 {
 		wait = min(wait, max(time.Duration(ep.retxFrom-s.now)+g, time.Millisecond))
 	}

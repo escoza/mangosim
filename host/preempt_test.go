@@ -74,7 +74,8 @@ func poolLen(wasm []byte, cfg Config) int {
 	c := cfg.compiler()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	info, err := c.rewrite(wasm)
+	w := loadModule(wasm)
+	info, err := c.rewrite(w)
 	if err != nil {
 		return -1
 	}

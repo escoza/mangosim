@@ -13,6 +13,7 @@ func schedTestSim(seed uint64) (*Sim, *rand.Rand) {
 	s := &Sim{cfg: Config{RunSpec: RunSpec{Seed: seed}}, pcg: map[*rand.Rand]*rand.PCG{}}
 	s.schedRng = s.newRand(seed, schedStream)
 	s.netRng = s.newRand(seed, netStream)
+	setCoinRngs(s, seed)
 	s.schedChaosRng = s.newRand(seed, schedChaosStream)
 	return s, s.newRand(seed, nodeStream(0, 0))
 }

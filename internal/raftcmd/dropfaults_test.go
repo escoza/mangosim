@@ -74,7 +74,7 @@ func TestDropFaultsControl(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, body, err := host.ParseTraceFile(b)
+		h, body, err := host.ReadTraceFile(b, host.TraceForView)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,8 +150,8 @@ func TestDropFaultsControl(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pw, err1 := host.ParsePlan(wrote)
-		pe, err2 := host.ParsePlan(edited)
+		pw, _, err1 := host.ParsePlan(wrote) // a round trip: no note to print
+		pe, _, err2 := host.ParsePlan(edited)
 		if err1 != nil || err2 != nil {
 			t.Fatalf("seed %s: parse: %v / %v", seed, err1, err2)
 		}
@@ -228,7 +228,7 @@ func firstFaultFire(t *testing.T, plan string) (float64, bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := host.ParsePlan(b)
+	p, _, err := host.ParsePlan(b)
 	if err != nil {
 		t.Fatal(err)
 	}

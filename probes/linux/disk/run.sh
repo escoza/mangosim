@@ -5,7 +5,7 @@
 #
 # ROW is the fixture's row list (default D1,D2,P2, the default variants'). The
 # append_nofsync variant (D3) is replayed at every flush too (replay -flushes).
-# TORN=1 also replays, for the nutsdb_meta and l1_* variants, every torn crash state of each
+# TORN=1 also replays, for the nutsdb_meta, l1_* and pe_* variants, every torn crash state of each
 # mark (replay -torn: the writes in flight at the mark applied in any subset, built by cp +
 # apply + loop mount); the plain states are unchanged.
 #
@@ -43,6 +43,7 @@ go build -o "$W/d2" ./probes/linux/disk/d2 || exit 1
 go build -o "$W/replay" ./probes/linux/disk/replay || exit 1
 go build -o "$W/b5" ./probes/linux/disk/b5 || exit 1
 go build -o "$W/l1" ./probes/linux/disk/l1 || exit 1
+go build -o "$W/pageend" ./probes/linux/disk/pageend || exit 1
 
 case $FS in
 ext4) MKFS="mkfs.ext4 -q -F -E lazy_itable_init=0,lazy_journal_init=0" ;;
@@ -102,7 +103,7 @@ for v in $VARIANTS; do
 	fi
 	PROBE=d2
 	[ "$v" = nutsdb_meta ] && PROBE=b5 # the B5 pilot litmus
-	case $v in l1_*) PROBE=l1 ;; esac # litmus L1
+	case $v in l1_*) PROBE=l1 ;; pe_*) PROBE=pageend ;; esac # litmus L1; the page-end probe
 	$S "$W/$PROBE" -dir "$W/live" -variant "$v" -markcmd "/sbin/dmsetup message $DM 0 mark %s" >"$OUT/$v.d2" || { rc=1; cat "$OUT/$v.d2" >&2; break; }
 	$S /bin/umount "$W/live" || { rc=1; break; }
 	# Drain the log writer so the super block's entry count is final, then copy the log.
@@ -112,8 +113,8 @@ for v in $VARIANTS; do
 	$S /sbin/losetup -d "$LOOPL"; LOOPL=""
 	$S cp --sparse=always "$W/log.img" "$OUT/$v.log"
 	RF=""
-	case $v in append* | nutsdb_meta | l1_*) RF=-flushes ;; esac
-	if [ "${TORN:-}" = 1 ]; then case $v in nutsdb_meta | l1_*) RF="$RF -torn" ;; esac; fi
+	case $v in append* | nutsdb_meta | l1_* | pe_*) RF=-flushes ;; esac
+	if [ "${TORN:-}" = 1 ]; then case $v in nutsdb_meta | l1_* | pe_*) RF="$RF -torn" ;; esac; fi
 	$S "$W/replay" run -log "$W/log.img" -base "$W/base.img" -work "$W/rw" -fs "$FS" -variant "$v" $RF >"$OUT/$v.replay" || { rc=1; cat "$OUT/$v.replay" >&2; break; }
 	cat "$OUT/$v.d2" "$OUT/$v.replay" >"$OUT/$v.raw"
 done

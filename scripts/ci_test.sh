@@ -43,14 +43,21 @@
 #           with no test run
 #   list    the fail-closed package split of `test`: each go list failing or empty, host or
 #           cmd/mangosim missing from ./..., nothing left, one package left, a blank line
-#   quickstart  the docs' lines are in ci.sh verbatim, in the docs' order (parsed from
+#   quickstart  the docs' lines are in ci.sh verbatim, in the docs' order (read by
+#           quickstart_docs_check of scripts/quickstart_docs_lib.sh, which lint.sh's quickstart-docs
+#           section runs too, from
 #           docs/quickstart.md 1-2 and the doccheck fences of docs/exec.md, whose eval line ci.sh
 #           runs split in two); GOBIN set and unset; an older mangosim already on PATH does not
 #           win, nor does it when `go env GOPATH` fails (the PATH line's export drops that rc);
 #           an install that writes no binary stops the job at command -v
-#   workflow  matrix == `ci.sh --jobs`; every uses: is one of two actions at a 40-hex SHA;
-#           every run: is one of two allowed lines; on, the permissions block, concurrency and
-#           runs-on as written; one minutes: per job; the toolchain step prints go.mod's line,
+#   workflow  every matrix entry has exactly one job:, os: and minutes: (wf_entries, which prints
+#           a ? for what is missing, repeated or malformed); the ubuntu-latest entries' jobs ==
+#           `ci.sh --jobs`; every os is ubuntu-latest or macos-latest; the macos-latest entries are
+#           exactly mac_jobs (test quickstart, the two jobs bash 3.2 and BSD userland run); no
+#           (job, os) pair twice; every uses: is one of three actions at a 40-hex SHA;
+#           every run: is one of two allowed lines; the one if: is the codecov upload's, on
+#           ubuntu-latest only; on, the permissions block, concurrency, the job name and runs-on
+#           (both read the matrix's os) as written; the toolchain step prints go.mod's line,
 #           the version ci.sh accepts, and setup-go reads that step's id. These rows read lines;
 #           internal/codecheck's TestCIWorkflow parses the file with a YAML parser, as GitHub
 #           does, and checks the parsed tree (a file GitHub cannot parse runs no job)
@@ -62,8 +69,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 . "$here/fakego.sh"
 . "$here/shapes_test.sh"
+. "$here/quickstart_docs_lib.sh" # quickstart_docs_check: the quickstart-docs row, and lint.sh's section
 CI=${1:-${CI_SH:-$here/ci.sh}}
 WF=${WF:-$root/.github/workflows/ci.yml}
+
+mac_jobs="test quickstart" # the jobs the workflow's macos-latest entries must be, in order: the two whose bodies bash 3.2 and BSD userland run
 
 pass=0
 fail=0
@@ -342,7 +352,7 @@ t_run() { # each job: rc 0, `ci: <job> OK` last, and exactly the calls the job i
 		cir -- "$j" || rc=$?
 		case $j in
 		lint) want=$'go env GOVERSION' ;;
-		test) want=$'go env GOVERSION\ngo list ./...\ngo list ./host\ngo list ./cmd/mangosim\ngo test -short -timeout 25m -count=1 '"$p $p/internal/codecheck $p/kv $p/sim" ;;
+		test) want=$'go env GOVERSION\ngo list ./...\ngo list ./host\ngo list ./cmd/mangosim\ngo test -short -timeout 25m -count=1 -coverprofile=coverage.out '"$p $p/internal/codecheck $p/kv $p/sim" ;;
 		test-host) want=$'go env GOVERSION\ngo test -timeout 25m -count=1 ./host/' ;;
 		test-cmd-1) want=$'go env GOVERSION\ngo test -list . ./cmd/mangosim/\ngo test -timeout 25m -count=1 -run ^(ExampleC|TestB)$ ./cmd/mangosim/' ;;
 		test-cmd-2) want=$'go env GOVERSION\ngo test -list . ./cmd/mangosim/\ngo test -timeout 25m -count=1 -run ^(FuzzD|TestE)$ ./cmd/mangosim/' ;;
@@ -717,7 +727,7 @@ t_list() { # the fail-closed split of `test`: nothing is tested on a listing tha
 	list_ok() { # <label> <the packages go test must get, as one line>
 		rc=0
 		cir -- test || rc=$?
-		{ [ "$rc" -eq 0 ] && lastis 'ci: test OK' && [ "$(/usr/bin/grep '^go test ' "$CALLS")" = "go test -short -timeout 25m -count=1 $2" ]; } ||
+		{ [ "$rc" -eq 0 ] && lastis 'ci: test OK' && [ "$(/usr/bin/grep '^go test ' "$CALLS")" = "go test -short -timeout 25m -count=1 -coverprofile=coverage.out $2" ]; } ||
 			{ echo "  $1: rc=$rc, go test got '$(/usr/bin/grep '^go test ' "$CALLS")', want '$2'; out: $OUT"; bad=1; }
 	}
 	fresh; list_case list-all-fails 2 "ci: test: 'go list ./...' failed" FAKE_LIST_FAIL=./...
@@ -796,38 +806,14 @@ t_shards() { # the shards cover the list once, and a listing that is not one fai
 # ------------------------------------------------------------------ quickstart
 t_quickstart_docs() { # the job's lines are the docs' own: every command of docs/quickstart.md
 	# sections 1 and 2, docs/exec.md's eval line (split) and the first go test -exec line of its
-	# doccheck fences, each a line of ci.sh, in that order
-	local cmd n=0 bad=0 first prev=0 at
-	/usr/bin/sed 's/^[[:space:]]*//' "$CI" >"$TDIR/ci.lines" # the job's lines sit indented in their function
-	docs_line() { # <label> <command>: a whole line of ci.sh, after the one before it
-		at=$(/usr/bin/grep -nxF -- "$2" "$TDIR/ci.lines" | cut -d: -f1 | head -n 1)
-		{ [ -n "$at" ] && [ "$at" -gt "$prev" ]; } || { echo "  $1 is not a line of ci.sh after the one before it: $2"; bad=1; return 1; }
-		prev=$at
-	}
-	while IFS= read -r cmd; do
-		n=$((n + 1))
-		docs_line "docs/quickstart.md command $n" "$cmd"
-	done < <(awk '
-		/^## 1\. / { insec = 1 }
-		/^## 3\. / { insec = 0 }
-		/^```sh/ { insh = 1; next }
-		/^```/ { insh = 0; next }
-		insec && insh { print }' "$root/docs/quickstart.md")
-	[ "$n" -ge 2 ] || { echo "  read $n commands from docs/quickstart.md sections 1 and 2 (the fence style changed?)"; bad=1; }
-	# docs/exec.md: the lines of its doccheck fences, the ones the docs run on this repository
-	awk '/^```sh doccheck$/ { insh = 1; next } /^```/ { insh = 0; next } insh { print }' "$root/docs/exec.md" >"$TDIR/exec.lines"
-	# its eval line, which ci.sh runs split in two so that a failed mangosim env fails the job
-	first=$(/usr/bin/grep -m1 '^eval ' "$TDIR/exec.lines")
-	[ "$first" = 'eval "$(mangosim env)"' ] ||
-		{ echo "  docs/exec.md's doccheck eval line is '$first', not the one ci.sh splits: eval \"\$(mangosim env)\""; bad=1; }
-	at=$(/usr/bin/grep -nF "env_out=\$(mangosim env) || fail " "$TDIR/ci.lines" | /usr/bin/grep -E '^[0-9]+:env_out=' | cut -d: -f1 | head -n 1)
-	{ [ -n "$at" ] && [ "$at" -gt "$prev" ]; } || { echo "  ci.sh has no env_out=\$(mangosim env) || fail line after the docs' lines before it"; bad=1; }
-	prev=${at:-$prev}
-	docs_line 'the eval of the split' 'eval "$env_out"'
-	first=$(/usr/bin/grep -m1 -E "^go test .*-exec ['\"]mangosim exec['\"]" "$TDIR/exec.lines")
-	[ -n "$first" ] || { echo "  no go test -exec line in a doccheck fence of docs/exec.md"; bad=1; }
-	docs_line 'the go test -exec line of the doccheck fences of docs/exec.md' "$first"
-	return "$bad"
+	# doccheck fences, each a line of the ci.sh under test, in that order. The rule is
+	# quickstart_docs_check of scripts/quickstart_docs_lib.sh, the one lint.sh runs as its
+	# quickstart-docs section on every PR (this checkout's docs, the real ci.sh); the table of its
+	# findings is at the end of lint_test.sh
+	local out rc=0
+	out=$(quickstart_docs_check "$root" "$CI") || rc=$?
+	[ "$rc" -eq 0 ] || { printf '  quickstart-docs: rc %s\n' "$rc"; printf '%s\n' "$out" | sed 's/^/    /'; return 1; }
+	return 0
 }
 
 t_quickstart_paths() { # the PATH line and command -v as the docs have them: GOBIN set or unset,
@@ -875,7 +861,37 @@ t_quickstart_paths() { # the PATH line and command -v as the docs have them: GOB
 
 # ------------------------------------------------------------------ the workflow
 wf_runs() { /usr/bin/sed -n 's/^ *run: *//p' "$WF"; }
-wf_jobs() { /usr/bin/sed -n 's/^ *- job: *//p' "$WF"; }
+# wf_entries prints one line per matrix entry, `<job> <os> <minutes>`, in file order. It fails
+# closed: a key that is missing, repeated or not exactly `key: value` in an entry prints a ? in
+# its place, which every row that reads a field rejects. An entry ends at the next entry or at
+# the first line indented four columns or fewer (steps:), so a stray os: elsewhere is not read.
+wf_entries() {
+	awk '
+		function flush() { if (inent) print job (njob == 1 && jobok ? "" : "?job"), (nos == 1 && osok ? os : "?os"), (nmin == 1 && minok ? min : "?minutes") }
+		/^ *[^ ]/ { match($0, /^ */); if (RLENGTH <= 4) { flush(); inent = 0 } }
+		/^ *- job: / { flush(); inent = 1; njob = 1; nos = nmin = 0; jobok = (NF == 3); osok = minok = 1; job = $3; os = min = ""; next }
+		inent && /^ *job: / { njob++; next }
+		inent && /^ *os: / { nos++; os = $2; if (NF != 2) osok = 0; next }
+		inent && /^ *minutes: / { nmin++; min = $2; if (NF != 2) minok = 0; next }
+		END { flush() }' "$WF"
+}
+# wf_stray prints every line of the matrix: block that is not one of the forms wf_entries reads
+# (include:, `- job: X`, `os: X`, `minutes: X`, plus a repeated `job: X` that it counts), at its
+# indentation, and a count when matrix: or include: is not there exactly once. wf_entries starts
+# an entry only at `- job:`, so a key-first entry, a flow entry or an os: list directly under
+# matrix: (each a real extra job on GitHub) would pass unseen; refusing every other line fails
+# closed on all of them. Blank and comment lines are skipped.
+wf_stray() {
+	awk '
+		/^ *$/ || /^ *#/ { next }
+		/^      matrix:$/ { nm++; inm = 1; next }
+		{ match($0, /^ */) }
+		RLENGTH <= 4 { inm = 0 }
+		inm && /^        include:$/ { ninc++; next }
+		inm && !(/^          - job: [^ ]+$/ || /^            (job|os|minutes): [^ ]+$/) { print "line " NR ": " $0 }
+		END { if (nm != 1 || ninc != 1) print "matrix: lines " nm + 0 ", include: lines " ninc + 0 ", want one each" }' "$WF"
+}
+wf_jobs() { wf_entries | awk '$2 == "ubuntu-latest" { print $1 }'; } # the ubuntu-latest entries' jobs
 
 t_wf_matrix() { # the matrix is the job table: the same names, in the same order, once each; and
 	# exactly one step runs the job
@@ -885,13 +901,24 @@ t_wf_matrix() { # the matrix is the job table: the same names, in the same order
 	[ -n "$want" ] || { no "ci.sh --jobs printed nothing"; return 1; }
 	got=$(wf_jobs)
 	[ "$got" = "$want" ] ||
-		{ echo "  the workflow's matrix differs from \`ci.sh --jobs\` (< the table, > the matrix):"; diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | /usr/bin/sed 's/^/    /'; return 1; }
+		{ echo "  the workflow's ubuntu-latest entries differ from \`ci.sh --jobs\` (< the table, > the matrix):"; diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | /usr/bin/sed 's/^/    /'; return 1; }
+	# the block holds nothing but the lines wf_entries reads
+	got=$(wf_stray)
+	[ -z "$got" ] || { echo "  the matrix holds lines this script does not read, so an entry could hide in them:"; printf '%s\n' "$got" | /usr/bin/sed 's/^/    /'; return 1; }
+	# every os is one of the two runners, so no entry sits outside the checks below
+	got=$(wf_entries | awk '$2 != "ubuntu-latest" && $2 != "macos-latest" { print "  entry " $0 ": os is not ubuntu-latest or macos-latest" }')
+	[ -z "$got" ] || { printf '%s\n' "$got"; return 1; }
+	got=$(wf_entries | awk '$2 == "macos-latest" { printf "%s%s", sep, $1; sep = " " }')
+	[ "$got" = "$mac_jobs" ] ||
+		{ echo "  the macos-latest entries are '$got', want exactly '$mac_jobs'"; return 1; }
+	got=$(wf_entries | awk '{ print $1, $2 }' | sort | uniq -d)
+	[ -z "$got" ] || { echo "  a (job, os) pair appears twice: $(printf '%s' "$got" | tr '\n' '|')"; return 1; }
 	[ "$(/usr/bin/grep -c '^ *run: bash scripts/ci.sh \${{ matrix.job }}$' "$WF")" -eq 1 ] ||
 		{ no "the workflow runs the job in $(/usr/bin/grep -c '^ *run: bash scripts/ci.sh \${{ matrix.job }}$' "$WF") steps, want exactly one: bash scripts/ci.sh \${{ matrix.job }}"; return 1; }
 }
 
 t_wf_lines() { # what the workflow may run or use: every run: is one of two lines (a command
-	# typed here as well as in ci.sh would drift), every uses: is one of two actions at a 40-hex SHA
+	# typed here as well as in ci.sh would drift), every uses: is one of three actions at a 40-hex SHA
 	local u bad=0
 	local -a allowed=() seen=()
 	wf_ok || return 1
@@ -908,10 +935,14 @@ WF
 	while IFS= read -r u; do
 		[ -n "$u" ] || continue
 		u=${u%% #*} # the version comment after the SHA
-		[[ "$u" =~ ^actions/(checkout|setup-go)@[0-9a-f]{40}$ ]] || { echo "  uses: '$u' is not actions/checkout or actions/setup-go at a 40-hex SHA"; bad=1; }
+		[[ "$u" =~ ^(actions/(checkout|setup-go)|codecov/codecov-action)@[0-9a-f]{40}$ ]] || { echo "  uses: '$u' is not actions/checkout, actions/setup-go or codecov/codecov-action at a 40-hex SHA"; bad=1; }
 		seen+=("${u%%@*}")
 	done < <(/usr/bin/sed -n -e 's/^ *- *uses: *//p' "$WF")
-	[ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -eq 2 ] || { echo "  the workflow must use actions/checkout and actions/setup-go, once each at least: ${seen[*]-}"; bad=1; }
+	[ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -eq 3 ] || { echo "  the workflow must use actions/checkout, actions/setup-go and codecov/codecov-action, once each at least: ${seen[*]-}"; bad=1; }
+	# the only if: is the codecov upload's, which skips every entry but the ubuntu-latest test: a
+	# macos-latest run must not upload (a second, or a wider, condition is refused)
+	[ "$(/usr/bin/grep -Ec '^ *(- +)?if:' "$WF")" -eq 1 ] && [ "$(/usr/bin/grep -cxF "        if: matrix.job == 'test' && matrix.os == 'ubuntu-latest'" "$WF")" -eq 1 ] ||
+		{ echo "  the workflow's if: lines are not exactly one, the codecov upload's \`matrix.job == 'test' && matrix.os == 'ubuntu-latest'\`: $(/usr/bin/grep -E '^ *(- +)?if:' "$WF" | tr '\n' '|')"; bad=1; }
 	return "$bad"
 }
 
@@ -923,19 +954,22 @@ t_wf_shape() { # on, permissions and concurrency as written; one time limit per 
 	perms=$(awk '/^permissions:$/ { n++; inp = 1; next } inp && /^[^ ]/ { inp = 0 } inp { print } END { if (n != 1) print "permissions: blocks " n }' "$WF")
 	[ "$perms" = '  contents: read' ] && [ "$(/usr/bin/grep -c 'permissions:' "$WF")" -eq 1 ] ||
 		{ echo "  permissions: is not one block of exactly '  contents: read': $(printf '%s' "$perms" | tr '\n' '|')"; bad=1; }
-	/usr/bin/grep -qx '    runs-on: ubuntu-latest' "$WF" && [ "$(/usr/bin/grep -c 'runs-on:' "$WF")" -eq 1 ] ||
-		{ echo "  the job does not run on ubuntu-latest, once"; bad=1; }
+	# runs-on reads the matrix: a fixed label would run the macos-latest entries on that label and
+	# report them green
+	/usr/bin/grep -qxF '    runs-on: ${{ matrix.os }}' "$WF" && [ "$(/usr/bin/grep -c 'runs-on:' "$WF")" -eq 1 ] ||
+		{ echo "  the job's runs-on is not \${{ matrix.os }}, once"; bad=1; }
+	# the job's display name tells the two runners' jobs of one name apart
+	[ "$(/usr/bin/grep -cxF '    name: ${{ matrix.job }} (${{ matrix.os }})' "$WF")" -eq 1 ] && [ "$(/usr/bin/grep -c '^    name:' "$WF")" -eq 1 ] ||
+		{ echo "  the job has no single name: \${{ matrix.job }} (\${{ matrix.os }}) line"; bad=1; }
 	conc=$(awk '/^concurrency:/ { inp = 1; next } inp && /^[^ ]/ { exit } inp { print }' "$WF")
 	{ /usr/bin/grep -qx '  cancel-in-progress: true' <<<"$conc" && /usr/bin/grep -qx '  group: .*' <<<"$conc"; } ||
 		{ echo "  concurrency does not cancel the run it supersedes: $(printf '%s' "$conc" | tr '\n' '|')"; bad=1; }
 	/usr/bin/grep -qx '      fail-fast: false' "$WF" || { echo "  the matrix has no fail-fast: false"; bad=1; }
 	/usr/bin/grep -qx '    timeout-minutes: ${{ matrix.minutes }}' "$WF" || { echo "  the job's timeout-minutes does not come from the matrix"; bad=1; }
 	[ -n "$(wf_jobs)" ] || { echo "  the matrix names no job"; bad=1; }
-	n=$(awk '
-		/^ *- job: / { if (job != "" && !mins) print "job " job " has no minutes"; job = $NF; mins = 0; next }
-		/^ *minutes: / { if ($2 !~ /^[1-9][0-9]*$/) print "job " job ": minutes is " $2; mins = 1 }
-		END { if (job != "" && !mins) print "job " job " has no minutes" }' "$WF")
-	[ -z "$n" ] || { echo "  the matrix's time limits: $n"; bad=1; }
+	# every entry: one job, one os, one minutes, the limit a positive whole number
+	n=$(wf_entries | awk 'NF != 3 || $0 ~ /\?/ || $3 !~ /^[1-9][0-9]*$/ { print "entry <" $0 ">" }')
+	[ -z "$n" ] || { echo "  the matrix's entries lack a job, an os or a time limit, or repeat one: $n"; bad=1; }
 	return "$bad"
 }
 
@@ -960,9 +994,36 @@ t_wf_toolchain_step() { # the step that picks the Go to install reads go.mod's t
 		{ no "setup-go's go-version does not read the toolchain step's output (ids: $(printf '%s' "$id" | tr '\n' '|'))"; return 1; }
 }
 
+t_wf_reader() { # the rows above, run on a planted copy of the workflow: five shapes of an extra
+	# macos-latest job that GitHub runs and that wf_entries alone does not see (a key-first entry,
+	# a flow entry, the same with a trailing # comment, os: [..] directly under matrix:, and a
+	# key-first entry under `matrix: # x`, which sets no matrix: line) each fail wf-matrix or
+	# wf-shape; the unplanted copy is the positive control
+	local shape w rc bad=0
+	wf_ok || return 1
+	w=$TDIR/wf-planted.yml
+	for shape in control key-first flow flow-comment matrix-os matrix-comment; do
+		awk -v shape="$shape" '
+			shape == "matrix-os" && /^        include:$/ { print "        os: [macos-latest]" }
+			shape == "flow" && /^    steps:$/ { print "          - {job: lint, os: macos-latest, minutes: 3}" }
+			shape == "flow-comment" && /^    steps:$/ { print "          - {job: lint, os: macos-latest} # x" }
+			shape == "matrix-comment" && /^      matrix:$/ { print "      matrix: # x"; next }
+			{ print }
+			(shape == "key-first" || shape == "matrix-comment") && /^        include:$/ { print "          - os: macos-latest"; print "            job: lint"; print "            minutes: 3" }' "$WF" >"$w"
+		rc=0
+		(WF=$w; t_wf_matrix && t_wf_shape) >"$TDIR/wf-planted.out" 2>&1 || rc=$?
+		if [ "$shape" = control ]; then
+			[ "$rc" -eq 0 ] || { echo "  positive control: the unplanted copy fails: $(cat "$TDIR/wf-planted.out")"; bad=1; }
+		else
+			[ "$rc" -ne 0 ] || { echo "  $shape planted and wf-matrix and wf-shape passed"; bad=1; }
+		fi
+	done
+	return "$bad"
+}
+
 [ -f "$CI" ] || { echo "ci_test: no ci.sh at $CI" >&2; exit 2; }
 for row in table usage run fails toolchain-jobs toolchain-shapes pin-read pin-empty pin-file pin-shapes shards list \
-	quickstart-docs quickstart-paths wf-matrix wf-lines wf-shape wf-toolchain-step; do
+	quickstart-docs quickstart-paths wf-matrix wf-lines wf-shape wf-reader wf-toolchain-step; do
 	t "$row" "t_${row//-/_}"
 done
 echo "ci_test: $pass passed, $fail failed"

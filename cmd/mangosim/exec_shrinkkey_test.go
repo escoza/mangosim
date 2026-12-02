@@ -68,7 +68,7 @@ func TestShrinkExecBareFailKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := host.ParsePlan(b)
+	p, _, err := host.ParsePlan(b)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -107,8 +107,11 @@ func (fs *FS) faultDrawn(draw, space bool) (e, drawn Errno) {
 
 // SyncBegin starts an fsync of in and returns how long it takes: uniform in
 // [lat/2, 3lat/2) where lat is Mode.FsyncLat times scale (scale <= 1 means
-// normal; the host passes a larger scale during a slow-disk fault). It is
-// zero, and consumes no randomness, when FsyncLat is zero and scale is <= 1.
+// normal; the host passes a larger scale during a slow-disk fault). When
+// FsyncLat is zero and scale is <= 1 it is the profile's fixed device time
+// (fsProfile.syncCost: 1 ms on ext4 and xfs, 0 on posix) and consumes no
+// randomness; an explicit FsyncLat and a slow-disk window draw as before
+// and never add the cost on top.
 // While the fsync waits (d > 0) its file's writes are in flight, so a torn
 // crash may tear it (FS.inFlight, rule 2); Sync ends the wait. A teardown
 // that abandons the fsync before Sync (a child process's kill, the run's
@@ -117,6 +120,9 @@ func (fs *FS) faultDrawn(draw, space bool) (e, drawn Errno) {
 // SyncDelay drew, which it replaces.
 func (fs *FS) SyncBegin(in *Inode, scale int) time.Duration {
 	d := fs.syncDelay(scale)
+	if fs.mode.FsyncLat == 0 && scale <= 1 {
+		d = fs.prof().syncCost // syncDelay drew nothing and gave 0 here
+	}
 	if d > 0 && !in.Dir {
 		in.syncAt = fs.now()
 		if in.syncAt == 0 {
@@ -126,6 +132,9 @@ func (fs *FS) SyncBegin(in *Inode, scale int) time.Duration {
 	return d
 }
 
+// syncDelay is SyncBegin's drawn part: callDelay of Mode.FsyncLat under
+// scale, 0 with no draw at FsyncLat 0 and scale <= 1 (where SyncBegin
+// charges the profile's syncCost instead).
 func (fs *FS) syncDelay(scale int) time.Duration {
 	return fs.callDelay(fs.mode.FsyncLat, scale)
 }

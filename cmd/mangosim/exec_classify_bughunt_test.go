@@ -86,7 +86,7 @@ func TestClassifyHostErrorAndTimeoutShape(t *testing.T) {
 		{"indented timeout text", tr("| === RUN   TestX", "|   panic: test timed out after 1s", "exit 2"), clsFail},
 		{"child timeout", &host.Result{Trace: []byte("0.0 n0.0/p4 | panic: test timed out after 1s\n0.0 n0.0 | --- PASS: TestX (0.00s)\n0.0 n0.0 exit 0\n")}, clsPass},
 	} {
-		if o := classify("TestX", c.r, nil, "1s", "0s"); o.Class != c.class {
+		if o := classify(withErrMarks, "TestX", c.r, nil, "1s", "0s"); o.Class != c.class {
 			t.Errorf("%s: %s (%s), want %s", c.name, o.Class, o.Reason, c.class)
 		}
 	}
@@ -135,7 +135,7 @@ func TestClassifyHostErrorKinds(t *testing.T) {
 		{"unquoted host import panic", "error mangosim.crc32_update: polynomial 0x1 is not IEEE or Castagnoli (recovered by wazero)", clsInternal},
 		{"instantiate failure", `error module[mangosim] import "env.foo": unresolved`, clsInternal},
 	} {
-		o := classify("TestX", tr(c.line), nil, "1s", "0s")
+		o := classify(withErrMarks, "TestX", tr(c.line), nil, "1s", "0s")
 		if o.Class != c.class {
 			t.Errorf("%s: %s (%s), want %s", c.name, o.Class, o.Reason, c.class)
 		}

@@ -144,25 +144,36 @@ func TestInFlightBehindHold(t *testing.T) {
 }
 
 // inflightHashSeed and inflightHashMain pin a run of inflightCfg with the
-// partition but no segment in flight at its start or end, so it has no
-// crossing: its trace hash is the one origin/main 73951b6 (before
-// heldAtArrival) gives.
+// coins off (DropProb 0) and the partition but no segment in flight at its
+// start or end, so it has no crossing: its trace hash is the one origin/main
+// 73951b6 (before heldAtArrival) gives. With every coin off a run draws
+// nothing from the coin streams, so the stream layout does not move it.
+// Seed 3 is the lowest such seed: of the coins-off runs of seeds 1-300, the
+// 178 with no crossing all give 73951b6's hash and the 122 with one all
+// differ (jobs streams4-f1-infl-head and streams4-f1-infl-old; seed 3 holds
+// 19 lines on both). Seed 2, with the default network's DropProb, was the
+// pin until stream layout 3 moved that drop coin to its own stream.
 const (
-	inflightHashSeed = 2
-	inflightHashMain = "ba49be24cea45a97060db3b7d80a454a83fd3a47667dacbe546332a36ea29f49"
+	inflightHashSeed = 3
+	inflightHashMain = "b4dd88266caacc562ed3697cb6f2b8f275abde06bebaefa498dfb41a7061e00c"
 )
 
 // TestInFlightNoRNGDraw (mutant M3: the re-held segment draws heal + lat):
-// (1) a run with a partition but no crossing keeps origin/main's hash, so the
-// arrival check changes nothing off the crossing path; (2) a hold draws
-// nothing from netRng and releases at exactly heal + MinLat.
+// (1) a coins-off run with a partition but no crossing keeps origin/main's
+// hash, so the arrival check changes nothing off the crossing path; (2) a
+// hold draws nothing from netRng and releases at exactly heal + MinLat.
 func TestInFlightNoRNGDraw(t *testing.T) {
-	r := run(t, inflightCfg(inflightHashSeed))
+	c := inflightCfg(inflightHashSeed)
+	c.Net.DropProb = 0
+	r := run(t, c)
 	if bytes.Contains(r.Trace, []byte("(in flight)")) {
 		t.Fatalf("seed %d has an in-flight crossing; pick a seed without one", inflightHashSeed)
 	}
+	if !bytes.Contains(r.Trace, []byte("held ")) {
+		t.Fatalf("seed %d holds nothing, so the partition is not exercised", inflightHashSeed)
+	}
 	if r.TraceHash != inflightHashMain {
-		t.Errorf("seed %d: hash %s, want origin/main's %s", inflightHashSeed, r.TraceHash, inflightHashMain)
+		t.Errorf("seed %d: hash %s, want origin/main 73951b6's %s", inflightHashSeed, r.TraceHash, inflightHashMain)
 	}
 
 	s, a, b := pfSim(Partition{From: 10 * time.Millisecond, To: 100 * time.Millisecond, Side: []int{1}})

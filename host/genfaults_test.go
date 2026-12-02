@@ -113,8 +113,10 @@ func genFaultsBlock(ls []string, i int) string {
 // TestGenFaultsDrawOrder pins genFaults' draw order, which every recorded
 // trace depends on (H1): one sha256 over a canonical dump of seeds 1..1000
 // across genFaultsCases, plus a golden file of the first seeds' event lists
-// for the failure message. The rand is built as GeneratePlan builds it
-// (newRand(seed, netStream)), here on a fresh stream per seed.
+// for the failure message. genFaults draws from the rand it is given, so
+// the order does not depend on the stream; the rand here stays the one the
+// golden was recorded with (seed, netStream), a fresh one per seed, while
+// Run and GeneratePlan pass planRng (faultPlanStream).
 func TestGenFaultsDrawOrder(t *testing.T) {
 	// Two kinds with equal weights in every case make swapping their pick
 	// labels draw identically; some case must tell every pair apart.

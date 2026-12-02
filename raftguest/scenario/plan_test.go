@@ -53,7 +53,7 @@ func TestPlanReplaysSeed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		q, err := host.ParsePlan(p.Marshal())
+		q, _, err := host.ParsePlan(p.Marshal())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,13 +73,19 @@ func TestPlanReplaysSeed(t *testing.T) {
 // a pause of the new leader); re-shrunk with the in-flight partition host,
 // whose holds made the earlier plan (with -client-stop 8s) clean. The plan
 // shows #695 (log matching among stored entries) on 4c8f61a, v1.8.0 and
-// main, whichever guest this test builds.
+// main, whichever guest this test builds. The faults are written out, but the
+// seed still draws the message delays: stream layout 3 moved them, so on
+// seed 1 the two faults no longer show the class. The plan's seed was 15
+// at stream layout 3 (search job streams4-c1-search2); the 1 ms fsync cost
+// of 0.2.0 moved it again, and it is now 4, the lowest of 1-200 on which
+// the two faults show the class (search job fsb-search2); the faults and
+// the note's shrink steps are unchanged.
 func TestShrunk695Plan(t *testing.T) {
 	b, err := os.ReadFile("../../plans/695-seed1.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := host.ParsePlan(b)
+	p, _, err := host.ParsePlan(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +143,9 @@ func TestPlanOtherGuest(t *testing.T) {
 	o.MixSpec = "partition=1,oneway=1,leader=1,kill=2,power=2,powerall=1,pause=2,clock=2,slowdisk=1"
 	kinds := map[string]bool{}
 	differ := 0 // seeds whose two traces differ
-	for _, seed := range []uint64{1, 3, 5} {
+	// Seed 10 (5 before stream layout 2) is the lowest of 1-12 whose two
+	// traces differ at layout 2 (job streams3r3-s1).
+	for _, seed := range []uint64{1, 3, 10} {
 		p, err := PlanFor(seed, o, GuestWithSched(true))
 		if err != nil {
 			t.Fatal(err)

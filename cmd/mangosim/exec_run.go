@@ -2,14 +2,14 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -22,23 +22,31 @@ import (
 
 // execPrepare parses the options and the test binary, refuses a binary under
 // the mangosim env of another module (execEnvModule), snapshots the package
-// directory and builds the report header; warnings go to stderr.
-func execPrepare(args []string, getenv func(string) string, stderr io.Writer) (*execPlan, error) {
+// directory and builds the report header. Warnings go to held (heldWarn: the
+// refusals of the binary print alone, and every warning after them prints
+// once the binary is accepted, in the order it is earned). comp is the
+// Compiler the plan's runs and first compile use (compilerForEnv).
+func execPrepare(args []string, getenv func(string) string, held *heldWarn, comp *host.Compiler) (*execPlan, error) {
 	o, err := execOptions(getenv)
 	if err != nil {
 		return nil, err
 	}
-	x := &execPlan{o: o, name: args[0]}
+	x := &execPlan{o: o, name: args[0], comp: comp}
 	if x.wasm, err = readWasm(args[0]); err != nil {
-		return nil, err
+		return nil, held.refuse(err)
 	}
+	x.mod = host.Load(x.wasm) // the process's one hash of the module (host.ModuleHashes; TestExecHashesModuleOnce)
 	dir, err := os.Getwd()
 	if err != nil {
 		return nil, err
 	}
 	modRoot, pkg, pkgRel := execPackage(dir)
 	if err := execEnvModule(getenv, dir, modRoot, x.wasm); err != nil {
-		return nil, err
+		return nil, held.refuse(err)
+	}
+	// Accepted: from here on every warning prints as it is earned.
+	if o.planNote != "" {
+		fmt.Fprintf(held, "mangosim exec: warning: %s\n", o.planNote)
 	}
 	if o.out, err = execOutDir(o.out, modRoot, dir, pkg); err != nil {
 		return nil, err
@@ -48,7 +56,7 @@ func execPrepare(args []string, getenv func(string) string, stderr io.Writer) (*
 		return nil, err
 	}
 	if zoneWarn != "" {
-		fmt.Fprintf(stderr, "mangosim exec: warning: %s\n", zoneWarn)
+		fmt.Fprintf(held, "mangosim exec: warning: %s\n", zoneWarn)
 	}
 	// A binary built with -trimpath carries no checkout or GOROOT path, so
 	// the guest must not see them either: its working directory and time
@@ -67,16 +75,16 @@ func execPrepare(args []string, getenv func(string) string, stderr io.Writer) (*
 		return nil, err
 	}
 	for _, w := range mount.warns {
-		fmt.Fprintf(stderr, "mangosim exec: warning: %s\n", w)
+		fmt.Fprintf(held, "mangosim exec: warning: %s\n", w)
 	}
-	guestSum := sha256.Sum256(x.wasm)
-	x.rep = &execReport{Package: pkg, pkgRel: pkgRel, Dir: dir, GuestSHA256: hex.EncodeToString(guestSum[:]), MountSHA256: mount.sha, ZoneinfoSHA: mount.zoneSHA, zoneSrc: zoneinfo, zoneGuest: zoneGuest, Host: host.HostVersion(),
+	// The report's guest sum is the Module's (Load's), the header's own spelling of it.
+	x.rep = &execReport{Package: pkg, pkgRel: pkgRel, Dir: dir, GuestSHA256: host.NewModuleHeader(x.mod, 0, nil, disk.Strict).GuestSHA256, MountSHA256: mount.sha, ZoneinfoSHA: mount.zoneSHA, zoneSrc: zoneinfo, zoneGuest: zoneGuest, Host: host.HostVersion(),
 		Seeds: fmt.Sprintf("%d:%d", o.lo, o.hi), Faults: o.faultsLabel(), Timeout: o.timeout.String()}
 	if x.trimmed {
 		x.rep.GuestDir = x.guestDir
 	}
 	x.rep.Net = netNote(x.wasm)
-	if err := x.planGuest(args[1:], mount.files, getenv, stderr); err != nil {
+	if err := x.planGuest(args[1:], mount.files, getenv, held); err != nil {
 		return nil, err
 	}
 	return x, nil
@@ -90,7 +98,8 @@ func execPrepare(args []string, getenv func(string) string, stderr io.Writer) (*
 // the report.
 func (x *execPlan) planGuest(testArgs []string, mount []host.File, getenv func(string) string, stderr io.Writer) error {
 	o, rep := x.o, x.rep
-	x.base, x.userRun, x.verbose, x.list = execArgs(testArgs)
+	x.marks = guestErrMarks(x.wasm)
+	x.base, x.userRun, x.verbose, x.list, x.json = execArgs(testArgs, x.marks)
 	// A -test.list run only lists names (userList): it runs no test and no
 	// benchmark, so neither refusal applies to it.
 	if !o.whole && x.list == "" {
@@ -110,7 +119,15 @@ func (x *execPlan) planGuest(testArgs []string, mount []host.File, getenv func(s
 	if !x.trimmed && x.list == "" {
 		fmt.Fprint(stderr, execNoTrimpathWarning)
 	}
-	x.fast = host.CanFast(x.wasm)
+	x.fast = true
+	if err := x.comp.FastErrModule(x.mod); err != nil {
+		// Same verdicts, a new runtime and a full compile per seed: said
+		// once by execSteps once the module has loaded, so a slow run is
+		// never silent and a run that fails before a test is not promised
+		// results (TestExecNotFastSaidOnceLoaded).
+		x.fast = false
+		x.notFast = err.Error()
+	}
 	x.imp, _ = fastImportNames(x.wasm)
 	rep.Sched = "none"
 	if m := host.SchedMode(x.wasm); m != "" {
@@ -158,7 +175,7 @@ func planUntakenErr(r *host.Result) error {
 func (x *execPlan) runT(timeout time.Duration, seed uint64, guestArgs []string, arm *host.Arm, plan *host.Plan) (*host.Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return host.Run(x.wasm, x.hostConfig(ctx, seed, guestArgs, arm, plan))
+	return host.RunModule(x.mod, x.hostConfig(ctx, seed, guestArgs, arm, plan))
 }
 
 // execHostSpec is the set of exec options that reach host.Config, read
@@ -198,14 +215,44 @@ type execHostSpec struct {
 	watchdog time.Duration
 }
 
+// execFastConfigs and execSlowConfigs count the host configs execHostConfig
+// builds, one per guest run, on the Fast and the non-Fast path, so a test
+// can check that a run took the path it should.
+var execFastConfigs, execSlowConfigs atomic.Int64
+
+// errNoCompiler is the panic value of execHostConfig given no Compiler: a
+// programmer error at an API boundary (R21), since the parameter is what
+// keeps a run off the process default (a nil host.Config.Compiler would mean
+// DefaultCompiler, and the run would compile in memory without a word).
+var errNoCompiler = errors.New("mangosim exec: execHostConfig needs the run's Compiler (nil would be the process default)")
+
+// execCompilerHook is a test-only hook: execHostConfig calls it with the
+// Compiler of each config it builds (nil in production), so the counting
+// tests see that every run of a process carried the one Compiler.
+var execCompilerHook func(*host.Compiler)
+
 // execHostConfig builds the host.Config of one guest run: the one place every
 // exec option that reaches the host is set (R1) — for mangosim exec's own runs
 // (execPlan.hostConfig, filled from execOpts) and for the re-runs replay -exec
 // and shrink -exec make from a recorded trace header (execRun.hostConfig), so
 // the two paths cannot drift apart and a test can pin what a run carries
-// without building a wasm. MANGOSIM_WATCHDOG arrives exactly as parsed (0 = off):
-// nothing here may turn a 0 into a default window (R2).
-func execHostConfig(ctx context.Context, fast bool, spec execHostSpec, seed uint64, env []string, argv0 string, files []host.File, guestArgs []string, arm *host.Arm, plan *host.Plan) host.Config {
+// without building a wasm. comp, the Compiler the run compiles on (the
+// process's, from compilerForEnv), is a required parameter: nil is refused
+// (errNoCompiler), never read as the process default. MANGOSIM_WATCHDOG
+// arrives exactly as parsed (0 = off): nothing here may turn a 0 into a
+// default window (R2).
+func execHostConfig(ctx context.Context, comp *host.Compiler, fast bool, spec execHostSpec, seed uint64, env []string, argv0 string, files []host.File, guestArgs []string, arm *host.Arm, plan *host.Plan) host.Config {
+	if comp == nil {
+		panic(errNoCompiler)
+	}
+	if execCompilerHook != nil {
+		execCompilerHook(comp)
+	}
+	if fast {
+		execFastConfigs.Add(1)
+	} else {
+		execSlowConfigs.Add(1)
+	}
 	cfg := host.Config{
 		RunSpec: host.RunSpec{
 			Seed:              seed,
@@ -222,8 +269,9 @@ func execHostConfig(ctx context.Context, fast bool, spec execHostSpec, seed uint
 			Sched:             spec.sched,
 		},
 		Harness: host.Harness{
-			Fast: fast,
-			Ctx:  ctx,
+			Fast:     fast,
+			Ctx:      ctx,
+			Compiler: comp,
 		},
 	}
 	cfg.Net.Close = spec.closeMode
@@ -242,9 +290,55 @@ func execHostConfig(ctx context.Context, fast bool, spec execHostSpec, seed uint
 // the one builder, filled from this plan's options and prepared guest state.
 func (x *execPlan) hostConfig(ctx context.Context, seed uint64, guestArgs []string, arm *host.Arm, plan *host.Plan) host.Config {
 	o := x.o
-	return execHostConfig(ctx, x.fast, execHostSpec{vlimit: o.vlimit, fs: execModel(o.profile).FS, sched: o.sched, closeMode: o.tune.Close,
+	return execHostConfig(ctx, x.comp, x.fast, execHostSpec{vlimit: o.vlimit, fs: execModel(o.profile).FS, sched: o.sched, closeMode: o.tune.Close,
 		clockCharge: o.clockCharge, clockPhase: o.clockPhase, readLat: o.readLat, writeLat: o.writeLat, opLat: o.opLat,
 		spinYield: o.spinYield, watchdog: o.watchdog}, seed, x.env, x.argv0, x.files, guestArgs, arm, plan)
+}
+
+// execCompileConfig is the host.Config of a process's first compile
+// (execFirstCompile: host.Precompile before any run). It is not a run's
+// config: it carries what decides the pool entry the runs then find (poolKey:
+// Fast, the Compiler, and a Ctx with a Done channel as every run's has) and
+// none of the knobs that reach no pool key (disk, net, clock). A knob that
+// ever entered poolKey would make the runs compile again, which
+// TestExecCompileCacheCounts sees (Compiles above 1).
+func execCompileConfig(fast bool, comp *host.Compiler) host.Config {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel() // only Done() != nil is read from it (poolKey's preempt); nothing runs under it
+	return host.Config{Harness: host.Harness{Fast: fast, Ctx: ctx, Compiler: comp}}
+}
+
+// execFirstCompile makes the process's first compile before any run
+// (host.PrecompileModule of m on cfg, which carries Fast and the Compiler), and
+// returns the Compiler the process goes on with. On a directory Compiler a
+// failure is a damaged cache entry (wazero checks a CRC of the machine code
+// and does not delete a bad file, so one would fail every later run): the
+// process then compiles in memory for good and stderr gets one line naming
+// the directory and the error. When the in-memory compile fails too, the
+// module is bad, not the cache: that error is returned and nothing is
+// printed, so a real compile error is never hidden behind a fallback line. A
+// module compiled mid-run (proc.go) has no such retry.
+func execFirstCompile(m *host.Module, cfg host.Config, stderr io.Writer) (*host.Compiler, error) {
+	c := cfg.Compiler
+	err := host.PrecompileModule(m, cfg)
+	if err == nil || c.CacheDir() == "" {
+		return c, err
+	}
+	mem, _ := host.NewCompiler("") // in memory: never fails
+	cfg.Compiler = mem
+	if err := host.PrecompileModule(m, cfg); err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(stderr, "mangosim: warning: the compile cache %s failed on the first compile (%v); compiling in memory for this process (MANGOSIM_CACHE=off silences this)\n", c.CacheDir(), err)
+	return mem, nil
+}
+
+// firstCompile is execFirstCompile of the test binary for this plan's runs: x.comp
+// becomes the Compiler the runs go on with.
+func (x *execPlan) firstCompile(stderr io.Writer) error {
+	comp, err := execFirstCompile(x.mod, execCompileConfig(x.fast, x.comp), stderr)
+	x.comp = comp
+	return err
 }
 
 // listRun is a -test.list run: it runs init and TestMain but no test, so
@@ -261,8 +355,8 @@ func (x *execPlan) userList(stdout io.Writer) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	out, exit, _, _, _ := guestLines(r.Trace)
-	for _, l := range out {
+	g, exit, _, _, _ := guestLines(r.Trace)
+	for _, l := range g.plain() {
 		fmt.Fprintln(stdout, l)
 	}
 	if exit < 0 {
@@ -446,7 +540,8 @@ func (x *execPlan) listOut(pat, what string, stderr io.Writer) ([]string, error)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
-	out, exit, _, _, _ := guestLines(r.Trace)
+	g, exit, _, _, _ := guestLines(r.Trace)
+	out := g.plain()
 	if exit != 0 {
 		for _, l := range out {
 			fmt.Fprintln(stderr, l)
@@ -533,8 +628,8 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 	if err := planUntakenErr(r); err != nil {
 		return execRecord{Test: displayName(test), Seed: seed}, err
 	}
-	oc := classify(test, r, err, o.timeout.String(), o.watchdog.String())
-	rec := execRecord{Test: displayName(test), Seed: seed, Class: oc.Class, Reason: oc.Reason, Skipped: oc.Skipped, WallNS: int64(time.Since(t0)), out: oc.Out, Net: x.rep.Net}
+	oc := classify(x.marks, test, r, err, o.timeout.String(), o.watchdog.String())
+	rec := execRecord{Test: displayName(test), Seed: seed, Class: oc.Class, Reason: oc.Reason, Skipped: oc.Skipped, WallNS: int64(time.Since(t0)), out: oc.Out.plain(), rawOut: oc.Out, Net: x.rep.Net}
 	if r != nil && o.arm != nil {
 		rec.FaultsInjected, rec.FaultKinds = len(r.OpFaults), faultSummary(r.OpFaults)
 		if oc.Class == clsFail && (len(r.OpFaults) > 0 || o.plan != nil) {
@@ -542,12 +637,13 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 			if execRunHook != nil {
 				execRunHook(br)
 			}
-			attribute(&rec, test, oc.Out, r.OpFaults, classify(test, br, berr, o.timeout.String(), o.watchdog.String()))
+			attribute(&rec, test, rec.out, r.OpFaults, classify(x.marks, test, br, berr, o.timeout.String(), o.watchdog.String()))
 		}
 	}
 	var werr error
 	if r != nil {
 		rec.VirtualNS, rec.TraceSHA256 = int64(r.VirtEnd), r.TraceHash
+		rec.Emulated = r.Emulated
 		if oc.Class != clsPass {
 			werr = writeExecTrace(o, x.rep, x.wasmCopy, test, seed, ga, x.env, r, &rec)
 		}
@@ -558,10 +654,13 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 // ---- test flag patterns ----
 
 // execArgs splits the go command's test flags: base keeps everything but
-// -test.run, -test.v and -test.list, and adds -test.v (test2json framing is
-// kept when go test -json asked for it, so its parser still works).
-func execArgs(args []string) (base []string, run string, verbose bool, list string) {
-	v := "true"
+// -test.run, -test.v and -test.list, and adds -test.v=test2json for a guest
+// whose testing marks a t.Error line (marks: only that mode marks it, so the
+// memory-cap rule can tell a failure from a t.Log) or when go test -json
+// asked for it (json, so its parser gets the frames), and -test.v=true
+// otherwise (a Go 1.25/1.26 guest: plainOut is defined only for a stream
+// that escapes marker bytes). The output is printed plain unless json.
+func execArgs(args []string, marks errMarks) (base []string, run string, verbose bool, list string, json bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
@@ -584,14 +683,16 @@ func execArgs(args []string) (base []string, run string, verbose bool, list stri
 			if !hasVal || val == "true" || val == "test2json" {
 				verbose = true
 			}
-			if val == "test2json" {
-				v = "test2json"
-			}
+			json = json || val == "test2json"
 		default:
 			base = append(base, a)
 		}
 	}
-	return append(base, "-test.v="+v), run, verbose, list
+	v := "true"
+	if json || bool(marks) {
+		v = "test2json"
+	}
+	return append(base, "-test.v="+v), run, verbose, list, json
 }
 
 // splitRunPattern splits a -test.run pattern at its first "/" that is outside

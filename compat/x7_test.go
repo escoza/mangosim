@@ -27,13 +27,25 @@ func x7Pkg(m *compat.Module) string {
 		return m.Path + "/journal"
 	case "github.com/dgraph-io/ristretto/v2":
 		return m.Path + "/z"
+	case "github.com/prometheus/prometheus":
+		return m.Path + "/tsdb/fileutil"
 	}
 	return m.Path
 }
 
-// x7Module writes a throwaway module that requires path@version and imports
-// pkg, with go.mod and go.sum resolved (this needs the module proxy or a
-// warm module cache, like the bbolt tests).
+// x7ExtraRequires are extra requirements of the probe module of an entry, for
+// a dependency whose version the module pins and this test's Go cannot build:
+// pebble/v2 v2.1.4 pins github.com/cockroachdb/swiss v0.0.0-20251224182025-b0f6560f979b,
+// whose fastrand64 and hashFn exist only below go1.27 (its runtime_go1.20.go:
+// "(go1.20 && !go1.27) || untested_go_version"); inngest pins the later swiss
+// over it too.
+var x7ExtraRequires = map[string][]string{
+	"github.com/cockroachdb/pebble/v2@v2.1.4": {"github.com/cockroachdb/swiss v0.0.0-20260820225851-333444432258"},
+}
+
+// x7Module writes a throwaway module that requires path@version (and
+// x7ExtraRequires for it) and imports pkg, with go.mod and go.sum resolved
+// (this needs the module proxy or a warm module cache, like the bbolt tests).
 func x7Module(t *testing.T, path, version, pkg string) string {
 	t.Helper()
 	if testing.Short() {
@@ -41,8 +53,12 @@ func x7Module(t *testing.T, path, version, pkg string) string {
 	}
 	dir := t.TempDir()
 	src := fmt.Sprintf("package main\n\nimport _ %q\n\nfunc main() {}\n", pkg)
+	gomod := fmt.Sprintf("module x7probe\n\ngo 1.24\n\nrequire %s %s\n", path, version)
+	for _, r := range x7ExtraRequires[path+"@"+version] {
+		gomod += "\nrequire " + r + "\n"
+	}
 	for name, body := range map[string]string{
-		"go.mod":  fmt.Sprintf("module x7probe\n\ngo 1.24\n\nrequire %s %s\n", path, version),
+		"go.mod":  gomod,
 		"main.go": src,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
@@ -63,6 +79,20 @@ func pinned(ms []*compat.Module) []*compat.Module {
 		}
 	}
 	return out
+}
+
+// skippedFor counts p's skipped entries for path. The build list of a probe
+// module often holds other known modules at versions without an entry (pebble
+// reaches prometheus/procfs through client_golang, prometheus go-systemd):
+// Prepare reports those in Skipped, and they are not the entry's.
+func skippedFor(p compat.Prep, path string) int {
+	n := 0
+	for _, s := range p.Skipped {
+		if s.Path == path {
+			n++
+		}
+	}
+	return n
 }
 
 func goRun(t *testing.T, dir string, args ...string) []byte {
@@ -132,7 +162,7 @@ func TestX7EntriesBuild(t *testing.T) {
 					ap = append(ap, a)
 				}
 			}
-			if p.Note != "" || len(ap) != 1 || ap[0] != m || len(p.Skipped) != 0 {
+			if p.Note != "" || len(ap) != 1 || ap[0] != m || skippedFor(p, m.Path) != 0 {
 				t.Fatalf("Prepare: note %q, applied %d, skipped %v", p.Note, len(p.Applied), p.Skipped)
 			}
 			if out, err := wasip1(dir, p.Flags(), pkg); err != nil {
@@ -153,8 +183,8 @@ func TestX7EntriesBuild(t *testing.T) {
 			}
 		})
 	}
-	if n != 17 {
-		t.Errorf("only %d X7 entries; want 17: sockaddr 2, logrus 5, goleveldb 2, speakeasy 2, go-kit/log 1, etcd fileutil 1, go-systemd journal 1, ristretto 1, pebble 1, procfs 1", n)
+	if n != 23 {
+		t.Errorf("only %d X7 entries; want 23: sockaddr 2, logrus 5, goleveldb 2, speakeasy 2, go-kit/log 1, etcd fileutil 1, go-systemd journal 1, ristretto 1, bbolt 2, pebble 4, procfs 1, prometheus 1", n)
 	}
 }
 

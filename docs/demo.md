@@ -18,43 +18,43 @@ MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:50 -j 2 || test 
 
 ```
 ...
-  httpretry-buggy          50 seeds 1:50  13 violating  0 inconclusive  0 errored  3.3s
+  httpretry-buggy          50 seeds 1:50  25 violating  0 inconclusive  0 errored  4.7s
     ...
-    seed 2: at-most-once: effect "c1-pay-2" applied 4 times (n0.0@1.412216504s, n0.0@1.412882266s, n0.0@1.414110612s, n0.0@1.41778405s)
-      replay: cd /home/you/mangosim && MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/2/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
-      view:   mangosim view mangosim-out/httpretry-buggy/fail/2/trace.txt
+    seed 4: at-most-once: effect "c1-pay-2" applied 3 times (n0.0@457.973037ms, n0.0@463.317322ms, n0.0@466.707743ms)
+      replay: cd /home/you/mangosim && MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/4/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
+      view:   mangosim view mangosim-out/httpretry-buggy/fail/4/trace.txt
     ...
-  httpretry-fixed          50 seeds 1:50  0 violating  0 inconclusive  0 errored  3.0s
+  httpretry-fixed          50 seeds 1:50  0 violating  0 inconclusive  0 errored  3.4s
 ```
 
-13 of the 50 seeds charged a payment more than once; the fixed version of the service, run on the same seeds, reported no violation. That is no proof it is correct: the planted bug found on the same seeds is what shows the check can fire here, and for your own service only a planted-bug canary on the same options shows that. Seed 2 charged the payment `c1-pay-2` four times. The trace is plain text, one line per event; the server's four charges are in it:
+25 of the 50 seeds charged a payment more than once; the fixed version of the service, run on the same seeds, reported no violation. That is no proof it is correct: the planted bug found on the same seeds is what shows the check can fire here, and for your own service only a planted-bug canary on the same options shows that. Seed 4 charged the payment `c1-pay-2` three times. The trace is plain text, one line per event; the server's three charges are in it:
 
 ```sh doccheck
-grep -c "EV effect id=c1-pay-2" mangosim-out/httpretry-buggy/fail/2/trace.txt
+grep -c "EV effect id=c1-pay-2" mangosim-out/httpretry-buggy/fail/4/trace.txt
 ```
 
 ```
-4
+3
 ```
 
-Replay seed 2 from its trace:
+Replay seed 4 from its trace:
 
 ```sh doccheck
-mangosim replay mangosim-out/httpretry-buggy/fail/2/trace.txt || test $? -eq 1
+mangosim replay mangosim-out/httpretry-buggy/fail/4/trace.txt || test $? -eq 1
 ```
 
 ```
-mangosim: in /home/you/mangosim: MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/2/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
---- FAIL: TestIdempotencyDemoBug (0.63s)
-    httpretry_test.go:141: mangosim: replay of seed 2 reproduces /home/you/mangosim/mangosim-out/httpretry-buggy/fail/2/trace.txt exactly (trace sha256 ec368249db4395caa422c5733d59aaa0d2d0aabeef551b6e0e25414421f32e1d, 192 lines)
+mangosim: in /home/you/mangosim: MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/4/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
+--- FAIL: TestIdempotencyDemoBug (0.77s)
+    httpretry_test.go:141: mangosim: replay of seed 4 reproduces /home/you/mangosim/mangosim-out/httpretry-buggy/fail/4/trace.txt exactly (trace sha256 0747aa8a5ee202ea56f9a2fbcbbddda1fe96eb06e82fd1c5ca9eefe18fdb55b3, 210 lines)
     ...
 FAIL
-FAIL	go.escoza.com/mangosim/examples/httpretry	0.641s
+FAIL	go.escoza.com/mangosim/examples/httpretry	0.777s
 FAIL
 mangosim replay: identical-violating (exit 1)
 ```
 
-The replay ran seed 2 again and got the same trace, byte for byte, and the same four charges. Why it happens (a partition, then four copies of one request arriving within 6 ms) is walked through in the [quickstart](quickstart.md#3-find-the-bug).
+The replay ran seed 4 again and got the same trace, byte for byte, and the same three charges. Why it happens (a partition, then three copies of one request arriving within 9 ms) is walked through in the [quickstart](quickstart.md#3-find-the-bug).
 
 ## Act 2: a flaky test, pinned to a seed
 

@@ -6,6 +6,7 @@ which is how the mutants in the PR were checked.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,10 +21,14 @@ FILES = {
                   "```sh doccheck\necho hi\n```\n"),
     "docs/b.md": "# Page B\n\n## Usage\n\nBack to [A](a.md#setup).\n",
     "docs/hidden.md": "# Hidden\n\nNot in the nav.\n",
+    "docs/guide/02-second.md": "# Page G2\n\n## Hidden\n\nsecret text.\n\nSecond chapter.\n",
+    "docs/guide/01-first.md": "# Page G1\n\nFirst chapter.\n",
     "scripts/tool.sh": "#!/bin/sh\n",
     "examples/x/main.go": "package main\n",
 }
-NAV = "docs/README.md\t.\t-\t-\n-\t-\tPart\t-\ndocs/a.md\ta\t-\t-\ndocs/b.md\tb\t-\t-\n"
+# guide/second is listed before guide/first, the reverse of their names: the folder index follows the nav.
+NAV = ("docs/README.md\t.\t-\t-\n-\t-\tPart\t-\ndocs/a.md\ta\t-\t-\ndocs/b.md\tb\t-\t-\n"
+       "-\t-\tGuide\t-\ndocs/guide/02-second.md\tguide/second\t-\tHidden\ndocs/guide/01-first.md\tguide/first\t-\t-\n")
 
 
 class GenTest(unittest.TestCase):
@@ -72,6 +77,8 @@ class GenTest(unittest.TestCase):
         fm, _ = self.page("docs/a.md")
         self.assertEqual(fm["title"], "Page A")
         self.assertEqual(fm["editURL"], "https://github.com/escoza/mangosim/edit/main/docs/a.md")
+        self.assertEqual(fm["description"], "one")
+        self.assertEqual(self.page("docs/_index.md")[0]["description"], "Read A, the tool and the examples.")
 
     def test_dead_link_fails(self):
         self.put("docs/b.md", FILES["docs/b.md"] + "\nSee [gone](missing.md).\n")
@@ -107,13 +114,74 @@ class GenTest(unittest.TestCase):
         self.assertEqual(self.gen().returncode, 0)
         built = self.built()
         self.assertEqual(built, ["content/_index.md", "content/docs/_index.md", "content/docs/_section-020.md",
-                                 "content/docs/a.md", "content/docs/b.md"])
+                                 "content/docs/_section-050.md", "content/docs/a.md", "content/docs/b.md",
+                                 "content/docs/guide--first.md", "content/docs/guide--second.md",
+                                 "content/docs/guide.md"])
 
     def test_doccheck_fence_becomes_sh(self):
         self.assertEqual(self.gen().returncode, 0)
         _, body = self.page("docs/a.md")
         self.assertIn("```sh\necho hi\n```", body)
         self.assertNotIn("doccheck", body)
+
+    def test_folder_index_lists_pages_in_nav_order(self):
+        r = self.gen()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        fm, body = self.page("docs/guide.md")
+        self.assertEqual([fm[k] for k in ("title", "url", "weight", "sidebar", "prev", "next")],
+                         ["Guide", "/docs/guide/", 51, {"exclude": True}, False, False])  # after the label (50)
+        self.assertEqual(re.findall(r"\d+\. \[([^\]]+)\]\(([^)]+)\)", body),
+                         [("Page G2", "/mangosim/docs/guide/second/"), ("Page G1", "/mangosim/docs/guide/first/")])
+
+    def test_description_is_first_prose_paragraph(self):
+        # (the lines of guide/second after its title, its cut section and a heading; None for no description)
+        rows = [
+            ("## Setup\n\none paragraph.\n\nanother.", "one paragraph."),
+            ("## Setup\none paragraph.", "one paragraph."),  # no blank line after the heading
+            ("para one.\n```\ncode\n```\nafter the fence", "para one."),  # a fence ends a paragraph
+            ("```sh\necho hi\n```\n\nafter the fence", "after the fence"),
+            ("| a | b |\n|---|---|\n| 1 | 2 |\n\nafter the table", "after the table"),
+            ("> [!NOTE]\n> note text\nlazy line\n\nafter the note", "after the note"),
+            ("- item one\n- item two\n\nafter the list", "after the list"),
+            ("{{< callout note >}}\nText.\n{{< /callout >}}\n\nafter the callout", "after the callout"),
+            ('<div class="x">\nwrapped\n</div>\n\nafter the html', "after the html"),
+            ("<!-- doccheck: start=scratch -->\nafter the comment", "after the comment"),
+            ("para one.\n<!-- doccheck: not run: x -->\nmore text", "para one."),
+            ("    indented code\n\n\ttab indented\n\nafter the code", "after the code"),
+            ("---\n\nafter the rule", "after the rule"),
+            ("***\n\n___\n\nafter the rule", "after the rule"),
+            ("Setext heading\n=====\n\nafter setext", "after setext"),
+            ("[ref]: https://example.com\n\n[link text][ref] follows.", "link text follows."),
+            ("line one\nline two   with   gaps  \n\nnext", "line one line two with gaps"),
+            ("line one\r\nline two\r\n\r\nnext", "line one line two"),  # CRLF line ends
+            ("See [the page](../a.md#setup), `go test -exec 'mangosim exec' <x>` and *emph* **strong**.",
+             "See the page, go test -exec 'mangosim exec' <x> and emph strong."),
+            ("#1 and -> and 1.5 are prose # not a comment", "#1 and -> and 1.5 are prose # not a comment"),
+            ("## Only a heading\n\n| a |\n|---|---|\n| b |\n\n```\ncode\n```\n\n> [!NOTE]\n> note", None),
+            ("", None),
+            # 159 characters is kept whole; longer text is cut at its last word boundary within its first
+            # 160 characters; with none there, it has no description
+            ("a" * 100 + " " + "b" * 58, "a" * 100 + " " + "b" * 58),
+            ("a" * 155 + " bbbb", "a" * 155),  # 160
+            ("a" * 159 + " b", "a" * 159),  # 161: the space is the 160th character
+            ("a" * 100 + " bbbb " + "c" * 60, "a" * 100 + " bbbb"),  # 166: the last boundary before 160
+            ("a " + "b" * 159, "a"),  # 161: the only word boundary is after the first character
+            ("a" * 200, None),
+            # a cut that would end in a comma, a semicolon or a colon loses it; a full stop there is
+            # kept; a cut that leaves nothing else has no description
+            ("a" * 100 + ", " + "b" * 60, "a" * 100),  # 162: the last boundary is after a comma
+            ("a" * 100 + "; " + "b" * 60, "a" * 100),
+            ("a" * 100 + ": " + "b" * 60, "a" * 100),
+            ("a" * 100 + ". " + "b" * 60, "a" * 100 + "."),
+            (", " + "a" * 200, None),
+            (":root " + "a" * 200, ":root"),  # only the end is stripped
+        ]
+        for text, want in rows:
+            with self.subTest(text=text[:40]):
+                self.put("docs/guide/02-second.md", "# Page G2\n\n## Hidden\n\nsecret text.\n\n## Usage\n\n" + text)
+                r = self.gen()
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.page("docs/guide--second.md")[0].get("description"), want)
 
 
 if __name__ == "__main__":

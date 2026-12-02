@@ -182,7 +182,9 @@ func TestHostWordsMatchTracefFormats(t *testing.T) {
 // from Kinds: every host tracef format's first word, transcribed by hand
 // and pinned to the source by TestHostWordsMatchTracefFormats. The derived
 // sets must equal it, so a row that adds, drops or rewords a first word
-// stays a visible diff (checker/SPEC.md invariant 22).
+// stays a visible diff (checker/SPEC.md invariant 22). hostPrefixesOracle
+// lists its prefixes in the order hostWords appends them: that of their
+// first Kinds row.
 var (
 	hostWordsOracle = map[string]bool{
 		"BAD": true, "CLOCK": true, "CROSS-FILE": true, "DISK": true, "FS": true, "KILL": true, "LIVENESS": true, "PAUSE": true,
@@ -196,21 +198,17 @@ var (
 )
 
 // TestHostWordsDerived: the sets derived from Kinds equal the hand literal
-// main held (hostWordsOracle), word set and prefix set.
+// main held (hostWordsOracle). HostWords is a map, so it is compared as a
+// set; HostPrefixes is a slice that hostWords appends to once per prefix,
+// so it is compared as an ordered slice (same length, same elements in the
+// same order): a dropped dedupe or a shifted row shows, where a set compare
+// let the duplicate through.
 func TestHostWordsDerived(t *testing.T) {
 	if m, x := sameSet(HostWords, hostWordsOracle); len(m)+len(x) != 0 {
 		t.Errorf("HostWords: missing %q, not in the oracle %q", m, x)
 	}
-	got := map[string]bool{}
-	for _, p := range HostPrefixes {
-		got[p] = true
-	}
-	want := map[string]bool{}
-	for _, p := range hostPrefixesOracle {
-		want[p] = true
-	}
-	if m, x := sameSet(got, want); len(m)+len(x) != 0 {
-		t.Errorf("HostPrefixes: missing %q, not in the oracle %q", m, x)
+	if !slices.Equal(HostPrefixes, hostPrefixesOracle) {
+		t.Errorf("HostPrefixes = %q, want %q (same length, same order)", HostPrefixes, hostPrefixesOracle)
 	}
 }
 

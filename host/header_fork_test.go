@@ -18,7 +18,7 @@ func TestForkHeaderRoundTrip(t *testing.T) {
 	if strings.Contains(string(pb), `"fork"`) {
 		t.Fatalf("a plain header mentions fork: %s", pb)
 	}
-	got, gotBody, err := ParseTraceFile(pb)
+	got, gotBody, err := ReadTraceFile(pb, TraceForRerun)
 	if err != nil || got.Fork != nil || string(gotBody) != string(body) {
 		t.Fatalf("plain: %v %+v %q", err, got, gotBody)
 	}
@@ -28,7 +28,7 @@ func TestForkHeaderRoundTrip(t *testing.T) {
 	if !strings.Contains(string(fb), `"fork":{"base":2,"at":"1.5s","seed":9}`) {
 		t.Fatalf("fork header: %s", fb)
 	}
-	got, _, err = ParseTraceFile(fb)
+	got, _, err = ReadTraceFile(fb, TraceForRerun)
 	if err != nil || got.Fork == nil || *got.Fork != (ForkInfo{Base: 2, At: "1.5s", Seed: 9}) || got.Seed != 9 {
 		t.Fatalf("fork: %v %+v", err, got)
 	}

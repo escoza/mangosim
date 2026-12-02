@@ -14,11 +14,11 @@ import (
 	"testing"
 )
 
-// streamParams are the consts in streams.go that define the computed ranges
-// (bases, stride, tag, counts) and are not streams themselves. Every other
-// const in streams.go is a fixed stream, whatever its name: the disjointness
-// check covers all of them, so a new const either joins this list on purpose
-// or is proven not to collide.
+// streamParams are the consts in streams.go that are not streams themselves:
+// the computed ranges' parameters (bases, stride, tag, counts) and the
+// layout number. Every other const in streams.go is a fixed stream, whatever
+// its name: the disjointness check covers all of them, so a new const either
+// joins this list on purpose or is proven not to collide.
 var streamParams = map[string]bool{
 	"nodeStreamBase":   true,
 	"nodeStreamStride": true,
@@ -26,6 +26,7 @@ var streamParams = map[string]bool{
 	"childStreamTag":   true,
 	"maxStreamNodes":   true,
 	"maxStreamIncs":    true,
+	"StreamLayout":     true,
 }
 
 // streamFuncs are the funcs in streams.go that compute streams. Each is
@@ -137,12 +138,21 @@ func TestStreamsGolden(t *testing.T) {
 		"livenessStream":    9,
 		"pctcpStream":       10,
 		"clockPhaseStream":  11,
+		"faultPlanStream":   12,
+		"legacyPlanStream":  13,
+		"netDropStream":     14,
+		"netLossStream":     15,
+		"netResetStream":    16,
+		"udpLossStream":     17,
+		"udpReorderStream":  18,
+		"udpDupStream":      19,
 		"nodeStreamBase":    1000,
 		"nodeStreamStride":  100,
 		"diskStreamBase":    3000,
 		"childStreamTag":    1 << 48,
 		"maxStreamNodes":    20,
 		"maxStreamIncs":     100,
+		"StreamLayout":      3,
 	}
 	got := registryConsts(t)
 	for name, want := range golden {
@@ -406,7 +416,8 @@ func TestStreamChecksCatchMutations(t *testing.T) {
 			{"fooSeed collides with netStream", "const fooSeed = 2\n", true},
 			{"fooSeed inside node range", "const fooSeed = 1005\n", true},
 			{"fooSeed inside disk range", "const fooSeed = 3001\n", true},
-			{"fooSeed free", "const fooSeed = 12\n", false},
+			{"fooSeed collides with udpDupStream", "const fooSeed = 19\n", true},
+			{"fooSeed free", "const fooSeed = 20\n", false},
 		} {
 			consts, err := parseRegistry(string(src) + c.add)
 			if err != nil {

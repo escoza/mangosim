@@ -6,8 +6,14 @@ package main
 // up flaky.
 
 import (
+	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -45,6 +51,13 @@ var oomLines = []string{
 // plainOOM is oomLines under plain go test or -v: no ^V frame.
 var plainOOM = withLines([]string{"| === RUN   TestDB_Put_VeryLarge"}, oomLines[1:]...)
 
+// withErrMarks and noErrMarks are classify's marks argument in tests: a Go
+// 1.27+ guest, whose testing marks a t.Error line with ^O, and an older one.
+const (
+	withErrMarks errMarks = true
+	noErrMarks   errMarks = false
+)
+
 func TestClassifyMemCap(t *testing.T) {
 	const test = "TestDB_Put_VeryLarge"
 	n0 := []string{"n0.0"}
@@ -73,7 +86,10 @@ func TestClassifyMemCap(t *testing.T) {
 		{"capped, ^O at line start", clsFail, "then memory cap: n0.0", capTrace(n0, withLines([]string{jrun, "| \x0f    x_test.go:9: boom\x0e"}, withLines(oomLines[2:], "exit 2")...)...)},
 		{"capped, ^O mid-line after a partial line", clsFail, "then memory cap: n0.0", capTrace(n0, withLines([]string{jrun, "| .\x0f    x_test.go:9: boom\x0e"}, withLines(oomLines[2:], "exit 2")...)...)},
 		{"capped, ^O at line end", clsFail, "then memory cap: n0.0", capTrace(n0, withLines([]string{jrun, "| ...\x0f"}, withLines(oomLines[2:], "exit 2")...)...)},
-		{"capped, escaped ^O (t.Log of one) stays inconclusive", clsInconclusive, "memory cap: n0.0", capTrace(n0, withLines([]string{jrun, "| .    x_test.go:9: note \x1b\x0f"}, withLines(oomLines[2:], "exit 2")...)...)},
+		// a t.Log of a ^O: testing escapes it, and ESC ^O may also be a bare
+		// ESC the test printed before testing's mark (escHidesMark), so the
+		// plain rule decides: fail closed, the cost of the ambiguity rule
+		{"capped, escaped ^O (t.Log of one) is a fail", clsFail, "then memory cap: n0.0", capTrace(n0, withLines([]string{jrun, "| .    x_test.go:9: note \x1b\x0f"}, withLines(oomLines[2:], "exit 2")...)...)},
 		{"capped, escaped ^[ then ^O is a fail", clsFail, "then memory cap: n0.0", capTrace(n0, withLines([]string{jrun, "| .    x_test.go:9: note \x1b\x1b\x0f    x_test.go:10: boom"}, withLines(oomLines[2:], "exit 2")...)...)},
 		{"capped after a subtest's --- FAIL", clsFail, "then memory cap: n0.0", capTrace(n0, withLines([]string{"| === RUN   " + test, "|     --- FAIL: " + test + "/sub (0.00s)"}, withLines(oomLines[2:], "exit 2")...)...)},
 		{"capped after a joined --- FAIL", clsFail, "", capTrace(n0, withLines([]string{"| === RUN   " + test, "| .--- FAIL: " + test + " (0.10s)"}, withLines(oomLines[2:], "exit 2")...)...)},
@@ -93,6 +109,11 @@ func TestClassifyMemCap(t *testing.T) {
 		{"capped, plain: a joined log line is a fail", clsFail, "then memory cap: n0.0", capTrace(n0, withLines([]string{"| === RUN   " + test, "| .    x_test.go:9: boom"}, withLines(oomLines[2:], "exit 2")...)...)},
 		{"capped, plain: a log line at column 0 is a fail", clsFail, "then memory cap: n0.0", capTrace(n0, withLines(plainOOM[:1], withLines([]string{"| x_test.go:9: boom"}, withLines(oomLines[2:], "exit 2")...)...)...)},
 		{"capped, plain: a log line then a trap is a fail", clsFail, "then memory cap: n0.0", capTrace(n0, withLines(plainOOM, trap, "exit 255")...)},
+		// The plain: rows are a -test.v=true stream from a guest with marks:
+		// since PR C exec runs such a guest under -test.v=test2json, so they
+		// are a 0.1.x trace's replay (its recorded args) and output before
+		// the first frame (TestMain); the plain rule still reads them.
+		{"capped, plain: a 0.1.x trace's t.Log, replayed, is a fail", clsFail, "then memory cap: n0.0", capTrace(n0, withLines([]string{"| === RUN   " + test, "|     x_test.go:9: note: not a failure"}, withLines(oomLines[2:], "exit 2")...)...)},
 		{"capped, json: a log line stays inconclusive", clsInconclusive, "memory cap: n0.0", capTrace(n0, withLines([]string{jrun, "|     x_test.go:9: note"}, withLines(oomLines[2:], "exit 2")...)...)},
 		{"capped, json: a t.Log after TestMain output stays inconclusive", clsInconclusive, "memory cap: n0.0", capTrace(n0, withLines([]string{"| setup done", jrun, "|     x_test.go:9: note"}, withLines(oomLines[2:], "exit 2")...)...)},
 		{"capped, TestMain output before the first frame", clsFail, "then memory cap: n0.0", capTrace(n0, withLines([]string{"| setup done", jrun, "| \x0f    x_test.go:9: boom"}, withLines(oomLines[2:], "exit 2")...)...)},
@@ -118,7 +139,7 @@ func TestClassifyMemCap(t *testing.T) {
 		{"unsupported, no failure output", clsUnsupported, "fs: path_link", unsup(capTrace(nil, "| === RUN   "+test, "| .=x.go:9: bad", "exit 199"))},
 		{"uncapped, two ^V: the last frames the verdict", clsPass, "", capTrace(nil, "| \x16x\x16--- PASS: "+test+" (0.10s)", "exit 0")},
 	} {
-		o := classify(test, c.r, nil, "60s", "0s")
+		o := classify(withErrMarks, test, c.r, nil, "60s", "0s")
 		if o.Class != c.class || !strings.Contains(o.Reason, c.reason) {
 			t.Errorf("%s: %s (%s); want %s with a reason holding %q", c.name, o.Class, o.Reason, c.class, c.reason)
 		}
@@ -126,9 +147,50 @@ func TestClassifyMemCap(t *testing.T) {
 			t.Errorf("%s: Skipped set on a capped run", c.name)
 		}
 	}
+	// The error-mark gate and the ESC ambiguity rule (scanVerdict): a
+	// framed run uses the plain rule (any test log line before the cap is a
+	// fail) when the guest's testing writes no ^O (Go older than 1.27) or
+	// when an ESC may hide a mark. The ambiguous line sits between the
+	// first and the last line, so a check of either end alone misses it.
+	capped := func(lines ...string) *host.Result {
+		return capTrace(n0, withLines(lines, withLines(oomLines[2:], "exit 2")...)...)
+	}
+	// lastCapped is capped with last as the guest's last line, after the OOM text.
+	lastCapped := func(last string) *host.Result {
+		return capTrace(n0, withLines(withLines([]string{jrun, "|     x_test.go:9: note"}, oomLines[2:]...), last, "exit 2")...)
+	}
+	for _, c := range []struct {
+		name  string
+		marks errMarks
+		class string
+		r     *host.Result
+	}{
+		{"json, no error marks: a t.Error-shaped line is a fail", noErrMarks, clsFail, capped(jrun, "|     x_test.go:9: boom: a real failure")},
+		{"json, no error marks: a log line is a fail", noErrMarks, clsFail, capped(jrun, "| .    x_test.go:9: note")},
+		{"json, no error marks: nothing logged stays inconclusive", noErrMarks, clsInconclusive, capped(jrun)},
+		{"json, marks: a log line stays inconclusive", withErrMarks, clsInconclusive, capped(jrun, "|     x_test.go:9: note")},
+		{"json, marks: ESC ^O then a log line is a fail", withErrMarks, clsFail, capped(jrun, "| .\x1b\x0f    x_test.go:9: boom")},
+		{"json, marks: ESC ^V then a log line is a fail", withErrMarks, clsFail, capped(jrun, "| .\x1b\x16=== NAME  "+test, "|     x_test.go:9: note")},
+		{"json, marks: ESC ESC ^O is a fail by the mark", withErrMarks, clsFail, capped(jrun, "| .\x1b\x1b\x0f    x_test.go:9: boom")},
+		{"json, marks: ESC ESC ^V then a log line stays inconclusive", withErrMarks, clsInconclusive, capped(jrun, "| .\x1b\x1b\x16=== NAME  "+test, "|     x_test.go:9: note")},
+		{"json, marks: an ESC before other text then a log line stays inconclusive", withErrMarks, clsInconclusive, capped(jrun, "| .\x1b[0m", "|     x_test.go:9: note")},
+		{"json, marks: a t.Log of an escaped ^O, no other log line, is a fail", withErrMarks, clsFail, capped(jrun, "|     x_test.go:9: note \x1b\x0f")},
+		// the ESC at a line's first byte (a bare ESC the test printed, then
+		// t.Error: escHidesMark starts at byte 0), and the ambiguous line as
+		// the output's first and last line (scanVerdict checks every line)
+		{"json, marks: ESC ^O at a line's first byte is a fail", withErrMarks, clsFail, capped(jrun, "| \x1b\x0f    x_test.go:9: boom")},
+		{"json, marks: ESC ^V at a line's first byte, then a log line is a fail", withErrMarks, clsFail, capped(jrun, "| \x1b\x16=== NAME  "+test, "|     x_test.go:9: note")},
+		{"json, marks: ESC ^O on the first line, then a log line is a fail", withErrMarks, clsFail, capped("| \x1b\x0f    setup: note", jrun, "|     x_test.go:9: note")},
+		{"json, marks: ESC ^O on the last line after a log line is a fail", withErrMarks, clsFail, lastCapped("| \x1b\x0f")},
+		{"json, no error marks: ESC ESC ^V then a log line is a fail", noErrMarks, clsFail, capped(jrun, "| .\x1b\x1b\x16=== NAME  "+test, "|     x_test.go:9: note")},
+	} {
+		if o := classify(c.marks, test, c.r, nil, "60s", "0s"); o.Class != c.class {
+			t.Errorf("%s: %s (%s); want %s", c.name, o.Class, o.Reason, c.class)
+		}
+	}
 	// host.Run's own errors stay first: a wall timeout of a capped run is a
 	// timeout, its reason the wall limit's.
-	if o := classify(test, capTrace(n0, oomLines...), host.ErrStopped, "60s", "0s"); o.Class != clsTimeout {
+	if o := classify(withErrMarks, test, capTrace(n0, oomLines...), host.ErrStopped, "60s", "0s"); o.Class != clsTimeout {
 		t.Errorf("capped, wall timeout: %s (%s); want timeout", o.Class, o.Reason)
 	}
 }
@@ -141,25 +203,25 @@ func TestMemCapFaultFail(t *testing.T) {
 	const test = "TestX"
 	n0 := []string{"n0.0"}
 	faulted := capTrace(n0, "| === RUN   TestX", "disk: EIO write /tmp/db", "| --- FAIL: TestX (0.00s)", "| fatal error: out of memory", "exit 2")
-	o := classify(test, faulted, nil, "60s", "0s")
+	o := classify(withErrMarks, test, faulted, nil, "60s", "0s")
 	if o.Class != clsFail || !o.Fault || !strings.Contains(o.Reason, "fault: a fault was injected") {
 		t.Fatalf("capped after a faulted --- FAIL: %s (%s, fault %v); want a fault fail", o.Class, o.Reason, o.Fault)
 	}
 	faults := []host.FaultEvent{{Kind: "EIO"}}
 	rec := execRecord{Test: test, Class: o.Class, Reason: o.Reason}
-	attribute(&rec, test, o.Out, faults, classify(test, capTrace(nil, "| --- PASS: TestX (0.00s)", "| PASS", "exit 0"), nil, "60s", "0s"))
+	attribute(&rec, test, o.Out.plain(), faults, classify(withErrMarks, test, capTrace(nil, "| --- PASS: TestX (0.00s)", "| PASS", "exit 0"), nil, "60s", "0s"))
 	if rec.Class != clsFaultFail {
 		t.Errorf("baseline pass: %s (%s); want fault-fail", rec.Class, rec.Reason)
 	}
 	// a capped baseline (no verdict) does not attribute the failure, and
 	// does not hide it either: the record stays a fail
 	rec = execRecord{Test: test, Class: o.Class, Reason: o.Reason}
-	attribute(&rec, test, o.Out, faults, classify(test, capTrace(n0, withLines(oomLines, "exit 2")...), nil, "60s", "0s"))
+	attribute(&rec, test, o.Out.plain(), faults, classify(withErrMarks, test, capTrace(n0, withLines(oomLines, "exit 2")...), nil, "60s", "0s"))
 	if rec.Class != clsFail || !strings.Contains(rec.Reason, "baseline was inconclusive (memory cap: n0.0") {
 		t.Errorf("capped baseline: %s (%s); want fail, baseline inconclusive", rec.Class, rec.Reason)
 	}
 	// a fault before the cap with no verdict: inconclusive, never a fail
-	if o := classify(test, capTrace(n0, "| === RUN   TestX", "disk: EIO write /tmp/db", "| fatal error: out of memory", "exit 2"), nil, "60s", "0s"); o.Class != clsInconclusive {
+	if o := classify(withErrMarks, test, capTrace(n0, "| === RUN   TestX", "disk: EIO write /tmp/db", "| fatal error: out of memory", "exit 2"), nil, "60s", "0s"); o.Class != clsInconclusive {
 		t.Errorf("faulted, capped, no verdict: %s (%s); want inconclusive", o.Class, o.Reason)
 	}
 }
@@ -170,9 +232,9 @@ func TestMemCapFaultFail(t *testing.T) {
 // capped ones still makes the test flaky (the cap hides no failure).
 func TestMemCapRollup(t *testing.T) {
 	const test = "TestDB_Put_VeryLarge"
-	capped := classify(test, capTrace([]string{"n0.0"}, withLines(oomLines, "exit 2")...), nil, "60s", "0s")
-	passed := classify(test, capTrace(nil, "| --- PASS: "+test+" (0.10s)", "| PASS", "exit 0"), nil, "60s", "0s")
-	failed := classify(test, capTrace(nil, "| --- FAIL: "+test+" (0.10s)", "| FAIL", "exit 1"), nil, "60s", "0s")
+	capped := classify(withErrMarks, test, capTrace([]string{"n0.0"}, withLines(oomLines, "exit 2")...), nil, "60s", "0s")
+	passed := classify(withErrMarks, test, capTrace(nil, "| --- PASS: "+test+" (0.10s)", "| PASS", "exit 0"), nil, "60s", "0s")
+	failed := classify(withErrMarks, test, capTrace(nil, "| --- FAIL: "+test+" (0.10s)", "| FAIL", "exit 1"), nil, "60s", "0s")
 	recs := func(cls ...outcome) []execRecord {
 		var out []execRecord
 		for i, o := range cls {
@@ -216,7 +278,14 @@ func TestMemCapRollup(t *testing.T) {
 const memcapDir = "testdata/exec/memcap"
 
 // TestExecMemCapReal: real guests at exec's default 4 GiB cap, through
-// mangosim exec, in both -test.v modes exec runs a guest in. A grow that
+// mangosim exec, with and without go test -json. A guest with error marks
+// runs under -test.v=test2json either way (execArgs), so plain go test reads
+// its cap class as precisely as -json does: a t.Log before the cap is
+// inconclusive, and a subtest's bare t.Fail before the parent hits the cap
+// is a fail (its --- FAIL is printed when the subtest ends). A guest without
+// marks keeps -test.v=true without -json (plain-no-marks), where that held
+// --- FAIL is lost with the parent: inconclusive, a known hole of the plain
+// rule. A grow that
 // jumps past the limit is inconclusive with the cap reason
 // (host/memgrow.go records the refused grow wazero itself refuses); a
 // make the runtime rejects without growing and an exit that only prints
@@ -224,38 +293,308 @@ const memcapDir = "testdata/exec/memcap"
 // under -test.v=test2json, whose ^O marks the line, also when a partial
 // line joins it (TestDotThenError), and so is a subtest's t.Error before
 // the parent hits the cap (its ^O, and its --- FAIL printed at once); a
-// t.Log before the cap is inconclusive there, even of a ^O (test2json
-// escapes it). Plain mode marks no t.Error, so there any test log line
-// before the cap is a fail (docs/exec.md), t.Log included, and only a seed
-// that logged nothing (TestJump) is inconclusive. Every refused grow
+// t.Log before the cap is inconclusive there, but a t.Log of a ^O is a fail
+// (test2json escapes it to ESC ^O, which a bare ESC before testing's mark
+// also prints: escHidesMark). Plain mode marks no t.Error, and nor does a
+// guest whose function table lacks testing.escapeMarkers, so there any test
+// log line before the cap is a fail (docs/exec.md), t.Log included, and only a
+// seed that logged nothing (TestJump) is inconclusive. That guest is the
+// host's build with the name renamed in the wasm (test2json-no-marks: no
+// second toolchain, so it never skips), and Go 1.26 itself (test2json-go1.26,
+// skipped when that toolchain is not in the module cache). The replay check
+// below covers both callers: the run's planGuest and the replay's loadExecRun
+// must each read the marks off the binary they were given. Every refused grow
 // is never allocated, so the run is cheap (max RSS in the PR body);
 // TestExecMemCapCreep is the heap that creeps up to it.
 func TestExecMemCapReal(t *testing.T) {
 	wasm := buildTestWasm(t, memcapDir)
 	const capped = "memory cap: n0.0"
 	for _, mode := range []struct {
-		name string
-		args []string
-		errT string // the class of a t.Error with no --- FAIL before the cap
-		subT string // the class of a subtest's t.Error before the parent hits the cap
-		logT string // the class of a t.Log before the cap
+		name    string
+		args    []string
+		errT    string // the class of a t.Error with no --- FAIL before the cap
+		subT    string // the class of a subtest's t.Error before the parent hits the cap
+		logT    string // the class of a t.Log before the cap
+		bareT   string // the class of a subtest's bare t.Fail before the parent hits the cap
+		escT    string // the class of a t.Log of a ^O before the cap (test2json writes ESC ^O: escHidesMark)
+		tc      string // GOTOOLCHAIN of the guest's build, "" = the host's Go
+		noMarks bool   // the host's build with testing.escapeMarkers renamed in the wasm (noMarksFile)
 	}{
-		{"test2json", []string{"-test.v=test2json"}, clsFail, clsFail, clsInconclusive},
-		{"plain", nil, clsFail, clsFail, clsFail},
+		{"test2json", []string{"-test.v=test2json"}, clsFail, clsFail, clsInconclusive, clsFail, clsFail, "", false},
+		{"plain", nil, clsFail, clsFail, clsInconclusive, clsFail, clsFail, "", false},
+		{"plain-no-marks", nil, clsFail, clsFail, clsFail, clsInconclusive, clsFail, "", true},
+		// A guest whose table lacks the name: the plain rule. Go 1.26's
+		// testing is a real one; the host's build with the function renamed
+		// has the same table, so a caller that passes guestErrMarks of its
+		// binary (not a constant) reads the plain rule for it too.
+		{"test2json-go1.26", []string{"-test.v=test2json"}, clsFail, clsFail, clsFail, clsFail, clsFail, memcapOldGo, false},
+		{"test2json-no-marks", []string{"-test.v=test2json"}, clsFail, clsFail, clsFail, clsFail, clsFail, "", true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
+			wasm := wasm
+			switch {
+			case mode.noMarks:
+				wasm = noMarksFile(t, wasm)
+			case mode.tc != "":
+				wasm = buildWasmToolchain(t, memcapDir, mode.tc)
+			}
 			_, _, rep := runExec(t, memcapDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:1", "MANGOSIM_J": "1", "MANGOSIM_TIMEOUT": "120s"}, mode.args...)
 			checkMemCapReport(t, rep, map[string]struct{ class, reason string }{
-				"TestJump":           {clsInconclusive, capped},
-				"TestErrorThenCap":   {mode.errT, capped},
-				"TestDotThenError":   {mode.errT, capped},
-				"TestSubFailThenCap": {mode.subT, capped},
-				"TestLogThenCap":     {mode.logT, capped},
-				"TestDotThenLog":     {mode.logT, capped},
-				"TestMakeslice":      {clsFail, "exit 2"},
-				"TestFakeOOM":        {clsFail, "exit 2"},
+				"TestJump":               {clsInconclusive, capped},
+				"TestErrorThenCap":       {mode.errT, capped},
+				"TestDotThenError":       {mode.errT, capped},
+				"TestSubFailThenCap":     {mode.subT, capped},
+				"TestLogThenCap":         {mode.logT, capped},
+				"TestSubBareFailThenCap": {mode.bareT, capped},
+				"TestDotThenLog":         {mode.escT, capped},
+				"TestMakeslice":          {clsFail, "exit 2"},
+				"TestFakeOOM":            {clsFail, "exit 2"},
 			})
+			// replay, report and shrink re-classify through loadExecRun's
+			// execRun, which must carry the recording's binary's marks
+			tt := testByName(rep, "TestLogThenCap")
+			if tt == nil || len(tt.Seeds) != 1 || tt.Seeds[0].Trace == "" {
+				t.Fatalf("TestLogThenCap: %+v, want one seed with a recorded trace", tt)
+			}
+			b, err := os.ReadFile(tt.Seeds[0].Trace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, _, err := host.ReadTraceFile(b, host.TraceForView)
+			if err != nil {
+				t.Fatal(err)
+			}
+			x, err := loadExecRun(tt.Seeds[0].Trace, h, "", io.Discard)
+			if err != nil {
+				t.Fatalf("loadExecRun: %v", err)
+			}
+			if _, o := x.run(context.Background(), nil); o.Class != mode.logT {
+				t.Errorf("TestLogThenCap replayed: %s (%s), want %s", o.Class, o.Reason, mode.logT)
+			}
 		})
+	}
+}
+
+// memcapOldGo is the Go 1.26 release TestExecMemCapReal builds the memcap
+// fixture with: under -json it framed with ^V and marked no t.Error.
+const memcapOldGo = "go1.26.11"
+
+// buildWasmToolchain is buildTestWasm with GOTOOLCHAIN=tc. It skips, naming
+// the reason, when tc is not in the module cache: the test never downloads a
+// toolchain.
+func buildWasmToolchain(t *testing.T, dir, tc string) string {
+	t.Helper()
+	mc, err := exec.Command("go", "env", "GOMODCACHE").Output()
+	if err != nil {
+		t.Fatalf("go env GOMODCACHE: %v", err)
+	}
+	tdir := filepath.Join(strings.TrimSpace(string(mc)), "golang.org", "toolchain@v0.0.1-"+tc+"."+runtime.GOOS+"-"+runtime.GOARCH)
+	if _, err := os.Stat(filepath.Join(tdir, "bin", "go")); err != nil {
+		t.Skipf("toolchain %s is not in the module cache (%s): run GOTOOLCHAIN=%s go version once to fetch it", tc, tdir, tc)
+	}
+	out := filepath.Join(t.TempDir(), "pkg.test.wasm")
+	cmd := exec.Command("go", "test", "-c", "-o", out, ".")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOTOOLCHAIN="+tc)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("GOTOOLCHAIN=%s go test -c in %s: %v\n%s", tc, dir, err, b)
+	}
+	return out
+}
+
+// errMarksRenamed and errMarksOtherPkg are errMarksFunc under another name of
+// the same byte length: the last byte changed, and its package replaced by
+// one of 7 bytes. A rename in place keeps the function table's offsets.
+const (
+	errMarksRenamed  = "testing.escapeMarkerz"
+	errMarksOtherPkg = "somepkg.escapeMarkers"
+)
+
+// noMarksWasm is wasm with every errMarksFunc renamed to to, which must have
+// the same byte length (host.FuncTableNames reads the names out of the data
+// section, so a longer or shorter name would move them). It fails when the
+// lengths differ or wasm does not hold the name.
+func noMarksWasm(t *testing.T, wasm []byte, to string) []byte {
+	t.Helper()
+	if len(to) != len(errMarksFunc) {
+		t.Fatalf("%q is %d bytes; want the %d of %q", to, len(to), len(errMarksFunc), errMarksFunc)
+	}
+	renamed := bytes.ReplaceAll(wasm, []byte(errMarksFunc), []byte(to))
+	if bytes.Equal(renamed, wasm) {
+		t.Fatalf("the binary does not hold %q", errMarksFunc)
+	}
+	return renamed
+}
+
+// superstringWasm is wasm with the first runtime function name longer than
+// errMarksFunc replaced in place by errMarksFunc and x's up to that name's
+// length: a table entry that holds errMarksFunc and is not it. It fails when
+// the table has no such name.
+func superstringWasm(t *testing.T, wasm []byte) []byte {
+	t.Helper()
+	names, err := host.FuncTableNames(wasm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if strings.HasPrefix(n, "runtime.") && len(n) > len(errMarksFunc) {
+			renamed := bytes.ReplaceAll(wasm, []byte(n), []byte(errMarksFunc+strings.Repeat("x", len(n)-len(errMarksFunc))))
+			if bytes.Equal(renamed, wasm) {
+				t.Fatalf("the binary does not hold %q", n)
+			}
+			return renamed
+		}
+	}
+	t.Fatalf("no runtime function name longer than %q in the table", errMarksFunc)
+	return nil
+}
+
+// noMarksFile is the test binary wasm as a file whose function table lacks
+// errMarksFunc (noMarksWasm to errMarksRenamed): a guest the host's own Go
+// built whose testing frames with ^V but, as far as the table says, marks no
+// t.Error, the shape of a Go 1.26 build, with no second toolchain. It fails
+// when the renamed table still reads as marking.
+func noMarksFile(t *testing.T, wasm string) string {
+	t.Helper()
+	b, err := os.ReadFile(wasm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = noMarksWasm(t, b, errMarksRenamed)
+	if guestErrMarks(b) {
+		t.Fatalf("%s with %q renamed still reads as marking t.Error", wasm, errMarksFunc)
+	}
+	out := filepath.Join(t.TempDir(), "pkg.test.wasm")
+	if err := os.WriteFile(out, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestGuestErrMarks: guestErrMarks is true for a test binary the host's Go
+// (1.27+) built, and false when its function table holds no name that is
+// exactly testing.escapeMarkers: the name changed, the function in another
+// package, a longer name that holds it, a Go 1.26 build (skipped when that
+// toolchain is not in the module cache), and bytes with no Go function table.
+func TestGuestErrMarks(t *testing.T) {
+	wasm, err := os.ReadFile(buildTestWasm(t, memcapDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		wasm []byte
+		want errMarks
+	}{
+		{"host Go build", wasm, true},
+		{"no escapeMarkers in the table", noMarksWasm(t, wasm, errMarksRenamed), false},
+		{"escapeMarkers in another package", noMarksWasm(t, wasm, errMarksOtherPkg), false},
+		{"a longer name that holds it", superstringWasm(t, noMarksWasm(t, wasm, errMarksRenamed)), false},
+		{"not wasm", []byte("not a wasm module"), false},
+		{"empty", nil, false},
+		{"cut in half", wasm[:len(wasm)/2], false},
+	} {
+		if got := guestErrMarks(c.wasm); got != c.want {
+			t.Errorf("%s: guestErrMarks = %v, want %v", c.name, got, c.want)
+		}
+	}
+	t.Run(memcapOldGo, func(t *testing.T) {
+		old, err := os.ReadFile(buildWasmToolchain(t, memcapDir, memcapOldGo))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if guestErrMarks(old) {
+			t.Errorf("guestErrMarks(%s build) = true, want false", memcapOldGo)
+		}
+	})
+}
+
+// TestEscHidesMark: an ESC right before a ^O or ^V at every position of a
+// line (the start, after one byte, the middle, before the last byte, the last
+// two bytes), so the walk starts at byte 0 and reaches the last pair; a lone
+// ESC and a lone mark at those positions hide nothing; the empty and the
+// one-byte line; and the ESC ESC parity, where lastMark reads the byte after
+// an unescaped ESC as escaped and escHidesMark walks the same way. The last
+// check reads every line of up to 4 bytes over a, ESC, ^O and ^V by runs: a
+// maximal run of an odd number of ESCs that a mark follows.
+func TestEscHidesMark(t *testing.T) {
+	esc := string(execEscapeMarker)
+	for _, m := range []struct {
+		name string
+		b    byte
+	}{{"^O", execErrorMarker[0]}, {"^V", execVerdictMarker[0]}} {
+		mark, pair := string(m.b), esc+string(m.b)
+		for _, c := range []struct {
+			name string
+			l    string
+			want bool
+		}{
+			{"pair at the start", pair, true},
+			{"pair after one byte", "a" + pair, true},
+			{"pair mid-line", "ab" + pair + "cd", true},
+			{"pair before the last byte", "abc" + pair + "d", true},
+			{"pair as the last two bytes", "abc" + pair, true},
+			{"ESC alone at the start", esc + "abcd", false},
+			{"ESC alone after one byte", "a" + esc + "bcd", false},
+			{"ESC alone mid-line", "ab" + esc + "cd", false},
+			{"ESC alone before the last byte", "abc" + esc + "d", false},
+			{"ESC alone as the last byte", "abcd" + esc, false},
+			{"mark alone at the start", mark + "abcd", false},
+			{"mark alone as the last byte", "abcd" + mark, false},
+			{"empty line", "", false},
+			{"ESC, a one-byte line", esc, false},
+			{"mark, a one-byte line", mark, false},
+			// parity: the first ESC escapes the second, so the mark is testing's
+			{"ESC ESC " + m.name, esc + esc + mark, false},
+			{"ESC ESC " + m.name + " as the last bytes", "ab" + esc + esc + mark, false},
+			{"ESC ESC as the last bytes", "ab" + esc + esc, false},
+			{"ESC ESC ESC " + m.name, esc + esc + esc + mark, true},
+			{"ESC then another byte, then the mark", esc + "a" + mark, false},
+			{"ESC then another byte, then the pair", esc + "a" + pair, true},
+			{"a mark, then the pair", mark + pair, true},
+		} {
+			if got := escHidesMark(c.l); got != c.want {
+				t.Errorf("%s, %s: escHidesMark = %v, want %v", m.name, c.name, got, c.want)
+			}
+		}
+	}
+	// byRuns is the reading by runs of escHidesMark's question
+	byRuns := func(l string) bool {
+		for i := 0; i < len(l); {
+			if l[i] != execEscapeMarker {
+				i++
+				continue
+			}
+			j := i
+			for j < len(l) && l[j] == execEscapeMarker {
+				j++
+			}
+			if (j-i)%2 == 1 && j < len(l) && (l[j] == execErrorMarker[0] || l[j] == execVerdictMarker[0]) {
+				return true
+			}
+			i = j
+		}
+		return false
+	}
+	var lines []string
+	var grow func(string)
+	grow = func(l string) {
+		lines = append(lines, l)
+		if len(l) == 4 {
+			return
+		}
+		for _, b := range []byte{'a', execEscapeMarker, execErrorMarker[0], execVerdictMarker[0]} {
+			grow(l + string(b))
+		}
+	}
+	grow("")
+	for _, l := range lines {
+		if got, want := escHidesMark(l), byRuns(l); got != want {
+			t.Errorf("%q: escHidesMark = %v, the reading by runs %v", l, got, want)
+		}
+	}
+	if len(lines) != 341 {
+		t.Errorf("%d lines of up to 4 bytes over 4 bytes; want 341", len(lines))
 	}
 }
 

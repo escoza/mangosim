@@ -68,6 +68,15 @@ func TestLutimes(t *testing.T) {
 	}
 }
 
+// TestUtimes reaches the lutimes host stub, as dolthub/dolt's file.Touch
+// does: a nil tv sets "now".
+func TestUtimes(t *testing.T) {
+	p := t.TempDir()
+	if err := unix.Utimes(p, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestFionread(t *testing.T) {
 	if _, err := unix.IoctlGetInt(int(os.Stdin.Fd()), 0x541b); err != nil {
 		t.Fatal(err)
@@ -77,9 +86,10 @@ func TestFionread(t *testing.T) {
 
 // TestExecXsysStubs (xsys plan part D): under mangosim exec the emulated
 // Getrlimit, Setrlimit, Uname and terminal ioctls pass, and a test that
-// reaches a host stub (Kill, Statfs, Lutimes, a non-terminal ioctl) is
-// unsupported, with the reason naming the host's call, never a fail from an
-// in-guest error.
+// reaches a host stub (Kill, Statfs, Lutimes, Utimes, a non-terminal ioctl)
+// is unsupported, with the reason naming the host's call, never a fail from
+// an in-guest error. Utimes has no host import of its own and is named
+// lutimes.
 func TestExecXsysStubs(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds x/sys for wasip1")
@@ -125,6 +135,7 @@ func TestExecXsysStubs(t *testing.T) {
 		"TestKill":         rollUnsupported,
 		"TestStatfs":       rollUnsupported,
 		"TestLutimes":      rollUnsupported,
+		"TestUtimes":       rollUnsupported,
 		"TestFionread":     rollUnsupported,
 	} {
 		if got[name] != c {
@@ -135,6 +146,7 @@ func TestExecXsysStubs(t *testing.T) {
 		"TestKill":     "xsys: kill",
 		"TestStatfs":   "xsys: statfs",
 		"TestLutimes":  "xsys: lutimes",
+		"TestUtimes":   "xsys: lutimes",
 		"TestFionread": "xsys: ioctl 0x541b",
 	} {
 		if tt := testByName(rep, name); tt == nil || !strings.Contains(tt.Reason, call+" is not implemented") {

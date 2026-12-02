@@ -6,7 +6,7 @@
 0.057924359 net   conn=1 SYN arrived at n0:9000
 0.057924359 n0.0  accept conn=1 fd=5
 0.057924359 n0.0  | wrote ok
-0.066093728 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.065984211 net   conn=1 deliver 5B 4f9f2cab to n1.0
 1.000000000 n0.0  KILL
 1.000000000 n0.0  exit 137
 1.001000000 net   conn=1 RST to n1.0
@@ -37,7 +37,7 @@
 0.057924359 net   conn=1 SYN arrived at n0:9000
 0.057924359 n0.0  accept conn=1 fd=5
 0.057924359 n0.0  | wrote ok
-0.066093728 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.065984211 net   conn=1 deliver 5B 4f9f2cab to n1.0
 1.000000000 n0.0  KILL (power loss)
 1.000000000 n0.0  exit 137
 1.000000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/0, files 0
@@ -67,7 +67,7 @@
 0.057924359 net   conn=1 SYN arrived at n0:9000
 0.057924359 n0.0  accept conn=1 fd=5
 0.057924359 n0.0  | wrote ok
-0.066093728 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.065984211 net   conn=1 deliver 5B 4f9f2cab to n1.0
 1.000000000 n0.0  KILL
 1.000000000 n0.0  exit 137
 1.001000000 net   conn=1 RST to n1.0
@@ -104,7 +104,7 @@
 0.057924359 net   conn=1 SYN arrived at n0:9000
 0.057924359 n0.0  accept conn=1 fd=5
 0.057924359 n0.0  | wrote ok
-0.066093728 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.065984211 net   conn=1 deliver 5B 4f9f2cab to n1.0
 1.057924359 n0.0  exit 3
 1.058924359 net   conn=1 RST to n1.0
 1.258924359 n1.0  exit 0
@@ -132,7 +132,7 @@
 0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@57.924359ms
 0.057924359 net   conn=1 SYN arrived at n0:9000
 0.057924359 n0.0  accept conn=1 fd=5
-0.058169369 net   conn=1 deliver 4B 165df089 to n0.0
+0.058059852 net   conn=1 deliver 4B 165df089 to n0.0
 1.000000000 n0.0  KILL
 1.000000000 n0.0  exit 137
 1.001000000 net   conn=1 RST to n1.0
@@ -161,11 +161,11 @@
 0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@57.924359ms
 0.057924359 net   conn=1 SYN arrived at n0:9000
 0.057924359 n0.0  accept conn=1 fd=5
-0.066093728 net   conn=1 deliver 1B c40bf6cc to n1.0
-0.163423564 net   conn=1 deliver 1B c70bfb85 to n1.0
-0.366093728 n1.0  | FINAL read=ok "A" closed
-0.366093728 n1.0  exit 0
-0.368747308 net   conn=1 FIN to n0.0
+0.065984211 net   conn=1 deliver 1B c40bf6cc to n1.0
+0.161032845 net   conn=1 deliver 1B c70bfb85 to n1.0
+0.365984211 n1.0  | FINAL read=ok "A" closed
+0.365984211 n1.0  exit 0
+0.371483416 net   conn=1 FIN to n0.0
 0.657924359 n0.0  exit 0
 0.658924359 sim   quiescent: nothing left to do
 == close closeunread linux
@@ -190,12 +190,12 @@
 0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@57.924359ms
 0.057924359 net   conn=1 SYN arrived at n0:9000
 0.057924359 n0.0  accept conn=1 fd=5
-0.066093728 net   conn=1 deliver 5B 4f9f2cab to n1.0
-0.066093728 n1.0  | FINAL read=ok "hello" closed
-0.066093728 n1.0  exit 0
-0.071592933 net   conn=1 FIN to n0.0
+0.065984211 net   conn=1 deliver 5B 4f9f2cab to n1.0
+0.065984211 n1.0  | FINAL read=ok "hello" closed
+0.065984211 n1.0  exit 0
+0.069092697 net   conn=1 FIN to n0.0
 1.057924359 n0.0  exit 0
-1.067393340 sim   quiescent: nothing left to do
+1.060119553 sim   quiescent: nothing left to do
 == close writeafterclose linux
 0.000000000 n0.0  spawn
 0.000000000 n1.0  spawn

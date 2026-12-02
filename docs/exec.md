@@ -12,7 +12,7 @@ mangosim exec -h | -help | --help
 
 - `go test -exec 'mangosim exec'` is the usual form. `go test` builds each package's test binary and runs `mangosim exec <binary> <-test.* flags>` in the package directory. The binary must be a wasip1 build (`GOOS=wasip1 GOARCH=wasm`); `eval "$(mangosim env)"` sets that, mangosim's standard-library overlays, a compatibility `-modfile` and `-overlay`, `-mod=mod` and `-trimpath` in the shell.
 - Called directly, the first argument is the test binary and the rest are passed to it as test flags. `mangosim exec` has no flags of its own: `go test` passes none, so every option is an environment variable.
-- `-test.*` flags reach the binary, with the exceptions under [test selection](#test-selection). `-test.v` is always on in the guest (`-test.v=test2json` when `go test -json` asked for it).
+- `-test.*` flags reach the binary, with the exceptions under [test selection](#test-selection). `-test.v` is always on in the guest. A binary built with Go 1.27 or later runs with `-test.v=test2json`, so its testing marks `t.Error` and `t.Fatal` lines; mangosim prints that output in the layout plain `go test -v` prints, and prints the framed lines as written only for `go test -json`. A binary built with Go 1.25 or 1.26 runs with `-test.v=true`, or `-test.v=test2json` when `go test -json` asked for it. The printed layout differs from native `go test -v` in two cases. A test that dies before its own verdict (the memory cap, a runtime `fatal error`, a timeout) also shows the verdicts of the subtests that finished, at the end of its output, indented as plain `go test -v` indents them. A raw stdout print (not `t.Log`) that starts with four spaces, printed between a subtest's return and the parent's next log line, can move one `=== NAME` line up by a few lines. `go test -json` prints the stream untouched.
 - With no arguments it prints its help to stderr and exits 2. `-h`, `-help` or `--help` as the first argument prints the help to stdout and exits 0.
 - `mangosim check ./...` (experimental) builds the test binaries for the simulator first and tells a mangosim limit from a compile error ([compatibility](compatibility.md#when-the-build-fails)); when it exits 0, `go test` reuses its build.
 
@@ -88,9 +88,9 @@ Exit code 1. The lines are described under [terminal output](#terminal-output).
 
 ### The guest's disk and environment
 
-- **Disk.** A snapshot of the package directory, taken once at start, mounted at the directory's real path, or at `/mangosim/pkg` for a `-trimpath` binary. Symlinks inside it are copied as what they point to; one that leads outside the directory, into its `.git`, `mangosim-out` or `.mangosim`, is broken or loops is left out, with a warning on stderr. `.git`, `mangosim-out` and `.mangosim` directories are not copied. A package directory over 256 MiB is refused (exit 2).
+- **Disk.** A snapshot of the package directory, taken once at start, mounted at the directory's real path, or at `/mangosim/pkg` for a `-trimpath` binary. Symlinks inside it are copied as what they point to. A symlink is left out, with a warning on stderr, if it leads outside the directory or into its `.git`, `mangosim-out` or `.mangosim`, if it is broken or loops, if its target is not a regular file or a directory, if `Stat` on the target fails, or if the directory holding the symlink cannot be resolved. `.git`, `mangosim-out` and `.mangosim` directories are not copied. A package directory over 256 MiB is refused (exit 2).
 - Beside the snapshot: an empty `/tmp`, `/etc/hosts` (`localhost` for 127.0.0.1 and ::1), and the time zone database (see `ZONEINFO` under [other variables read](#other-variables-read)), mounted at `<GOROOT>/lib/time/zoneinfo.zip`, or at `/mangosim/zoneinfo.zip` for a `-trimpath` binary.
-- **Environment.** Exactly `PWD` (the package directory as the guest sees it) and `TMPDIR=/tmp`, plus `ZONEINFO` for a `-trimpath` binary. The caller's shell environment does not reach the guest.
+- **Environment.** Exactly `PWD` (the package directory as the guest sees it) and `TMPDIR=/tmp`, plus `ZONEINFO` for a `-trimpath` binary with a time zone database mounted. The caller's shell environment does not reach the guest.
 - **Processes.** In a binary built with the standard-library `exec` set, `os/exec` starts a child guest of the same node (same disk and address, own pipes, exit code, `Wait` and `Kill`). The test binary is `argv[0]` (`/mangosim/self.wasm`), so `exec.Command(os.Args[0], "-test.run=TestHelperProcess")` works.
 - **Network.** In a binary built with the standard-library `net` set, Go's TCP goes through the simulated network (the report's `net:` line says `simnet`); otherwise Go's in-guest fake network is used and network faults do not reach it (`in-guest fake, no faults`).
 - A binary built without `-trimpath` gets a warning on stderr: its traces hold the checkout's path and differ between checkouts.
@@ -102,7 +102,7 @@ Exit code 1. The lines are described under [terminal output](#terminal-output).
 | profile | stable | what it injects |
 |---|---|---|
 | `none` | yes | nothing (the default) |
-| `disk` | yes | per disk operation: EIO on 1% of reads of data not in the page cache, ENOSPC on 0.5% of writes, growing truncates and creates (a failed write lands a seeded prefix), 2 ms mean fsync latency. Never on the package files, which are cached. No power loss or torn writes |
+| `disk` | yes | per disk operation: EIO on 1% of reads of data not in the page cache, ENOSPC on 0.5% of the writes and fallocates that need a new block, the mkdirs, creates and renames (a growing truncate never takes it; a failed write lands a seeded prefix), 2 ms mean fsync latency. Never on the package files, which are cached. No power loss or torn writes |
 | `net` | yes | per TCP segment on simulated sockets: 1-10 ms latency, 5% delayed 80 ms more, 5% dropped and held until the 200 ms retransmit, 0.5% reset, 0.2% lost (reset after the retransmit timeout) |
 | `all` | yes | `disk` and `net` |
 | `default` | experimental | the same as `all` |
@@ -151,6 +151,8 @@ These may change or be removed in any 0.x release. `mangosim exec -h` lists them
 | `MANGOSIM_OP_LAT` | duration >= 0 | `0` (off) | mean virtual time of one metadata disk call (open, stat, readdir, truncate, rename, unlink, mkdir). Recorded | refused |
 | `MANGOSIM_SPIN_YIELD` | duration from 0 to 1s | `0` (off) | after every 1024 host calls without a real block, the test blocks for this much virtual time, so a loop of non-blocking calls cannot freeze the clock. Recorded | refused |
 | `MANGOSIM_WHOLE` | `1` | unset | runs the whole binary once per seed with the flags as given, instead of each test ([test selection](#test-selection)) | off |
+| `MANGOSIM_CACHE` | a directory, `off` | `<user cache dir>/mangosim/wazero` | the compile cache, the same setting `sim.Run` reads: the guest's compiled code is kept there across processes, so a `go test -exec` process after the first skips the multi-second compile. Entries older than 7 days are removed, at most once a day. Not recorded | `off`: every process compiles in memory. A directory that cannot be opened, or whose entry for this binary fails to load, is reported once on stderr and that process compiles in memory |
+| `MANGOSIM_CACHE_MAX` | a byte count of 1 or more | `2147483648` (2 GiB) | the size cap of the compile cache per wazero version: in the same once-a-day trim, after the 7-day age rule, the oldest entries (by mtime, then name) go until the rest fit; the newest entry always stays. Not recorded | `0`, a negative or a malformed value is an error (exit 2) |
 
 ## Other variables read
 
@@ -172,12 +174,12 @@ Warnings and refusals go to stderr, each line starting `mangosim exec:`. Everyth
 2. `mangosim exec: <package>: <n> tests x seeds <a:b> (faults <profile>): <count> <roll-up>, ...`, with the roll-up counts in name order.
 3. `mangosim exec: hint: ...`, when a failure looks like a binary built without the `exec` set.
 4. Under a fault profile: `mangosim exec: faults: <k> of <n> tests had no fault injected at any seed (their passes say nothing about faults)`.
-5. For each test that is not `stable-pass`: `mangosim exec:   <roll-up> <test> failing seeds [<seeds>]: <reason>` (the first 10 seeds, then `... (<count>)`), then `mangosim exec:     replay: <command>` when a trace was written. For a test with a `fault-fail` seed, three lines for the first such seed: `seed <n> fault plan <path> (<kinds>)`, `plan replay: <command>` and `shrink: mangosim shrink -exec <trace>`.
+5. For each test that is not `stable-pass`, and for a `stable-pass` test that read an emulated table: `mangosim exec:   <roll-up> <test> failing seeds [<seeds>]: <reason>` (the first 10 seeds, then `... (<count>)`). Under the row of a test that read an emulated table ([resource limits and uname](#limits-of-exec-mode)), `mangosim exec:     note: emulated <tables> (fixed values; see <docs link>)`, for example `note: emulated rlimit, uname`; then `mangosim exec:     replay: <command>` when a trace was written. For a test with a `fault-fail` seed, three lines for the first such seed: `seed <n> fault plan <path> (<kinds>)`, `plan replay: <command>` and `shrink: mangosim shrink -exec <trace>`.
 6. `mangosim exec: unsupported: <count>`, with up to 20 test names.
 7. `mangosim exec: report <dir>/report.md`.
 8. The verdict: `PASS` at exit 0, `FAIL` at exit 1 or 2, and at exit 3 `mangosim exec: <package>: NO VERDICT (exit 3): 0 failed, <counts>; see <docs link>`, naming per test the class to fix first and no excused class ([troubleshooting](troubleshooting.md#unsupported-call)).
 
-The `replay:` command is `mangosim replay <trace>`. The `plan replay:` command is a full `cd <package dir> && MANGOSIM_PLAN=... mangosim exec ...` line that sets every recorded setting the plan file does not carry (`MANGOSIM_TIMEOUT`, `MANGOSIM_VIRTUAL_LIMIT`, `MANGOSIM_WATCHDOG`, the clock, latency and spin-yield settings, and `MANGOSIM_WHOLE=1` for a whole-binary run), so it runs the recorded configuration in a shell with no `MANGOSIM_` variable set.
+The `replay:` command is `mangosim replay <trace>`. The `plan replay:` command is a full `cd <package dir> && MANGOSIM_PLAN=... mangosim exec ...` line that sets every recorded setting the plan file does not carry (`MANGOSIM_TIMEOUT`, `MANGOSIM_VIRTUAL_LIMIT`, `MANGOSIM_WATCHDOG`, the clock, latency and spin-yield settings, and `MANGOSIM_WHOLE=1` for a whole-binary run), so it runs the recorded configuration in a shell with no `MANGOSIM_` variable set. It also sets `ZONEINFO=<path>` (the absolute path, shell-quoted) to the time zone database the run mounted, whenever the run mounted one, so the line reproduces in any shell whatever its `$ZONEINFO` or `$GOROOT`; the `mangosim shrink -exec` replay line does the same. A run that mounted no database names none.
 
 Under `go test -exec`, the exit code does not reach the shell as it is: any non-zero code makes `go test` print `FAIL` for the package and exit 1. The exact code is in the `report.md` header line and `report.json`.
 
@@ -204,9 +206,9 @@ Retention: each run of a package rewrites `report.md` and `report.json`. Nothing
 
 Top level: `package`, `dir`, `guest_sha256`, `mount_sha256` (the disk snapshot), `guest_dir` (`-trimpath` binaries), `zoneinfo_sha256`, `host`, `seeds`, `faults`, `timeout`, `unsupported` (why no test ran), `net`, `std_sets`, `sched`, `compat`, `compat_stale`, `hint`, `counts` (roll-up and count pairs), `tests`, `exit`.
 
-`tests[]`: `name`, `rollup`, `reason`, `tag` (`fault-surfaced`), `failing_seeds` (the `fail` and `fault-fail` seeds), `replay`, `seeds`.
+`tests[]`: `name`, `rollup`, `reason`, `tag` (`fault-surfaced`), `failing_seeds` (the `fail` and `fault-fail` seeds), `replay`, `seeds`, `emulated` (the fixed tables any seed's guest read: `rlimit`, `uname`; sorted, each once; left out when none).
 
-`tests[].seeds[]`, one per seed: `test`, `seed`, `class`, `reason`, `skipped` (the test called `t.Skip`), `virtual_ns`, `wall_ns`, `trace_sha256` (the trace body's hash, for passing seeds too), `trace`, `replay`, `fault_plan`, `faults_injected`, `net`, `fault_kinds`, `baseline` (the class of the faults-off re-run), `tag`, `plan_replay`. Empty fields are left out.
+`tests[].seeds[]`, one per seed: `test`, `seed`, `class`, `reason`, `skipped` (the test called `t.Skip`), `virtual_ns`, `wall_ns`, `trace_sha256` (the trace body's hash, for passing seeds too), `trace`, `replay`, `fault_plan`, `faults_injected`, `net`, `fault_kinds`, `baseline` (the class of the faults-off re-run), `tag`, `plan_replay`, `emulated` (the fixed tables this seed's guest read). Empty fields are left out.
 
 ## Classes
 
@@ -223,7 +225,7 @@ Each (test, seed) gets one class:
 | `unsupported` | the host ended the guest on a call it does not implement (such as `os.Symlink`), or on an attempt to run a program that is not a wasm module (`unsupported(exec: <path>)`), or a dial outside the simulation (`net: dial 8.8.8.8:53`) in a binary with the `net` set, before any failure output |
 | `internal` | the simulator itself failed (a panic in a host call, a module that would not start). It says nothing about the test |
 
-On the memory cap: under `go test -json` only `t.Error` and `t.Fatal` lines count as failure output. Plain and `-v` output do not mark them, so there any test log line before the cap counts as failure output, and the seed is `fail`.
+On the memory cap: for a test binary built with Go 1.27 or later, with or without `go test -json`, only `t.Error` and `t.Fatal` lines count as failure output, and a subtest's `--- FAIL` counts even when it printed no message. A binary built with Go 1.25 or 1.26 marks no `t.Error` line, so there any test log line before the cap counts as failure output, and the seed is `fail`; so does the replay of a trace recorded by mangosim 0.1.x, which ran the guest with `-test.v=true`. The same holds when a line has an escape byte right before one of testing's `-json` marks: a test that prints a bare ESC, or logs a ^O or ^V byte, may hide a mark.
 
 ### Roll-up per test
 
@@ -281,13 +283,13 @@ For a `-trimpath` binary, replay looks for the package in the module around the 
 ## Guarantees
 
 - **Same inputs, same trace.** The same test binary, test, seed and recorded settings, on the same disk snapshot and time zone database, give a byte-identical trace and the same class, in any process.
-- **Parallelism, by construction.** `MANGOSIM_J` sets how many tests run at once; each test runs in its own simulator, so `MANGOSIM_J` is not an input to a trace. No test yet compares runs at two `MANGOSIM_J` values.
+- **Parallelism, by construction.** `MANGOSIM_J` sets how many guests run at once; each runs in its own simulator, so `MANGOSIM_J` is not an input to a trace. No test yet compares runs at two `MANGOSIM_J` values.
 - **Across checkouts and machines.** A `-trimpath` binary (what `mangosim env` builds) gives the same trace hash for the same test and seed from any checkout path or machine with the same toolchain and host version.
 - **Replay.** A recorded trace replays to an identical trace, from the checkout it was recorded in or another one holding the same package files, or the replay says it differs or refuses. A replay never reads the current shell's settings.
 - **Plan replay.** A `plan replay:` line reproduces the recorded fault-fail run identically.
 - **Exit code.** Only `stable-pass` (or an explicitly excused class) exits 0; a class the runner does not know counts as `inconclusive`.
 - **Refusals come first.** A refused setting or flag stops the run before any test runs and before anything is written under `MANGOSIM_OUT`.
-- **Unset faults leave traces alone.** With `MANGOSIM_FAULT_RATE` and `MANGOSIM_FAULTS_MIN` unset, the trace is exactly that of a run without them.
+- **Unset faults leave traces alone.** With `MANGOSIM_FAULT_RATE` and `MANGOSIM_FAULTS_MIN` unset, a run gives each (test, seed) the same trace as the same seed under plain `mangosim exec`, a run without the two settings: unset, they scale no probability, force no fault, and add nothing to the plan's arguments or the trace header. `TestExecFaultsUnsetUnchanged` guards it with the fault fixtures' trace hashes.
 
 ## Not guaranteed
 
@@ -307,6 +309,7 @@ The limits of the platform (one thread, no cgo, busy loops, wasip1 library gaps)
 - **File modes.** The snapshot has no permission bits: `os.Stat` of a package file reports `-rw-------`, so a check for execute bits fails on every seed.
 - **Processes.** `os/exec` runs only a wasm child of the same node, such as the test's own binary as a helper process. A program on the simulated disk that is not a wasm module is `unsupported(exec: <path>)`; a name not on the disk (`go`, `bash`) fails with `executable file not found in $PATH` ([troubleshooting](troubleshooting.md#exec)). A binary built without the `exec` set fails inside `os/exec` and the seed is `fail`.
 - **Test flags.** Each top-level test runs on its own, so `-bench` with a non-empty pattern and a `-run` whose top-level `|` alternatives contain a `/` are refused; `MANGOSIM_WHOLE=1` runs them as given.
-- **Environment.** The guest gets only `PWD`, `TMPDIR` and, for a `-trimpath` binary, `ZONEINFO`. `$HOME` is unset, so `os.UserCacheDir()` and `os.UserHomeDir()` return an error. `os.Executable` is not implemented on wasip1, so a test that skips when it fails is `inconclusive`.
+- **Environment.** The guest gets only `PWD`, `TMPDIR` and, for a `-trimpath` binary with a time zone database mounted, `ZONEINFO`. `$HOME` is unset, so `os.UserCacheDir()` and `os.UserHomeDir()` return an error. `os.Executable` is not implemented on wasip1, so a test that skips when it fails is `inconclusive`.
 - **Time.** `time.Sleep` returns exactly on its deadline, where natively it overshoots a little, so a test that compares times at an exact boundary can pass natively and fail on every seed. Virtual time is frozen while a node runs, so a test that starts very many goroutines that each `time.Sleep` keeps every one alive, which can grow the heap until the Go runtime crashes ([troubleshooting](troubleshooting.md#a-test-with-many-sleeping-goroutines-dies-with-invalid-runtime-symbol-table)).
 - **Memory.** Each guest's linear memory is at most 4 GiB (wasm32). `mangosim exec` sets no memory cap of its own; `MANGOSIM_J` guests share the machine's memory.
+- **Resource limits and uname.** `unix.Getrlimit`, `unix.Setrlimit` and `unix.Uname` (what `golang.org/x/sys/unix` compiles to through the compat overlay) do not reach the machine: the host answers them from fixed tables with what a Go program sees on a stock Linux machine (`RLIMIT_NOFILE` 1<<20 soft and hard, an 8 MiB stack, the rest as in `host/MMAP.md`; `Linux`, release `6.8.0-mangosim`, machine `x86_64`), and enforces no limit: an open past a set `RLIMIT_NOFILE` succeeds. The summary notes each test that read one (`note: emulated rlimit` or `uname`), and `report.json` lists the tables per test and per seed (`emulated`). A `Setrlimit` the host answers from those limits counts (accepted, or `EPERM` for raising `Max`); one it rejects on the call's own words (a resource outside the table, a `Cur` above `Max`) reads none.

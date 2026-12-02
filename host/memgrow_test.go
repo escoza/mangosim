@@ -96,7 +96,9 @@ func TestMemCapDefaultBound(t *testing.T) {
 }
 
 // memhogStripped is testdata/memhog built with -ldflags=-s: no name
-// section, so Fast cannot run it (CanFast false), like a go test binary.
+// section, like a go test binary. Fast finds its functions in the Go
+// function table (CanFast true); the rows that take it run it with Fast off,
+// the reference path.
 func memhogStripped(t *testing.T) []byte {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "s.wasm")
@@ -113,8 +115,8 @@ func memhogStripped(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if CanFast(b) {
-		t.Fatal("the stripped memhog still has a name section")
+	if n := len(moduleTable(t, b).info.funcIdx); n != 0 || !DefaultCompiler().CanFast(b) {
+		t.Fatalf("the stripped memhog names %d functions; CanFast %v", n, DefaultCompiler().CanFast(b))
 	}
 	return b
 }

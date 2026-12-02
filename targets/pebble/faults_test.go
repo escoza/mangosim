@@ -66,9 +66,12 @@ func TestReplayDeterministic(t *testing.T) {
 
 // The registered arms (-fs ext4, the target default, and -fs xfs) with the
 // target's faults are clean and live on a few seeds, with power losses.
+// Seeds 1 and 3 (2 and 3 before stream layout 2, where seed 2 has no power
+// loss on either arm): the lowest two of 1-12 clean with a power loss on
+// both arms (job streams3r3-s1).
 func TestRegisteredFSArmsClean(t *testing.T) {
 	for _, name := range []string{"ext4", "xfs"} {
-		for _, seed := range []uint64{2, 3} {
+		for _, seed := range []uint64{1, 3} {
 			out, r := run(t, seed, arm(t, name))
 			if out.Bad() || !r.OK() || len(r.Warnings) != 0 || r.Stats.Acked == 0 {
 				t.Fatalf("%s seed %d: %s %v", name, seed, r.Summary(), r.Violations)
@@ -84,12 +87,13 @@ func TestRegisteredFSArmsClean(t *testing.T) {
 	}
 }
 
-// Pre-flight ext4 seed 10: an injected EIO ends the server in pebble's
-// deliberate fail-stop, no later kill restarts it, and the dump never runs.
-// The adapter checker says inconclusive (not a violation) and names the
-// cause; the kit sees the named harness ack.
+// Ext4 seed 19 (pre-flight seed 10 before stream layout 2; the lowest of
+// 1-60 that shows it, job streams3r3-s1): an injected EIO ends the server in
+// pebble's deliberate fail-stop, no later kill restarts it, and the dump
+// never runs. The adapter checker says inconclusive (not a violation) and
+// names the cause; the kit sees the named harness ack.
 func TestFailStopUnreadInconclusive(t *testing.T) {
-	out, r := run(t, 10, arm(t, "ext4"))
+	out, r := run(t, 19, arm(t, "ext4"))
 	if !r.OK() || !slices.ContainsFunc(r.Warnings, func(w string) bool { return strings.Contains(w, "fail-stopped") }) || r.Stats.FailStops == 0 {
 		t.Fatalf("want inconclusive fail-stop: %s %v %v", r.Summary(), r.Violations, r.Warnings)
 	}

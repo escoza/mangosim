@@ -1,7 +1,7 @@
 exit 2
 --- stdout
 --- stderr
-Usage of bench:
+usage: mangosim bench [-only raft,kv,net,cpu] [-j N] [-raft-seeds N] [-kv-seeds N] [-src DIR] [-cache DIR] [-prof] [-guestprof 1ms]
   -cache string
     	persistent wazero compilation cache dir
   -fastpath

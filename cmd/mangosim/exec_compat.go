@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"go.escoza.com/mangosim/compat"
+	"go.escoza.com/mangosim/host"
 )
 
 // execStaleWarning is what mangosim exec prints on stderr (and the report
@@ -73,6 +74,36 @@ func wasmBuildInfo(wasm []byte) (*debug.BuildInfo, bool) {
 			return bi, true
 		}
 	}
+}
+
+// errMarks says whether a guest's testing package marks a t.Error or t.Fatal
+// line with ^O under -test.v=test2json (scanVerdict). It is a named type so a
+// classify caller passes guestErrMarks (or a test's withErrMarks), and a
+// missing argument does not compile.
+type errMarks bool
+
+// errMarksFunc is a function only testing packages that write ^O have: Go
+// 1.27.0 added testing's escapeMarkers with markErrBegin (go1.26.11's testing
+// has neither). cmd/go leaves the Go version out of the build info a wasm
+// carries (wasmBuildInfo's GoVersion is ""), so the function table is the
+// guest's toolchain signal.
+const errMarksFunc = "testing.escapeMarkers"
+
+// guestErrMarks is errMarks of the test binary wasm: its Go function table
+// (host.FuncTableNames) names errMarksFunc. No table, a read error or no
+// match is false: classify then reads any test log line before the memory
+// cap as a failure, which fails closed.
+func guestErrMarks(wasm []byte) errMarks {
+	names, err := host.FuncTableNames(wasm)
+	if err != nil {
+		return false
+	}
+	for _, n := range names {
+		if n == errMarksFunc {
+			return true
+		}
+	}
+	return false
 }
 
 // compatReplace is where a test binary's build found the modules compat

@@ -18,6 +18,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,7 +42,7 @@ func preflipTrace(t *testing.T, name string) (host.Header, []byte) {
 	if err != nil {
 		t.Fatalf("read the pre-flip fixture %s (record it per testdata/preflip/README.md): %v", name, err)
 	}
-	h, body, err := host.ParseTraceFile(raw)
+	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatalf("parse the pre-flip fixture %s: %v", name, err)
 	}
@@ -109,7 +110,7 @@ func preflipExecRun(t *testing.T, name, dir string) *execRun {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := loadExecRun(filepath.Join("testdata", "preflip", name), execHeaderForReplay(t, want, wasm, filepath.Join(testWd, dir)), wasmPath)
+	x, err := loadExecRun(filepath.Join("testdata", "preflip", name), execHeaderForReplay(t, want, wasm, filepath.Join(testWd, dir)), wasmPath, io.Discard)
 	if err != nil {
 		t.Fatalf("loadExecRun of the fixture (the header path replayExec and shrink -exec share): %v", err)
 	}
@@ -172,8 +173,8 @@ func preflipFsyncErrCounts(t *testing.T, body []byte) (n2, n1 int) {
 // prints for an identical run that is INCONCLUSIVE.
 const preflipInconclusiveTail = ", and the run is INCONCLUSIVE: a check could not decide, so this is not a pass (exit 1)"
 
-// wantNoAckedOpReplay checks the verdict of a replay of raft.txt (seed 14)
-// or fork.txt (seed 114). Every op of both runs failed or timed out
+// wantNoAckedOpReplay checks the verdict of a replay of raft.txt (seed 24)
+// or fork.txt (seed 112). Every op of both runs failed or timed out
 // (ok_w=0 ok_r=0), and both stop at 12s, before the guest asks for the
 // logs, so the one reason is checker.NoAckedOp (checker SPEC.md
 // invariant 22): exit 1 as INCONCLUSIVE, never a pass. The reason and the
@@ -329,7 +330,7 @@ func TestPreflipExecNone(t *testing.T) {
 }
 
 // TestPreflipShrinkExec is the shrink -exec site: shrinkExecCmd
-// (exec_shrink.go:197) parses the trace through host.ParseTraceFile and
+// (exec_shrink.go:197) parses the trace through host.ReadTraceFile and
 // fails closed on a trace it cannot shrink — a non-exec trace, or one with
 // no fault plan — before it re-runs anything; and the exec fixture itself
 // loads through the same loadExecRun the shrink calls, with the profile and

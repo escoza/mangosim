@@ -56,10 +56,16 @@ func reportGit(args ...string) (string, error) {
 // -buildvcs=false release build, "" when there is no build info) and the
 // platform. install_version comes from the recorded host, not from this
 // (reportParse).
-func reportTool() viewer.ReportTool {
+func reportTool() viewer.ReportTool { return reportToolOf(debug.ReadBuildInfo()) }
+
+// reportToolOf is the module version Go stamped on a binary, the Go version
+// it was built with and its platform, as the build info debug.ReadBuildInfo
+// returned for it says (ok false: it has none). reportTool is this binary's;
+// `mangosim version` (versionLine) prints all three.
+func reportToolOf(bi *debug.BuildInfo, ok bool) viewer.ReportTool {
 	t := viewer.ReportTool{OS: runtime.GOOS, Arch: runtime.GOARCH}
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		t.ModuleVersion = bi.Main.Version
+	if ok {
+		t.ModuleVersion, t.Go = bi.Main.Version, bi.GoVersion
 	}
 	return t
 }
@@ -236,7 +242,7 @@ func reportParse(args []string, deps reportDeps, stderr io.Writer) (*reportPlan,
 	if err != nil {
 		return nil, err
 	}
-	if p.h, p.body, err = parseTraceChecked(raw); err != nil {
+	if p.h, p.body, err = parseTraceChecked(raw, host.TraceForRerun); err != nil { // report replays the run
 		return nil, fmt.Errorf("%s: %w", p.tracePath, err)
 	}
 	if err := reportKindErr(p.h.Target); err != nil {
@@ -434,11 +440,11 @@ func reportWrite(p *reportPlan, tmp string, deps reportDeps, stdout, stderr io.W
 	if r, _ := replayExecExit(oc.Class); r != 1 {
 		return 0, fmt.Errorf("the bundle check exited 1 with class %q, not a failing class", oc.Class)
 	}
-	doc.Class, doc.Reason, doc.Output = oc.Class, oc.Reason, cutOutput(oc.Out)
+	doc.Class, doc.Reason, doc.Output = oc.Class, oc.Reason, cutOutput(oc.Out.plain())
 	if err := writeBundle(tmp, &doc, map[bundleRole][]byte{}); err != nil {
 		return 0, err
 	}
-	if _, err := loadBundle(tmp); err != nil {
+	if _, err := loadBundle(tmp, host.TraceForRerun); err != nil { // the bundle report just wrote, whose replay is its check
 		return 0, err
 	}
 	return 1, nil

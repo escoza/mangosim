@@ -427,6 +427,9 @@ func TestCheckNet(t *testing.T) {
 		{NetConfig{PartitionDrops: true, PartDropGiveUp: time.Second}, true},
 		{NetConfig{PartitionDrops: true, PartDropGiveUp: -time.Second}, false},
 		{NetConfig{PartDropGiveUp: time.Second}, false},
+		{NetConfig{RTO: time.Nanosecond}, true},
+		{NetConfig{RTO: -time.Nanosecond}, false},
+		{NetConfig{PartitionDrops: true, RTO: -time.Nanosecond}, false},
 	} {
 		if err := checkNet(c.nc); (err == nil) != c.ok {
 			t.Errorf("checkNet(%+v) = %v, want ok %v", c.nc, err, c.ok)

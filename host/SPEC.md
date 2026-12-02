@@ -32,9 +32,9 @@ Entry points: `Config` (`config.go`), `Result` (`sim.go`), `Run(wasm, cfg)`
 what can change the trace of a run that finishes — and `Harness`
 (`harness.go`), bounds, observation and engine speed. Trace header: `Header`,
 `NewHeader` (`header.go:187`),
-`NewForkHeader` (`:118`), `HostVersion` (`:132`), `ParseTraceFile` (`:227`), and the methods
-`Header.DiskModel` (`:197`), `Diff` (`:245`), `DiffSplit` (`:272`) and
-`HostChange` (`:301`).
+`NewForkHeader` (`:118`), `HostVersion` (`:132`), `ReadTraceFile` (`:427`), and the methods
+`Header.DiskModel` (`:363`), `Header.CheckStreams` (`:245`), `Diff` (`:476`), `DiffSplit` (`:503`) and
+`HostChange` (`:532`).
 
 Files, by responsibility:
 
@@ -94,13 +94,36 @@ Files, by responsibility:
    (fastpath/SPEC.md invariant 2; `TestSpinYieldFastpathSameTrace`).
    Tests: `spinyield_test.go`.
 2. **Every generator has its own registered stream.** One stream can serve
-   several draw sites; `netStream` serves every per-message draw. Each PCG is
+   several draw sites; `netStream` serves the message delays (latency jitter
+   and the slow coin), each per-operation network coin has its own (14 to 19:
+   the TCP drop, loss and reset coins, the UDP loss, reorder and dup coins;
+   each draws only while its probability is above 0), and the fault plan has
+   two of its own: `faultPlanStream` (12) for the timed plan
+   (`planRandom`, `GeneratePlan`; a plan run draws nothing from it) and
+   `legacyPlanStream` (13) for the kv harness's random partitions and kills
+   (`planFaults`). Each PCG is
    `rand.NewPCG(key, stream)` with the stream from `streams.go`. Two consumers
    on one (key, stream) pair would draw the same numbers and change traces
    silently, so the registry is checked: `TestStreamsDisjoint`,
    `TestStreamLiterals` (call sites), `TestStreamChecksCatchMutations`, and
    `TestStreamsGolden` pins the values. A new draw takes a new stream in
    `streams.go`, whose const block (`streams.go:26-42`) is the list of current keys.
+   `StreamLayout` (`streams.go`) names the whole table of consumers: 1, the
+   layout of every 0.1.x release (the plan drew from `netStream`), 2 when the
+   plan moved to streams 12 and 13, 3 since the network coins moved to
+   streams 14 to 19. A change that moves a draw from one stream
+   to another bumps it; a new consumer on a stream of its own moves no other
+   draw and does not. `TestStreamsGolden` pins the value,
+   `TestStreamLayoutGolden` pins trace hashes per layout
+   (`testdata/streamlayout/<N>.txt`, never rewritten), and
+   `TestNoPlanDrawKeepsLayout1` holds layout 2's promise: a run with no plan
+   draw and every coin probability 0 is its layout 1 run byte for byte.
+   `TestCoinOffKeepsDelays` (`coinstreams_test.go`) holds layout 3's: a run
+   with every coin probability 0 is its layout 2 run, and a coin turned on
+   leaves the run as it was up to the coin's first fault. `TestPlanDrawLeavesNetStream`,
+   `TestFaultCountPrefix`, `TestFaultsOffKeepsDelays` and
+   `TestRemoveOneFaultKeepsDelays` (`planstreams_test.go`) hold that planning
+   moves no other stream.
 3. **A trace says which build wrote it, and a replay compares.** The header
    holds the guest sha256, host revision, Go version, seed and args
    (`header.go:22-86`), and the run's disk model in `disk`
@@ -109,7 +132,7 @@ Files, by responsibility:
    `DiskModel` (`:197`) reads an absent field as `disk.Strict`, never
    `disk.DefaultModel`: a replay seeds that model and then applies the
    recorded args (the plan's, then the trace's), so a model flag recorded
-   there wins, as it did in the run. `ParseTraceFile` refuses a header whose
+   there wins, as it did in the run. `ReadTraceFile` refuses a header whose
    `disk` is not a model name (`:227-240`, fail closed). `DiffSplit` makes a
    different guest, fork or recorded disk model a hard difference (replay is
    meaningless) and a different host or Go a soft one (replay may go on and
@@ -130,16 +153,60 @@ Files, by responsibility:
    key is absent at version 1 (`Header.Version`); `Marshal` writes the
    highest `since` of the hard keys the header uses (`headerKeys`, one row
    per JSON key) and nothing at 1, so a version 1 header keeps its bytes.
-   `ParseTraceFile` calls `CheckTraceVersion` right after the prefix check,
+   `ReadTraceFile` calls `CheckTraceVersion` right after the prefix check,
    before the full decode and the disk model check: a header version above
-   `HeaderVersion`, or an embedded plan version above `PlanVersion`, is
-   "recorded by a newer mangosim" and names the recording host; a negative
-   header version is a bad header. `ParsePlan` reads `format` and `version`
-   loosely first and refuses a plan of this format above `PlanVersion` as
-   "written by a newer mangosim" before the strict decode, so a newer plan's
-   new keys are not reported as unknown fields. Tests:
-   `TestTraceVersionRows`, `TestPlanVersionRows`, `TestHeaderMarshalVersion`,
-   `TestHeaderVersionFunc`, `TestHeaderKeysTable`.
+   `HeaderVersion`, or an embedded plan version above `maxPlanVersion` (the
+   highest plan version this release reads), is "recorded by a newer
+   mangosim" and names the recording host; a negative header version is a
+   bad header. `ParsePlan` reads `format` and `version` loosely first and
+   refuses a plan of this format above `maxPlanVersion` as "written by a
+   newer mangosim" before the strict decode, so a newer plan's new keys are
+   not reported as unknown fields. Tests: `TestTraceVersionRows`,
+   `TestPlanVersionRows`, `TestHeaderMarshalVersion`, `TestHeaderVersionFunc`,
+   `TestHeaderKeysTable`, `TestPlanParseVersions`.
+
+   **A rerun refuses a trace of another stream layout; a view shows it.**
+   `streams` is the since-2 hard key (`Header.Streams`, `header.go:35`): the
+   random-stream layout the run drew with (`StreamLayout`), 1 for every
+   0.1.x release, in which the fault plan draws from `netStream` together
+   with the message delays, 2 for main between the two stream changes (the
+   plan on its own streams, never released), and 3 for this one. Absent or 0 reads as layout
+   1; every writer sets it (`NewHeader`, the exec writer), so every header
+   this release writes is version 2 (`TestHeaderMarshalVersion`).
+   `ReadTraceFile(b, use)` takes the use, a struct with one unexported field
+   (R1): outside package `host` the only uses are `TraceForRerun`,
+   `TraceForView` and the zero `TraceUse{}`, which `ReadTraceFile` refuses
+   with an error, so a caller cannot forge or forget the use
+   (`TestTraceUseConstructors`, R30, pins that nothing in `host` builds
+   another). `TraceForRerun` (a replay, a shrink, a resume, a report) runs
+   `Header.CheckStreams` after
+   the version and disk model checks and before the body check, and refuses
+   another layout with the release to replay it with; no flag goes ahead,
+   since the same seed gives another run at another layout. `TraceForView`
+   (serve, which shows a bundle and runs nothing) skips it. A negative
+   `streams` is a bad header for either use. `traceViewSites`
+   (`traceuse_test.go`) lists the sites that may name `TraceForView` and
+   `TestTraceHeadersDecodeChecked` (cmd/mangosim) the funcs that may read a
+   trace file. Tests: `TestTraceStreamsRows`, `TestTraceForViewSites`,
+   `TestTraceForViewSitesCatchMutations`, `TestTraceUseConstructors`,
+   `TestTraceUseConstructorsCatchMutations`. The embedded plan's version is
+   bounded by `maxPlanVersion` (`TestEmbeddedPlanBound`).
+   `ParsePlan` returns the plan, a `PlanNote` and the error. The note says
+   what a run of the plan here does and how to replay that run
+   (`PlanNoteV1`); it is "" except for a version 1 plan (`planNote`), so
+   this host, which writes version 3 and reads 1 to 3, notes every version 1
+   plan and nothing else: a version 2 plan is a recorded run too, and keeps
+   the SYN and FIN drops its seed drew, which its op faults do not decide
+   (`Arm.OpsVersion` below `ctlPlanVersion`, `armCtl`). Every caller keeps
+   the note and prints it before the plan runs. A record this host writes of
+   a run that replayed a plan (`opPlan` in cmd/mangosim, raftsim's
+   `-faultsout` file and trace header) carries `RecordVersion` of the plan's
+   version: the lowest version that replays the record to the run's trace
+   and is not version 1, whose replay would print the note about a record
+   this host wrote; so a version 1 plan's record is version 2, and a later
+   plan's is at its own version. Tests: `TestPlanNote`, `TestRecordVersion`,
+   `TestParsePlanNoteHandled`, `TestParsePlanNoteHandledCatchMutations`,
+   `TestArmCtlOldPlan`.
    The host field is `HostVersion()`, the first source that is set, in this
    order (`hostVersion`, `header.go:248`): the linked-in `BuildRev`; the vcs
    revision from the build info, `+dirty` when modified (a checkout build);
@@ -275,11 +342,26 @@ Files, by responsibility:
   `TestDialWriteDuringPowerOff`); a SYN retransmit is not sent once the
   client is closed or dead (`TestSYNStopsWithClient`) and is lost across a
   partition (`TestSYNRetransmitPartitioned`).
+- With `NetConfig.SYNReturn` (off by default; off keeps every trace: the
+  return cut is computed but never acted on, `TestSYNReturnOff`) a handshake needs the
+  return path (`synLost`, in every power-loss mode): a SYN, the first send included, whose SYN-ACK or closed-port RST would
+  cross a cut return path is lost (`SYN-ACK lost to partition`) and retried
+  on the SYN schedule, so connect and accept complete at the first send
+  that finds both directions open, or the connect gives up with ETIMEDOUT
+  (`TestSYNReturnCutCells`, `TestSYNReturnCutTimesOut`); data written
+  meanwhile waits (`TestSYNReturnCutDataWaits`). The powered-off test comes
+  first (`TestSYNReturnCutPoweredOffFirst`). `dial` refuses a closed port at
+  once only when neither direction is cut (`cutEither`,
+  `TestDialRefusalGuard`, `TestSYNReturnCutClosedPort`); the cut is read at
+  the SYN's arrival, `[From, To)` (`TestSYNReturnCutEdges`). No draw is added;
+  a trace changes only where a SYN or a refusal meets a cut return path.
 - `Config.Disk` with Torn off and a torn profile other than posix is refused by `Run` and `TakeSnapshot` before any side effect (`Config.check` calls `disk.Mode.Check`, which returns `disk.ErrTornProfileNeedsTorn`; `TestRunChecksDiskMode`). Torn off therefore always means no torn crashes; before this rule a non-posix profile silently turned them back on.
 - The seeded random faults pick their targets from `Servers` (0 = all nodes, default `Nodes`): `planFaults` draws each random partition on node `IntN(Servers)` and each random kill on node `1 + IntN(Servers-1)` (so nodes at or above `Servers`, e.g. a client node, are never faulted by them), and the `RandFaults` mix (`genFaults`) draws node `IntN(Servers)`. Rate-based disk and net faults (`Disk.EIOProb` and friends, `Net.DropProb` and friends) and explicit `Net.Partitions`, `Kills` and plan entries still hit any node. `Servers` outside `0..Nodes` is refused by `Run` and `GeneratePlan` before any side effect (`Config.check` and `GeneratePlan` call `checkFaults`; the draws would index nodes that do not exist, or panic on `IntN` of a negative; `TestCheckFaultsServersRange`), and `RandKills > 0` with no follower to kill (`Nodes < 2`, or `Servers < 2`) is refused the same way, before the kill draw could panic on `IntN(0)` (both checks run before the `Plan` early return because `planFaults` draws the legacy kills under a plan too; `TestRandKillsOneNodeIsAnErrorNotAPanic`, `TestCheckFaultsRandKillsServers`).
 - `NetConfig.PartitionDrops` off (the default) adds no event, draw or trace
   line (hashcheck). On, a dropped data segment (at send, or in flight at
-  arrival) is resent at drop+RTO (`partDrop`, `event.retx`; traced
+  arrival) is resent at drop+RTO, with `RTO` 0 read as Linux's floor
+  `tcpRTOMin` (`partDropRTO`: a zero RTO kept every resend at its drop
+  instant, a livelock; `TestPartDropZeroRTONoHang`) (`partDrop`, `event.retx`; traced
   `DROP ... (partition[, in flight])` then `resend <n>B nA->nB due <t> (RTO)`);
   the sender's later segments wait behind it. Each direction has one resend
   chain (`endpoint.retxAt`): a segment dropped while it runs joins it
@@ -332,9 +414,13 @@ Files, by responsibility:
   instead: the disk still crashes (`disk crash:` follows) and its remounted
   windows close (`closeRemountedWindows`), while the process state is left
   alone — no `exit` line, no child teardown, no supervisor event. A plain
-  kill of a down process stays a no-op (no line, nothing else). Tests:
+  kill of a down process stays a no-op (no line, nothing else). Each
+  `disk crash:` line, from either path, is one `Result.DiskCrashes`, the
+  run's count of disk crashes (metadata, never traced; `finish` sums the
+  disks' `Stats.Crashes`, which a fork inherits with its snapshot). Tests:
   `TestKillPowerLossDeadProcess*` (`powerloss_dead_test.go`),
   `TestKillPowerLossDeadProcessOtherNode` (`powerloss_dead_test.go`),
+  `TestResultDiskCrashes*` (`diskcrashes_test.go`),
   `TestFaultKindsCountDeadProcessPowerLoss` (`../shard`),
   `TestDeadPowerLossKeepsOneDownBand` (`../viewer`).
 
@@ -383,8 +469,10 @@ Files, by responsibility:
 
 - `Config`, `Result`, `Run`, `Warm`, `WatchdogError`, `ErrWatchdogClock`, `ErrWallLimit`
 - `HeaderVersion`, `HasTraceHeader`, `CheckTraceVersion`
-- `Header`, `NewHeader`, `NewForkHeader`, `HostVersion`, `ParseTraceFile`, `Header.DiskModel`, `ReplayHostWarning`,
+- `Header`, `NewHeader`, `NewForkHeader`, `HostVersion`, `ReadTraceFile`, `Header.DiskModel`, `Header.CheckStreams`, `ReplayHostWarning`,
   `ReplayHostIdentical`, `ReplayHostDiffers`
+- `TraceUse`, `TraceForRerun`, `TraceForView`
+- `PlanNote`, `PlanNoteV1`, `RecordVersion`
 - `FaultMix`, `ParseMix`
 - `LivenessSpec`, `ResolveLiveness`
 - `PowerLossMode`, `PowerLossReset`, `PowerLossSilent`, `ParsePowerLoss`

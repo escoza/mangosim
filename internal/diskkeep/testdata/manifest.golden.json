@@ -1,0 +1,87 @@
+{
+  "format": 1,
+  "target": "raft",
+  "seed": 7,
+  "trace_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "bound_bytes": 1073741824,
+  "captures": [
+    {
+      "dir": "crash-0001-n2",
+      "point": "power-loss",
+      "view": "durable",
+      "node": 2,
+      "node_name": "n2",
+      "virt_ns": 1000,
+      "files": [
+        {
+          "path": "db/1.log",
+          "size": 9,
+          "sha256": "5655766e0f7f28ec90d18117636cd9c0bf6e0ecfb366ef26ceb82a4f3597a3b6"
+        },
+        {
+          "path": "db/empty",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    },
+    {
+      "dir": "fail-n0",
+      "point": "error-line",
+      "view": "cache",
+      "node": 0,
+      "node_name": "test",
+      "virt_ns": 2000,
+      "line": 12,
+      "trigger": "error-mark",
+      "files": [
+        {
+          "path": "tmp/test.db",
+          "size": 2,
+          "sha256": "7bdc25d1694ef984782a16f6f1710c1c6bc83ba7a131b515baf532bea021d011"
+        }
+      ]
+    },
+    {
+      "dir": "hidden-n0",
+      "point": "error-line",
+      "view": "cache",
+      "node": 0,
+      "node_name": "test",
+      "virt_ns": 2100,
+      "line": 13,
+      "trigger": "hidden-mark",
+      "files": [
+        {
+          "path": "h",
+          "size": 1,
+          "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+        }
+      ]
+    },
+    {
+      "dir": "end-n0",
+      "point": "end",
+      "view": "cache",
+      "node": 0,
+      "node_name": "test",
+      "virt_ns": 3000,
+      "files": [
+        {
+          "path": "d/f",
+          "size": 3,
+          "sha256": "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc"
+        }
+      ]
+    },
+    {
+      "dir": "end-n1",
+      "point": "end",
+      "view": "cache",
+      "node": 1,
+      "node_name": "n1",
+      "virt_ns": 3000,
+      "files": []
+    }
+  ]
+}

@@ -49,9 +49,10 @@ func TestFaultsHonoursServers(t *testing.T) {
 	}
 	part := regexp.MustCompile(`plan partition \[(\d+)\]`)
 	kill := regexp.MustCompile(`plan kill n(\d+)`)
+	mod := host.Load(wasm)
 	n1 := 0
 	for seed := uint64(1); seed <= 10; seed++ {
-		r, _, _, err := s.runOne(wasm, seed)
+		r, _, _, err := s.runOne(mod, seed)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
@@ -92,6 +93,7 @@ func TestFaultsOneServerRuns(t *testing.T) {
 	wasm := buildTestGuest(t, "./testdata/replguest")
 	part := regexp.MustCompile(`plan partition \[(\d+)\]`)
 	kill := regexp.MustCompile(`plan kill n(\d+)`)
+	mod := host.Load(wasm)
 	parts := 0
 	for _, nodes := range []int{2, 3} {
 		s := Scenario{
@@ -100,7 +102,7 @@ func TestFaultsOneServerRuns(t *testing.T) {
 			Servers: 1,
 		}
 		for seed := uint64(1); seed <= 5; seed++ {
-			r, _, _, err := s.runOne(wasm, seed)
+			r, _, _, err := s.runOne(mod, seed)
 			if err != nil {
 				t.Fatalf("nodes=%d seed %d: %v", nodes, seed, err)
 			}
@@ -138,6 +140,7 @@ func TestFaultsKillCounts(t *testing.T) {
 		t.Skip("builds a wasm guest and runs it")
 	}
 	wasm := buildTestGuest(t, "./testdata/replguest")
+	mod := host.Load(wasm)
 	kill := regexp.MustCompile(`plan kill n(\d+)`)
 	part := regexp.MustCompile(`plan partition \[(\d+)\]`)
 	for _, tc := range []struct {
@@ -181,7 +184,7 @@ func TestFaultsKillCounts(t *testing.T) {
 			Timeout: 30 * time.Second, // a stuck seed fails fast instead of hanging the test
 			Servers: tc.servers, Tune: tc.tune,
 		}
-		r, _, _, err := s.runOne(wasm, 1)
+		r, _, _, err := s.runOne(mod, 1)
 		if tc.wantErr == "" {
 			if err != nil {
 				t.Errorf("%s: %v, want a clean run", tc.name, err)

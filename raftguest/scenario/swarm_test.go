@@ -299,7 +299,7 @@ func TestSwarmReplayFromArgs(t *testing.T) {
 		}
 		h := host.NewHeader(wasm, c.seed, args, a.Options.Model()) // the drawn model, as raftsim -trace
 		h.Swarm = choice
-		got, body, err := host.ParseTraceFile(h.Marshal(a.Result.Trace))
+		got, body, err := host.ReadTraceFile(h.Marshal(a.Result.Trace), host.TraceForView)
 		if err != nil || !bytes.Equal(body, a.Result.Trace) {
 			t.Fatalf("seed %d: header round trip: %v", c.seed, err)
 		}
@@ -338,7 +338,7 @@ func TestSwarmPlanRoundTrip(t *testing.T) {
 		if line := strings.Join(p.Args, " "); strings.Contains(line, "-swarm") || !strings.Contains(line, "-mix partition=") {
 			t.Fatalf("plan args %q", line)
 		}
-		q, err := host.ParsePlan(p.Marshal())
+		q, _, err := host.ParsePlan(p.Marshal())
 		if err != nil {
 			t.Fatal(err)
 		}

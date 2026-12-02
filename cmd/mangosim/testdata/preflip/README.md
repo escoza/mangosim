@@ -5,7 +5,30 @@ on mangosim at `b2a99bc3` (the WP4 branch; the simulator code is main's) with
 **no `-fs` / `-fsyncerr`**; `exec.txt` at `b7fac278` (re-recorded in round 2: its mount hash pins the
 faults package directory, which gained the fsync-model probe) and
 `nats.trace.gz` at `8e9458ba` (round 0, unchanged since). `raft.txt` and
-`fork.txt` were last re-recorded in the E6b export scrub, which edits only a comment in
+`fork.txt` were last re-recorded in the streams PR 4 (stream layout 3: the per-operation network
+coins draw from their own streams). Re-run through the commands below at layout 3 (job
+streams4-c1-pf), both bodies are byte for byte unchanged (`trace_sha256` `2c1f0ea3…` and
+`f41edc5e…`), seed 24 is still the first seed tried on which each half diverges alone (body lines
+1233 and 1993, the same lines as below), branch 112 is still the first that DIFFERS under each
+leaked half (`631c6cbe…` and `665c9223…`), and only the headers' `streams` (2 to 3) and `host`
+fields changed. Before that, the streams PR 3 re-recorded them (stream layout 2: the fault plan draws from its own
+streams, so seed 14's plan and its branch 114 changed). Same commands, same toolchain (go 1.27.3), the pin
+stripped the same way. Seeds were tried in the order 24, 23, then 25 and up: seed 24 is the first on which
+each half of the flip diverges alone, so `raft.txt` is seed 24; branch seeds 102..125 were tried in order
+and 112 is the first whose fork replay DIFFERS under each half leaked alone, so `fork.txt` is branch 112.
+The headers now carry `"version":2,"streams":3`. Both runs still acknowledge no op (`ok_w=0 ok_r=0`),
+so their replays stay inconclusive. In the same PR the three exec fixtures' headers went from
+`"streams":2` to `"streams":3` and nothing else, as the streams PR 3 bumped them to 2: the exec tests
+re-pin the header to this tree's own build and drive the real re-run path, never a byte-identical body
+replay (Notes below), and their bodies and `trace_sha256` are unchanged. Before that, they were re-recorded in the codes-1128 PR (#1599), which rewords strings in the raft
+guest's main package (the `-getput` flag's help text in `raftguest/main.go`, so the moved bytes
+reach the wasm): the guest's `guest_sha256` moved from
+`f4acf807…` to `a7495e33…` with no change in behaviour. Same commands, same toolchain (go 1.27.3),
+the pin stripped the same way (from the fork's `args` too, which record `-fsyncerr posix -fs posix`);
+both bodies are byte for byte unchanged, `trace_sha256` included (`raft.txt` `87d46c2d…`, `fork.txt`
+`f1220b5a…`, old and new), and only the headers' `guest_sha256` and `host` fields changed; both
+single-half divergences below still sit at body lines 25 and 3958. Before that, they
+were re-recorded in the E6b export scrub, which edits only a comment in
 `raftguest/storefault.go` (the raft guest's main package, so the moved bytes reach the wasm): the
 guest's `guest_sha256` moved from `ace9d1a1…` (recorded by refactor step 18 P2, #1423) to
 `f4acf807…` with no change in behaviour. Same commands, same toolchain, the pin stripped the same
@@ -60,8 +83,8 @@ re-records).
 
 | fixture | size (B) | recorded by | covered replay sites |
 |---|---|---|---|
-| `raft.txt` | 424,397 | `raftsim -wasm raft.wasm -seed 14 -stop 12s -faults 10 -eio 0.25 -restart-on-exit -mix powerall=3,kill=3 -fs posix -fsyncerr posix -trace raft.txt` (the #1193 re-record, the pin stripped from the header afterwards; seed 14 is the first of seeds 1..24 on which **each half of the flip diverges alone** — with the new store `-fsyncerr linux` alone diverges on only 2 of those 24 seeds (14 and 24), `-fs ext4` on all 24: appending `-fs ext4` alone shifts the fault draws — the strict run's body line 25 (`0.000000000 n1.0  disk: EIO fsync ino=4`, then `store: fail-stop after fsync error at offset 36` and the FATAL line) becomes `0.000000000 n1.0  disk: EIO write ino=4 off=36 len=155 landed=0` (`store: fail-stop after write error at offset 36`); appending `-fsyncerr linux` alone changes the crash line at body line 3958, `8.113969720 n1.3  disk crash: sectors kept 1/1, journal ops kept 1/2, files 2` → `sectors kept 0/0`: the poisoned store never fsyncs again, so posix still counts the failed fsync's dirty sector at the power loss and linux's failed writeback dropped it) | `internal/raftcmd/raftcmd.go` (ParseTraceFile) and its trace-args parsing; `cmd/mangosim/replay.go:145` and `:282` (mangosim replay); `cmd/mangosim/replay_fork.go:53` (`-from` resume) |
-| `fork.txt` | 422,455 | `mangosim replay -wasm raft.wasm -from raft.txt -at 2s -branch 114:114 -out forks` (writes `fork-14-2s-114.trace` as `fork.txt`, re-derived from the re-recorded `raft.txt` and stripped with it — the fork writer now records the model in its `args` and a `disk` field; branch seeds 102..125 were tried: all 24 diverge under `-fs ext4` alone but only 114 and 122 under `-fsyncerr linux` alone, and 114 is the first, re-verified on the #1193 re-record; replaying the fork with either half leaked into its header args DIFFERS: the branch diverges at fork body line 15 (`0.000000000 n1.0  disk: EIO fsync ino=4` → `0.000000000 n1.0  disk: EIO write ino=4 off=36 len=155 landed=0`) under `-fs ext4` alone and at fork body line 5325 (`10.245244358 n2.6  disk crash: sectors kept 0/1, journal ops kept 2/4, files 1` → `sectors kept 0/0`) under `-fsyncerr linux` alone — the fork re-seeds, so each branch seed has its own sensitivity) | the fork branch of `cmd/mangosim/replay.go:145` → `replayForkTrace` (`cmd/mangosim/replay_fork.go:347`) |
+| `raft.txt` | 415,974 | `raftsim -wasm raft.wasm -seed 24 -stop 12s -faults 10 -eio 0.25 -restart-on-exit -mix powerall=3,kill=3 -fs posix -fsyncerr posix -trace raft.txt` (the streams PR 3 re-record, the pin stripped from the header afterwards; seed 24 is the first of the seeds tried, 24 then 23 then 25 and up, on which **each half of the flip diverges alone**: appending `-fs ext4` alone changes the strict run's body line 1233, `3.849366731 n0.2  disk crash: sectors kept 0/0, journal ops kept 2/2, files 0` → the same line with ` profile=ordered fs=ext4` appended; appending `-fsyncerr linux` alone changes the crash line at body line 1993, `5.043380032 n0.4  disk crash: sectors kept 0/1, journal ops kept 0/0, files 1` → `sectors kept 0/0`: posix still counts the failed fsync's dirty sector at the power loss and linux's failed writeback dropped it) | `internal/raftcmd/raftcmd.go` (ParseTraceFile) and its trace-args parsing; `cmd/mangosim/replay.go:145` and `:282` (mangosim replay); `cmd/mangosim/replay_fork.go:53` (`-from` resume) |
+| `fork.txt` | 414,666 | `mangosim replay -wasm raft.wasm -from raft.txt -at 2s -branch 112:112 -out forks` (writes `fork-24-2s-112.trace` as `fork.txt`, derived from the re-recorded `raft.txt` and stripped with it — the fork writer records the model in its `args` and a `disk` field; branch seeds 102..125 were tried in order: 102..111 DIFFER under `-fs ext4` alone but not under `-fsyncerr linux` alone, and 112 is the first that DIFFERS under each; replaying the fork with either half leaked into its header args DIFFERS: trace hash `631c6cbe…` under `-fs ext4` alone and `665c9223…` under `-fsyncerr linux` alone, against the recorded `f41edc5e…` — the fork re-seeds, so each branch seed has its own sensitivity) | the fork branch of `cmd/mangosim/replay.go:145` → `replayForkTrace` (`cmd/mangosim/replay_fork.go:347`) |
 | `execfsync.txt` | 2,126 | in `cmd/mangosim/testdata/exec/faults`: `MANGOSIM_FAULTS=disk MANGOSIM_FAULT_RATE=8 MANGOSIM_SEEDS=1:12 GOOS=wasip1 GOARCH=wasm go test -exec '<abs>/mangosim exec' -run '^TestFsyncErrModel$' ./...`; seed **2**'s `trace.txt`. The guest test (`TestFsyncErrModel`, disk_test.go) retries fsyncs that fail by an injected EIO and then fsyncs the same file through a second descriptor: under `FsyncErrPosix` the second fsync fails only by its own draw (the recorded failure, after N failed fsyncs), under `FsyncErrLinux` it reports the pending writeback error (`EIO (pending errseq)` in the trace), so the fixture feels a leak of the failed-fsync half, and `Result.DiskModel` feels an FS-profile leak on the run's `host.Config.Disk` | `cmd/mangosim/exec_shrink.go:52` (`loadExecRun`) and the re-run `execRun.run` (`exec_shrink.go:126`) via `replayExec` (`exec_report.go:281`) and `shrinkExecCmd` |
 | `execnone.txt` | 1,480 | in `cmd/mangosim/testdata/exec/classify`: `MANGOSIM_FAULTS=none MANGOSIM_SEEDS=1:1 GOOS=wasip1 GOARCH=wasm go test -exec '<abs>/mangosim exec' -run '^TestFail$' ./...`; seed **1**'s `trace.txt` (the deliberate failure: a none-profile run is always non-pass, so it is the one shape of armless trace `mangosim exec` records) | the armless branch of `execRun.run` (`faults == "none"`: no arm, the run's whole model is `host.Config.Disk`) |
 | `exec.txt` | 1,896 | in `cmd/mangosim/testdata/exec/faults`: `MANGOSIM_FAULTS=disk MANGOSIM_SEEDS=1:6 GOOS=wasip1 GOARCH=wasm go test -exec '<abs>/mangosim exec' -run '^TestWriteFsyncRead$' ./...`; seed **3**'s `trace.txt` (a fault-fail under the header's own 1-fault plan) | `loadExecRun` via `shrinkExecCmd` (`exec_shrink.go:197`), for the shrink's own refusals and the header/plan load |
@@ -70,8 +93,8 @@ re-records).
 ## What each half of the flip does to these fixtures
 
 - **The `-fs` half (filesystem profile).** `raft.txt` diverges under
-  `-fs ext4` alone (RAFT_FS_DIFF): ext4's journal commits add disk ops, which
-  shifts the per-op fault draws. The exec re-runs feel it through
+  `-fs ext4` alone (RAFT_FS_DIFF): the first changed body line (1233) is a
+  power-loss crash line, which names the ext4 profile (`profile=ordered fs=ext4`). The exec re-runs feel it through
   `Result.DiskModel`: `host.Run` builds the disks from `host.Config.Disk`,
   and `disk.(*FS).SetMode` (disk/fault.go `SetMode`, the arm's window switch) copies
   the error/latency knobs and the failed-fsync model but **never `FS`**, so
@@ -84,8 +107,8 @@ re-records).
   dropped"), so no later fsync cleans the file — posix keeps the failed
   fsync's dirty sectors, linux's failWriteback drops them, and the next
   power loss of that node traces a different `disk crash: sectors kept`
-  line (body line 3958). The same holds inside the fork's branch (branch
-  seed 114, body line 5325). `execfsync.txt` feels it through the pending-errseq trace line
+  line (body line 1993). The same holds inside the fork's branch (branch
+  seed 112). `execfsync.txt` feels it through the pending-errseq trace line
   (second descriptor, opened before the failure) and `nats.trace.gz` through
   the `-plan` parse (the recorded args carry no model flags, so the parse is
   strict only through the absent-means-strict seeding the flip adds).

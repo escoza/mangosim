@@ -27,6 +27,7 @@
 | N-partdrop-giveup | Net.PartDropGiveUp (TCP_USER_TIMEOUT budget) | - | - | - | - | gap: M2 fireforget: needs an example whose bug shows only once a sender gives up inside a cut shorter than tcp_retries2 |
 | N-drop | Net.DropProb | - | - | - | - | gap: M2: measure examples/httpretry with DropProb only |
 | N-netclose | Net.Close | - | - | - | - | gap: M2 earlyclose, gated on E |
+| N-synreturn | Net.SYNReturn (-synreturn) | - | - | - | - | gap: M2 failover: needs an example whose bug shows only when a connect waits out a one-way cut |
 | N-netpower | Net.PowerLoss and Net.KeepAlive | - | - | - | - | gap: M2 readhang |
 | T-clockstep | FClockStep | - | - | - | - | gap: M2 leaselapse |
 | P-pause | FPause | - | - | - | - | gap: M2 leaselapse |

@@ -58,6 +58,9 @@ type RaftOptions struct {
 	TornProfile disk.TornProfileMode
 	Drop        float64 // per-segment probability of a hard drop (conn reset after RTO)
 	PartDrops   bool    // partitions drop segments instead of holding them
+	// SYNReturn is host.NetConfig.SYNReturn (-synreturn): a handshake needs
+	// its return path. Off, the default, keeps every seed's trace.
+	SYNReturn bool
 	// NetClose is how sockets close (host.NetConfig.Close; D10). Posix,
 	// the default, keeps every seed's trace.
 	NetClose host.CloseMode

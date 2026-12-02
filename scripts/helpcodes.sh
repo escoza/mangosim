@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Ratchet against internal project codes in user-facing text: the help goldens
-# (cmd/mangosim/testdata/golden/help/), README.md, CONTRIBUTING.md and docs/*.md
-# must not gain PR or
-# issue numbers (#997), plan or review codes (X1, Q5, D16, F13a), decision
-# numbers, or paths into the private ops tree (ops/, research/, .claude/).
+# (cmd/mangosim/testdata/golden/help/), README.md, CONTRIBUTING.md, SECURITY.md,
+# CODE_OF_CONDUCT.md, the .github issue and PR templates and docs/*.md must not
+# gain PR or issue numbers (#997), plan or review codes (X1, Q5, D16, F13a),
+# decision numbers or paths into the private ops tree (ops/, research/, .claude/).
 #
 # Usage: helpcodes.sh [--update] [DIR]
 #   DIR is the mangosim tree to scan; default is the tree this script lives in
@@ -68,7 +68,9 @@ helprel=cmd/mangosim/testdata/golden/help/
 
 # scan_files: set files[] to every scanned path, relative to $root, sorted
 # (C locale): every file under the help golden dir, plus README.md,
-# CONTRIBUTING.md and docs/*.md (non-recursive). Fails closed when the help dir is missing or empty.
+# CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, the .github issue and PR
+# templates (the allow-list at the .github walk) and docs/*.md (non-recursive).
+# Fails closed when the help dir is missing or empty.
 files=()
 scan_files() {
 	if [ ! -d "$helpdir" ]; then
@@ -85,6 +87,24 @@ scan_files() {
 	fi
 	[ -f "$root/README.md" ] && files+=(README.md)
 	[ -f "$root/CONTRIBUTING.md" ] && files+=(CONTRIBUTING.md)
+	[ -f "$root/SECURITY.md" ] && files+=(SECURITY.md)
+	[ -f "$root/CODE_OF_CONDUCT.md" ] && files+=(CODE_OF_CONDUCT.md)
+	# The .github allow-list, nothing else under it: every .md, .yml or .yaml file
+	# under ISSUE_TEMPLATE/ (the issue forms and their config.yml), and the pull
+	# request template, PULL_REQUEST_TEMPLATE.md or a .md file directly inside
+	# PULL_REQUEST_TEMPLATE/ (find's * spans slashes, hence the second -path).
+	# That is the text the issue and pull request forms show a writer. workflows/
+	# is CI configuration, and a later dependabot.yml or FUNDING.yml would be
+	# repository settings: neither is user text, and neither is scanned.
+	if [ -d "$root/.github" ]; then
+		while IFS= read -r -d '' p; do files+=(".github/$p"); done < <(
+			cd "$root/.github" && find . -type f \( \( -path './ISSUE_TEMPLATE/*' \
+				\( -name '*.md' -o -name '*.yml' -o -name '*.yaml' \) \) -o \
+				-path './PULL_REQUEST_TEMPLATE.md' -o \
+				\( -path './PULL_REQUEST_TEMPLATE/*.md' ! -path './PULL_REQUEST_TEMPLATE/*/*' \) \
+			\) -printf '%P\0' | sort -z
+		)
+	fi
 	if [ -d "$root/docs" ]; then
 		for p in "$root"/docs/*.md; do
 			[ -f "$p" ] && files+=("docs/${p##*/}")

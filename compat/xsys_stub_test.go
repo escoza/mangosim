@@ -3,13 +3,12 @@ package compat_test
 import (
 	"os"
 	"os/exec"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"go.escoza.com/mangosim/compat"
 	"go.escoza.com/mangosim/host"
 	"go.escoza.com/mangosim/internal/goenv"
 )
@@ -105,8 +104,13 @@ func main() {
 	fmt.Printf("O empty=%s emptybad=%s\n", res(unix.Msync(nil, unix.MS_SYNC)), res(unix.Msync(nil, unix.MS_ASYNC|unix.MS_SYNC)))
 	fmt.Printf("R setbad=%s\n", res(unix.Setrlimit(16, &unix.Rlimit{Cur: 1, Max: 1})))
 	fmt.Printf("L badtv=%s\n", res(unix.Lutimes("/f", nil)))
+	// Utimes: nil ("now") and two values reach the host stub (below); one or
+	// three values are EINVAL before it.
+	fmt.Printf("V utimes1=%s utimes3=%s\n", res(unix.Utimes("/f", make([]unix.Timeval, 1))), res(unix.Utimes("/f", make([]unix.Timeval, 3))))
 
 	fmt.Printf("X lutimes=%s\n", res(unix.Lutimes("/f", make([]unix.Timeval, 2))))
+	fmt.Printf("X utimes=%s\n", res(unix.Utimes("/f", nil)))
+	fmt.Printf("X utimes2=%s\n", res(unix.Utimes("/f", make([]unix.Timeval, 2))))
 	var sf unix.Statfs_t
 	fmt.Printf("X statfs=%s\n", res(unix.Statfs("/", &sf)))
 	fmt.Printf("X kill=%s\n", res(unix.Kill(1, unix.SIGTERM)))
@@ -123,32 +127,14 @@ var (
 	xsysStubWasm []byte
 )
 
+// xsysStubBuild is xsysStubGuest, built once. Every skip check (-short, no
+// x/sys in the module cache) is xsysGuestBuild's and runs before its Once:
+// a skip inside the body would mark the Once done with no guest built, so
+// the first test would skip and each later one fail with "the guest did not
+// build" (TestXsysGuestsSkipBeforeOnce pins the order).
 func xsysStubBuild(t *testing.T) []byte {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("builds x/sys for wasip1 and runs it under the host")
-	}
-	const ver = "v0.49.0"
-	needModuleInfo(t, ver)
-	xsysStubOnce.Do(func() {
-		t.Setenv("GOPROXY", "off")
-		t.Setenv("GOSUMDB", "off")
-		t.Setenv("GOFLAGS", "-mod=mod")
-		dir := t.TempDir()
-		writeFiles(t, dir, map[string]string{
-			"go.mod":  "module xsysstub\n\ngo 1.24\n\nrequire golang.org/x/sys " + ver + "\n",
-			"main.go": xsysStubGuest,
-		})
-		p := compat.PrepareGuest(goCmd, dir, "", filepath.Join(t.TempDir(), "out"))
-		if p.Note != "" || len(p.Applied) != 1 {
-			t.Fatalf("PrepareGuest: %+v", p)
-		}
-		xsysStubWasm = trimBuild(t, dir, p.Flags(), ".")
-	})
-	if xsysStubWasm == nil {
-		t.Fatal("the guest did not build")
-	}
-	return xsysStubWasm
+	return xsysGuestBuild(t, &xsysStubOnce, &xsysStubWasm, "xsysstub", xsysStubGuest)
 }
 
 func xsysStubRun(t *testing.T, strict bool) *host.Result {
@@ -173,21 +159,28 @@ var xsysStubEmulated = []string{
 	"O empty=EINVAL emptybad=EINVAL",
 	"R setbad=EINVAL",
 	"L badtv=EINVAL",
+	"V utimes1=EINVAL utimes3=EINVAL",
 }
 
 // TestXsysStubsUnderHost: Getrlimit, Setrlimit, Uname and the terminal
 // ioctls answer from the host's fixed tables (with a trace line each); an
 // Msync that does not start on a page boundary of its mapping is EINVAL;
-// Lutimes, Statfs, Kill, Setsid and a non-terminal ioctl reach their host
-// stubs, which (StrictUnsupported off) return ENOSYS from the host and trace
-// "unsupported xsys: <name> returns ENOSYS". The same seed gives the same
-// trace.
+// Lutimes, Utimes, Statfs, Kill, Setsid and a non-terminal ioctl reach their
+// host stubs, which (StrictUnsupported off) return ENOSYS from the host and
+// trace "unsupported xsys: <name> returns ENOSYS". Utimes has no host import
+// of its own: its two stub-reaching calls (a nil tv and two timevals) and
+// Lutimes's all trace lutimes, so that line is there three times. The same
+// seed gives the same trace.
 func TestXsysStubsUnderHost(t *testing.T) {
 	r := xsysStubRun(t, false)
 	want := append(append([]string(nil), xsysStubEmulated...),
-		"X lutimes=ENOSYS", "X statfs=ENOSYS", "X kill=ENOSYS", "X setsid=ENOSYS -1", "X fionread=ENOSYS", "DONE")
+		"X lutimes=ENOSYS", "X utimes=ENOSYS", "X utimes2=ENOSYS",
+		"X statfs=ENOSYS", "X kill=ENOSYS", "X setsid=ENOSYS -1", "X fionread=ENOSYS", "DONE")
 	if got := xsysLines(r.Trace); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("guest lines:\n%s\nwant:\n%s\ntrace:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"), r.Trace)
+	}
+	if n := strings.Count(string(r.Trace), " unsupported xsys: lutimes returns ENOSYS\n"); n != 3 {
+		t.Errorf("%d lutimes trace lines, want 3 (Lutimes once, Utimes twice):\n%s", n, r.Trace)
 	}
 	for _, l := range []string{
 		"xsys: getrlimit 7 = 1048576 1048576",
@@ -215,8 +208,198 @@ func TestXsysStubsUnderHost(t *testing.T) {
 	if r.Unsupported != nil {
 		t.Errorf("Unsupported %+v without StrictUnsupported", r.Unsupported)
 	}
-	if again := xsysStubRun(t, false); again.TraceHash != r.TraceHash {
-		t.Errorf("two runs of seed 1: %s, %s", r.TraceHash, again.TraceHash)
+	if want := []string{"rlimit", "uname"}; !slices.Equal(r.Emulated, want) {
+		t.Errorf("Emulated %q, want %q (the guest read both tables)", r.Emulated, want)
+	}
+	if again := xsysStubRun(t, false); again.TraceHash != r.TraceHash || !slices.Equal(again.Emulated, r.Emulated) {
+		t.Errorf("two runs of seed 1: %s, %s; Emulated %q, %q", r.TraceHash, again.TraceHash, r.Emulated, again.Emulated)
+	}
+}
+
+// xsysPathGuest runs the emulated x/sys/unix calls its first argument names
+// (a scenario of xsysPathRows, and "fork" for TestXsysEmulatedFork) and
+// prints one line per call, then DONE.
+const xsysPathGuest = `package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func res(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	if errors.Is(err, unix.EINVAL) {
+		return "EINVAL"
+	}
+	if errors.Is(err, unix.EPERM) {
+		return "EPERM"
+	}
+	return "other:" + err.Error()
+}
+
+func main() {
+	var l unix.Rlimit
+	one := func(name string, err error) { fmt.Printf("%s=%s\n", name, res(err)) }
+	switch os.Args[1] {
+	case "get-range":
+		one("get", unix.Getrlimit(16, &l))
+	case "get":
+		one("get", unix.Getrlimit(unix.RLIMIT_NOFILE, &l))
+	case "set-range":
+		one("set", unix.Setrlimit(16, &unix.Rlimit{Cur: 1, Max: 1}))
+	case "set-cur-above-max":
+		one("set", unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: 10, Max: 5}))
+	case "set-eperm":
+		one("set", unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: 1 << 21, Max: 1 << 21}))
+	case "set":
+		one("set", unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: 1024, Max: 1 << 20}))
+	case "uname":
+		var u unix.Utsname
+		one("uname", unix.Uname(&u))
+	case "raise-nofile":
+		// The common pattern: read NOFILE, then try to raise it past the hard limit.
+		one("get", unix.Getrlimit(unix.RLIMIT_NOFILE, &l))
+		l.Max++
+		one("set", unix.Setrlimit(unix.RLIMIT_NOFILE, &l))
+	case "read-set-cur-above-max":
+		one("get", unix.Getrlimit(unix.RLIMIT_NOFILE, &l))
+		one("set", unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: 10, Max: 5}))
+	case "read-set-range":
+		one("get", unix.Getrlimit(unix.RLIMIT_NOFILE, &l))
+		one("set", unix.Setrlimit(16, &unix.Rlimit{Cur: 1, Max: 1}))
+	case "read-get-range":
+		one("get", unix.Getrlimit(unix.RLIMIT_NOFILE, &l))
+		one("get", unix.Getrlimit(16, &l))
+	// The other table first, then one path of each table that reads it.
+	case "both-get":
+		var u unix.Utsname
+		one("uname", unix.Uname(&u))
+		one("get", unix.Getrlimit(unix.RLIMIT_NOFILE, &l))
+	case "both-set":
+		var u unix.Utsname
+		one("uname", unix.Uname(&u))
+		one("set", unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: 1024, Max: 1 << 20}))
+	case "both-uname":
+		one("get", unix.Getrlimit(unix.RLIMIT_NOFILE, &l))
+		var u unix.Utsname
+		one("uname", unix.Uname(&u))
+	case "fork":
+		one("get", unix.Getrlimit(unix.RLIMIT_NOFILE, &l))
+		time.Sleep(700 * time.Millisecond)
+		var u unix.Utsname
+		one("uname", unix.Uname(&u))
+	}
+	fmt.Println("DONE")
+}
+`
+
+var (
+	xsysPathOnce sync.Once
+	xsysPathWasm []byte
+)
+
+// xsysPathBuild is xsysPathGuest, built once, as xsysStubBuild is (skip
+// checks before the Once).
+func xsysPathBuild(t *testing.T) []byte {
+	t.Helper()
+	return xsysGuestBuild(t, &xsysPathOnce, &xsysPathWasm, "xsyspath", xsysPathGuest)
+}
+
+// xsysPathConfig is the config that runs one scenario of xsysPathGuest as
+// the stub guest runs (seed 1, one node, one second).
+func xsysPathConfig(scenario string) host.Config {
+	return host.Config{RunSpec: host.RunSpec{Seed: 1, Nodes: 1, StopAt: time.Second, Net: host.DefaultNet(),
+		Argv0: "xsyspath", Args: func(int) []string { return []string{scenario} }}}
+}
+
+func xsysPathRun(t *testing.T, scenario string) *host.Result {
+	t.Helper()
+	r, err := host.Run(xsysPathBuild(t), xsysPathConfig(scenario))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// xsysBoth is Result.Emulated after the guest read both tables.
+var xsysBoth = []string{"rlimit", "uname"}
+
+// xsysPathRows: each return path of the emulated xsys host functions that a
+// guest can ask x/sys/unix for (a scenario of xsysPathGuest), the lines the
+// guest prints, and the tables the run then lists (host.Result.Emulated);
+// nil = none.
+var xsysPathRows = []struct {
+	scenario string
+	lines    string   // the guest's lines before DONE, joined with newlines
+	emulated []string // Result.Emulated
+}{
+	{"get-range", "get=EINVAL", nil},
+	{"get", "get=ok", []string{"rlimit"}},
+	{"set-range", "set=EINVAL", nil},
+	{"set-cur-above-max", "set=EINVAL", nil},
+	{"set-eperm", "set=EPERM", []string{"rlimit"}},
+	{"set", "set=ok", []string{"rlimit"}},
+	{"uname", "uname=ok", []string{"uname"}},
+	// A read, then a call that fails: the read's table stays listed.
+	{"raise-nofile", "get=ok\nset=EPERM", []string{"rlimit"}},
+	{"read-set-cur-above-max", "get=ok\nset=EINVAL", []string{"rlimit"}},
+	{"read-set-range", "get=ok\nset=EINVAL", []string{"rlimit"}},
+	{"read-get-range", "get=ok\nget=EINVAL", []string{"rlimit"}},
+	// The other table first, then one path of each table that reads it: a
+	// path sets its own flag and leaves the other's.
+	{"both-get", "uname=ok\nget=ok", xsysBoth},
+	{"both-set", "uname=ok\nset=ok", xsysBoth},
+	{"both-uname", "get=ok\nuname=ok", xsysBoth},
+}
+
+// TestXsysEmulatedGuestPaths: through the overlay (a real x/sys/unix guest),
+// each return path of the emulated calls leaves Result.Emulated as the host
+// functions' own test pins it (TestXsysEmulatedPaths in host): a path that
+// reads a table lists it, one that reads none lists nothing, and a failing
+// call after a read leaves the read's table listed; after a read of the
+// other table, a path that reads its own leaves both. The guest's lines pin
+// that each path was taken. EFAULT has no row: x/sys/unix always passes a
+// pointer into the guest's memory.
+func TestXsysEmulatedGuestPaths(t *testing.T) {
+	for _, r := range xsysPathRows {
+		res := xsysPathRun(t, r.scenario)
+		if got := strings.Join(xsysLines(res.Trace), "\n"); got != r.lines+"\nDONE" {
+			t.Errorf("%s: guest lines\n%s\nwant\n%s\ntrace:\n%s", r.scenario, got, r.lines+"\nDONE", res.Trace)
+			continue
+		}
+		if !slices.Equal(res.Emulated, r.emulated) {
+			t.Errorf("%s: Emulated %q, want %q", r.scenario, res.Emulated, r.emulated)
+		}
+	}
+}
+
+// TestXsysEmulatedFork: the tables a guest read before a branch point are
+// still listed by the run forked from the snapshot there, with the ones it
+// reads after it: Snapshot.Fork copies Sim.emul with the rest of the Sim.
+func TestXsysEmulatedFork(t *testing.T) {
+	// The guest reads rlimit at once and uname after 700 ms; the branch
+	// point (500 ms) falls in its sleep. A snapshot needs the fast path.
+	c := xsysPathConfig("fork")
+	c.Fast, c.Branch, c.RunSpec.StopAt = true, &host.Branch{At: 500 * time.Millisecond}, 2*time.Second
+	sn, err := host.TakeSnapshot(xsysPathBuild(t), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := sn.Fork(1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "get=ok\nuname=ok\nDONE"; strings.Join(xsysLines(r.Trace), "\n") != want {
+		t.Errorf("fork: guest lines\n%s\nwant\n%s\ntrace:\n%s", strings.Join(xsysLines(r.Trace), "\n"), want, r.Trace)
+	}
+	if want := []string{"rlimit", "uname"}; !slices.Equal(r.Emulated, want) {
+		t.Errorf("fork: Emulated %q, want %q (rlimit was read before the branch point)", r.Emulated, want)
 	}
 }
 
@@ -230,6 +413,9 @@ func TestXsysStubsStrict(t *testing.T) {
 	}
 	if r.Unsupported == nil || r.Unsupported.Call != "xsys: lutimes" {
 		t.Fatalf("Unsupported %+v, want the call xsys: lutimes", r.Unsupported)
+	}
+	if want := []string{"rlimit", "uname"}; !slices.Equal(r.Emulated, want) {
+		t.Errorf("Emulated %q, want %q (the guest read both tables before the stub)", r.Emulated, want)
 	}
 	if !strings.Contains(string(r.Trace), "unsupported xsys: lutimes is not implemented: the host ends the guest") {
 		t.Errorf("no strict trace line:\n%s", r.Trace)

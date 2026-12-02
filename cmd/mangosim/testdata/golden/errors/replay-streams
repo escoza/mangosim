@@ -1,0 +1,4 @@
+exit 2
+--- stdout
+--- stderr
+trace header: recorded with random-stream layout 1 (mangosim 0.1.x); this mangosim draws the fault plan and the message delays from separate streams (layout 3), so the seed gives a different run here. Replay it with the release that recorded it (host exe:e31714ef1d2e)

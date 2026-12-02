@@ -13,7 +13,7 @@ type NetConfig struct {
 	SlowProb       float64       // chance a segment takes an extra SlowLat
 	SlowLat        time.Duration // the extra latency a SlowProb hit adds
 	DropProb       float64       // chance a segment is lost; TCP retransmits after RTO
-	RTO            time.Duration // the retransmit delay after a dropped segment
+	RTO            time.Duration // the retransmit delay after a dropped segment; 0 = none for DropProb, tcpRTOMin (200ms) for PartitionDrops resends; negative is refused
 	ResetProb      float64       // chance a segment kills its connection (RST)
 	// LossProb is the chance a segment is lost for good (no retransmit): it
 	// is dropped and the connection is reset after RTO, as when TCP gives
@@ -62,6 +62,13 @@ type NetConfig struct {
 	// ETIMEDOUT 150 s after the power loss), -1 is never, else the time to
 	// ETIMEDOUT.
 	KeepAlive time.Duration
+	// SYNReturn makes a handshake need its return path: a SYN whose
+	// SYN-ACK (or a closed port's RST) would cross a cut return path is
+	// lost and retried on the SYN schedule, so a one-way cut delays the
+	// connect to the first retransmit after the heal, as on Linux
+	// (synLost). Off, the default, draws nothing new and keeps every
+	// earlier trace: only the forward path is checked.
+	SYNReturn bool
 }
 
 // CloseMode selects what a closing TCP socket sends (NetConfig.Close).
@@ -114,7 +121,10 @@ func (m *CloseMode) UnmarshalText(b []byte) error {
 type Partition struct {
 	From, To time.Duration // the cut holds in [From, To); To heals it
 	Side     []int         // nodes cut off from all others
-	// OneWay cuts only traffic from Side to the rest (asymmetric).
+	// OneWay cuts only traffic from Side to the rest (asymmetric). With
+	// NetConfig.SYNReturn a dial from the rest to Side then does not
+	// connect until the cut heals: the SYN arrives, but its SYN-ACK is lost
+	// and the client retries (synLost).
 	OneWay bool
 	// Leader: Side is resolved at From to the node that most recently
 	// printed "LEADER <term>" (leader isolation).
@@ -271,6 +281,9 @@ func (cfg Config) check() error {
 	if err := cfg.checkPlan(); err != nil {
 		return err
 	}
+	if err := cfg.checkArm(); err != nil {
+		return err
+	}
 	if err := cfg.checkFaults(); err != nil {
 		return err
 	}
@@ -330,4 +343,29 @@ func (cfg Config) checkPlan() error {
 		srv = cfg.Nodes
 	}
 	return cfg.Plan.Validate(srv)
+}
+
+// checkArm validates Config.Arm's plan fields, the ones a hand-built Arm can
+// get wrong where a parsed plan (ParsePlan) cannot: with Ops set, OpsVersion
+// is the plan's version, 1 to maxPlanVersion (0 would read a version 2 plan
+// as this host's, and replay it without the SYN and FIN drops its seed drew,
+// arm.go), and a plan older than ctlPlanVersion holds no syn-drop or
+// fin-drop event: no host that wrote such a plan could record one.
+func (cfg Config) checkArm() error {
+	a := cfg.Arm
+	if a == nil || a.Ops == nil {
+		return nil
+	}
+	if a.OpsVersion < 1 || a.OpsVersion > maxPlanVersion {
+		return fmt.Errorf("host: Config.Arm: OpsVersion %d with Ops set, want the plan's version, 1 to %d", a.OpsVersion, maxPlanVersion)
+	}
+	if a.OpsVersion >= ctlPlanVersion {
+		return nil
+	}
+	for _, e := range a.Ops {
+		if e.Kind == FSYNDrop || e.Kind == FFINDrop {
+			return fmt.Errorf("host: Config.Arm: %s in a version %d plan: a plan decides SYN and FIN drops from version %d, so an older one holds no such event", e.Kind, a.OpsVersion, ctlPlanVersion)
+		}
+	}
+	return nil
 }

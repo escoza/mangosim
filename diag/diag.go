@@ -156,6 +156,12 @@ func (o Options) done() error {
 	return o.Ctx.Err()
 }
 
+// list runs go list -e -deps -json over patterns and returns its packages,
+// in go list order, with go's stderr. The -e keeps a package that does not
+// load in the list, with its Error set, so a load error is a package here.
+// A non-nil error means the list is not complete and must not be used: go
+// exited non-zero (whatever it printed: the exit can cut the list short) or
+// its output is not JSON. It is nil only when go exited 0.
 func (o Options) list(env []string, fields string, patterns []string) ([]lpkg, string, error) {
 	args := []string{"list", "-e", "-deps", "-json=" + fields}
 	if o.Tests {
@@ -171,8 +177,12 @@ func (o Options) list(env []string, fields string, patterns []string) ([]lpkg, s
 		}
 		ps = append(ps, p)
 	}
-	if len(ps) == 0 && err != nil {
-		return nil, "", fmt.Errorf("go list: %v\n%s", err, errb)
+	if err != nil {
+		partial := ""
+		if len(ps) > 0 { // packages read before the exit are not the whole list
+			partial = fmt.Sprintf(" (partial output: %d package(s) read before it exited)", len(ps))
+		}
+		return nil, "", fmt.Errorf("go list: %w%s\n%s", err, partial, errb)
 	}
 	return ps, string(errb), nil
 }
@@ -206,8 +216,8 @@ func Scan(o Options, patterns []string) ([]Finding, error) {
 }
 
 // Diagnose builds patterns for wasip1/wasm. A non-nil error is an internal
-// failure (go missing, go list unreadable, Ctx done); a build that fails is a
-// Report.
+// failure (go missing, go list unreadable or exited non-zero, Ctx done); a
+// build that fails is a Report.
 func Diagnose(o Options, patterns []string) (*Report, error) {
 	env := []string{wasip1, "GOARCH=wasm"}
 	ps, stderr, err := o.list(append(env, "CGO_ENABLED=0"), listFields, patterns)

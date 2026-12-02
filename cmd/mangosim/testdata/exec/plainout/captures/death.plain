@@ -1,0 +1,5 @@
+testmain: before
+=== RUN   TestExit
+=== RUN   TestExit/x
+    plainout_test.go:219: x passes
+=== RUN   TestExit/dies

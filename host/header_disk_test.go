@@ -11,7 +11,7 @@ import (
 
 // headerLine is a trace file whose header is the JSON object j, with the
 // body's trace_sha256 added as the first key when j is an object (every
-// writer records it; ParseTraceFile refuses a header without it).
+// writer records it; ReadTraceFile refuses a header without it).
 func headerLine(j string) []byte {
 	const body = "0.000000000 sim x\n"
 	if strings.HasPrefix(j, "{") {
@@ -23,11 +23,13 @@ func headerLine(j string) []byte {
 
 // A trace with no "disk" field (written before WP4 PR2) reads as the strict
 // model, never as disk.DefaultModel: the run started from the zero model.
+// It is read for view: a rerun refuses a header without the streams key
+// (layout 1, CheckStreams) before the disk model matters.
 func TestHeaderAbsentModelIsStrict(t *testing.T) {
 	if disk.DefaultModel() == disk.Strict {
 		t.Fatal("DefaultModel is Strict: this test cannot tell absent=strict from absent=default")
 	}
-	h, _, err := ParseTraceFile(headerLine(`{"guest_sha256":"g","host":"h","go":"go1","seed":1,"args":["-seed","1"]}`))
+	h, _, err := ReadTraceFile(headerLine(`{"guest_sha256":"g","host":"h","go":"go1","seed":1,"args":["-seed","1"]}`), TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +54,7 @@ func TestHeaderDiskRoundTrip(t *testing.T) {
 		if want := `"disk":"` + m.String() + `"`; !strings.Contains(string(b), want) {
 			t.Fatalf("%v: header lacks %s: %s", m, want, b)
 		}
-		h, _, err := ParseTraceFile(b)
+		h, _, err := ReadTraceFile(b, TraceForRerun)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -70,7 +72,7 @@ func TestHeaderDiskRoundTrip(t *testing.T) {
 // replay could not run the recorded model.
 func TestHeaderBadDiskRefused(t *testing.T) {
 	for _, d := range []string{"zfs+linux", "ext4", "ext4+", "+linux", "EXT4+LINUX", " ext4+linux", "ext4+linux+x"} {
-		_, _, err := ParseTraceFile(headerLine(`{"guest_sha256":"g","host":"h","go":"go1","seed":1,"args":null,"disk":"` + d + `"}`))
+		_, _, err := ReadTraceFile(headerLine(`{"guest_sha256":"g","host":"h","go":"go1","seed":1,"args":null,"disk":"`+d+`"}`), TraceForRerun)
 		if err == nil {
 			t.Errorf("disk %q: parsed, want an error", d)
 		}

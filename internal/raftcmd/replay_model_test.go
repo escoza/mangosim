@@ -222,7 +222,7 @@ func TestRaftsimReplayDiskModel(t *testing.T) {
 			t.Fatalf("raftsim -swarm -seed %d: rc %d\n%s", seed, rc, out)
 		}
 		sb, _ := os.ReadFile(st)
-		h, _, err := host.ParseTraceFile(sb)
+		h, _, err := host.ReadTraceFile(sb, host.TraceForView)
 		if err != nil {
 			t.Fatal(err)
 		}

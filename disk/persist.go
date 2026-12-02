@@ -177,6 +177,14 @@ func (fs *FS) applySnap(in *Inode, op jop) {
 	if op.snapTrunc > in.truncDur {
 		in.truncDur = op.snapTrunc
 	}
+	// Defensive (FS.loose): in is listed whenever this leaves it loose: op.snap
+	// is its data at the rename, and in was loose at an op since the last
+	// prune; only pruneLoose (commitEnds, after this) unlists. The size that
+	// moved since the rename need not have left in loose: a truncate to the
+	// durable size moves it and leaves in not loose, logging that size
+	// because durAtCommit is this snapshot, off the durable size (data.go);
+	// the op that did leave in loose listed it (looseErr pins it).
+	fs.listLoose(in)
 	ss := int64(fs.mode.SectorSize)
 	sec := func(b []byte, s int64) []byte {
 		return b[min(s*ss, int64(len(b))):min((s+1)*ss, int64(len(b)))]

@@ -24,7 +24,7 @@ go test -shuffle on -count=3 -run '^TestYourNewTest$' ./<pkg>/
 ./lint.sh
 ```
 
-Run `./lint.sh` before you say a change is done, and the whole of every package you touched, not only a `-run` subset. Some directories under `adapters/` are separate Go modules: test them from their own directory.
+Run `./lint.sh` before you say a change is done, and the whole of every package you touched, not only a `-run` subset. Some directories under `adapters/` are separate Go modules: test them from their own directory. The `cmd/mangosim` suite is long: give a run of it `-timeout 25m`, since the default 10m times out.
 
 ## Determinism traps
 

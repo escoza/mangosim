@@ -103,9 +103,10 @@ func TestTraceFileGuestArgReplays(t *testing.T) {
 // TestParseTraceCheckedFields: the trace-file decode accepts any text in
 // the guest's own args and env and refuses it in every field a reader
 // prints (here the target, an exec parameter and the guest hash), with
-// errHeaderText.
+// errHeaderText. The header carries this mangosim's stream layout, so the
+// layout check (CheckStreams) passes and each row tests only the text.
 func TestParseTraceCheckedFields(t *testing.T) {
-	base := host.Header{Target: "exec:TestFail", Seed: 1, Args: []string{"-a"}, Env: []string{"K=v"}, Exec: map[string]string{"wasm": "/w"}}
+	base := host.Header{Target: "exec:TestFail", Seed: 1, Args: []string{"-a"}, Env: []string{"K=v"}, Exec: map[string]string{"wasm": "/w"}, Streams: host.StreamLayout}
 	rows := []struct {
 		name string
 		set  func(h *host.Header)
@@ -124,7 +125,7 @@ func TestParseTraceCheckedFields(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			h := base
 			r.set(&h)
-			_, _, err := parseTraceChecked(h.Marshal([]byte("body\n")))
+			_, _, err := parseTraceChecked(h.Marshal([]byte("body\n")), host.TraceForRerun)
 			if r.bad != errors.Is(err, errHeaderText) || (!r.bad && err != nil) {
 				t.Errorf("err %v, want refused %v", err, r.bad)
 			}

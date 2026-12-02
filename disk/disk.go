@@ -260,6 +260,9 @@ type Inode struct {
 	// writeback stays in flight: the next tear inside an fsync then gives
 	// old, committed or full only, an under-reach.
 	syncCommit bool
+	// looseListed: the file is on FS.loose. Set by FS.listLoose, cleared
+	// when FS.pruneLoose drops it and at a crash; no draws.
+	looseListed bool
 	// renUnsynced: a rename of this file over a live or durable name
 	// committed, with no flush by the model (no jop.carry), while the data
 	// it had unsynced at the rename was still not durable (no fsync
@@ -373,6 +376,18 @@ type FS struct {
 	// whose sizePending is false is skipped, so an inode listed again after
 	// a clear is applied once.
 	sizePend []*Inode
+	// loose: a superset of the regular files in inodes whose size is not
+	// durable (Inode.sizeLoose), each listed once (Inode.looseListed), so a
+	// file fsync's pull-in (pullLoose) and a commit's commitSize and
+	// syncCommit marks (commitEnds) visit the files that may be loose, not
+	// every inode ever created. Every change outside Crash to the
+	// length of a file's data or durable data, or to its truncSeq or
+	// truncDur, ends with FS.listLoose; pruneLoose (at each pull and each
+	// commitEnds) drops the members that are no longer loose or no longer
+	// in inodes; Crash empties it (every
+	// size is durable after it). Order is never observed: the marks are
+	// idempotent. nil = none.
+	loose []*Inode
 	// due: the earliest commitAt or Inode.wbAt, virtual ns; 0 = none. It
 	// may be stale-early (tick recomputes it), never late.
 	due int64

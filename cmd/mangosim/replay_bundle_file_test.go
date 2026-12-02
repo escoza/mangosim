@@ -125,6 +125,29 @@ func TestExecZoneBeside(t *testing.T) {
 			}
 		})
 	}
+	// The trace by a relative path (from inside its directory, and from
+	// above it): the candidate follows the path's form; it is the resolver
+	// that returns it absolute for the replay line, whose cd moves a
+	// relative one (TestResolveExecMountZoneAbs's "bundle beside" row).
+	t.Run("recorded, relative trace path", func(t *testing.T) {
+		d := t.TempDir()
+		sub := filepath.Join(d, "sub")
+		z := filepath.Join(sub, bundleName(roleZone))
+		if err := os.Mkdir(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(z, []byte("z"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(sub)
+		if got := execZoneBeside(bundleName(roleTrace), withZone); got != bundleName(roleZone) {
+			t.Errorf("execZoneBeside = %q, want the relative %q", got, bundleName(roleZone))
+		}
+		t.Chdir(d)
+		if got := execZoneBeside(filepath.Join("sub", bundleName(roleTrace)), withZone); got != filepath.Join("sub", bundleName(roleZone)) {
+			t.Errorf("execZoneBeside = %q for a path with a directory, want the relative %q", got, filepath.Join("sub", bundleName(roleZone)))
+		}
+	})
 }
 
 // TestShrinkReportBundleFileForm: shrink -exec and report on a report

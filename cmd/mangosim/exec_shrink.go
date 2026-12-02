@@ -29,12 +29,21 @@ import (
 // with other faults: the header's build, package directory, limits and
 // profile.
 type execRun struct {
-	h     host.Header // the trace's exec header (Seed, Args, Exec[...])
-	wasm  []byte      // the run's test binary, read from the recorded path or -wasm
-	mount *execMount  // the package directory matched to the trace's mount sha256
+	h     host.Header  // the trace's exec header (Seed, Args, Exec[...])
+	wasm  []byte       // the run's test binary, read from the recorded path or -wasm
+	mod   *host.Module // wasm loaded once (host.Load): what the header check, the first compile and every re-run take; never hashed again
+	marks errMarks     // guestErrMarks(wasm): classify's mark rule for every re-run; false = the plain rule (fail closed)
+	mount *execMount   // the package directory matched to the trace's mount sha256
+	// comp is the Compiler every re-run and the first compile use
+	// (compilerForEnv: the MANGOSIM_CACHE rule, as the recording exec did, so
+	// a replay or shrink on a warm dir loads the entry exec wrote); never nil,
+	// execHostConfig refuses nil.
+	comp *host.Compiler
+	// fast is comp.FastErrModule(mod) == nil: whether the runs take the Fast path.
+	fast bool
 	// zoneinfo is the time zone database file resolveExecMount matched (the
 	// recorded one when the current $ZONEINFO or $GOROOT database differs),
-	// "" when the mount has none.
+	// absolute whatever form its source took, "" when the mount has none.
 	zoneinfo    string
 	dir         string              // the package directory the mount was taken from (not the recorded one for a trimpath trace)
 	vlimit      time.Duration       // Header.Exec["virtual_limit"]: the virtual-time stop
@@ -111,8 +120,15 @@ func headerCallLat(h host.Header) (read, write, op time.Duration, err error) {
 // difference is still refused here: unlike raft and sim traces, exec traces
 // have no warn-and-compare mode, and -strict-host does not apply) and the package
 // directory (refusing a mismatch, as mangosim replay does).
-func loadExecRun(file string, h host.Header, wasmPath string) (*execRun, error) {
-	return loadExecRunZone(file, h, wasmPath, "")
+func loadExecRun(file string, h host.Header, wasmPath string, stderr io.Writer) (*execRun, error) {
+	return loadExecRunZone(file, h, wasmPath, "", os.Getenv, stderr)
+}
+
+// loadExecRunBundle is loadExecRunZone on the process environment: the one
+// place a report bundle replay (bundle.go reads no environment itself) gets
+// MANGOSIM_CACHE from.
+func loadExecRunBundle(file string, h host.Header, wasmPath, zoneFirst string, stderr io.Writer) (*execRun, error) {
+	return loadExecRunZone(file, h, wasmPath, zoneFirst, os.Getenv, stderr)
 }
 
 // errBuildDiffers is wrapped by loadExecRun's refusal of a trace whose build
@@ -124,8 +140,12 @@ var errBuildDiffers = errors.New("the build differs from the one that wrote it")
 // loadExecRunZone is loadExecRun with zoneFirst, a time zone database file
 // tried before every other candidate when the mount is matched ("" = the
 // bundle file next to file, execZoneBeside): a report bundle's own copy, so
-// the database on the replaying machine does not decide the mount hash.
-func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string) (*execRun, error) {
+// the database on the replaying machine does not decide the mount hash. The
+// re-runs' Compiler comes from MANGOSIM_CACHE through getenv (compilerForEnv,
+// the rule the recording exec followed), and the guest's first compile is
+// made here, after every refusal (execFirstCompile: on stderr, a dir cache
+// that fails it is reported and the re-runs compile in memory).
+func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string, getenv func(string) string, stderr io.Writer) (*execRun, error) {
 	if wasmPath == "" {
 		wasmPath = h.Exec["wasm"]
 	}
@@ -137,7 +157,8 @@ func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string) (*e
 	if err != nil {
 		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
 	}
-	if d := h.Diff(host.NewHeader(wasm, h.Seed, h.Args, model)); len(d) > 0 {
+	mod := host.Load(wasm) // the process's one hash of the module (host.ModuleHashes)
+	if d := h.Diff(host.NewModuleHeader(mod, h.Seed, h.Args, model)); len(d) > 0 {
 		return nil, fmt.Errorf("refusing to replay %s (seed %d): %w\n  %s", file, h.Seed, errBuildDiffers, strings.Join(d, "\n  "))
 	}
 	dir, zoneinfo, mount, err := resolveExecMountZone(file, h, os.Getenv, zoneFirst)
@@ -193,7 +214,17 @@ func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string) (*e
 	}
 	imp, _ := fastImportNames(wasm)
 	argv0, files := execSelf(imp, mount.files)
-	return &execRun{h: h, wasm: wasm, mount: mount, zoneinfo: zoneinfo, dir: dir, vlimit: vlimit, clockCharge: clockCharge, clockPhase: clockPhase, readLat: readLat, writeLat: writeLat, opLat: opLat, spinYield: spinYield, watchdog: watchdog, timeout: timeout, prof: prof, model: model, tune: tune, argv0: argv0, files: files, sched: sched}, nil
+	comp, err := compilerForEnv(getenv, stderr)
+	if err != nil {
+		return nil, err
+	}
+	x := &execRun{h: h, wasm: wasm, marks: guestErrMarks(wasm), mount: mount, zoneinfo: zoneinfo, dir: dir, vlimit: vlimit, clockCharge: clockCharge, clockPhase: clockPhase, readLat: readLat, writeLat: writeLat, opLat: opLat, spinYield: spinYield, watchdog: watchdog, timeout: timeout, prof: prof, model: model, tune: tune, argv0: argv0, files: files, sched: sched,
+		comp: comp, fast: comp.FastErrModule(mod) == nil, mod: mod}
+	x.comp, err = execFirstCompile(mod, execCompileConfig(x.fast, x.comp), stderr)
+	if err != nil {
+		return nil, fmt.Errorf("%s: compiling %s: %w", file, wasmPath, err)
+	}
+	return x, nil
 }
 
 // execRuns counts the guest runs execRun.run makes, so tests can check that
@@ -206,7 +237,7 @@ var execRuns atomic.Int64
 // recorded run did — including Header.Exec["watchdog"] (0 = off when absent:
 // an old trace replays as it was recorded).
 func (x *execRun) hostConfig(ctx context.Context, arm *host.Arm, plan *host.Plan) host.Config {
-	return execHostConfig(ctx, host.CanFast(x.wasm), execHostSpec{vlimit: x.vlimit, fs: x.model.FS, sched: x.sched, closeMode: x.tune.Close,
+	return execHostConfig(ctx, x.comp, x.fast, execHostSpec{vlimit: x.vlimit, fs: x.model.FS, sched: x.sched, closeMode: x.tune.Close,
 		clockCharge: x.clockCharge, clockPhase: x.clockPhase, readLat: x.readLat, writeLat: x.writeLat, opLat: x.opLat,
 		spinYield: x.spinYield, watchdog: x.watchdog}, x.h.Seed, x.h.Env, x.argv0, x.files, x.h.Args, arm, plan)
 }
@@ -218,17 +249,15 @@ func (x *execRun) run(ctx context.Context, plan *host.Plan) (*host.Result, outco
 	var arm *host.Arm
 	var timed *host.Plan
 	if plan != nil {
-		var ops []host.FaultEvent
-		ops, timed = splitPlan(plan)
-		arm = mustArm(x.prof, x.tune, ops)
+		arm, timed = planArm(plan, x.prof, x.tune)
 	} else if x.h.Exec["faults"] != "none" {
 		arm = mustArm(x.prof, x.tune, nil)
 	}
 	h := x.h
 	ctx, cancel := context.WithTimeout(ctx, x.timeout)
 	defer cancel()
-	r, err := host.Run(x.wasm, x.hostConfig(ctx, arm, timed))
-	return r, classify(h.Exec["test"], r, err, x.timeout.String(), x.watchdog.String())
+	r, err := host.RunModule(x.mod, x.hostConfig(ctx, arm, timed))
+	return r, classify(x.marks, h.Exec["test"], r, err, x.timeout.String(), x.watchdog.String())
 }
 
 // failKey is the class mangosim shrink -exec keeps: the run's class, and for a
@@ -252,8 +281,9 @@ func failKey(test string, oc outcome) string {
 	if oc.Class != clsFail {
 		return oc.Class
 	}
-	start, end := 0, len(oc.Out)
-	for i, l := range oc.Out {
+	out := oc.Out.plain()
+	start, end := 0, len(out)
+	for i, l := range out {
 		l = strings.TrimPrefix(strings.TrimLeft(l, " "), execVerdictMarker)
 		if f := strings.Fields(l); test != "" && start == 0 && len(f) == 3 && f[0] == "===" && f[1] == "RUN" && f[2] == test {
 			start = i + 1
@@ -265,7 +295,7 @@ func failKey(test string, oc outcome) string {
 	}
 	seen := map[string]bool{}
 	var parts []string
-	for _, l := range oc.Out[start:end] {
+	for _, l := range out[start:end] {
 		l = strings.TrimSpace(strings.TrimPrefix(l, execVerdictMarker))
 		if loc, _, _ := strings.Cut(l, ": "); testLogLine.MatchString(l) && !seen[loc] {
 			seen[loc] = true
@@ -274,7 +304,7 @@ func failKey(test string, oc outcome) string {
 	}
 	slices.Sort(parts)
 	key := strings.Join(parts, ", ")
-	for _, l := range oc.Out[start:] {
+	for _, l := range out[start:] {
 		if l = strings.TrimPrefix(l, execVerdictMarker); strings.HasPrefix(l, "panic: ") || strings.HasPrefix(l, "fatal error: ") {
 			l = termSafe(panicGoroutine.ReplaceAllString(panicAddr.ReplaceAllString(l, "0x?"), "goroutine ?"))
 			key = strings.TrimPrefix(key+"; "+l, "; ")
@@ -305,7 +335,11 @@ var (
 	panicGoroutine = regexp.MustCompile(`goroutine \d+`)
 )
 
-// shrinkExecCmd is `mangosim shrink -exec TRACE [-budget N] [-o FILE] [-q]`.
+// shrinkExecUsage is the `mangosim shrink -exec` usage line without its
+// "usage: " prefix: mangosim shrink's own usage prints it as its third mode.
+const shrinkExecUsage = "mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q] [-merge]"
+
+// shrinkExecCmd is `mangosim shrink -exec TRACE [-budget N] [-o FILE] [-q] [-merge]`.
 // Exit 0 with a plan that replays (minimal unless the summary line says the
 // budget was reached), 1 if the shrunk plan does not
 // reproduce on its final check, 2 on errors (including a trace whose run
@@ -318,8 +352,12 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	wasmPath := fs.String("wasm", "", "the test binary (default: the header's copy)")
 	quiet := fs.Bool("q", false, "do not log every run")
 	merge := fs.Bool("merge", true, "when no single fault can go, try merging two same-kind timed faults (op faults never merge; a merge marks the plan derived)")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: "+shrinkExecUsage)
+		fs.PrintDefaults()
+	}
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q]")
+		fmt.Fprintln(stderr, "usage: "+shrinkExecUsage)
 		return 2
 	}
 	trace := args[0]
@@ -335,7 +373,7 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	h, _, err := host.ParseTraceFile(raw)
+	h, _, err := host.ReadTraceFile(raw, host.TraceForRerun) // a shrink runs the seed: a trace of another stream layout is refused
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -353,7 +391,7 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	if h.Exec["wasm"] == "" {
 		return fail("%s records no test binary path (a report bundle's trace.txt has its host paths blanked), so no replay line could name one: shrink the run's own trace, or replay the bundle with mangosim replay <bundle-dir>", trace)
 	}
-	x, err := loadExecRun(trace, h, *wasmPath)
+	x, err := loadExecRun(trace, h, *wasmPath, stderr)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -407,9 +445,12 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	best, back, err := writeShrunkPlan(trace, *outPath, res, untaken)
+	best, back, note, err := writeShrunkPlan(trace, *outPath, res, untaken)
 	if err != nil {
 		return fail("%v", err)
+	}
+	if note != "" {
+		fmt.Fprintln(stderr, "mangosim shrink: warning:", note)
 	}
 	r, oc := x.run(context.Background(), back)
 	fmt.Fprint(stdout, best.Describe())
@@ -421,34 +462,23 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	sum := sha256.Sum256(r.Trace)
 	fmt.Fprintf(stdout, "mangosim shrink: %s: %d -> %d faults in %d runs, keeps %q (trace %s)%s\n", h.Target, res.Start, len(best.Faults), res.Runs+1, wantKey, hex.EncodeToString(sum[:])[:12], budgetNote(res))
-	// The replay line goes through mangosim exec, which picks the current
-	// environment's time zone database (execZoneinfo: $ZONEINFO, else
-	// $GOROOT/lib/time/zoneinfo.zip). When that differs from the database the
-	// mount matched, the line names the matched one, or the pasted command
-	// mounts the wrong database and the trace does not reproduce. A relative
-	// $ZONEINFO is named too even when it resolves to the matched database:
-	// execZoneinfo makes it absolute against shrink's working directory, and
-	// the pasted line's cd is the package directory, where the same relative
-	// path points somewhere else.
-	zone := ""
-	// A current $ZONEINFO that execZoneinfo refuses (a file time cannot read)
-	// is no database of its own: the line below then names the matched one,
-	// which is the only database the pasted command can mount anyway.
-	z, _, _, _ := execZoneinfo(os.Getenv)
-	if env := os.Getenv("ZONEINFO"); x.zoneinfo != "" && (x.zoneinfo != z || env != "" && !filepath.IsAbs(env)) {
-		zone = " ZONEINFO=" + shellQuote(x.zoneinfo)
-	}
+	// The replay line goes through mangosim exec, which picks the pasting
+	// shell's time zone database: it names the one the mount matched
+	// (replayZoneinfo).
 	// replayEnvPrefix: the header's knobs the plan file does not carry, which
 	// mangosim exec reads from the environment only (P5).
-	fmt.Fprintf(stdout, "mangosim shrink: replay: cd %s && MANGOSIM_PLAN=%s%s%s mangosim exec %s %s\n", shellQuote(x.dir), shellQuote(abs), replayEnvPrefix(h), zone, shellQuote(h.Exec["wasm"]), shellJoin(h.Args))
+	fmt.Fprintf(stdout, "mangosim shrink: replay: cd %s && MANGOSIM_PLAN=%s%s%s mangosim exec %s %s\n", shellQuote(x.dir), shellQuote(abs), replayEnvPrefix(h), replayZoneinfo(x.zoneinfo), shellQuote(h.Exec["wasm"]), shellJoin(planReplayArgs(h.Args)))
 	return 0
 }
 
 // writeShrunkPlan writes res's best plan to outPath, with a note that names
 // trace, and reads it back: best is the plan written, back the plan parsed
-// from the file, so the final run replays what is on disk. untaken maps a
-// candidate plan (its Marshal) to its run's untaken disk-enospc events.
-func writeShrunkPlan(trace, outPath string, res *shrink.Result, untaken map[string][]host.FaultEvent) (best, back *host.Plan, err error) {
+// from the file, so the final run replays what is on disk, and note is the
+// parsed plan's (host.PlanNote; "" unless the plan shrunk was of an older
+// version than this host writes, since the shrinker keeps a plan's version).
+// untaken maps a candidate plan (its Marshal) to its run's untaken
+// disk-enospc events.
+func writeShrunkPlan(trace, outPath string, res *shrink.Result, untaken map[string][]host.FaultEvent) (best, back *host.Plan, note host.PlanNote, err error) {
 	best = res.Best.Plan.Clone()
 	// An untaken event of the best candidate's run had no effect (the op
 	// ran as OK) and mangosim exec refuses a plan that holds one, so the
@@ -463,14 +493,14 @@ func writeShrunkPlan(trace, outPath string, res *shrink.Result, untaken map[stri
 		best.Note += "; derived: " + strings.Join(res.Derived, "; ")
 	}
 	if err := os.WriteFile(outPath, best.Marshal(), 0o644); err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	b, _ := os.ReadFile(outPath)
-	back, err = host.ParsePlan(b)
+	back, note, err = host.ParsePlan(b)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
-	return best, back, nil
+	return best, back, note, nil
 }
 
 // dropUntaken removes from p every disk-enospc event that ev (a run's
@@ -597,15 +627,19 @@ func execZoneCandidates(h host.Header, getenv func(string) string) []string {
 // bundle's own trace.txt takes the bundle's database as the first candidate,
 // as replay <dir> does; the mount hash still decides, so an edited file is
 // refused like any other changed database (TestReplayBundleFileForm). A
-// header without zoneinfo_sha256 gets no extra candidate.
+// header without zoneinfo_sha256 gets no extra candidate. The path follows
+// file's form (TestExecZoneBeside's relative row): only
+// resolveExecMountZone hands it on, and that returns the matched path
+// absolute, whatever source it was chosen from (TestResolveExecMountZoneAbs).
 func execZoneBeside(file string, h host.Header) string {
 	if h.Exec["zoneinfo_sha256"] == "" {
 		return ""
 	}
-	if z := filepath.Join(filepath.Dir(file), bundleName(roleZone)); regularFile(z) {
-		return z
+	z := filepath.Join(filepath.Dir(file), bundleName(roleZone))
+	if !regularFile(z) {
+		return ""
 	}
-	return ""
+	return z
 }
 
 // resolveExecMount finds the package directory and time zone database whose
@@ -620,6 +654,14 @@ func resolveExecMount(file string, h host.Header, getenv func(string) string) (d
 
 // resolveExecMountZone is resolveExecMount with zoneFirst tried ahead of
 // execZoneCandidates ("" = execZoneBeside's file, if any; see loadExecRunZone).
+// The zoneinfo it returns is the matched candidate made absolute (zoneAbs):
+// a candidate is relative whenever its source is (the current $GOROOT, the
+// recorded zoneinfo_src of a trace recorded with a relative one, a bundle
+// given by a relative path: replay <dir>'s zoneFirst and execZoneBeside's
+// file), and shrink prints it after a cd (TestResolveExecMountZoneAbs). A
+// candidate that cannot be made absolute is not offered, like a directory
+// execDirCandidates cannot: it is listed as tried, and the next one is
+// matched.
 func resolveExecMountZone(file string, h host.Header, getenv func(string) string, zoneFirst string) (dir, zoneinfo string, mount *execMount, err error) {
 	dirs, looked := execDirCandidates(file, h)
 	zones := execZoneCandidates(h, getenv)
@@ -660,7 +702,12 @@ func resolveExecMountZone(file string, h host.Header, getenv func(string) string
 				continue
 			}
 			if m.sha == want {
-				return d, z, m, nil
+				az, aerr := zoneAbs(z)
+				if aerr != nil {
+					tried = append(tried, fmt.Sprintf("%s (zoneinfo %q): %v", d, z, aerr))
+					continue
+				}
+				return d, az, m, nil
 			}
 			if z != "" {
 				tried = append(tried, fmt.Sprintf("%s with zoneinfo %s: mount sha256 %s", d, z, short(m.sha)))

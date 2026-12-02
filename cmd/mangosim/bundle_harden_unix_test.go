@@ -40,20 +40,24 @@ func TestLoadBundleFifo(t *testing.T) {
 // TestLoadBundleSocket (BH4): each bundle file replaced by a unix socket (a
 // non-regular file that is none of symlink, directory or FIFO) is refused as
 // not a regular file. The socket is bound under a short path (the sockaddr
-// limit is about 108 bytes) and then renamed into the bundle directory.
+// limit is about 108 bytes) and then renamed into the bundle directory. Both
+// are made under /tmp, never TMPDIR: a long TMPDIR makes the listen fail, and
+// the rename cannot cross filesystems. A listen that fails there is a failure,
+// not a skip.
 func TestLoadBundleSocket(t *testing.T) {
 	for _, f := range bundleFiles {
 		t.Run(f.name, func(t *testing.T) {
-			dir, _ := synthBundle(t, synthHeader(), []byte("a\n"), []byte("PK zone database"))
-			short, err := os.MkdirTemp("", "bs")
+			short, err := os.MkdirTemp("/tmp", "bs")
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { os.RemoveAll(short) })
+			t.Setenv("TMPDIR", short) // the bundle goes under /tmp too, beside the socket
+			dir, _ := synthBundle(t, synthHeader(), []byte("a\n"), []byte("PK zone database"))
 			sp := filepath.Join(short, "s")
 			l, err := net.Listen("unix", sp)
 			if err != nil {
-				t.Skipf("unix socket not available: %v", err)
+				t.Fatalf("unix socket under /tmp: %v", err)
 			}
 			l.(*net.UnixListener).SetUnlinkOnClose(false)
 			t.Cleanup(func() { l.Close() })

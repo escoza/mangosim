@@ -51,27 +51,25 @@ func relaxTags(t *testing.T, dir string) (tags map[uint64]string, traces map[uin
 // beyond-real model; under the default -fs ext4 a torn crash is already
 // ordered, TestSweepRelaxDefaultNA) and -fsyncerr linux (real, kept as drawn
 // in the relaxed run), the planted nosync
-// sweep has seeds 2, 3 and 7 that still violate under -tornprofile ordered
-// (survives) and seed 8 that is clean there (strict-only: a likely model
-// artefact, not a causal A/B). Seed 7 violates since a power loss crashes the
-// disk of a node whose process is down (#580): n1.0 is killed at 2.55 s with
-// its unsynced raft log in the page cache (-bug nosync), the power-loss-all at
-// 2.80 s now drops it, and n1.1 restarts with its log ending at index 1, not 34.
-// The tag is metadata: -no-relax-check gives the same run id,
+// sweep of seeds 30:33 (stream layout 3) has seed 31 that still violates
+// under -tornprofile ordered (survives) and seed 33 that is clean there
+// (strict-only: a likely model artefact, not a causal A/B); seeds 30 and 32
+// are clean. (At layout 3 seeds 1-32 hold no strict-only seed; 33 is the
+// lowest.) The tag is metadata: -no-relax-check gives the same run id,
 // traces and verdicts, minus the tags.
 func TestSweepRelaxCheck(t *testing.T) {
 	wasmPath, _ := buildRaft(t)
 	opts := append(append([]string(nil), planted...), "-fs", "posix", "-fsyncerr", "linux")
 	on, off := t.TempDir(), t.TempDir()
-	if rc, so, se := sweep(t, wasmPath, on, "1:8", opts); rc != 0 {
+	if rc, so, se := sweep(t, wasmPath, on, "30:33", opts); rc != 0 {
 		t.Fatalf("sweep rc=%d\n%s\n%s", rc, so, se)
 	}
-	if rc, so, se := sweep(t, wasmPath, off, "1:8", opts, "-no-relax-check"); rc != 0 {
+	if rc, so, se := sweep(t, wasmPath, off, "30:33", opts, "-no-relax-check"); rc != 0 {
 		t.Fatalf("sweep -no-relax-check rc=%d\n%s\n%s", rc, so, se)
 	}
 	tags, traces := relaxTags(t, on)
-	want := map[uint64]string{2: "survives", 3: "survives", 7: "survives", 8: "strict-only"}
-	for s := uint64(1); s <= 8; s++ {
+	want := map[uint64]string{31: "survives", 33: "strict-only"}
+	for s := uint64(30); s <= 33; s++ {
 		if tags[s] != want[s] {
 			t.Errorf("seed %d: relax tag %q, want %q", s, tags[s], want[s])
 		}

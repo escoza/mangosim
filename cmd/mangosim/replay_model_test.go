@@ -12,15 +12,15 @@ import (
 )
 
 // parseHeader is the header of a trace file whose header line is the JSON
-// object j, read as every replay site reads it (host.ParseTraceFile).
+// object j, read as every replay site reads it (host.ReadTraceFile).
 func parseHeader(t *testing.T, j string) host.Header {
 	t.Helper()
 	const body = "0.000000000 sim x\n"
 	sum := sha256.Sum256([]byte(body)) // every writer records it; the parser checks it
 	j = `{"trace_sha256":"` + hex.EncodeToString(sum[:]) + `",` + strings.TrimPrefix(j, "{")
-	h, _, err := host.ParseTraceFile([]byte("# mangosim-trace-header " + j + "\n" + body))
+	h, _, err := host.ReadTraceFile([]byte("# mangosim-trace-header "+j+"\n"+body), host.TraceForView)
 	if err != nil {
-		t.Fatalf("ParseTraceFile(%s): %v", j, err)
+		t.Fatalf("ReadTraceFile(%s): %v", j, err)
 	}
 	return h
 }

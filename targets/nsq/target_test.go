@@ -523,7 +523,7 @@ func TestArtifactsSwarmHeader(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seed %d: resolve: %v", seed, err)
 		}
-		h, got, err := host.ParseTraceFile(tg.Artifacts(seed, &shard.Outcome{Trace: body})["trace.txt"])
+		h, got, err := host.ReadTraceFile(tg.Artifacts(seed, &shard.Outcome{Trace: body})["trace.txt"], host.TraceForView)
 		if err != nil || string(got) != string(body) {
 			t.Fatalf("seed %d: trace.txt: %v, body %q", seed, err, got)
 		}

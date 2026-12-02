@@ -56,25 +56,12 @@ SPEC.md, then open only the files it names.
 | adapters/etcdraft/e2e | Package e2e builds the etcd/raft guest and runs it under the host, with the shared checker, as acceptance tests. | — |
 | adapters/memberlist (module) | (module root; no package) | — |
 | adapters/memberlist/guest | Command guest is the memberlist sweep harness: every server node runs an unmodified hashicorp/memberlist v0.7.0 on the transport copied from lab/probes/memberlist (gossip over simnet UDP, push/pull over simnet TCP). | — |
-| adapters/nats (module) | (module root; no package) | — |
-| adapters/nats/check | Package check holds the C3 invariants for the NATS JetStream campaign. | — |
-| adapters/nats/cmd/natsim | Command natsim runs the NATS guest (nats-server under JetStream) under the mangosim host. | — |
-| adapters/nats/guest | Command guest is the C3 NATS JetStream campaign guest. | — |
-| adapters/nats/leader | Package leader holds the reply-selection logic of the NATS guest's final read (guest/client.go), and the connection and bulk-read policy around it (View, Bulk), apart from the guest so that it runs natively under go test (the guest builds only against the patched nats-server). | — |
-| adapters/nats/overlay | MISSING | — |
-| adapters/nats/scenario | Package scenario builds host configs for the NATS guest: 3 nats-servers (nodes 0-2, JetStream, R3 stream) plus the client node 3 (never faulted), seeded random faults in [FaultFrom, FaultTo), and the checks of package check on the trace. | — |
-| adapters/nats/wlist | Package wlist reads the NATS guest's -wl flag: a comma-separated list of extra workload modes (guest/client.go). | — |
 | adapters/nsq (module) | Package nsqadapter holds the timing that the guest and its sweep target (targets/nsq) must agree on, so the two cannot drift apart: the guest's consume-phase deadline, and the least host stop that lets the decision land in the trace. | — |
 | adapters/nsq/guest | Command nsq is the guest for github.com/nsqio/nsq (nsqd v1.3.0): one server (node 0) that is nsqd, listening on its own TCP port 4150 (and HTTP 4151), and one never-faulted client (node 1) that publishes messages with go-nsq and, at the end, consumes the topic and reports what it received as kit events. | — |
 | adapters/nutsdb (module) | Package nutsdbadapter is the mangosim adapter for nutsdb, run unpatched, with tests of its checker over kills, power loss and early stops. | — |
 | adapters/nutsdb/check | Package check judges one trace of the nutsdb guest (../guest). | — |
 | adapters/nutsdb/flockstub (module) | Package flock is the adapter's stand-in for github.com/gofrs/flock, wired in by the replace directive in ../go.mod. | — |
 | adapters/nutsdb/guest | Command nutsdb is the guest for github.com/nutsdb/nutsdb: one server (node 0) that is the database at /data with SyncEnable on, behind a tiny HTTP API on simnet port 8080, and one never-faulted client (node 1) that drives it and reports what it saw as kit events. | — |
-| adapters/paxi (module) | Package paxiadapter runs the paxi guest (./guest) under the mangosim host and judges it with ./check: RunCut is the driver the adapter tests and the sweep judge host (./cmd/paxisim) share (README "Crashed runs"). | — |
-| adapters/paxi/check | Package check judges one trace of the paxi guest (../guest): the kit's kv linearizability and at-most-once (checker.CheckKit) over the client's ops and the replicas' effects, plus the rules only this harness can state: replicas agree on every log slot, every acknowledged op was executed, and a run that checked nothing is never a pass. | — |
-| adapters/paxi/cmd/paxisim | Command paxisim runs the paxi guest under the mangosim host and judges each seed with the paxi checker (paxiadapter/check) through the shared driver (driver.Main; the adapter's paxiadapter.RunCut: stop-at-panic, and the re-run of a run stopped at the wall bound). | — |
-| adapters/paxi/guest | Command guest is the paxi sweep harness: every server node runs one replica of ailidani/paxi's multi-Paxos (package paxos, linked unmodified) over paxi's own TCP transport and HTTP front end, and the scenario's client node drives paxi's built-in KV store through that HTTP API. | — |
-| adapters/paxi/scenario | Package scenario holds the paxi adapter's known-bug registry test (the counterpart of adapters/nats/scenario/knownbug_test.go). | — |
 | adapters/pebble (module) | (module root; no package) | — |
 | adapters/pebble/guest | Command pebble is the mangosim guest for github.com/cockroachdb/pebble/v2 v2.1.7: one server (node 0) that is the database at /data behind a tiny HTTP API on simnet port 8080, and one never-faulted client (node 1) that drives it and reports what it saw as kit events. | — |
 | adapters/rosedb (module) | Package rosedbadapter is the sweep target for rosedb, a bitcask-style write-ahead-log store with an in-memory btree index, with tests of its judgments. | — |
@@ -118,6 +105,7 @@ SPEC.md, then open only the files it names.
 | guide | Package guide is coverage-guided search over fault plans. | — |
 | host | Package host runs N GOOS=wasip1 Go programs as wazero instances in one process, deterministically: virtual time, seeded randomness, a simulated TCP network with seeded faults, and a seeded scheduler that decides which instance runs next. | [SPEC.md](../host/SPEC.md), [SPEC-compile.md](../host/SPEC-compile.md), [SPEC-mmap.md](../host/SPEC-mmap.md), [SPEC-netsched.md](../host/SPEC-netsched.md), [SPEC-sched.md](../host/SPEC-sched.md), [SPEC-trace.md](../host/SPEC-trace.md) |
 | internal/codecheck | Package codecheck holds parse-only repository checks, run as ordinary tests, each ratcheted by a baseline file here: | — |
+| internal/diskkeep | Package diskkeep writes a replayed run's kept disk trees into a host directory: one capture per power loss, one at a test's first error line, one per node at the end of the run, each under a size bound and named in a manifest that is written only when the tree is complete. | [SPEC.md](../internal/diskkeep/SPEC.md) |
 | internal/doccheck | Package doccheck extracts fenced shell examples from the five user doc pages (README.md, docs/quickstart.md, docs/exec.md, docs/writing-tests.md, docs/demo.md) and checks that each one is either tagged for the run or listed as deliberately not run. | — |
 | internal/exporttree | Package exporttree tells a test whether it runs in this repository's tree or in the public export (scripts/export.sh), which leaves out paths some tests read. | — |
 | internal/gitignore | Package gitignore gives a directory a .gitignore of the single line "*" (git then leaves the directory's files alone) when the directory has none, so that the directories mangosim fills inside a user's module stay out of git status. | — |
@@ -125,28 +113,6 @@ SPEC.md, then open only the files it names.
 | internal/raftcmd | Package raftcmd runs the hashicorp/raft guest under the deterministic host and checks each run (linearizability + raft invariants). | — |
 | knownbug | Package knownbug is the registry of bugs a sweep has already found, and the matching of a violating seed against it. | — |
 | kv | Package kv is a tiny 3-node replicated key/value store over net/http. | — |
-| lab/cmd/checkbench | Command checkbench runs the checker over saved traces (raftsim -traces DIR) and prints per-trace verdicts and timings, so checker optimizations can be shown to give the same verdicts. | — |
-| lab/cmd/fastimports | Command fastimports prints the mangosim.* functions a wasm guest imports, one per line (module.name), read from its import section. | — |
-| lab/cmd/snapprobe | Command snapprobe measures the pieces of a wazero instantiation of a Go wasip1 guest: instantiate without running _start, memory size, and the cost of copying a memory image into a fresh instance. | — |
-| lab/grpcprobe (module) | Command grpcprobe checks whether google.golang.org/grpc builds for wasip1 and runs across two simulated nodes (n0 serves health, n1 calls it 5x). | — |
-| lab/probes/gvisornet (module) | Package gvisornetprobe_test is a spike that runs gVisor's user-space TCP/IP stack under the mangosim host and checks a one-way cut, stream logs and determinism. | — |
-| lab/probes/gvisornet/guest | Command guest is the gVisor-netstack spike: node 0 runs a TCP echo server and node 1 a client, either on gVisor's userspace TCP/IP stack (-stack gvisor: gvisor.dev/gvisor/pkg/tcpip, one NIC per node whose link endpoint carries raw IPv4 packets inside simnet UDP datagrams to the peer) or on simnet's own TCP (-stack simnet), for the same exchange. | — |
-| lab/probes/memberlist (module) | Package memberlistprobe_test is a probe that runs a three-node hashicorp/memberlist gossip cluster under the mangosim host and checks membership, partitions and a deterministic trace hash. | — |
-| lab/probes/memberlist/guest | Command guest is the memberlist gossip probe: every node runs a hashicorp/memberlist (unmodified, v0.7.0) on a transport whose gossip goes through simnet's UDP PacketConn and whose push/pull goes through simnet TCP. | — |
-| lab/probes/native (module) | (module root; no package) | — |
-| lab/probes/native/detprobe | detprobe exercises the runtime's known nondeterminism sources and prints one hash of everything it observed (spec 13, section 4.2). | — |
-| lab/probes/native/ipcbench | ipcbench measures a one-byte round trip between two processes over a pair of pipes, with blocking raw read/write (spec 13, section 4.3: the cost of one host<->guest yield in a native lockstep design). | — |
-| lab/probes/native/lockhost | Command lockhost is spec 13's probe 4.4: a lockstep host for N native guest processes built with -tags faketime and the overlay (MANGOSIM_FD hook). | — |
-| lab/probes/native/nowloop | nowloop calls time.Now N times (spec 13, section 4.3). | — |
-| lab/probes/nats (module) | Package natsprobe_test is a probe of whether nats-server runs under the mangosim host, from a single server and client to a three-node JetStream cluster, with a deterministic trace. | — |
-| lab/probes/nats/driver | Command driver runs the nats probe guest under the mangosim host. | — |
-| lab/probes/nats/guest | Command guest is the probe guest: one nats-server (role server) or one nats.go client (role client), selected by flags. | — |
-| lab/probes/nats/overlay | MISSING | — |
-| lab/probes/nats/scenario | Package scenario builds host.Configs for the nats probe guest. | — |
-| lab/probes/sqlite (module) | Package sqliteprobe_test is a probe that runs SQLite under the mangosim host and checks a smoke run, power loss, same-seed determinism and the known limits. | — |
-| lab/probes/sqlite/guest | Command guest is the sqlite probe: the stock ncruces/go-sqlite3 driver (pure Go since v0.36.0) through database/sql on the simulated disk. | — |
-| lab/probes/wasmtimeproto (module) | Command wasmtimeproto is the P4 standalone prototype: it runs one wasip1 guest under wazero's compiler or under wasmtime (Cranelift, through the wasmtime-go cgo binding) with the same two Go host functions the mangosim host owns on the hot path: clock_time_get on a virtual clock, and a poll_oneoff that jumps virtual time to the earliest clock deadline, as the mangosim scheduler does for an idle single node. | — |
-| lab/scripts/pilot-a2 | Package pilotmut gates the pilot-A2 planted mutants. | — |
 | mangosim | Package mangosim is what a guest imports to tell the checkers what happened. | — |
 | mangosim/mmap | Package mmap is the guest side of mangosim's memory-mapping registry and flock table (the design is in host/MMAP.md). | — |
 | mangosim/mmap/probeguest | Command probeguest exercises mangosim's mapping registry and flock table from a wasip1 guest (host/mmap_test.go runs it). | — |
@@ -161,7 +127,6 @@ SPEC.md, then open only the files it names.
 | probes/linux/net/gap | Package gap reads and summarises the sample logs of the one-way-cut TCP probe. | — |
 | probes/linux/net/tcpgap | Command tcpgap is the Linux side of the one-way-cut TCP probe. | — |
 | probes/linux/probe | Package probe is the one-line-per-observation format shared by the real-Linux probes under probes/linux and the sim tests that compare against their fixtures. | — |
-| probes/wakeprobe | Command wakeprobe is a guest that isolates the Go runtime's own cost per wakeup and per goroutine switch, with no application work. | — |
 | raftguest | Command raftguest runs one hashicorp/raft server (a KV FSM over the in-repo file store and a NetworkTransport on simnet) or the client node that drives the workload and records a history. | — |
 | raftguest/scenario | Package scenario builds host configs for the hashicorp/raft guest: N raft servers plus one client node (never faulted), seeded random faults, and runs the checker on the trace. | — |
 | raftguest/store | Package store is a small file-backed raft.LogStore + raft.StableStore. | — |

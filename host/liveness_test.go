@@ -353,7 +353,7 @@ func TestLivenessReplayFromPlan(t *testing.T) {
 	if p.Liveness == nil || len(p.Liveness.Core) != 2 {
 		t.Fatalf("plan liveness %+v: want the drawn core pinned", p.Liveness)
 	}
-	q, err := ParsePlan(p.Marshal())
+	q, _, err := ParsePlan(p.Marshal())
 	if err != nil {
 		t.Fatal(err)
 	}

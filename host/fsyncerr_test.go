@@ -35,7 +35,7 @@ func fsyncFaultCfg(seed uint64, mode string, m disk.Mode) Config {
 			StopAt: 900 * time.Millisecond,
 			Net:    DefaultNet(),
 			Disk:   m,
-			Arm:    &Arm{On: "ARM", Disk: disk.Mode{FsyncErr: m.FsyncErr}, Ops: []FaultEvent{{Kind: FDiskEIO, Op: 1}}},
+			Arm:    &Arm{On: "ARM", Disk: disk.Mode{FsyncErr: m.FsyncErr}, Ops: []FaultEvent{{Kind: FDiskEIO, Op: 1}}, OpsVersion: PlanVersion},
 			Args:   func(int) []string { return []string{"-mode", mode} },
 		},
 	}

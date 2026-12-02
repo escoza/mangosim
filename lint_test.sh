@@ -11,6 +11,7 @@
 set -u
 cd "$(dirname "$0")"
 . "$PWD/scripts/trim18_lib.sh" # $W18 (the guest OS word, assembled) and the trim18_* functions
+. "$PWD/scripts/quickstart_docs_lib.sh" # quickstart_docs_check: the rule of lint.sh's quickstart-docs section (its table is at the end)
 # M: the module directory of the checkout-shape fixtures (row(), r16-blind): a name of the suite's own,
 # never the real checkout's, so a tool that spells the checkout directory instead of deriving it fails
 # here. rowf() and the export-layout rows put the module at the fixture repo's root instead.
@@ -119,6 +120,11 @@ row() {
 	# stages nothing leaves the catch-all stale).
 	cp "$PWD/scripts/export_test.sh" "$PWD/scripts/export_lib.sh" "$PWD/scripts/export.sh" "$PWD"/scripts/export_fx_*.md "$d/$M/scripts/"
 	printf '*\tfixture: every path\n' >"$d/$M/scripts/export-allow.txt"
+	# The quickstart-docs fixture: the real scripts/ci.sh and the real docs it is held to, so the
+	# section passes unless a row breaks them on purpose (the qd rows).
+	mkdir -p "$d/$M/docs"
+	cp "$PWD/scripts/ci.sh" "$PWD/scripts/quickstart_docs.sh" "$PWD/scripts/quickstart_docs_lib.sh" "$d/$M/scripts/"
+	cp "$PWD/docs/quickstart.md" "$PWD/docs/exec.md" "$d/$M/docs/"
 	fx_gomod_scrub "$d/$M"
 	printf '# comment\n' >"$d/$M/scripts/export-deny.txt"
 	printf 'safe help text\n' >"$d/$M/cmd/mangosim/testdata/golden/help/a.txt"
@@ -560,6 +566,9 @@ rowf() {
 	cp "$PWD/scripts/export_test.sh" "$PWD/scripts/export_lib.sh" "$PWD/scripts/export.sh" "$PWD"/scripts/export_fx_*.md "$d/scripts/"
 	printf '*\tfixture: every path\n' >"$d/scripts/export-allow.txt"
 	printf '# comment\n' >"$d/scripts/export-deny.txt"
+	# the quickstart-docs fixture (row above), in the flat layout
+	cp "$PWD/scripts/ci.sh" "$PWD/scripts/quickstart_docs.sh" "$PWD/scripts/quickstart_docs_lib.sh" "$d/scripts/"
+	mkdir -p "$d/docs" && cp "$PWD/docs/quickstart.md" "$PWD/docs/exec.md" "$d/docs/"
 	printf 'safe help text\n' >"$d/cmd/mangosim/testdata/golden/help/a.txt"
 	printf 'package main\n' >"$d/sample.go"
 	(cd "$d" && git init -q . && fx_exclude "" && "$setup" "$d" && fx_rules "$d" &&
@@ -576,6 +585,40 @@ rowf() {
 		echo "ok   $name"
 	fi
 }
+
+# The quickstart-docs rows pin lint.sh's quickstart-docs section (scripts/quickstart_docs.sh, the rule of
+# scripts/quickstart_docs_lib.sh): the real docs and the real scripts/ci.sh are green, and each line the
+# quickstart job takes from the docs, removed or changed, fails the section with the doc and the missing
+# line named (ROW_RE pins the finding). qd_edit rewrites one of the fixture's files with a sed script and
+# stages it (the f form: the flat tree). The long tail of malformed shapes is the table at the end.
+qd_edit() { sed -i "$3" "$1/$M/$2" && stage_all "$1"; } # qd_edit DIR FILE SED-SCRIPT
+qd_editf() { sed -i "$3" "$1/$2" && stage_all "$1"; }  # the flat tree
+qd_exec_eval_gone() { qd_edit "$1" docs/exec.md '/^```sh doccheck$/{N;N;/\neval "\$(mangosim env)"\n```$/d}'; } # the fence a docs rewrite dropped
+qd_exec_eval_gonef() { qd_editf "$1" docs/exec.md '/^```sh doccheck$/{N;N;/\neval "\$(mangosim env)"\n```$/d}'; }
+qd_exec_eval_unmarked() { qd_edit "$1" docs/exec.md '0,/^```sh doccheck$/s//```sh/'; } # its fence is no longer a doccheck fence
+qd_exec_eval_changed() { qd_edit "$1" docs/exec.md 's|^eval "\$(mangosim env)"$|eval "$(./mangosim env)"|'; }
+qd_exec_gotest_gone() { qd_edit "$1" docs/exec.md '/^```sh doccheck$/{N;N;/\ngo test .*\n```$/d}'; }
+qd_exec_gotest_unquoted() { qd_edit "$1" docs/exec.md "s|-exec 'mangosim exec' ./examples/flaky|-exec mangosim exec ./examples/flaky|"; } # the exec tool no longer quoted
+qd_exec_gotest_not_job_line() { qd_edit "$1" docs/exec.md "s|-exec 'mangosim exec' ./examples/flaky|-exec 'mangosim exec' ./examples/other|"; } # quoted, but not a line of the job
+qd_exec_empty() { : >"$1/$M/docs/exec.md" && stage_all "$1"; }
+qd_exec_missing() { rm -- "$1/$M/docs/exec.md" && stage_all "$1"; }
+qd_exec_dir() { rm -- "$1/$M/docs/exec.md" && mkdir "$1/$M/docs/exec.md" && stage_all "$1"; } # a directory in the file's place
+qd_qs_install_changed() { qd_edit "$1" docs/quickstart.md 's|^go install ./cmd/mangosim$|go install go.escoza.com/mangosim/cmd/mangosim@latest|'; }
+qd_qs_order() { qd_edit "$1" docs/quickstart.md 's|^go install ./cmd/mangosim$|command -v mangosim|'; } # a line of ci.sh, but one the job runs after the PATH line
+qd_qs_heading1() { qd_edit "$1" docs/quickstart.md 's|^## 1\. Install$|## Install|'; } # the section the commands are read from is never opened
+qd_qs_heading3() { qd_edit "$1" docs/quickstart.md 's|^## 3\. Find the bug$|## 3: Find the bug|'; } # never closed: sections 3-5 are read as commands
+qd_qs_fence_style() { qd_edit "$1" docs/quickstart.md 's|^```sh doccheck$|```console|'; } # no sh fence left
+qd_qs_one_command() { qd_edit "$1" docs/quickstart.md '/^bin="\$(go env GOBIN)"; export PATH=/d; /^command -v mangosim$/d; /^mangosim test .\/examples\/httpretry -seeds 1:50 -j 2$/d'; }
+qd_qs_two_commands() { qd_edit "$1" docs/quickstart.md '/^bin="\$(go env GOBIN)"; export PATH=/d; /^command -v mangosim$/d'; }
+qd_qs_three_commands() { qd_edit "$1" docs/quickstart.md '/^command -v mangosim$/d'; }
+qd_qs_blank_line() { qd_edit "$1" docs/quickstart.md 's|^```sh doccheck$|&\n|'; } # an empty line first in every sh fence
+qd_qs_empty() { : >"$1/$M/docs/quickstart.md" && stage_all "$1"; }
+qd_ci_empty() { : >"$1/$M/scripts/ci.sh" && stage_all "$1"; }
+qd_ci_split_gone() { qd_edit "$1" scripts/ci.sh '/env_out=\$(mangosim env) || fail /d'; }
+qd_ci_half_gone() { qd_edit "$1" scripts/ci.sh '/^\teval "\$env_out"$/d'; }
+qd_ci_job_line_changed() { qd_edit "$1" scripts/ci.sh 's|mangosim test ./examples/httpretry -seeds 1:50 -j 2|mangosim test ./examples/httpretry -seeds 1:100 -j 2|'; }
+qd_script_gone() { rm -- "$1/$M/scripts/quickstart_docs.sh" && stage_all "$1"; } # the section's script missing: fails, never skips
+qd_lib_gone() { rm -- "$1/$M/scripts/quickstart_docs_lib.sh" && stage_all "$1"; } # its library missing: an error, failed the same way
 
 row gofmt      1 'lint: FAILED (gofmt)'      stage_all FAKE_FMT_BAD=1
 # The .mangosim module-cache rows (helpers above): the marker'd cache is pruned at any depth, the
@@ -714,6 +757,40 @@ ROW_RE='raftsim16: ERROR the scan failed (rc 2)' row r16-err 1 'lint: FAILED (ra
 row r16-crlf    1 'lint: FAILED (raftsim16)' r16crlf
 row r16-twotab  1 'lint: FAILED (raftsim16)' r16twotab
 row clean      0 'lint: OK'                  stage_all
+
+# The quickstart-docs rows (helpers above): the real docs pass; each fence or line the quickstart job
+# takes from the docs, removed or changed, fails the section, naming the doc and the missing line.
+row qd-ok             0 'lint: OK'                  stage_all
+ROW_RE='docs/exec.md: no doccheck fence holds an eval line' row qd-exec-eval-gone 1 'lint: FAILED (quickstart-docs)' qd_exec_eval_gone
+ROW_RE='docs/exec.md: no doccheck fence holds an eval line' row qd-exec-eval-unmarked 1 'lint: FAILED (quickstart-docs)' qd_exec_eval_unmarked
+ROW_RE='docs/exec.md: the first eval line of its doccheck fences is eval "$(./mangosim env)", not eval "$(mangosim env)"' row qd-exec-eval-changed 1 'lint: FAILED (quickstart-docs)' qd_exec_eval_changed
+ROW_RE="docs/exec.md: no doccheck fence holds a go test line with -exec 'mangosim exec'" row qd-exec-gotest-gone 1 'lint: FAILED (quickstart-docs)' qd_exec_gotest_gone
+ROW_RE="docs/exec.md: no doccheck fence holds a go test line with -exec 'mangosim exec'" row qd-exec-gotest-unquoted 1 'lint: FAILED (quickstart-docs)' qd_exec_gotest_unquoted
+ROW_RE="docs/exec.md: the go test -exec line, go test -count=1 -timeout 0 -exec 'mangosim exec' ./examples/other, is not a line of the quickstart job in scripts/ci.sh" row qd-exec-gotest-not-job-line 1 'lint: FAILED (quickstart-docs)' qd_exec_gotest_not_job_line
+ROW_RE='docs/quickstart.md: command 1, go install go.escoza.com/mangosim/cmd/mangosim@latest, is not a line of the quickstart job in scripts/ci.sh' row qd-qs-install-changed 1 'lint: FAILED (quickstart-docs)' qd_qs_install_changed
+ROW_RE='docs/quickstart.md: command 2, bin="$(go env GOBIN)"; export PATH="${bin:-$(go env GOPATH)/bin}:$PATH", is not a line of the quickstart job in scripts/ci.sh' row qd-qs-order 1 'lint: FAILED (quickstart-docs)' qd_qs_order
+ROW_RE='docs/quickstart.md: sections 1 and 2 hold 0 commands in their sh fences; the quickstart job needs at least 2' row qd-qs-heading1 1 'lint: FAILED (quickstart-docs)' qd_qs_heading1
+ROW_RE='docs/quickstart.md: sections 1 and 2 hold 0 commands in their sh fences; the quickstart job needs at least 2' row qd-qs-fence-style 1 'lint: FAILED (quickstart-docs)' qd_qs_fence_style
+ROW_RE='docs/quickstart.md: command 5, MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:50 -j 2, is not a line of the quickstart job in scripts/ci.sh' row qd-qs-heading3 1 'lint: FAILED (quickstart-docs)' qd_qs_heading3
+# the count's boundary, at least 2: 0 and 1 fail, 2, 3 and the real 4 (qd-ok) pass
+ROW_RE='docs/quickstart.md: sections 1 and 2 hold 0 commands in their sh fences' row qd-qs-empty 1 'lint: FAILED (quickstart-docs)' qd_qs_empty
+ROW_RE='docs/quickstart.md: sections 1 and 2 hold 1 commands in their sh fences' row qd-qs-one-command 1 'lint: FAILED (quickstart-docs)' qd_qs_one_command
+row qd-qs-two-commands   0 'lint: OK'                  qd_qs_two_commands
+row qd-qs-three-commands 0 'lint: OK'                  qd_qs_three_commands
+ROW_RE='docs/quickstart.md: command 1 is an empty line' row qd-qs-blank-line 1 'lint: FAILED (quickstart-docs)' qd_qs_blank_line
+ROW_RE='docs/exec.md: no doccheck fence holds an eval line' row qd-exec-empty 1 'lint: FAILED (quickstart-docs)' qd_exec_empty
+# scripts/ci.sh's side and the inputs: fail closed, each naming its file
+ROW_RE='scripts/ci.sh: the quickstart job has no env_out=$(mangosim env) || fail line after its lines for the commands of docs/quickstart.md' row qd-ci-split-gone 1 'lint: FAILED (quickstart-docs)' qd_ci_split_gone
+ROW_RE='scripts/ci.sh: the quickstart job has no eval "$env_out" line after its env_out line' row qd-ci-half-gone 1 'lint: FAILED (quickstart-docs)' qd_ci_half_gone
+ROW_RE='docs/quickstart.md: command 4, mangosim test ./examples/httpretry -seeds 1:50 -j 2, is not a line of the quickstart job in scripts/ci.sh' row qd-ci-job-line-changed 1 'lint: FAILED (quickstart-docs)' qd_ci_job_line_changed
+ROW_RE='scripts/ci.sh: the quickstart job has no body to read' row qd-ci-empty 1 'lint: FAILED (quickstart-docs)' qd_ci_empty
+ROW_RE='docs/exec.md: the file is missing or is not a regular file' row qd-exec-missing 1 'lint: FAILED (quickstart-docs)' qd_exec_missing
+ROW_RE='docs/exec.md: the file is missing or is not a regular file' row qd-exec-dir 1 'lint: FAILED (quickstart-docs)' qd_exec_dir
+ROW_RE='FAIL quickstart-docs' row qd-script-gone 1 'lint: FAILED (quickstart-docs)' qd_script_gone
+ROW_RE='quickstart-docs: ERROR cannot source' row qd-lib-gone 1 'lint: FAILED (quickstart-docs)' qd_lib_gone
+# the unit-gate tree shape (rowf): judged, never skipped
+rowf flat-qd-ok 0 'lint: OK' stage_all
+ROW_RE='docs/exec.md: no doccheck fence holds an eval line' rowf flat-qd-exec-eval-gone 1 'lint: FAILED (quickstart-docs)' qd_exec_eval_gonef
 
 # A different lint.sh under test (LINT_SH_UNDER_TEST, how a lint.sh mutant is judged) must leave every
 # green row green: the fixtures derive their wants from the file they copy ($lint), so a comment-only
@@ -881,5 +958,261 @@ libchk "internal: real tree's export lists deny all three" "$xr" "$(printf 'deny
 o=$(bash "$PWD/scripts/rename18_post_test.sh" 2>&1); rc=$?
 libchk "rename18_post_test.sh: the post-rename lint table passes" "$(tail -n 1 <<< "$o" | cut -d' ' -f1-2) rc=$rc" "ALL PASS rc=0"
 [ "$rc" = 0 ] || sed 's/^/    /' <<< "$o"
+
+# The quickstart-docs check's own table (quickstart_docs_check, sourced above): the three real files
+# pass, and every malformed shape of each file fails closed with the file and the missing piece named.
+# qd_case copies the real three files, runs the row's shell code in the copy, and holds the check to
+# RC, to the fixed string WANT in its findings (nothing printed with rc 0) and to N findings (-: any
+# number). The through-lint.sh rows of the same shapes are the qd rows above.
+qd_case() { # qd_case NAME RC WANT N SHELL-CODE
+	local name=$1 wrc=$2 want=$3 n=$4 code=$5 d=$work/qd/$1 out rc=0
+	if ! { rm -rf "$d" && mkdir -p "$d/docs" "$d/scripts" &&
+		cp "$PWD/docs/quickstart.md" "$PWD/docs/exec.md" "$d/docs/" && cp "$PWD/scripts/ci.sh" "$d/scripts/"; }; then
+		libchk "qd $name: fixture" "could not be made" "made"
+		return
+	fi
+	if ! (cd "$d" && eval "$code"); then
+		libchk "qd $name: the row's code" "rc $?" "0"
+		return
+	fi
+	out=$(quickstart_docs_check "$d" scripts/ci.sh docs/quickstart.md docs/exec.md); rc=$?
+	if [ "$rc" = "$wrc" ] && grep -qF -- "$want" <<<"$out" && { [ "$n" = - ] || [ "$(/usr/bin/grep -c . <<<"$out")" -eq "$n" ]; } &&
+		{ [ "$rc" -ne 0 ] || [ -z "$out" ]; }; then
+		echo "ok   lib: qd $name"
+	else
+		libchk "qd $name" "rc=$rc, $(/usr/bin/grep -c . <<<"$out") findings: $(printf '%s' "$out" | tr '\n' '|')" "rc=$wrc, $n findings holding: $want"
+	fi
+}
+E=docs/exec.md; Q=docs/quickstart.md; C=scripts/ci.sh
+qdF='\x60\x60\x60' # three backticks, as the sed escape of a row's code (that code is single-quoted when it runs)
+MISSING='the file is missing or is not a regular file (the quickstart job runs the lines of these docs: the three files are read together)'
+NOEVAL="$E: no doccheck fence holds an eval line (the quickstart job runs eval \"\$(mangosim env)\" from one, split in two: restore the fence)"
+NOTEVAL="$E: the first eval line of its doccheck fences is"
+NOGOTEST="$E: no doccheck fence holds a go test line with -exec 'mangosim exec' (the quickstart job runs it on this repository)"
+NOTJOB="$Q: command 1, go install ./cmd/mangosim, is not a line of the quickstart job in $C after its line for the command before it (sections 1 and 2: each command is a line of the job, in the order of the docs)"
+FEW="$Q: sections 1 and 2 hold 0 commands in their sh fences; the quickstart job needs at least 2 (a heading or a fence changed?)"
+NOSPLIT="$C: the quickstart job has no env_out=\$(mangosim env) || fail line after its lines for the commands of $Q (the eval line of the docs is split in two here)"
+NOHALF="$C: the quickstart job has no eval \"\$env_out\" line after its env_out line"
+NOJOB="$C: the quickstart job has no body to read"
+qd_case real 0 '' 0 :
+# an input missing, a directory in its place, a dangling link, an empty file: each of the three
+qd_case ci-missing 1 "$C: $MISSING" 1 "rm $C"
+qd_case ci-dir 1 "$C: $MISSING" 1 "rm $C && mkdir $C"
+qd_case ci-empty 1 "$NOJOB" 1 ": >$C" # no job body: that one finding ends the check
+# ci.sh with no job body to read (the job's lines are the body of job_quickstart, nowhere else): the
+# function renamed, its } line gone, the function defined twice, the header with a trailing space or
+# a space before its (), an empty body (each held line then missing), a } line of its own inside the
+# body (the lines after it are no longer the job's)
+qd_case ci-job-renamed 1 "$NOJOB" 1 "sed -i 's/^job_quickstart() {\$/job_quick() {/' $C"
+qd_case ci-job-nobrace 1 "$NOJOB" 1 "sed -i '/^job_quickstart() {\$/,/^}\$/{/^}\$/d}' $C"
+qd_case ci-job-twice 1 "$NOJOB" 1 "sed -n '/^job_quickstart() {\$/,/^}\$/p' $C >>\$C"
+qd_case ci-job-tws 1 "$NOJOB" 1 "sed -i 's/^job_quickstart() {\$/job_quickstart() { /' $C"
+qd_case ci-job-spaced 1 "$NOJOB" 1 "sed -i 's/^job_quickstart() {\$/job_quickstart () {/' $C"
+qd_case ci-job-empty 1 "$NOTJOB" 7 "sed -i '/^job_quickstart() {\$/,/^}\$/{/^job_quickstart() {\$/!{/^}\$/!d}}' $C"
+qd_case ci-job-brace-early 1 "$Q: command 4, mangosim test ./examples/httpretry -seeds 1:50 -j 2, is not a line of the quickstart job in $C" 4 "sed -i '/^\tcommand -v mangosim\$/a}' $C"
+qd_case qs-missing 1 "$Q: $MISSING" 1 "rm $Q"
+qd_case qs-dir 1 "$Q: $MISSING" 1 "rm $Q && mkdir $Q"
+qd_case qs-empty 1 "$FEW" 1 ": >$Q"
+qd_case exec-missing 1 "$E: $MISSING" 1 "rm $E"
+qd_case exec-dir 1 "$E: $MISSING" 1 "rm $E && mkdir $E"
+qd_case exec-link 1 "$E: $MISSING" 1 "rm $E && ln -s nowhere $E"
+qd_case exec-empty 1 "$NOEVAL" 2 ": >$E"
+qd_case all-missing 1 "$C: $MISSING" 3 "rm $C $Q $E" # each named, and nothing else: the check ends there
+# CRLF in each file: the line the check reads is not the line it was (in ci.sh the header line too, so
+# there is no body to read: that one finding ends the check)
+qd_case ci-crlf 1 "$NOJOB" 1 "sed -i 's/\$/\r/' $C"
+qd_case qs-crlf 1 "$Q: command 1, go install ./cmd/mangosim\\r, is not a line of the quickstart job in $C" - "sed -i 's/\$/\r/' $Q"
+qd_case exec-crlf 1 "$NOEVAL" 2 "sed -i 's/\$/\r/' $E"
+# the eval fence's opening line: a trailing space, a trailing comment, a prefix, an extension, two
+# words, an indent (none is the doccheck fence); an empty line before the eval line (still the first eval line)
+qd_case exec-fence-tws 1 "$NOEVAL" 1 "sed -i '0,/^${qdF}sh doccheck\$/s//${qdF}sh doccheck /' $E"
+qd_case exec-fence-comment 1 "$NOEVAL" 1 "sed -i '0,/^${qdF}sh doccheck\$/s//${qdF}sh doccheck # on this repository/' $E"
+qd_case exec-fence-pre 1 "$NOEVAL" 1 "sed -i '0,/^${qdF}sh doccheck\$/s//${qdF}sh docchec/' $E"
+qd_case exec-fence-ext 1 "$NOEVAL" 1 "sed -i '0,/^${qdF}sh doccheck\$/s//${qdF}sh docchecks/' $E"
+qd_case exec-fence-two 1 "$NOEVAL" 1 "sed -i '0,/^${qdF}sh doccheck\$/s//${qdF}sh doccheck sh/' $E"
+qd_case exec-fence-indent 1 "$NOEVAL" 1 "sed -i '0,/^${qdF}sh doccheck\$/s// ${qdF}sh doccheck/' $E"
+qd_case exec-eval-blank-first 0 '' 0 "sed -i 's/^\(eval .*\)\$/\n\1/' $E"
+# the eval line: a trailing space, a trailing comment, another eval line above it
+qd_case exec-eval-tws 1 "$NOTEVAL eval \"\$(mangosim env)\" , not eval \"\$(mangosim env)\"" 1 "sed -i 's/^\(eval .*\)\$/\1 /' $E"
+qd_case exec-eval-comment 1 "$NOTEVAL eval \"\$(mangosim env)\" # set the env, not eval \"\$(mangosim env)\"" 1 "sed -i 's/^\(eval .*\)\$/\1 # set the env/' $E"
+qd_case exec-eval-first 1 "$NOTEVAL eval \"\$(go env)\", not eval \"\$(mangosim env)\"" 1 "sed -i 's/^\(eval .*\)\$/eval \"\$(go env)\"\n\1/' $E"
+# the go test line: a trailing space; the exec tool in double quotes (the fence reader takes either quote,
+# the job's line has the single ones)
+qd_case exec-gotest-tws 1 "$E: the go test -exec line, go test -count=1 -timeout 0 -exec 'mangosim exec' ./examples/flaky , is not a line of the quickstart job in $C after its eval \"\$env_out\" line" 1 "sed -i 's|^\(go test .*\)\$|\1 |' $E"
+qd_case exec-gotest-dq 1 "$E: the go test -exec line, go test -count=1 -timeout 0 -exec \"mangosim exec\" ./examples/flaky, is not a line of the quickstart job in $C" 1 "sed -i 's|-exec \x27mangosim exec\x27|-exec \x22mangosim exec\x22|' $E"
+# the headings of quickstart.md: the number opens and closes the sections; the text after it is free,
+# and so is a second blank (a prefix match); one more digit is another section
+qd_case qs-h1-nodot 1 "$FEW" 1 "sed -i 's/^## 1\. Install\$/## 1 Install/' $Q"
+qd_case qs-h1-ext 1 "$FEW" 1 "sed -i 's/^## 1\. Install\$/## 11. Install/' $Q"
+qd_case qs-h1-text 0 '' 0 "sed -i 's/^## 1\. Install\$/## 1. Get it/' $Q"
+qd_case qs-h1-twoblank 0 '' 0 "sed -i 's/^## 1\. Install\$/## 1.  Install/' $Q"
+qd_case qs-h3-ext 1 "$Q: command 5, MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:50 -j 2, is not a line of the quickstart job in $C" 3 "sed -i 's/^## 3\. Find the bug\$/## 30. Find the bug/' $Q"
+# its fences: bash or an indent is not read (no command left); an info string that starts with sh is
+# read, doccheck or not
+qd_case qs-fence-bash 1 "$FEW" 1 "sed -i 's/^${qdF}sh doccheck\$/\x60\x60\x60bash/' $Q"
+qd_case qs-fence-indent 1 "$FEW" 1 "sed -i 's/^${qdF}sh doccheck\$/ ${qdF}sh doccheck/' $Q"
+qd_case qs-fence-shell 0 '' 0 "sed -i 's/^${qdF}sh doccheck\$/\x60\x60\x60shell/' $Q"
+qd_case qs-fence-ext 0 '' 0 "sed -i 's/^${qdF}sh doccheck\$/\x60\x60\x60shx/' $Q"
+qd_case qs-fence-noinfo 0 '' 0 "sed -i 's/^${qdF}sh doccheck\$/\x60\x60\x60sh/' $Q"
+# its command lines: a trailing space, a trailing comment, a comment line, two words, an empty line
+# after the first command, a fence left open (the prose after it is read)
+qd_case qs-cmd-tws 1 "$Q: command 1, go install ./cmd/mangosim , is not a line" 1 "sed -i 's/^\(go install .*\)\$/\1 /' $Q"
+qd_case qs-cmd-comment 1 "$Q: command 1, go install ./cmd/mangosim # install it, is not a line" 1 "sed -i 's/^\(go install .*\)\$/\1 # install it/' $Q"
+qd_case qs-comment-line 1 "$Q: command 1, # install it, is not a line" 1 "sed -i 's/^go install .*\$/# install it/' $Q"
+qd_case qs-cmd-two-words 1 "$Q: command 1, go install, is not a line" 1 "sed -i 's/^go install .*\$/go install/' $Q"
+qd_case qs-blank-mid 1 "$Q: command 2 is an empty line" 1 "sed -i 's/^\(go install .*\)\$/\1\n/' $Q"
+# an empty line after the last command of the last fence (one, then two): the walk reads awk's output
+# as it comes, so the empty lines at its end are commands too
+qd_case qs-blank-last 1 "$Q: command 5 is an empty line" 1 "sed -i 's/^\(mangosim test \.\/examples\/httpretry -seeds 1:50 -j 2\)\$/&\n/' $Q"
+qd_case qs-blank-last2 1 "$Q: command 6 is an empty line" 2 "sed -i 's/^\(mangosim test \.\/examples\/httpretry -seeds 1:50 -j 2\)\$/&\n\n/' $Q"
+# the same command twice in the docs: the job runs it twice or the second is not a line after the first
+# (a line is never found twice: the search is for a line after the one found before it)
+qd_case qs-cmd-twice 1 "$Q: command 2, go install ./cmd/mangosim, is not a line of the quickstart job in $C" 1 "sed -i 's/^go install .*\$/&\n&/' $Q"
+qd_case qs-cmd-twice-job-twice 0 '' 0 "sed -i 's/^go install .*\$/&\n&/' $Q && sed -i 's/^\tgo install .\/cmd\/mangosim\$/&\n&/' $C"
+qd_case qs-fence-open 1 "$Q: command 3, Put the install directory first" - "sed -i '0,/^${qdF}\$/{//d}' $Q"
+# ci.sh's side: the split's first half commented out or moved above the commands; the second half
+# moved above the first, or carrying a comment; the job's lines indented with spaces (still its lines)
+qd_case ci-split-commented 1 "$NOSPLIT" 1 "sed -i 's/^\t*env_out=/\t# env_out=/' $C"
+qd_case ci-split-early 1 "$NOSPLIT" 1 "sed -i '/env_out=\$(mangosim env) || fail /d; /^job_quickstart() {\$/a env_out=\$(mangosim env) || fail \"x\"' $C" # moved up, right under the job's header
+qd_case ci-half-early 1 "$NOHALF" 1 "sed -i '/^\teval \"\\\$env_out\"\$/d; /^\tgo install .\/cmd\/mangosim\$/a eval \"\$env_out\"' $C" # moved up, right after the first command
+qd_case ci-half-comment 1 "$NOHALF" 1 "sed -i 's/^\(\teval .*\)\$/\1 # run it/' $C"
+qd_case ci-indent-spaces 0 '' 0 "sed -i '/^job_quickstart() {\$/,/^}/s/^\t/        /' $C"
+
+# The order property, one row. The docs' seven lines (the four commands of docs/quickstart.md, the two
+# halves of the eval line and the go test line) must be lines of the job's body in the docs' order, each
+# after the one before it, and the check must fail exactly when they are not. For each line: every other
+# slot of the body it can take (among the comments and the lines the docs do not name too), a place
+# above the job, and a copy of it in every slot of the body, above the job and below it; and the four
+# commands in every order in the docs. qd_oracle says of each case whether the order holds, by a reader
+# of its own (sed for the body, a pointer over its lines, nothing of the lib's); the check's rc must be
+# 0 exactly then, printing nothing, and 1 otherwise, printing its finding.
+qd_held=('') # the seven lines in the docs' order, as the job's body holds them: read from the docs
+while IFS= read -r line; do qd_held+=("$line"); done < <(sed -n '/^## 1\. /,/^## 3\. /p' "$PWD/docs/quickstart.md" | sed -n '/^```sh/,/^```/p' | grep -v '^```')
+qd_held+=('env_out=$(mangosim env) || fail ' 'eval "$env_out"')
+qd_held+=("$(sed -n '/^```sh doccheck$/,/^```/p' "$PWD/docs/exec.md" | grep -m1 -E "^go test .*-exec ['\"]mangosim exec['\"]")")
+qd_hold() { # <job line> <k>: the line, without the body's indentation, is the docs' kth line
+	local l=${1#"${1%%[![:space:]]*}"}
+	case $2 in
+	5) [[ $l == "${qd_held[5]}"* ]] ;; # the split's first half: how the job's line begins
+	*) [[ $l == "${qd_held[$2]}" ]] ;;
+	esac
+}
+qd_oracle() { # <ci.sh> [<docs indexes, in their order>]: 0 when those held lines are lines of the
+	# job_quickstart body in this order, each after the one before it (default: 1 to 7, the docs' order)
+	local want=2 line
+	[ $# -gt 1 ] || set -- "$1" 1 2 3 4 5 6 7
+	while IFS= read -r line && [ "$want" -le $# ]; do
+		qd_hold "$line" "${!want}" && want=$((want + 1))
+	done < <(sed -n '/^job_quickstart() {$/,/^}$/p' "$1" | sed '1d;$d')
+	[ "$want" -gt $# ]
+}
+qd_perm_write() { # the fixture's scripts/ci.sh: the lines above the job, $above, the header, $cur (the
+	# body), the } line, $below, the rest of the file
+	{
+		((h > 0)) && printf '%s\n' "${all[@]:0:h}"
+		((${#above[@]})) && printf '%s\n' "${above[@]}"
+		printf '%s\n' "${all[h]}" "${cur[@]}" "${all[c]}"
+		((${#below[@]})) && printf '%s\n' "${below[@]}"
+		((c + 1 < ${#all[@]})) && printf '%s\n' "${all[@]:c+1}"
+	} >"$d/scripts/ci.sh"
+}
+qd_perm_case() { # <label> <move|copy|docs> [<docs indexes>]: the fixture's changed file must be the
+	# real one with one line moved (move: the same lines), one line copied (copy: the same lines and one
+	# more) or its four commands permuted (docs: the same lines); then the check on the fixture and
+	# qd_oracle on its ci.sh must agree. A fixture that is not that is a failure of its own: agreement
+	# on a broken file is not evidence.
+	local label=$1 kind=$2 rc=0 wrc=0 got
+	shift 2
+	case $kind in
+	move) got=$(sort "$d/scripts/ci.sh" | md5sum) ;;
+	copy) got=$(printf '%s\n' "${body[p]}" | cat "$PWD/scripts/ci.sh" - | sort | md5sum) ;;
+	docs) got=$(sort "$d/docs/quickstart.md" | md5sum) ;;
+	esac
+	if [ "$got" != "${want_md5[$kind]}" ]; then
+		bad=$((bad + 1))
+		[ "$bad" -gt 12 ] || echo "    $label: the fixture is not the real file with its line $kind"
+		return
+	fi
+	out=$(quickstart_docs_check "$d" scripts/ci.sh docs/quickstart.md docs/exec.md); rc=$?
+	qd_oracle "$d/scripts/ci.sh" "$@"; wrc=$?
+	cases=$((cases + 1))
+	if [ "$rc" = "$wrc" ] && { [ "$rc" -ne 0 ] || [ -z "$out" ]; } && { [ "$rc" -eq 0 ] || [ -n "$out" ]; }; then
+		if [ "$rc" -eq 0 ]; then green=$((green + 1)); else red=$((red + 1)); fi
+	else
+		bad=$((bad + 1))
+		[ "$bad" -gt 12 ] || echo "    $label: rc=$rc, the docs' order says $wrc; findings: $(printf '%s' "$out" | tr '\n' '|')"
+	fi
+}
+qd_perm() {
+	local all=() body=() rest=() cur=() above=() below=() held_at=() qcmd=() i j k h c p rc wrc out line
+	local -A want_md5=() # keyed by move, copy, docs: the subscript is a word, not a number
+	local cases=0 green=0 red=0 bad=0 d=$work/qd/perm
+	want_md5[move]=$(sort "$PWD/scripts/ci.sh" | md5sum); want_md5[docs]=$(sort "$PWD/docs/quickstart.md" | md5sum)
+	if [ ${#qd_held[@]} -ne 8 ] || [ -z "${qd_held[7]}" ]; then
+		libchk "qd order: the fixture" "${#qd_held[@]} held lines read from the docs" "8 (an empty first slot and the seven)"
+		return
+	fi
+	mapfile -t all < "$PWD/scripts/ci.sh"
+	for ((h = 0; h < ${#all[@]}; h++)); do [ "${all[h]}" = 'job_quickstart() {' ] && break; done
+	for ((c = h + 1; c < ${#all[@]}; c++)); do [ "${all[c]}" = '}' ] && break; done
+	if ! { [ "${all[h]}" = 'job_quickstart() {' ] && [ "${all[c]}" = '}' ] && body=("${all[@]:h+1:c-h-1}") && [ ${#body[@]} -gt 0 ] &&
+		rm -rf "$d" && mkdir -p "$d/docs" "$d/scripts" && cp "$PWD/docs/quickstart.md" "$PWD/docs/exec.md" "$d/docs/"; }; then
+		libchk "qd order: the fixture" "job_quickstart's body or the fixture dir" "both made"
+		return
+	fi
+	k=1
+	for ((i = 0; i < ${#body[@]} && k <= 7; i++)); do
+		qd_hold "${body[i]}" "$k" && { held_at[k]=$i; k=$((k + 1)); }
+	done
+	if [ "$k" -ne 8 ]; then
+		libchk "qd order: the fixture" "the real job holds $((k - 1)) of the 7 lines in the docs' order" "7"
+		return
+	fi
+	for ((k = 1; k <= 7; k++)); do
+		p=${held_at[k]}; rest=("${body[@]:0:p}" "${body[@]:p+1}")
+		want_md5[copy]=$(printf '%s\n' "${body[p]}" | cat "$PWD/scripts/ci.sh" - | sort | md5sum)
+		for ((j = 0; j <= ${#rest[@]}; j++)); do
+			[ "$j" != "$p" ] || continue # its own slot: the file as it is
+			above=() below=(); cur=("${rest[@]:0:j}" "${body[p]}" "${rest[@]:j}")
+			qd_perm_write; qd_perm_case "held line $k (${qd_held[k]}) moved to slot $j of the body" move
+		done
+		above=("${body[p]}") below=() cur=("${rest[@]}"); qd_perm_write
+		qd_perm_case "held line $k (${qd_held[k]}) moved out, above the job" move
+		above=("${body[p]}") below=() cur=("${body[@]}"); qd_perm_write
+		qd_perm_case "a copy of held line $k (${qd_held[k]}) above the job" copy
+		above=() below=("${body[p]}") cur=("${body[@]}"); qd_perm_write
+		qd_perm_case "a copy of held line $k (${qd_held[k]}) below the job" copy
+		above=() below=()
+		for ((j = 0; j <= ${#body[@]}; j++)); do
+			cur=("${body[@]:0:j}" "${body[p]}" "${body[@]:j}"); qd_perm_write
+			qd_perm_case "a copy of held line $k (${qd_held[k]}) in slot $j of the body" copy
+		done
+	done
+	# the four commands in every order in the docs (24: the one the docs have, and 23 broken), the job as it is
+	mapfile -t qcmd < <(sed -n '/^## 1\. /,/^## 3\. /p' "$PWD/docs/quickstart.md" | sed -n '/^```sh/,/^```/p' | grep -v '^```')
+	if [ ${#qcmd[@]} -ne 4 ]; then
+		libchk "qd order: the fixture" "${#qcmd[@]} commands read from docs/quickstart.md" "4"
+		return
+	fi
+	above=() below=() cur=("${body[@]}"); qd_perm_write
+	for p in '0 1 2 3' '0 1 3 2' '0 2 1 3' '0 2 3 1' '0 3 1 2' '0 3 2 1' '1 0 2 3' '1 0 3 2' '1 2 0 3' '1 2 3 0' '1 3 0 2' '1 3 2 0' \
+		'2 0 1 3' '2 0 3 1' '2 1 0 3' '2 1 3 0' '2 3 0 1' '2 3 1 0' '3 0 1 2' '3 0 2 1' '3 1 0 2' '3 1 2 0' '3 2 0 1' '3 2 1 0'; do
+		set -- $p
+		QD_C0="${qcmd[$1]}" QD_C1="${qcmd[$2]}" QD_C2="${qcmd[$3]}" QD_C3="${qcmd[$4]}" awk ' # every line stays; each command line takes its new text
+			BEGIN { n = 0 }
+			/^## 1\. / { insec = 1 } /^## 3\. / { insec = 0 }
+			/^```sh/ { print; insh = 1; next } /^```/ { print; insh = 0; next }
+			insec && insh { print ENVIRON["QD_C" n]; n++; next }
+			{ print }' "$PWD/docs/quickstart.md" >"$d/docs/quickstart.md"
+		qd_perm_case "the docs' commands in the order $p" docs $(($1 + 1)) $(($2 + 1)) $(($3 + 1)) $(($4 + 1)) 5 6 7
+	done
+	if [ "$bad" -eq 0 ]; then
+		echo "ok   lib: qd order: $cases cases ($green with the docs' order kept, $red broken): the check's rc says so in each"
+	else
+		echo "FAIL lib: qd order: $bad of $cases cases ($green kept, $red broken) where the check's rc is not what the docs' order says"
+		libfail=1; failed=1
+	fi
+}
+qd_perm
 
 if [ "$failed" = 0 ]; then echo "ALL PASS"; else echo "FAILED"; exit 1; fi

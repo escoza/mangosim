@@ -20,12 +20,18 @@ import (
 // applies the same faults at the same virtual times and targets to any build.
 //
 // Running a plan instead of the seeded random faults (Config.Plan) changes no
-// random stream: the seeded draw that Gen describes is still made, and
-// discarded, so an unedited plan reproduces its seed's trace byte for byte,
-// and removing a fault from a plan leaves every random stream as it was.
+// random stream: the seeded draw that Gen describes is on its own stream
+// (faultPlanStream), which a plan run does not draw from, so an unedited plan
+// reproduces its seed's trace byte for byte, and removing a fault from a plan
+// leaves every random stream as it was. A version 1 plan (mangosim 0.1.x)
+// applies its faults as written; its host drew the plan from the message
+// delays' stream, so the delays around them are this release's (PlanNoteV1).
+// A version 2 plan applies its faults as written, and decides no SYN or FIN
+// drop: those stay its seed's draws, as in the run it was recorded in
+// (ctlPlanVersion).
 type Plan struct {
 	Format  string `json:"format"`  // PlanFormat
-	Version int    `json:"version"` // PlanVersion
+	Version int    `json:"version"` // PlanVersion as this host writes it; ParsePlan reads 1 to maxPlanVersion; RecordVersion for a record of a run that replayed a plan
 	// Target is the registry name of the target that wrote the plan ("raft",
 	// "nsq", or "exec:<test>" from the exec writer); shrink looks it up in the
 	// target registry. Empty in a plan written before the writers set it, or a
@@ -36,9 +42,9 @@ type Plan struct {
 	// Args are the target CLI flags (raftsim's) that set the run's options;
 	// `raftsim -plan` applies them before its own command line.
 	Args []string `json:"args,omitempty"`
-	// Gen is the seeded draw the plan was generated from. It is replayed for
-	// its random-number consumption only; nil means no draw (a hand-written
-	// plan on a run with no random faults).
+	// Gen is the seeded draw the plan was generated from: provenance only. A
+	// run of the plan draws nothing from it (planRandom); nil means no draw
+	// (a hand-written plan on a run with no random faults).
 	Gen *PlanGen `json:"generator,omitempty"`
 	// Derived marks a plan that is not a subset of the run it came from:
 	// the shrinker merged faults or moved them in time. Note says how.
@@ -54,8 +60,22 @@ type Plan struct {
 }
 
 const (
-	PlanFormat  = "mangosim-fault-plan"
-	PlanVersion = 1
+	PlanFormat = "mangosim-fault-plan"
+	// PlanVersion is the plan version this host writes: GeneratePlan, and so
+	// the plan a run's header embeds and a shrink writes. ParsePlan reads
+	// versions 1 to maxPlanVersion.
+	PlanVersion = 3
+	// maxPlanVersion is the highest plan version this host reads: ParsePlan,
+	// and the plan a trace header embeds (CheckTraceVersion). Never below
+	// PlanVersion. A version 1 plan comes with a note (PlanNote); a version
+	// 2 plan replays as recorded (ctlPlanVersion).
+	maxPlanVersion = 3
+	// ctlPlanVersion is the first plan version whose op faults (Arm.Ops)
+	// decide SYN and FIN drops (FSYNDrop, FFINDrop). A plan older than it
+	// holds no such event, and the run it was recorded in dropped a SYN or
+	// FIN as its seed drew it, unrecorded; its replay does the same
+	// (armCtl), so the trace is the recorded one.
+	ctlPlanVersion = 3
 )
 
 // PlanGen describes the seeded random fault draw (planRandom).
@@ -198,31 +218,88 @@ func (d *Dur) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// ParsePlan decodes and checks a plan file. Unknown fields are an error, so
-// a typo cannot silently drop a fault. A plan of this format with a version
-// above PlanVersion is refused as written by a newer mangosim before the strict
-// decode, so its new keys are not reported as unknown fields.
-func ParsePlan(b []byte) (*Plan, error) {
+// PlanNote is what ParsePlan tells a caller about the plan it read: "" when
+// there is nothing to say, else one sentence on what a run of the plan here
+// does and how to replay that run. Every caller prints the note before it
+// runs the plan (TestParsePlanNoteHandled).
+type PlanNote string
+
+// PlanNoteV1 is the note for a version 1 plan read by a host that writes a
+// later version (planNote). The sentence says what the run does (the faults
+// as written, under this release's message delays, so not the 0.1.x run)
+// and the one thing a user can act on: this file never replays the 0.1.x
+// run here, and a record of this run replays this run. A record this host
+// writes of the run is never a version 1 plan (RecordVersion), so the note
+// is printed for the 0.1.x file alone, never for this host's own record.
+const PlanNoteV1 PlanNote = "fault plan version 1 (mangosim 0.1.x): its faults apply as written with this release's message delays, so the run is not the 0.1.x one; to replay this run, replay a record of it (faults.json, the trace header), not this file"
+
+// planNote is the note for a plan of version version read by a host that
+// writes version written (PlanVersion): PlanNoteV1 for a version 1 plan
+// under a host that writes a later version; "" for the version the host
+// writes (the run is the recorded one), for every later version, which the
+// newer refusal turns away first, and for the versions below 1, refused
+// first. written is a parameter so that TestPlanNote can walk the host's
+// version too: this host writes 1, where every note is "".
+func planNote(version, written int) PlanNote {
+	if version == 1 && version < written {
+		return PlanNoteV1
+	}
+	return ""
+}
+
+// RecordVersion is the plan version of a record this host writes of a run
+// that replayed a plan of version v (mangosim exec's faults.json and trace
+// header, raftsim's -faultsout file and trace header): the record's version
+// is whatever lets the record replay to the trace it was written from, and
+// of those versions the lowest one that is not a 0.1.x plan. A version 1
+// plan runs here as this release's run: its faults as written, the SYN and
+// FIN drops its seed drew (every version below ctlPlanVersion, oldPlan), so
+// its record at version 1 or 2 replays that run, and at the versions from
+// ctlPlanVersion decides those drops from its op list, which holds none of
+// them (they went unrecorded), and gives another trace
+// (TestExecPlanV2KeepsSYNDrop). Version 1 is set aside because
+// its replay prints PlanNoteV1, about a record this release wrote
+// (TestRaftsimPlanV1Record); so the record is version 2. A plan of version 2
+// or later is recorded at its own version: its run is the recorded one. ctl
+// is a parameter so that TestRecordVersion can walk it: under a host where
+// version 2 already decides the drops, only version 1 replays the run, and
+// the record keeps it.
+func RecordVersion(v int) int { return recordVersion(v, ctlPlanVersion) }
+
+func recordVersion(v, ctl int) int {
+	if v < 2 && 2 < ctl {
+		return 2
+	}
+	return v
+}
+
+// ParsePlan decodes and checks a plan file of a version this host reads, 1
+// to maxPlanVersion. Unknown fields are an error, so a typo cannot silently
+// drop a fault. A plan of this format with a version above maxPlanVersion is
+// refused as written by a newer mangosim before the strict decode, so its
+// new keys are not reported as unknown fields. The note (PlanNote) is ""
+// except for a plan older than PlanVersion.
+func ParsePlan(b []byte) (*Plan, PlanNote, error) {
 	var v struct {
 		Format  string `json:"format"`  // Plan.Format; "" if absent
 		Version int    `json:"version"` // Plan.Version; 0 or absent is not newer, the strict decode below refuses it
 	}
-	if json.Unmarshal(b, &v) == nil && v.Format == PlanFormat && v.Version > PlanVersion {
-		return nil, fmt.Errorf("fault plan: written by a newer mangosim (plan version %d, this one reads up to %d); run it with the release that wrote it", v.Version, PlanVersion)
+	if json.Unmarshal(b, &v) == nil && v.Format == PlanFormat && v.Version > maxPlanVersion {
+		return nil, "", fmt.Errorf("fault plan: written by a newer mangosim (plan version %d, this one reads up to %d); run it with the release that wrote it", v.Version, maxPlanVersion)
 	}
 	var p Plan
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
-		return nil, fmt.Errorf("fault plan: %w", err)
+		return nil, "", fmt.Errorf("fault plan: %w", err)
 	}
 	if p.Format != PlanFormat {
-		return nil, fmt.Errorf("fault plan: format %q, want %q", p.Format, PlanFormat)
+		return nil, "", fmt.Errorf("fault plan: format %q, want %q", p.Format, PlanFormat)
 	}
-	if p.Version != PlanVersion {
-		return nil, fmt.Errorf("fault plan: version %d, this host reads version %d", p.Version, PlanVersion)
+	if p.Version < 1 || p.Version > maxPlanVersion {
+		return nil, "", fmt.Errorf("fault plan: version %d, this host reads versions 1 to %d", p.Version, maxPlanVersion)
 	}
-	return &p, nil
+	return &p, planNote(p.Version, PlanVersion), nil
 }
 
 // Marshal is the plan file: indented JSON, faults sorted by time.
@@ -236,18 +313,16 @@ func (p *Plan) Marshal() []byte {
 	return append(j, '\n')
 }
 
-// DropFaults empties the timed fault list and keeps the generator, so a run
-// of the emptied plan still makes the generator's draws and discards them:
-// every random stream, the per-message network delays included, stays as it
-// was (planRandom). It is the timed-faults-off control in one step: what
-// writing the plan (-faultsout), editing its faults to [] and running it
-// (-plan) does by hand, and what -dropfaults runs. It changes nothing else:
-// Args (the per-op faults -eio, -enospc, -lostfsync, -drop and -faultpick
-// picks) stay, because each of those draws only while its probability is
-// above 0, so zeroing one removes draws and shifts the disk or network
-// stream: that run is not this one's control. A -faults 0 run is not that
-// control either: it never makes the generator's draws, so every message
-// delay changes.
+// DropFaults empties the timed fault list and keeps the generator: the
+// timed-faults-off control in one step, what writing the plan (-faultsout),
+// editing its faults to [] and running it (-plan) does by hand, and what
+// -dropfaults runs. Every random stream stays as it was, the per-message
+// network delays included, because the plan draws from a stream of its own
+// (faultPlanStream); a -faults 0 run is the same control. It changes
+// nothing else: Args (the per-op faults -eio, -enospc, -lostfsync, -drop and
+// -faultpick picks) stay, because each of those draws only while its
+// probability is above 0, so zeroing one removes draws and shifts the disk
+// or network stream: that run is not this one's control.
 func (p *Plan) DropFaults() { p.Faults = []FaultEvent{} }
 
 // Clone deep-copies the plan.
@@ -363,12 +438,12 @@ func GeneratePlan(cfg Config) (*Plan, error) {
 		return nil, err
 	}
 	s := &Sim{cfg: cfg, pcg: map[*rand.Rand]*rand.PCG{}}
-	s.netRng = s.newRand(cfg.Seed, netStream)
+	s.initStreams()
 	s.planFaults() // the kv harness's legacy random faults draw first, as in run
 	p := &Plan{Format: PlanFormat, Version: PlanVersion, Seed: cfg.Seed}
 	if g, ok := s.planGen(); ok {
 		p.Gen = &g
-		p.Faults = genFaults(s.netRng, g)
+		p.Faults = genFaults(s.planRng, g)
 	}
 	p.Liveness = ResolveLiveness(cfg) // the core pinned, so the plan replays without the draw
 	p.Supervisor = ResolveSupervisor(cfg)
@@ -501,7 +576,7 @@ func (s *Sim) applyFaults(evs []FaultEvent) {
 // unknown.
 func validateOpFault(e FaultEvent, bad func(string, ...any)) {
 	switch e.Kind {
-	case FDiskEIO, FDiskENOSPC, FNetDrop, FNetReset, FNetLoss, FUDPLoss, FUDPReorder, FUDPDup:
+	case FDiskEIO, FDiskENOSPC, FNetDrop, FNetReset, FNetLoss, FUDPLoss, FUDPReorder, FUDPDup, FSYNDrop, FFINDrop:
 		if e.Op < 0 {
 			bad("negative op index")
 		}
@@ -578,6 +653,10 @@ func (e FaultEvent) describeOp(b *strings.Builder) {
 		fmt.Fprintf(b, " %s segment #%d", e.nodeStr(), e.Op)
 	case FUDPLoss, FUDPReorder, FUDPDup:
 		fmt.Fprintf(b, " %s datagram #%d", e.nodeStr(), e.Op)
+	case FSYNDrop:
+		fmt.Fprintf(b, " %s SYN #%d", e.nodeStr(), e.Op)
+	case FFINDrop:
+		fmt.Fprintf(b, " %s FIN #%d", e.nodeStr(), e.Op)
 	}
 }
 

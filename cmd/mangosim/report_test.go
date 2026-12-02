@@ -110,7 +110,7 @@ func readTrace(t *testing.T, p string) (host.Header, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, body, err := host.ParseTraceFile(b)
+	h, body, err := host.ReadTraceFile(b, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func (g *fakeGit) run(args ...string) (string, error) {
 
 // failCheck is a bundle check that reports a reproduced plain failure.
 func failCheck(string, io.Writer, io.Writer) (int, outcome) {
-	return 1, outcome{Class: clsFail, Out: []string{"--- FAIL: TestFail", "deliberate failure"}}
+	return 1, outcome{Class: clsFail, Out: newGuestOut([]string{"--- FAIL: TestFail", "deliberate failure"})}
 }
 
 // reportEnv is one report run's setup: the fake git and the injected deps.
@@ -634,7 +634,7 @@ func TestReportChecksWrittenBundle(t *testing.T) {
 						t.Errorf("the checked directory has no %s: %v", f.name, err)
 					}
 				}
-				if _, err := loadBundle(dir); err != nil {
+				if _, err := loadBundle(dir, host.TraceForView); err != nil {
 					t.Errorf("the checked directory is not a whole bundle: %v", err)
 				}
 				return want, outcome{Class: clsFail}
@@ -853,7 +853,7 @@ func TestReportScrubsHostPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bh, bbody, err := host.ParseTraceFile(tr)
+	bh, bbody, err := host.ReadTraceFile(tr, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}

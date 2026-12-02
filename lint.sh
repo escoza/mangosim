@@ -71,7 +71,7 @@ echo "== go test ./internal/codecheck/"
 # TestDeadcode (about 90 s) is left to CI's root suite and to the scheduled e2e run, whose test list has
 # its row: the unit gate runs lint serially before its units, so lint must stay fast.
 if ! go test -count=1 -skip '^TestDeadcode$' ./internal/codecheck/; then
-	echo "FAIL codecheck: usually a struct field without a doc or line comment; see the output above"
+	echo "FAIL codecheck: usually a struct field without a doc or line comment, or a darwin cross-vet finding; see the output above"
 	record_fail codecheck
 fi
 
@@ -145,6 +145,21 @@ echo "== raftsim16: no deleted-wrapper caller and no root-level raft modfile pat
 if ! scripts/raftsim16.sh; then
 	echo "FAIL raftsim16: see the findings above"
 	record_fail raftsim16
+fi
+
+echo "== quickstart-docs: the docs' command lines are the quickstart job's, in order"
+# scripts/quickstart_docs.sh holds the docs to scripts/ci.sh: every command of the sh fences of
+# docs/quickstart.md sections 1 and 2, and the eval line and the first go test -exec line of the
+# doccheck fences of docs/exec.md, is a whole line of the quickstart job, after the one before it.
+# The rule lives once, in scripts/quickstart_docs_lib.sh, which scripts/ci_test.sh's quickstart-docs
+# row runs too. That suite runs on main only: a docs edit that dropped the eval fence passed every
+# per-PR check and failed main after the merge. The check reads three files and runs no Go, so every
+# PR's lint.sh fails first, naming the doc and the missing line. The three files ship in a dispatch
+# copy and in the public export, so the section runs there unchanged; the script itself missing fails
+# it too, like the two guards above.
+if ! scripts/quickstart_docs.sh; then
+	echo "FAIL quickstart-docs: see the findings above"
+	record_fail quickstart-docs
 fi
 
 # The internal sections: rename18, rename18_post and export run scripts the public export does not

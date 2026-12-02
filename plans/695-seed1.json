@@ -2,7 +2,7 @@
   "format": "mangosim-fault-plan",
   "version": 1,
   "target": "raft",
-  "seed": 1,
+  "seed": 4,
   "args": [
     "-servers",
     "3",
@@ -35,7 +35,7 @@
     }
   },
   "derived": true,
-  "note": "shrunk from seed 1's 6 faults; accepted steps: drop faults [2 0]; drop faults [1]; merge faults 5+4 (isolate-leader) into id 4 at 2.237850983s for 3.309272303s, fault 3 moved -150ms",
+  "note": "shrunk from seed 1's 6 faults; accepted steps: drop faults [2 0]; drop faults [1]; merge faults 5+4 (isolate-leader) into id 4 at 2.237850983s for 3.309272303s, fault 3 moved -150ms; seed 1 -> 15 at stream layout 3; 15 -> 4 under the 1 ms fsync cost (0.2.0), the lowest of 1-200 on which these two faults show the class",
   "faults": [
     {
       "id": 4,

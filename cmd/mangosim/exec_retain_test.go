@@ -40,12 +40,12 @@ func TestExecRunsReleased(t *testing.T) {
 func execRunsReleased(t *testing.T, wasm string, fast bool) {
 	const runs = 8
 	env := map[string]string{"MANGOSIM_SEEDS": "1:8", "MANGOSIM_J": "1", "MANGOSIM_OUT": t.TempDir()}
-	x, err := execPrepare([]string{wasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.run=^TestOK$"}, func(k string) string { return env[k] }, io.Discard)
+	x, err := execPrepare([]string{wasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.run=^TestOK$"}, func(k string) string { return env[k] }, &heldWarn{w: io.Discard}, host.DefaultCompiler())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if fast && !x.fast {
-		t.Fatal("host.CanFast is false for the fixture: the pooled path is not tested")
+		t.Fatal("DefaultCompiler().CanFast is false for the fixture: the pooled path is not tested")
 	}
 	x.fast = fast
 	tests, err := x.listTests(io.Discard)
@@ -116,12 +116,12 @@ func execRunsReleased(t *testing.T, wasm string, fast bool) {
 func execRunsReleasedFaulted(t *testing.T, wasm string, fast bool) {
 	const runs = 8
 	env := map[string]string{"MANGOSIM_FAULTS": "disk", "MANGOSIM_FAULTS_MIN": "1", "MANGOSIM_SEEDS": "1:8", "MANGOSIM_J": "1", "MANGOSIM_OUT": t.TempDir()}
-	x, err := execPrepare([]string{wasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.run=^TestWriteSync$"}, func(k string) string { return env[k] }, io.Discard)
+	x, err := execPrepare([]string{wasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.run=^TestWriteSync$"}, func(k string) string { return env[k] }, &heldWarn{w: io.Discard}, host.DefaultCompiler())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if fast && !x.fast {
-		t.Fatal("host.CanFast is false for the fixture: the pooled path is not tested")
+		t.Fatal("DefaultCompiler().CanFast is false for the fixture: the pooled path is not tested")
 	}
 	x.fast = fast
 	tests, err := x.listTests(io.Discard)

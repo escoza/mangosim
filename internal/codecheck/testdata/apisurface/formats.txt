@@ -1,9 +1,10 @@
 # Stable file formats (docs/compatibility.md). Regenerate: go test ./internal/codecheck -run TestStableFormats -update
 const headerPrefix = "# mangosim-trace-header "
-const HeaderVersion = 1
+const HeaderVersion = 2
 const PlanFormat = "mangosim-fault-plan"
-const PlanVersion = 1
+const PlanVersion = 3
 Header.Version json="version" type=int omitempty
+Header.Streams json="streams" type=int omitempty
 Header.GuestSHA256 json="guest_sha256" type=string
 Header.Host json="host" type=string
 Header.Go json="go" type=string

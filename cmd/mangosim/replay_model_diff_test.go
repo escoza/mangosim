@@ -62,13 +62,13 @@ func TestExecDiskModel(t *testing.T) {
 			t.Errorf("recorded ext4+linux, profile %s: execReplayModel = %v, %v; want ext4+linux (the header, not the profile)", name, got, err)
 		}
 	}
-	x := &execRun{model: disk.Model{FS: disk.FSXFS}}
+	x := &execRun{model: disk.Model{FS: disk.FSXFS}, comp: host.DefaultCompiler()}
 	if c := x.hostConfig(context.Background(), nil, nil); c.Disk.FS != disk.FSXFS {
 		t.Errorf("re-run config FS = %v, want the recorded xfs", c.Disk.FS)
 	}
 	var o execOpts
 	o.profile = execProfiles["disk-linux"]
-	if c := (&execPlan{o: &o}).hostConfig(context.Background(), 1, nil, nil, nil); c.Disk.FS != disk.FSPosix {
+	if c := (&execPlan{o: &o, comp: host.DefaultCompiler()}).hostConfig(context.Background(), 1, nil, nil, nil); c.Disk.FS != disk.FSPosix {
 		t.Errorf("exec run config FS = %v, want posix", c.Disk.FS)
 	}
 }

@@ -18,9 +18,9 @@ count.
 
 | | Example | Class | Planted bug | Seed | Found by | Fixed build |
 |---|---|---|---|---|---|---|
-| (a) | [httpretry](httpretry) | HTTP service | the handler releases the idempotency lock before the charge; a retry charges again | 2 | 26 of 100 seeds, 3.9 s | clean on 200 seeds |
+| (a) | [httpretry](httpretry) | HTTP service | the handler releases the idempotency lock before the charge; a retry charges again | 4 | 42 of 100 seeds, 9.6 s | clean on 200 seeds |
 | (b) | [grpcpool](grpcpool) | gRPC pool | calls use `context.Background()` plus `WaitForReady`, so a call to a dead server never returns | 1 | 31 of 40 seeds, 3.7 s | clean (`WithTimeout` per call, and no `WaitForReady`) |
-| (c) | [lockclient](lockclient) | coordination | the server accepts `/work` without checking the lease; a write whose SYN or data segment the net drops (TCP retransmits after its 200 ms RTO) or a partition holds in flight lands after the 150 ms lease lapsed or passed to another client — on 8 of the 13 violating seeds no partition touches the write's path, the retransmit alone is late | 1 | 13 of 40 seeds, 1.1 s | clean on 200 seeds (fencing token, checked on the server) |
+| (c) | [lockclient](lockclient) | coordination | the server accepts `/work` without checking the lease; a write whose SYN or data segment the net drops (TCP retransmits after its 200 ms RTO) or a partition holds in flight lands after the 150 ms lease lapsed or passed to another client — with no partition at all the retransmit alone is late (the off arm of [matrix](matrix/testdata/matrix.md)'s N-partition row) | 5 | 12 of 40 seeds, 1.1 s | clean on 200 seeds (fencing token, checked on the server) |
 | (d) | [controller](controller) | k8s-style controller | reconcile trusts a lagging watch cache and creates a fourth pod | 1 | 39 of 40 seeds, 3.2 s | clean (expectations) |
 | (e) | [cachemutex](cachemutex) | in-process concurrency | `GetOrLoad` unlocks between the miss and the load; two callers both load and the later store wins | 1 (`-yield 10`) | 109 of 200 seeds with `-yield 10`, 0 of 200 without, 1 s | clean on 200 seeds (lock held across the load) |
 | (f) | [wal](wal) | storage | recovery trusts the length prefix; a torn write loses acknowledged records | 1 | 33 of 40 seeds, 5.4 s | clean (checksum scan) |
@@ -48,10 +48,10 @@ MANGOSIM_DEMO_BUG=1 mangosim test ./examples/<name> -seeds 1:40  # the bug as a 
 ```
 
 Measured on httpretry (the build box): `go test ./examples/httpretry` exits 0,
-and `MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:40` exits 1
-with 11 violating seeds (`httpretry-buggy 40 seeds 1:40  11 violating  0
+and `MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:50` exits 1
+with 25 violating seeds (`httpretry-buggy 50 seeds 1:50  25 violating  0
 inconclusive  0 errored`), each reported with a `replay:` line (the terminal lists the first few and then `... and N more`), while the fixed
-scenario in the same run is clean (`httpretry-fixed 40 seeds 1:40  0
+scenario in the same run is clean (`httpretry-fixed 50 seeds 1:50  0
 violating`). Every example in the table above has a planted bug; none is
 bug-free. (b) grpcpool is a nested module: `go test ./examples` covers it
 through `TestGRPCPoolExample`. (e) cachemutex and (g) flaky run under other
@@ -116,6 +116,7 @@ full ranges (`MANGOSIM_MATRIX=1 go test ./examples/matrix`).
 | N-partdrop-giveup | Net.PartDropGiveUp (TCP_USER_TIMEOUT budget) | - | - | - | - | gap: M2 fireforget: needs an example whose bug shows only once a sender gives up inside a cut shorter than tcp_retries2 |
 | N-drop | Net.DropProb | - | - | - | - | gap: M2: measure examples/httpretry with DropProb only |
 | N-netclose | Net.Close | - | - | - | - | gap: M2 earlyclose, gated on E |
+| N-synreturn | Net.SYNReturn (-synreturn) | - | - | - | - | gap: M2 failover: needs an example whose bug shows only when a connect waits out a one-way cut |
 | N-netpower | Net.PowerLoss and Net.KeepAlive | - | - | - | - | gap: M2 readhang |
 | T-clockstep | FClockStep | - | - | - | - | gap: M2 leaselapse |
 | P-pause | FPause | - | - | - | - | gap: M2 leaselapse |

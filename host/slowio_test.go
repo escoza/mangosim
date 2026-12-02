@@ -514,6 +514,7 @@ func TestSlowIOBranchSchedulesOnlyNew(t *testing.T) {
 			byName: map[string]*node{}, pcg: map[*rand.Rand]*rand.PCG{}}
 		s.schedRng = s.newRand(1, schedStream)
 		s.netRng = s.newRand(1, netStream)
+		setCoinRngs(s, 1)
 		s.schedChaosRng = s.newRand(1, schedChaosStream)
 		p := &Plan{}
 		for i := 0; i < added; i++ {

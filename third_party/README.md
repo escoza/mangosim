@@ -53,6 +53,13 @@ differ, so each has its own directory.
 | `stdoverlay/_overlay/syscall/syscall/tables_wasip1.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
 | `compat/_overlay/github.com/boltdb/bolt@v1.3.1/bolt_wasip1.go` | github.com/boltdb/bolt v1.3.1 | MIT | `bolt` |
 | `compat/_overlay/go.etcd.io/bbolt@v1.5.0/bolt_wasip1.go` | go.etcd.io/bbolt v1.5.0 | MIT | `bbolt` |
+| `compat/_overlay/go.etcd.io/bbolt@v1.4.0/bolt_wasip1.go` | go.etcd.io/bbolt v1.4.0 | MIT | `bbolt` |
+| `compat/_overlay/go.etcd.io/bbolt@v1.3.12/bolt_wasip1.go` | go.etcd.io/bbolt v1.3.12 | MIT | `bbolt` |
+| `compat/_overlay/github.com/cockroachdb/pebble@v1.1.5/internal/rawalloc/rawalloc_wasm.go` | github.com/cockroachdb/pebble v1.1.5 and v1.1.4-0.20250120151818-5dd133a1e6fb (one overlay directory for both) | Apache-2.0 | `apache-2.0` |
+| `compat/_overlay/github.com/cockroachdb/pebble@v1.1.5/internal/manual/manual_wasm.go` | github.com/cockroachdb/pebble v1.1.5 and v1.1.4-0.20250120151818-5dd133a1e6fb (one overlay directory for both) | BSD-3-Clause | `pebble` |
+| `compat/_overlay/github.com/cockroachdb/pebble@v1.1.5/vfs/default_wasip1.go` | github.com/cockroachdb/pebble v1.1.5 and v1.1.4-0.20250120151818-5dd133a1e6fb (one overlay directory for both) | BSD-3-Clause | `pebble` |
+| `compat/_overlay/github.com/cockroachdb/pebble@v1.1.5/vfs/errors_wasip1.go` | github.com/cockroachdb/pebble v1.1.5 and v1.1.4-0.20250120151818-5dd133a1e6fb (one overlay directory for both) | BSD-3-Clause | `pebble` |
+| `compat/_overlay/github.com/cockroachdb/pebble@v1.1.5/vfs/file_lock_wasip1.go` | github.com/cockroachdb/pebble v1.1.5 and v1.1.4-0.20250120151818-5dd133a1e6fb (one overlay directory for both) | BSD-3-Clause | `pebble` |
 | `compat/_overlay/github.com/cockroachdb/pebble/v2@v2.1.7/internal/rawalloc/rawalloc_wasm.go` | github.com/cockroachdb/pebble/v2 v2.1.7 | Apache-2.0 | `apache-2.0` |
 | `compat/_overlay/github.com/cockroachdb/pebble/v2@v2.1.7/vfs/default_wasip1.go` | github.com/cockroachdb/pebble/v2 v2.1.7 | BSD-3-Clause | `pebble` |
 | `compat/_overlay/github.com/cockroachdb/pebble/v2@v2.1.7/vfs/errors_wasip1.go` | github.com/cockroachdb/pebble/v2 v2.1.7 | BSD-3-Clause | `pebble` |
@@ -63,6 +70,7 @@ differ, so each has its own directory.
 | `compat/_overlay/github.com/coreos/go-systemd/v22@v22.5.0/journal/journal_wasip1.go` | github.com/coreos/go-systemd/v22 v22.5.0 | Apache-2.0 | `go-systemd` |
 | `compat/_overlay/github.com/coreos/pkg@v0.0.0-20220810130054-c7d1c02cb6cf/capnslog/init_wasip1.go` | github.com/coreos/pkg v0.0.0-20220810130054-c7d1c02cb6cf | Apache-2.0 | `coreos-pkg` |
 | `compat/_overlay/github.com/dgraph-io/ristretto/v2@v2.2.0/z/mmap_wasip1.go` | github.com/dgraph-io/ristretto/v2 v2.2.0 | Apache-2.0 | `ristretto` |
+| `compat/_overlay/github.com/prometheus/prometheus@v0.309.1/tsdb/fileutil/flock_wasip1.go` | github.com/prometheus/prometheus v0.309.1 | Apache-2.0 | `prometheus` |
 | `compat/_overlay/github.com/prometheus/procfs@v0.10.1/fs_statfs_wasip1.go` | github.com/prometheus/procfs v0.10.1 | Apache-2.0 | `procfs` |
 | `compat/_overlay/github.com/syndtr/goleveldb@v1.0.0/leveldb/storage/file_storage_wasip1.go` | github.com/syndtr/goleveldb v1.0.0 | BSD-2-Clause | `goleveldb` |
 
@@ -88,8 +96,11 @@ differ, so each has its own directory.
 |---|---|
 | `compat/_overlay/github.com/boltdb/bolt@v1.3.1/bolt_wasm.go` | not an upstream file: bolt's per-arch sizes for wasm |
 | `compat/_overlay/github.com/cockroachdb/pebble/v2@v2.1.7/vfs/disk_usage_wasip1.go` | mangosim's own code: GetDiskUsage for wasip1 |
+| `compat/_overlay/github.com/cockroachdb/pebble@v1.1.5/vfs/disk_usage_wasip1.go` | mangosim's own code: the v2.1.7 file (GetDiskUsage for wasip1) |
 | `compat/_overlay/github.com/dgraph-io/ristretto/v2@v2.2.0/z/rtutil.s` | replaces upstream's empty rtutil.s |
 | `compat/_overlay/go.etcd.io/bbolt@v1.5.0/internal/common/bolt_wasm.go` | not an upstream file: bbolt's per-arch sizes for wasm |
+| `compat/_overlay/go.etcd.io/bbolt@v1.4.0/bolt_wasm.go` | not an upstream file: bbolt's per-arch sizes for wasm, at the package root as v1.4.0 has them |
+| `compat/_overlay/go.etcd.io/bbolt@v1.3.12/bolt_wasm.go` | not an upstream file: bolt's per-arch sizes for wasm, at the package root as v1.3.12 has them |
 | `stdoverlay/_overlay/sched/runtime/mangosim_sched_other.go` | added to package runtime by the sched set |
 | `stdoverlay/_overlay/sched/runtime/mangosim_sched_wasip1.go` | added to package runtime by the sched set |
 | `stdoverlay/_overlay/sched/runtime/proc.go` | fragment the sched set splices into runqget; not a file |
@@ -108,8 +119,9 @@ differ, so each has its own directory.
 
 Directory contents (all upstream files, unchanged): `go-stdlib` and `x-sys`
 hold `LICENSE` and `PATENTS`; `speakeasy` holds `LICENSE` and
-`LICENSE_WINDOWS`; `etcd-v3.3.27`, `go-systemd`, `coreos-pkg` and `procfs`
-hold `LICENSE` and `NOTICE`; the others hold `LICENSE` only. `go-stdlib`'s
+`LICENSE_WINDOWS`; `etcd-v3.3.27`, `go-systemd`, `coreos-pkg`, `procfs` and `prometheus`
+hold `LICENSE` and `NOTICE`; the others hold `LICENSE` only. prometheus/prometheus's
+LICENSE is procfs's text; its NOTICE is its own, so it has its own directory. `go-stdlib`'s
 texts are identical in go1.24.4, go1.25.0, go1.26.10 and go1.27.3. pebble's
 `rawalloc` is Apache-2.0 but upstream ships no Apache text, so those files point
 to `apache-2.0/LICENSE`.
@@ -159,6 +171,124 @@ Copyright 2014-2015 The Prometheus Authors
 
 This product includes software developed at
 SoundCloud Ltd. (http://soundcloud.com/).
+```
+
+prometheus/prometheus v0.309.1 (`prometheus/NOTICE`):
+
+```
+The Prometheus systems and service monitoring server
+Copyright 2012-2015 The Prometheus Authors
+
+This product includes software developed at
+SoundCloud Ltd. (https://soundcloud.com/).
+
+
+The following components are included in this product:
+
+Bootstrap
+https://getbootstrap.com
+Copyright 2011-2014 Twitter, Inc.
+Licensed under the MIT License
+
+bootstrap3-typeahead.js
+https://github.com/bassjobsen/Bootstrap-3-Typeahead
+Original written by @mdo and @fat
+Copyright 2014 Bass Jobsen @bassjobsen
+Licensed under the Apache License, Version 2.0
+
+fuzzy
+https://github.com/mattyork/fuzzy
+Original written by @mattyork
+Copyright 2012 Matt York
+Licensed under the MIT License
+
+bootstrap-datetimepicker.js
+https://github.com/Eonasdan/bootstrap-datetimepicker
+Copyright 2015 Jonathan Peterson (@Eonasdan)
+Licensed under the MIT License
+
+moment.js
+https://github.com/moment/moment/
+Copyright JS Foundation and other contributors
+Licensed under the MIT License
+
+Rickshaw
+https://github.com/shutterstock/rickshaw
+Copyright 2011-2014 by Shutterstock Images, LLC
+See https://github.com/shutterstock/rickshaw/blob/master/LICENSE for license details
+
+mustache.js
+https://github.com/janl/mustache.js
+Copyright 2009 Chris Wanstrath (Ruby)
+Copyright 2010-2014 Jan Lehnardt (JavaScript)
+Copyright 2010-2015 The mustache.js community
+Licensed under the MIT License
+
+jQuery
+https://jquery.org
+Copyright jQuery Foundation and other contributors
+Licensed under the MIT License
+
+Protocol Buffers for Go with Gadgets
+https://github.com/gogo/protobuf/
+Copyright (c) 2013, The GoGo Authors.
+See source code for license details.
+
+Go support for leveled logs, analogous to
+https://code.google.com/p/google-glog/
+Copyright 2013 Google Inc.
+Licensed under the Apache License, Version 2.0
+
+Support for streaming Protocol Buffer messages for the Go language (golang).
+https://github.com/matttproud/golang_protobuf_extensions
+Copyright 2013 Matt T. Proud
+Licensed under the Apache License, Version 2.0
+
+DNS library in Go
+https://miek.nl/2014/august/16/go-dns-package/
+Copyright 2009 The Go Authors, 2011 Miek Gieben
+See https://github.com/miekg/dns/blob/master/LICENSE for license details.
+
+LevelDB key/value database in Go
+https://github.com/syndtr/goleveldb
+Copyright 2012 Suryandaru Triandana
+See https://github.com/syndtr/goleveldb/blob/master/LICENSE for license details.
+
+gosnappy - a fork of code.google.com/p/snappy-go
+https://github.com/syndtr/gosnappy
+Copyright 2011 The Snappy-Go Authors
+See https://github.com/syndtr/gosnappy/blob/master/LICENSE for license details.
+
+go-zookeeper - Native ZooKeeper client for Go
+https://github.com/samuel/go-zookeeper
+Copyright (c) 2013, Samuel Stauffer <samuel@descolada.com>
+See https://github.com/samuel/go-zookeeper/blob/master/LICENSE for license details.
+
+Time series compression algorithm from Facebook's Gorilla paper
+https://github.com/dgryski/go-tsz
+Copyright (c) 2015,2016 Damian Gryski <damian@gryski.com>
+See https://github.com/dgryski/go-tsz/blob/master/LICENSE for license details.
+
+The Go programming language
+https://go.dev/
+Copyright (c) 2009 The Go Authors
+See https://go.dev/LICENSE for license details.
+
+The Codicon icon font from Microsoft
+https://github.com/microsoft/vscode-codicons
+Copyright (c) Microsoft Corporation and other contributors
+See https://github.com/microsoft/vscode-codicons/blob/main/LICENSE for license details.
+
+Mantine UI
+https://github.com/mantinedev/mantine
+Copyright (c) 2021 Vitaly Rtishchev
+See https://github.com/mantinedev/mantine/blob/master/LICENSE for license details.
+
+We also use code from a large number of npm packages. For details, see:
+- https://github.com/prometheus/prometheus/blob/main/web/ui/react-app/package.json
+- https://github.com/prometheus/prometheus/blob/main/web/ui/react-app/package-lock.json
+- The individual package licenses as copied from the node_modules directory can be found in
+  the npm_licenses.tar.bz2 archive in release tarballs and Docker images.
 ```
 
 ## MPL-2.0 files

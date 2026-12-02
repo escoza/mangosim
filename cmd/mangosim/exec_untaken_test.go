@@ -79,7 +79,7 @@ func TestPlanUntakenExecShrink(t *testing.T) {
 		t.Fatalf("no fault-fail seed of %s\n%s", test, out)
 	}
 	rec := firstSeed(tt, clsFaultFail)
-	h, body, err := host.ParseTraceFile(readTraceBytes(t, rec.Trace))
+	h, body, err := host.ReadTraceFile(readTraceBytes(t, rec.Trace), host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestShrinkDropsUntaken(t *testing.T) {
 		t.Fatalf("no fault-fail seed of %s\n%s", test, out)
 	}
 	rec := firstSeed(tt, clsFaultFail)
-	h, body, err := host.ParseTraceFile(readTraceBytes(t, rec.Trace))
+	h, body, err := host.ReadTraceFile(readTraceBytes(t, rec.Trace), host.TraceForView)
 	if err != nil || h.Plan == nil {
 		t.Fatalf("%s: %v, plan %v", rec.Trace, err, h.Plan)
 	}
@@ -155,7 +155,7 @@ func TestShrinkDropsUntaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := host.ParsePlan(b)
+	p, _, err := host.ParsePlan(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,31 +227,63 @@ func TestDropUntaken(t *testing.T) {
 // writeShrunkPlan writes the best plan with its note (the trace, faults
 // kept of the start's, runs; dropped untaken events; derived steps) and
 // reads back the file it wrote. Each row's note is written out.
+//
+// The untaken map is read by the best plan's Marshal, byte for byte: a key
+// that differs from it only in letter case (one letter, or every letter)
+// is another plan's, and its events are not dropped. The plan's args (every
+// recorded plan has them) are what give its Marshal an upper-case letter.
 func TestWriteShrunkPlan(t *testing.T) {
-	two := &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: 1, Faults: []host.FaultEvent{
+	two := &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: 1, Args: []string{"MANGOSIM_FAULTS=disk"}, Faults: []host.FaultEvent{
 		{ID: 0, Kind: host.FDiskEIO, Op: 4},
 		{ID: 1, Kind: host.FDiskENOSPC, Op: 7},
 	}}
+	exact := string(two.Marshal())
+	// oneLetter: exact with the case of its first letter changed, the least
+	// difference there is that is letter case only.
+	oneLetter := []byte(exact)
+	for i, c := range oneLetter {
+		if c >= 'a' && c <= 'z' {
+			oneLetter[i] = c - 'a' + 'A'
+			break
+		}
+	}
+	upper, lower := strings.ToUpper(exact), strings.ToLower(exact)
+	if string(oneLetter) == exact || upper == exact || lower == exact {
+		t.Fatalf("the plan's Marshal has no letter to change case, so no key that differs only in case:\n%s", exact)
+	}
 	for _, r := range []struct {
 		name    string
+		key     string // the untaken map's key; "" = exact, the best plan's own Marshal
 		derived []string
 		untaken []host.FaultEvent
 		faults  int
 		note    string
 	}{
-		{"plain", nil, nil, 2, "shrunk from tr.txt: 2 of 5 faults, 9 runs"},
-		{"untaken", nil, []host.FaultEvent{{Kind: host.FDiskENOSPC, Op: 7}}, 1, "shrunk from tr.txt: 1 of 5 faults, 9 runs; 1 untaken disk-enospc events dropped"},
-		{"derived", []string{"merge 0+2"}, nil, 2, "shrunk from tr.txt: 2 of 5 faults, 9 runs; derived: merge 0+2"},
+		{"plain", "", nil, nil, 2, "shrunk from tr.txt: 2 of 5 faults, 9 runs"},
+		{"untaken", "", nil, []host.FaultEvent{{Kind: host.FDiskENOSPC, Op: 7}}, 1, "shrunk from tr.txt: 1 of 5 faults, 9 runs; 1 untaken disk-enospc events dropped"},
+		{"derived", "", []string{"merge 0+2"}, nil, 2, "shrunk from tr.txt: 2 of 5 faults, 9 runs; derived: merge 0+2"},
+		// The untaken row's event, under a key that is exact but for letter
+		// case: not the best plan's, so fault 1 stays and the note says none.
+		{"case one letter", string(oneLetter), nil, []host.FaultEvent{{Kind: host.FDiskENOSPC, Op: 7}}, 2, "shrunk from tr.txt: 2 of 5 faults, 9 runs"},
+		{"case upper", upper, nil, []host.FaultEvent{{Kind: host.FDiskENOSPC, Op: 7}}, 2, "shrunk from tr.txt: 2 of 5 faults, 9 runs"},
+		{"case lower", lower, nil, []host.FaultEvent{{Kind: host.FDiskENOSPC, Op: 7}}, 2, "shrunk from tr.txt: 2 of 5 faults, 9 runs"},
 	} {
 		out := filepath.Join(t.TempDir(), "shrunk.json")
 		res := &shrink.Result{Best: shrink.Candidate{Plan: two.Clone()}, Start: 5, Runs: 9, Derived: r.derived}
-		untaken := map[string][]host.FaultEvent{string(two.Marshal()): r.untaken}
-		best, back, err := writeShrunkPlan("tr.txt", out, res, untaken)
+		key := r.key
+		if key == "" {
+			key = exact
+		}
+		untaken := map[string][]host.FaultEvent{key: r.untaken}
+		best, back, note, err := writeShrunkPlan("tr.txt", out, res, untaken)
 		if err != nil {
 			t.Fatalf("%s: %v", r.name, err)
 		}
 		if best.Note != r.note || len(best.Faults) != r.faults || best.Derived != (r.derived != nil) {
 			t.Errorf("%s: note %q, %d faults, derived %v; want %q, %d, %v", r.name, best.Note, len(best.Faults), best.Derived, r.note, r.faults, r.derived != nil)
+		}
+		if note != "" {
+			t.Errorf("%s: a plan this host wrote reads back with the note %q", r.name, note)
 		}
 		if disk, _ := os.ReadFile(out); string(disk) != string(best.Marshal()) || string(back.Marshal()) != string(best.Marshal()) {
 			t.Errorf("%s: file or read-back differs from the plan written", r.name)
@@ -260,7 +292,7 @@ func TestWriteShrunkPlan(t *testing.T) {
 			t.Fatalf("%s: the best candidate's plan was edited", r.name)
 		}
 	}
-	if _, _, err := writeShrunkPlan("tr.txt", t.TempDir(), &shrink.Result{Best: shrink.Candidate{Plan: two.Clone()}}, nil); err == nil {
+	if _, _, _, err := writeShrunkPlan("tr.txt", t.TempDir(), &shrink.Result{Best: shrink.Candidate{Plan: two.Clone()}}, nil); err == nil {
 		t.Error("a directory as -o: no error")
 	}
 }
@@ -269,7 +301,8 @@ func TestWriteShrunkPlan(t *testing.T) {
 // plan keeps none: the plan it would write has seed 1 and no fault.
 func writeShrunkOne(out string) (best, back *host.Plan, err error) {
 	res := &shrink.Result{Best: shrink.Candidate{Plan: &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: 1}}, Start: 1}
-	return writeShrunkPlan("tr.txt", out, res, nil)
+	best, back, _, err = writeShrunkPlan("tr.txt", out, res, nil)
+	return best, back, err
 }
 
 // TestWriteShrunkPlanMode: the plan file written gets 0o644 less the umask, as
@@ -325,12 +358,46 @@ func TestWriteShrunkPlanWriteErr(t *testing.T) {
 		t.Skipf("euid %d writes a 0o444 file: no case", os.Geteuid())
 	}
 	b, err := os.ReadFile(out)
-	if p, perr := host.ParsePlan(b); err != nil || perr != nil || p.Seed != old.Seed {
+	if p, _, perr := host.ParsePlan(b); err != nil || perr != nil || p.Seed != old.Seed {
 		t.Fatalf("the old plan at %s no longer reads back whole and valid (read %v, parse %v): no case", out, err, perr)
 	}
 	_, back, err := writeShrunkOne(out)
 	if err == nil {
 		t.Fatalf("no error, though the write to %s failed: the final run would replay the old plan (read back is the old plan: %v)", out, back != nil && back.Seed == old.Seed)
+	}
+}
+
+// TestWriteShrunkPlanOutUnderFile: -o is a path under a regular file
+// (<file>/x), which no user can write, root included (the 0o444 file above
+// skips for root). writeShrunkPlan returns the write's error and no plan
+// (best and back nil: the final run has nothing to replay), and writes
+// nothing: the file is as it was, and the directory holds it alone.
+func TestWriteShrunkPlanOutUnderFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	before := []byte("a regular file\n")
+	if err := os.WriteFile(file, before, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(file, "shrunk.json")
+	best, back, err := writeShrunkOne(out)
+	if err == nil || !strings.Contains(err.Error(), "open "+out+": not a directory") {
+		t.Fatalf("writeShrunkPlan to %s: err %v (best nil %v, back nil %v), want the write's error", out, err, best == nil, back == nil)
+	}
+	if best != nil || back != nil {
+		t.Errorf("with the error: best nil %v, back nil %v; want true, true: no plan for the final run", best == nil, back == nil)
+	}
+	// Nothing was written: the directory holds the file alone, as it was.
+	entries, err := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if err != nil || len(entries) != 1 || entries[0].Name() != "file" {
+		t.Fatalf("%s after the failed write: %v, %v; want the file alone", dir, names, err)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != string(before) {
+		t.Errorf("%s after the failed write: %q, %v; want it as it was, %q", file, b, err, before)
 	}
 }
 
@@ -368,5 +435,32 @@ func TestShrinkExecOutUnwritable(t *testing.T) {
 	}
 	if _, err := os.Stat(out); err == nil {
 		t.Errorf("a plan was written to %s", out)
+	}
+}
+
+// TestShrinkExecOutUnderFile: shrink -exec with -o under a regular file
+// (<file>/x), a path no user can write, root included (the 0o555 directory
+// above skips for root). As there, the command exits 2 with the write's
+// error alone, which names the path: no plan and no replay line, and the
+// file is as it was. TestShrinkExecBareFailKey is the control.
+func TestShrinkExecOutUnderFile(t *testing.T) {
+	rec := shrinkkeySeed(t)
+	file := filepath.Join(t.TempDir(), "file")
+	before := []byte("a regular file\n")
+	if err := os.WriteFile(file, before, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(file, "shrunk.json")
+	// -budget 2 runs the original only (TestShrinkExecBudgetNote's cut case).
+	var so, se bytes.Buffer
+	rc := shrinkCmd([]string{"-exec", rec.Trace, "-o", out, "-budget", "2", "-q"}, &so, &se)
+	if want := "mangosim shrink: open " + out + ": not a directory\n"; rc != 2 || se.String() != want {
+		t.Errorf("rc %d, stderr %q; want 2 and the write's error alone:\n%s", rc, se.String(), want)
+	}
+	if so.Len() != 0 {
+		t.Errorf("stdout %q; want none: no plan, no replay line", so.String())
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != string(before) {
+		t.Errorf("%s after the refused shrink: %q, %v; want it as it was, %q", file, b, err, before)
 	}
 }

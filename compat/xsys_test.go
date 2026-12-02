@@ -170,6 +170,122 @@ func TestXsysErrnos(t *testing.T) {
 	}
 }
 
+// xsysTermios is the Termios block of the overlay: the flags and control
+// characters moby/term clears, as x/sys names them on Linux.
+var xsysTermios = []string{
+	"IGNBRK", "BRKINT", "PARMRK", "ISTRIP", "INLCR", "IGNCR", "ICRNL", "IXON",
+	"OPOST",
+	"ECHO", "ECHONL", "ICANON", "ISIG", "IEXTEN",
+	"CSIZE", "PARENB", "CS8",
+	"VMIN", "VTIME",
+}
+
+// hexLiteral parses the 0x integer literal both x/sys's generated constants
+// and the overlay's Termios block are written as; anything else is false.
+func hexLiteral(s string) (uint64, bool) {
+	if !strings.HasPrefix(s, "0x") {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(s[2:], 16, 32)
+	return n, err == nil
+}
+
+// zerrorsValue is the value x/sys gives name in one of its zerrors files, or
+// false when the file does not declare it.
+func zerrorsValue(zsrc []byte, name string) (uint64, bool) {
+	m := regexp.MustCompile(`(?m)^\s*` + name + `\s*=\s*(0x[0-9a-fA-F]+|\d+)\s*$`).FindSubmatch(zsrc)
+	if m == nil {
+		return 0, false
+	}
+	return hexLiteral(string(m[1]))
+}
+
+// TestXsysTermiosValues: the overlay's Termios block (the one whose comment
+// names moby/term) declares exactly the names of xsysTermios, and each has the
+// value x/sys gives it on Linux, in zerrors_linux.go or the amd64 file, at
+// every x/sys version of the module cache (the values have not changed since
+// 2018). A typo in a value, a swapped VMIN and VTIME, or a name added to the
+// block without a Linux reference fails here.
+func TestXsysTermiosValues(t *testing.T) {
+	src, err := os.ReadFile(xsysOverlay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), xsysOverlay, src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	values := map[string]uint64{}
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST || g.Doc == nil || !strings.Contains(g.Doc.Text(), "moby/term") {
+			continue
+		}
+		for _, s := range g.Specs {
+			vs := s.(*ast.ValueSpec)
+			for i, n := range vs.Names {
+				names = append(names, n.Name)
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok {
+					t.Errorf("%s: value is %s, want an integer literal", n.Name, vs.Values[i])
+					continue
+				}
+				v, ok := hexLiteral(lit.Value)
+				if !ok {
+					t.Errorf("%s: %s is not an integer literal", n.Name, lit.Value)
+				}
+				values[n.Name] = v
+			}
+		}
+	}
+	sort.Strings(names)
+	if got, want := strings.Join(names, " "), sortedJoin(xsysTermios); got != want {
+		t.Fatalf("the Termios block declares %d names, want the %d of xsysTermios:\n%s", len(names), len(xsysTermios), got)
+	}
+	tried := 0
+	for _, ver := range xsysVersions {
+		t.Run(ver, func(t *testing.T) {
+			d := xsysDir(t, ver)
+			var zsrc [][]byte
+			for _, zf := range []string{"zerrors_linux.go", "zerrors_linux_amd64.go"} {
+				b, err := os.ReadFile(filepath.Join(d, "unix", zf))
+				if err != nil {
+					t.Skipf("x/sys@%s has no %s: %v", ver, zf, err)
+				}
+				zsrc = append(zsrc, b)
+			}
+			tried++
+			for _, n := range xsysTermios {
+				var want uint64
+				var found bool
+				for _, z := range zsrc {
+					if want, found = zerrorsValue(z, n); found {
+						break
+					}
+				}
+				if !found {
+					t.Errorf("x/sys@%s: %s is in neither zerrors_linux.go nor zerrors_linux_amd64.go", ver, n)
+					continue
+				}
+				if values[n] != want {
+					t.Errorf("x/sys@%s: unix.%s = %#x, x/sys's Linux value is %#x", ver, n, values[n], want)
+				}
+			}
+		})
+	}
+	if tried == 0 {
+		t.Skip("no x/sys version is in the module cache")
+	}
+}
+
+// sortedJoin is names in lexical order, joined with spaces.
+func sortedJoin(names []string) string {
+	c := append([]string(nil), names...)
+	sort.Strings(c)
+	return strings.Join(c, " ")
+}
+
 // The overlay file vets under GOOS=wasip1 by itself: it uses nothing of the
 // mangosim standard-library overlay, so it also builds under a plain toolchain.
 func TestXsysVet(t *testing.T) {
