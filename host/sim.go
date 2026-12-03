@@ -401,6 +401,9 @@ func (fresh Sim) run(mod *Module, from *Snapshot) (*Result, error) {
 	s.loop()
 	r, err := s.result(wall, compile)
 	finished = true
+	if we := s.waited(s.now, true); err == nil && s.br.capture != nil && !s.br.brDone && we != nil {
+		return nil, we // TakeSnapshot: a host wait deferred the branch point to the end
+	}
 	return r, err
 }
 
@@ -538,12 +541,12 @@ func (s *Sim) loop() {
 			s.stopped, s.wch.wallHit = true, true
 			return
 		}
-		if b := s.cfg.Branch; b != nil && !s.br.brDone && s.now >= int64(b.At) && !s.starting() {
+		if s.branchDue() {
 			s.br.brDone = true
 			if s.br.capture != nil && s.br.capture(s) {
 				return
 			}
-			s.applyBranch(b.Seed)
+			s.applyBranch(s.cfg.Branch.Seed)
 		}
 		var runnable []*node
 		for _, n := range s.nodes {

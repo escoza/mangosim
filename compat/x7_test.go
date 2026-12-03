@@ -117,6 +117,15 @@ func goTry(dir string, env []string, args ...string) ([]byte, error) {
 	cmd := exec.Command(goCmd, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), append([]string{"GOSUMDB=off"}, env...)...)
+	// exec sets PWD to Dir only when Env is nil. With the inherited PWD stale,
+	// the go command falls back to the kernel's directory, the real path, and
+	// where the temp dir is a link (macOS: /var is /private/var) an overlay
+	// keyed by the unresolved path (Prepare's filepath.Abs) matches no file
+	// ("build constraints exclude all Go files" in a vendor tree). PWD=dir
+	// is what a shell in dir gives the go command.
+	if abs, err := filepath.Abs(dir); err == nil {
+		cmd.Env = append(cmd.Env, "PWD="+abs)
+	}
 	return cmd.CombinedOutput()
 }
 
@@ -363,5 +372,26 @@ func goleveldbStorageTests(t *testing.T, ver string) {
 		if !bytes.Contains(tr, []byte("--- PASS: "+want)) {
 			t.Errorf("%s did not pass:\n%s", want, tail(tr, 30))
 		}
+	}
+}
+
+// TestGoTryPWD pins goTry's PWD: in a directory reached through a link, the
+// go command sees the link's path, as it does from a shell there, not the
+// real one. The vendor tests depend on it on macOS, where the temp dir is a
+// link and the overlay's keys are unresolved (see goTry).
+func TestGoTryPWD(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	writeFiles(t, real, map[string]string{"go.mod": "module pwdprobe\n\ngo 1.24\n", "main.go": "package main\n\nfunc main() {}\n"})
+	t.Setenv("PWD", t.TempDir()) // a stale PWD: what a test process has
+	out, err := goTry(link, nil, "list", "-f", "{{.Dir}}", ".")
+	if err != nil {
+		t.Fatalf("go list: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != link {
+		t.Errorf("the go command's directory = %q, want %q (the link, not the real %q)", got, link, real)
 	}
 }

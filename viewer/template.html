@@ -22,6 +22,7 @@ body { font: 13px/1.4 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; c
 #ctl { display: flex; gap: 14px; align-items: center; margin-top: 4px; color: var(--mut); flex-wrap: wrap; }
 #ctl label { cursor: pointer; user-select: none; }
 #ctl button { font: inherit; padding: 0 8px; }
+.sw { display: inline-block; width: 8px; height: 8px; margin: 0 3px 0 4px; vertical-align: -1px; }
 #tl { position: relative; flex: 0 0 auto; border-bottom: 1px solid var(--line); overflow: hidden; }
 canvas { display: block; cursor: grab; }
 canvas.drag { cursor: grabbing; }
@@ -49,6 +50,8 @@ canvas.drag { cursor: grabbing; }
     <label><input type="checkbox" id="cApp" checked> appends</label>
     <label><input type="checkbox" id="cApl" checked> applies</label>
     <label><input type="checkbox" id="cOps" checked> client ops</label>
+    <label title="lines the guest printed that are neither events nor raft lines"><input type="checkbox" id="cOut"> output</label>
+    <span id="cEv"></span>
     <button id="reset">reset zoom</button>
     <span>wheel: zoom, drag: pan, click: jump to trace line</span>
   </div>
@@ -143,6 +146,30 @@ function faultColor(l) {
   return "#a40e8f";
 }
 
+// ---- guest events: one colour and one checkbox per kind (M.kinds, sorted); above 12 kinds a text filter takes the checkboxes' place.
+// The output marks (other guest lines) are on by default only when the trace has no EV line.
+const EVCOL = ["#8250df", "#0a7f86", "#bf8700", "#cf222e", "#0969da", "#1a7f37", "#e16f24", "#57606a", "#bf3989", "#2188ff", "#d4a72c", "#7ee787"];
+const kindIdx = new Map(M.kinds.map((k, i) => [k.name, i]));
+const evColor = n => EVCOL[(kindIdx.has(n) ? kindIdx.get(n) : 0) % EVCOL.length];
+const evShown = new Set(M.kinds.map(k => k.name));
+$("cOut").checked = M.kinds.length === 0;
+{
+  const box = $("cEv");
+  if (M.kinds.length > 12) {
+    const l = document.createElement("label"); l.textContent = "events (" + M.kinds.length + " kinds): ";
+    const f = document.createElement("input"); f.id = "evFlt"; f.placeholder = "filter kinds (substring)"; f.oninput = redraw;
+    l.appendChild(f); box.appendChild(l);
+  } else for (const k of M.kinds) {
+    const l = document.createElement("label");
+    const c = document.createElement("input"); c.type = "checkbox"; c.checked = true;
+    c.onchange = () => { if (c.checked) evShown.add(k.name); else evShown.delete(k.name); redraw(); };
+    const sw = document.createElement("span"); sw.className = "sw"; sw.style.background = evColor(k.name);
+    l.appendChild(c); l.appendChild(sw); l.appendChild(document.createTextNode(k.name + " (" + k.count + ")"));
+    box.appendChild(l);
+  }
+}
+const evOn = n => M.kinds.length > 12 ? n.toLowerCase().includes($("evFlt").value.toLowerCase()) : evShown.has(n);
+
 // ---- draw
 let pending = false;
 function redraw() { if (!pending) { pending = true; requestAnimationFrame(draw); } }
@@ -236,7 +263,8 @@ function drawBody() {
   }
   // marks
   const mi = lowerBound(M.marks, t0 - 1e8, "t");
-  const showApp = $("cApp").checked, showApl = $("cApl").checked;
+  const showApp = $("cApp").checked, showApl = $("cApl").checked, showOut = $("cOut").checked;
+  const drawn = new Map(); // guest marks: the pixel each (lane, kind) was last drawn at, so a dense run draws once per pixel
   for (let i = mi; i < M.marks.length && M.marks[i].t <= t1 + 1e8; i++) {
     const k = M.marks[i], x = Math.round(xOf(k.t)) + .5, hit = k.hit, g = hotG.has(k.l);
     if (k.lane < 0) { // network faults
@@ -258,6 +286,16 @@ function drawBody() {
         ctx.fillStyle = "#7d4e00"; ctx.textAlign = "left"; ctx.font = "600 10px sans-serif"; ctx.fillText("leader t" + k.m, x + 3, y + 28); break;
       case "warn":
         ctx.fillStyle = "#e16f24"; ctx.fillRect(x - 1.5, y + 29, 3, 3); break;
+      case "event": case "assert": case "out": {
+        if (k.k === "out" ? !showOut : k.k === "event" && !evOn(k.n)) break;
+        const dk = k.lane + "\0" + k.k + "\0" + k.n + "\0" + hit;
+        if (drawn.get(dk) === x) break;
+        drawn.set(dk, x);
+        if (k.k === "out") { ctx.fillStyle = hit ? "#d1242f" : "#8c959f"; ctx.fillRect(x - .5, y + 28, 1.5, 4); }
+        else { ctx.fillStyle = k.k === "assert" ? "#d1242f" : evColor(k.n); ctx.fillRect(x - 2, y + 27, 4, 4); }
+        if (hit) { ctx.strokeStyle = "#d1242f"; ctx.lineWidth = 1; ctx.strokeRect(x - 4.5, y + 24.5, 9, 9); }
+        break;
+      }
       case "fault":
         ctx.fillStyle = faultColor(k.l); ctx.fillRect(x - 1, y + 2, 2, LH - 4);
         ctx.beginPath(); ctx.arc(x, y + LH - 8, 3.5, 0, 7); ctx.fill(); break;
@@ -294,12 +332,13 @@ function pick(mx, my) {
   const i0 = lowerBound(M.marks, t - tol, "t");
   for (let i = i0; i < M.marks.length && M.marks[i].t <= t + tol; i++) {
     const k = M.marks[i];
-    if (k.k === "append" && !$("cApp").checked || k.k === "apply" && !$("cApl").checked) continue;
+    if (k.k === "append" && !$("cApp").checked || k.k === "apply" && !$("cApl").checked || k.k === "out" && !$("cOut").checked || k.k === "event" && !evOn(k.n)) continue;
     let y0, y1;
     if (k.lane < 0) { y0 = netY + 20; y1 = netY + 40; }
     else { const y = laneY(k.lane); [y0, y1] = k.k === "append" ? [y + 36, y + 58] : k.k === "apply" ? [y + 58, y + 70] : k.k === "fault" ? [y, y + LH] : k.k === "leader" ? [y + 2, y + 24] : [y + 26, y + 35]; }
     if (my < y0 || my > y1) continue;
-    consider(Math.abs(k.t - t) + (k.hit ? -1e3 : 0), { line: k.l });
+    // A merged guest mark (c over 0) stands for the lines bucketed into it; the tip says how many.
+    consider(Math.abs(k.t - t) + (k.hit ? -1e3 : 0), { line: k.l, text: k.c ? lines[k.l] + "\n(+" + k.c + " more line" + (k.c > 1 ? "s" : "") + " merged into this mark)" : undefined });
   }
   if (best) return best;
   if ($("cSeg").checked) {
@@ -352,7 +391,7 @@ window.addEventListener("mousemove", e => {
 cv.addEventListener("mouseleave", () => tip.style.display = "none");
 cv.addEventListener("dblclick", resetZoom);
 $("reset").onclick = resetZoom;
-["cSeg", "cApp", "cApl", "cOps"].forEach(id => $(id).onchange = redraw);
+["cSeg", "cApp", "cApl", "cOps", "cOut"].forEach(id => $(id).onchange = redraw);
 function resetZoom() { t0 = 0; t1 = END * 1.002; activeGroup = -1; hotG = new Set(); chipEls.forEach(c => c.classList.remove("on")); $("msg").textContent = ""; recompute(); clamp(); redraw(); renderPane(); }
 
 function focusGroup(gi) {

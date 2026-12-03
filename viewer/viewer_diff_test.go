@@ -33,7 +33,9 @@ import (
 // prefix is not exactly as tracef prints it draws nothing under the new
 // reader beyond the end time and the lane map (timedPrefix), where the old
 // regex reader's loose \s* and prefix matches still drew faults, bands and
-// ops.
+// ops. The guest marks (event, assert, out: guestMark) came after the regex
+// reader was frozen, so every comparison below strips them from the new
+// model (withoutGuestMarks); they have their own oracle, checkGuestMarks.
 
 // parseFields is Parse as it was before it read through trace.Parse: the
 // regex reader, kept only for the differential tests below.
@@ -446,6 +448,24 @@ func parsesAnyLine(tr []byte) bool {
 	return false
 }
 
+// withoutGuestMarks returns a copy of m without the marks the regex reader
+// never drew — the guest marks event, assert and out (guestMark) — and with
+// no event kinds. The differential tests compare the two readers on what
+// both draw: parseFields predates the guest marks and stays frozen, so the
+// guest marks have their own oracle (checkGuestMarks) and are stripped here,
+// from both sides.
+func withoutGuestMarks(m *Model) *Model {
+	c := *m
+	c.Marks = make([]Mark, 0, len(m.Marks))
+	for _, k := range m.Marks {
+		if !isGuestMark(k.Kind) {
+			c.Marks = append(c.Marks, k)
+		}
+	}
+	c.Kinds = []EventKind{}
+	return &c
+}
+
 // modelJSON is the full model as JSON: what the page embeds.
 func modelJSON(t *testing.T, m *Model) []byte {
 	t.Helper()
@@ -473,7 +493,9 @@ func firstJSONDiff(a, b []byte) int {
 // The new Parse (trace.Parse per line) and the old regex reader agree on
 // every recorded trace in the repo's testdata: the same model, byte for
 // byte, checker output included (the checker gets the same body and server
-// count from both). A difference here means a real host line shape the
+// count from both), minus the guest marks the old reader never drew
+// (withoutGuestMarks), which the same walk checks against their own oracle
+// (checkGuestMarks). A difference here means a real host line shape the
 // strict reader refuses: report the file, do not adjust either reader to
 // hide it. Every file must also decode to a line the reader reads, so a
 // trace read as raw bytes (a .gz that was not decompressed) cannot pass
@@ -486,7 +508,9 @@ func TestParseMatchesFieldsReaderOnTestdata(t *testing.T) {
 			t.Fatalf("%s: no line the reader reads in %d bytes of trace; the file did not decode", p, len(tr))
 		}
 		title := filepath.Base(p)
-		old, new := modelJSON(t, parseFields(tr, title)), modelJSON(t, Parse(tr, title))
+		m := Parse(tr, title)
+		checkGuestMarks(t, p, m)
+		old, new := modelJSON(t, withoutGuestMarks(parseFields(tr, title))), modelJSON(t, withoutGuestMarks(m))
 		if !bytes.Equal(old, new) {
 			i := firstJSONDiff(old, new)
 			t.Fatalf("%s: the readers disagree at JSON byte %d\nold: %s\nnew: %s", p, i, old[max(0, i-80):min(len(old), i+160)], new[max(0, i-80):min(len(new), i+160)])
@@ -510,11 +534,15 @@ func renderModel(t *testing.T, m *Model, title string) string {
 	return fill.Replace(pre) + string(data) + fill.Replace(post)
 }
 
-// Render is a pure function of the model: the page it writes for the new
-// reader's model is byte for byte the page the old reader's model gives.
+// Render is a pure function of the model: the page it writes is byte for
+// byte the page renderModel writes for the same model, and the two readers'
+// models give the same page once the guest marks are stripped from both.
 func TestRenderMatchesFieldsReaderOnFixture(t *testing.T) {
 	tr := fixture(t)
-	if page := render(t, tr); page != renderModel(t, parseFields(tr, "fixture.txt"), "fixture.txt") {
+	if page, want := render(t, tr), renderModel(t, Parse(tr, "fixture.txt"), "fixture.txt"); page != want {
+		t.Error("Render disagrees with renderModel on the new reader's model")
+	}
+	if page, want := renderModel(t, withoutGuestMarks(Parse(tr, "fixture.txt")), "fixture.txt"), renderModel(t, withoutGuestMarks(parseFields(tr, "fixture.txt")), "fixture.txt"); page != want {
 		t.Error("Render disagrees with the old reader's page")
 	}
 }
@@ -542,8 +570,9 @@ func TestParseLineShapes(t *testing.T) {
 		{"child process line counts for the end time, no lane", []string{
 			"1.000000000 n1.0  | put k0", "2.000000000 n0.0/p4 | FINAL from-a-child",
 		}, func(t *testing.T, m *Model) {
-			if m.End != 2e9 || len(m.Lanes) != 2 || len(m.Marks) != 0 || m.Checks.Servers != 2 {
-				t.Fatalf("model: end %d, lanes %d, marks %d, servers %d", m.End, len(m.Lanes), len(m.Marks), m.Checks.Servers)
+			// The guest line is an out mark (guestMark); the child line draws nothing.
+			if m.End != 2e9 || len(m.Lanes) != 2 || fmt.Sprint(guestMarks(m)) != "[out@0]" || m.Checks.Servers != 2 {
+				t.Fatalf("model: end %d, lanes %d, marks %+v, servers %d", m.End, len(m.Lanes), m.Marks, m.Checks.Servers)
 			}
 		}, true, ""},
 		{"child line alone", []string{"0.200000000 n0.0/p4 | FINAL from-a-child"},
@@ -620,8 +649,8 @@ func TestParseLineShapes(t *testing.T) {
 			}, true, ""},
 		{"guest message holds a bar", []string{"1.000000000 n1.0  | a | b"},
 			func(t *testing.T, m *Model) {
-				if m.End != 1e9 || len(m.Marks) != 0 {
-					t.Fatalf("model: end %d, marks %d", m.End, len(m.Marks))
+				if m.End != 1e9 || fmt.Sprint(guestMarks(m)) != "[out@0]" {
+					t.Fatalf("model: end %d, marks %+v", m.End, m.Marks)
 				}
 			}, true, ""},
 		{"guest op line ending in refused marks a fault, not an op", []string{
@@ -631,6 +660,22 @@ func TestParseLineShapes(t *testing.T) {
 				t.Fatalf("marks %+v, ops %+v", m.Marks, m.Ops)
 			}
 		}, true, ""},
+		// An EV line is an event first (SPEC invariant 5, eventKind): the regex
+		// reader, frozen, drew these two as a fault and a warning, so they are
+		// diff rows. The event mark is a guest mark, stripped from the new
+		// model here; checkGuestMarks reads it.
+		{"guest EV line ending in refused is an event, not a fault", []string{"1.000000000 n0.0  | EV conn result=refused"},
+			func(t *testing.T, m *Model) {
+				if fmt.Sprint(guestMarks(m)) != "[event:conn@0]" || len(m.Marks) != 1 || fmt.Sprint(m.Kinds) != "[{conn 1}]" {
+					t.Fatalf("marks %+v, kinds %+v", m.Marks, m.Kinds)
+				}
+			}, false, "the old reader's fault case stood before its guest case and took any message ending in \"refused\", so it marked a fault; the strict reader draws the line's event mark of kind conn (a guest mark, stripped here)"},
+		{"guest EV line holding [ERROR] is an event, not a warning", []string{"1.000000000 n0.0  | EV io err=[ERROR]"},
+			func(t *testing.T, m *Model) {
+				if fmt.Sprint(guestMarks(m)) != "[event:io@0]" || len(m.Marks) != 1 || fmt.Sprint(m.Kinds) != "[{io 1}]" {
+					t.Fatalf("marks %+v, kinds %+v", m.Marks, m.Kinds)
+				}
+			}, false, "the old reader's guest case drew a warn mark for any message holding \"[ERROR]\"; the strict reader draws the line's event mark of kind io (a guest mark, stripped here)"},
 		{"child line, time fraction of 8 digits", []string{"1.20000000 n0.0/p4 | x"},
 			func(t *testing.T, m *Model) {
 				if m.End != 0 || len(m.Lanes) != 0 {
@@ -751,7 +796,8 @@ func TestParseLineShapes(t *testing.T) {
 		tr := []byte(strings.Join(c.lines, "\n") + "\n")
 		m := Parse(tr, "shapes")
 		c.check(t, m)
-		old, new := modelJSON(t, parseFields(tr, "shapes")), modelJSON(t, m)
+		checkGuestMarks(t, c.name, m)
+		old, new := modelJSON(t, withoutGuestMarks(parseFields(tr, "shapes"))), modelJSON(t, withoutGuestMarks(m))
 		if c.agree && !bytes.Equal(old, new) {
 			i := firstJSONDiff(old, new)
 			t.Errorf("%s: the readers disagree where the row says they agree, at JSON byte %d\nold: %s\nnew: %s", c.name, i, old[max(0, i-80):min(len(old), i+160)], new[max(0, i-80):min(len(new), i+160)])
@@ -878,7 +924,10 @@ func TestParsePrefixMutationsMatchFieldsReader(t *testing.T) {
 			mutate := func(head string, twoB bool) {
 				mutated := head + rest
 				tr := []byte(mutated + "\n")
-				mo, mn := parseFields(tr, "mut"), Parse(tr, "mut")
+				// The new model without its guest marks: the old reader never
+				// drew them, so "a sub-multiset of the old draws" is stated on
+				// what both draw.
+				mo, mn := parseFields(tr, "mut"), withoutGuestMarks(Parse(tr, "mut"))
 				checked++
 				if twoB {
 					if ln := trace.Parse(mutated); ln.Kind == trace.Host || ln.Kind == trace.Guest {

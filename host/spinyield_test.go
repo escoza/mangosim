@@ -300,23 +300,23 @@ func TestSpinYieldPeerDeath(t *testing.T) {
 	}
 }
 
-// TestSnapshotRefusesHostWait: a branch inside the spin storm finds the
-// spinner in a spin wait and is refused with a *HostWaitError; a fork that
-// sets an out-of-range SpinYield is refused by its validation.
+// TestSnapshotRefusesHostWait: snapshot() itself, called with a node parked
+// in a host wait (which branchDue never does), still refuses it with a bare
+// *HostWaitError, the fail-closed guard; a fork that sets an out-of-range
+// SpinYield is refused by its validation. A branch asked for inside a wait
+// moves past it (branchwait_test.go).
 func TestSnapshotRefusesHostWait(t *testing.T) {
-	c := swCfg(t, 10*time.Millisecond, 200*time.Millisecond)
-	c.Branch = &Branch{At: 50 * time.Millisecond, Seed: 2}
-	_, err := TakeSnapshot(spinwriteWasm(t), c)
-	var hw *HostWaitError
-	if !errors.As(err, &hw) || hw.Node != "n0.0" || hw.Tag != subSpin || !strings.Contains(err.Error(), "spinyield") {
-		t.Fatalf("branch in a spin wait: %v", err)
-	}
-	if fs := (&HostWaitError{Node: "n1.0", Tag: subDisk}).Error(); !strings.Contains(fs, "fsync") {
-		t.Fatalf("fsync refusal: %q", fs)
+	for _, tag := range []uint8{subSpin, subDisk} {
+		s := bwSim(bwNode("n0.0", stBlocked, tag)) // one node: snapshot() would read a parked one's memory
+		sn, err := s.snapshot()
+		var hw *HostWaitError
+		if sn != nil || !errors.As(err, &hw) || hw.Node != "n0.0" || hw.Tag != tag || hw.From != 0 || hw.End != 0 || errors.Is(err, ErrNoBranchPoint) {
+			t.Fatalf("snapshot() with n0.0 in wait %d: %v %v", tag, sn != nil, err)
+		}
 	}
 	// A branch while the guest sleeps (before its spin) is taken; a fork
 	// that sets SpinYield 2s is refused.
-	c = swCfg(t, 10*time.Millisecond, 200*time.Millisecond, "-at", "100ms")
+	c := swCfg(t, 10*time.Millisecond, 200*time.Millisecond, "-at", "100ms")
 	c.Branch = &Branch{At: 50 * time.Millisecond, Seed: 2}
 	sn, err := TakeSnapshot(spinwriteWasm(t), c)
 	if err != nil {
@@ -451,21 +451,4 @@ func swRunWasm(t *testing.T, wasm []byte, c Config) *Result {
 		t.Fatal(err)
 	}
 	return r
-}
-
-// TestSnapshotRefusesFsyncWait: a branch while spinwrite is parked in a real
-// fd_sync (FsyncLat 400ms, so the first fsync lasts at least 200ms; the
-// branch is at 50ms) is refused with a *HostWaitError{Tag: subDisk} and the
-// fsync message, with the knob off and on.
-func TestSnapshotRefusesFsyncWait(t *testing.T) {
-	for _, y := range []time.Duration{0, 10 * time.Millisecond} {
-		c := swCfg(t, y, time.Second, "-mode", "fsync", "-every", "1000000000")
-		c.Disk = disk.Mode{FsyncLat: 400 * time.Millisecond}
-		c.Branch = &Branch{At: 50 * time.Millisecond, Seed: 2}
-		_, err := TakeSnapshot(spinwriteWasm(t), c)
-		var hw *HostWaitError
-		if !errors.As(err, &hw) || hw.Node != "n0.0" || hw.Tag != subDisk || err.Error() != "snapshot: n0.0 is waiting on an fsync" {
-			t.Fatalf("SpinYield %v: branch in an fsync wait: %v", y, err)
-		}
-	}
 }

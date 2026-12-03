@@ -989,6 +989,56 @@ func checkPageOut(pageCwd, mirror string) error {
 	return nil
 }
 
+// dirFoldsCase reports whether the volume under dir folds case: it creates x
+// in a fresh directory and looks for X.
+func dirFoldsCase(t *testing.T, dir string) bool {
+	t.Helper()
+	probe, err := os.MkdirTemp(dir, "fold")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(probe, "x"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = os.Lstat(filepath.Join(probe, "X"))
+	return err == nil
+}
+
+// TestDirFoldsCase checks the probe against an oracle of another kind: an
+// exclusive create of Y next to y fails exactly where the volume folds case.
+// Without it a probe that always answered yes would pass TestModuleMirror on
+// a volume that keeps case, by leaving out the row it exists to keep.
+func TestDirFoldsCase(t *testing.T) {
+	dir := t.TempDir()
+	probe := filepath.Join(dir, "oracle")
+	if err := os.Mkdir(probe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(probe, "y"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(probe, "Y"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err == nil {
+		f.Close()
+	} else if !os.IsExist(err) {
+		t.Fatal(err)
+	}
+	if want := err != nil; dirFoldsCase(t, dir) != want {
+		t.Errorf("dirFoldsCase = %v, but creating Y beside y gave %v", !want, err)
+	}
+}
+
+// dropName returns names without n.
+func dropName(names []string, n string) []string {
+	var out []string
+	for _, m := range names {
+		if m != n {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // TestModuleMirror builds a mirror of a fixture module and pins what the
 // pages rely on. The mirror holds a link to every entry of the module (the
 // hidden one too, and the names around mangosim-out: only that name itself
@@ -1005,15 +1055,24 @@ func TestModuleMirror(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, n := range []string{".hidden", "Mangosim-out", "go.mod", "mangosim-ou", "mangosim-out2", "cmd/main.go", "mangosim-out/exec/trace.txt", ".mangosim/compat-x/f", ".mangosim2", "mangosim"} {
+	// Mangosim-out differs from mangosim-out in case only: it shows that only
+	// the exact name is skipped. A volume that folds case (APFS, the macOS
+	// default) cannot hold both, so the row is left out there and the other
+	// names keep the check. The probe creates a file; it does not read GOOS.
+	top := []string{".hidden", "Mangosim-out", "go.mod", "mangosim-ou", "mangosim-out2", "cmd", ".mangosim2", "mangosim"}
+	files := []string{".hidden", "Mangosim-out", "go.mod", "mangosim-ou", "mangosim-out2", "cmd/main.go", "mangosim-out/exec/trace.txt", ".mangosim/compat-x/f", ".mangosim2", "mangosim"}
+	if dirFoldsCase(t, base) {
+		top, files = dropName(top, "Mangosim-out"), dropName(files, "Mangosim-out")
+	}
+	for _, n := range files {
 		must(os.MkdirAll(filepath.Dir(filepath.Join(root, n)), 0o755))
 		must(os.WriteFile(filepath.Join(root, n), []byte(n), 0o644))
 	}
 	must(moduleMirror(mirror, root))
-	if ents, err := os.ReadDir(mirror); err != nil || len(ents) != 10 {
-		t.Fatalf("the mirror holds %d entries (%v), want 8 links and the two directories of mirrorOwn", len(ents), err)
+	if ents, err := os.ReadDir(mirror); err != nil || len(ents) != len(top)+2 {
+		t.Fatalf("the mirror holds %d entries (%v), want %d links and the two directories of mirrorOwn", len(ents), err, len(top))
 	}
-	for _, n := range []string{".hidden", "Mangosim-out", "go.mod", "mangosim-ou", "mangosim-out2", "cmd", ".mangosim2", "mangosim"} {
+	for _, n := range top {
 		if got, err := os.Readlink(filepath.Join(mirror, n)); err != nil || got != filepath.Join(root, n) {
 			t.Errorf("%s: link = %q, %v; want %s", n, got, err, filepath.Join(root, n))
 		}

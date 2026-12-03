@@ -687,8 +687,8 @@ func (s *Sim) callWait(n *node, d time.Duration) {
 // hostWait blocks the whole guest (wasm is single-threaded, as in a
 // blocking syscall) for d of virtual time, in a sub with the timed host-wait
 // tag (subDisk, subSpin). It is not a guest clock wait, so clock steps do not
-// shift it, and a snapshot refuses it (inHostWait). It is a real block, so it
-// resets the spin counter.
+// shift it, and a branch point waits for it to end (inHostWait,
+// deferBranch). It is a real block, so it resets the spin counter.
 func (n *node) hostWait(tag uint8, d time.Duration) {
 	n.subs = []sub{{tag: tag, deadline: n.sim.now + int64(d)}}
 	n.state = stBlocked

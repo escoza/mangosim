@@ -80,17 +80,74 @@ func (n *node) inHostWait() (uint8, bool) {
 	return 0, false
 }
 
-// HostWaitError is a snapshot refused because Node is parked in a host wait
-// (Tag subDisk: an fsync; subSpin: a SpinYield wait), not in poll_oneoff: a
-// restored guest would resume at the wrong point.
+// hostWaiting returns the first live node in s.nodes order parked in a host
+// wait, and the wait's tag; nil when none is. As starting(), it reads sim
+// state only: no draw, no trace line.
+func (s *Sim) hostWaiting() (*node, uint8) {
+	for _, n := range s.nodes {
+		if n.state == stDead {
+			continue
+		}
+		if tag, ok := n.inHostWait(); ok {
+			return n, tag
+		}
+	}
+	return nil, 0
+}
+
+// deferBranch reports whether a due branch point waits because a node is in
+// a host wait (a restored guest can only resume in poll_oneoff). The first
+// deferral of the run records its time and waiter; later ones keep them.
+func (s *Sim) deferBranch() bool {
+	n, tag := s.hostWaiting()
+	if n == nil {
+		return false
+	}
+	if s.br.waitNode == "" {
+		s.br.waitFrom, s.br.waitNode, s.br.waitTag = s.now, n.name, tag
+	}
+	return true
+}
+
+// waited is the branch point's deferral record as a HostWaitError ending at
+// end (virtual ns); nil when no deferral happened. ended marks a run that
+// ended with the branch point still deferred.
+func (s *Sim) waited(end int64, ended bool) *HostWaitError {
+	if s.br.waitNode == "" {
+		return nil
+	}
+	return &HostWaitError{Node: s.br.waitNode, Tag: s.br.waitTag, From: time.Duration(s.br.waitFrom), End: time.Duration(end), ended: ended}
+}
+
+// HostWaitError names a node parked in a host wait (Tag subDisk: an fsync
+// or other disk latency; subSpin: a SpinYield wait), not in poll_oneoff,
+// where a restored guest would resume at the wrong point. The branch point
+// waits for such a wait to end: Snapshot.Waited is the record of a branch
+// point moved that way, and TakeSnapshot returns it as an error, Is
+// ErrNoBranchPoint, when the run ends first. snapshot() returns it bare
+// (From and End zero) as its fail-closed guard.
 type HostWaitError struct {
-	Node string // trace name of the parked node
-	Tag  uint8  // sub tag of the wait: subDisk or subSpin
+	Node  string        // trace name of the first waiting node, in node order
+	Tag   uint8         // sub tag of the wait: subDisk or subSpin
+	From  time.Duration // virtual time of the first scheduler point the branch point waited at
+	End   time.Duration // virtual time the waiting ended: the branch point, or the end of the run
+	ended bool          // the run ended before the branch point (Is ErrNoBranchPoint)
+}
+
+// Wait is the wait's text without a prefix: "n1.0 is waiting on an fsync".
+func (e *HostWaitError) Wait() string {
+	if e.Tag == subDisk {
+		return e.Node + " is waiting on an fsync"
+	}
+	return e.Node + " is waiting in a host wait (spinyield)"
 }
 
 func (e *HostWaitError) Error() string {
-	if e.Tag == subDisk {
-		return fmt.Sprintf("snapshot: %s is waiting on an fsync", e.Node)
+	if e.ended {
+		return fmt.Sprintf("%v: %s from %v to the end of the run (%v)", ErrNoBranchPoint, e.Wait(), e.From, e.End)
 	}
-	return fmt.Sprintf("snapshot: %s is waiting in a host wait (spinyield)", e.Node)
+	return "snapshot: " + e.Wait()
 }
+
+// Is makes a run that ended while the branch point waited ErrNoBranchPoint.
+func (e *HostWaitError) Is(target error) bool { return e.ended && target == ErrNoBranchPoint }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -40,6 +41,12 @@ func execPrepare(args []string, getenv func(string) string, held *heldWarn, comp
 	if err != nil {
 		return nil, err
 	}
+	// os.Getwd returns $PWD when it names the working directory and is
+	// absolute, keeping any ".." in it (a t.TempDir() under a TMPDIR that has
+	// one: os.MkdirTemp joins by concatenation). The disk model refuses a ".."
+	// component, so the mount, the guest's PWD and the report all take the
+	// clean path.
+	dir = filepath.Clean(dir)
 	modRoot, pkg, pkgRel := execPackage(dir)
 	if err := execEnvModule(getenv, dir, modRoot, x.wasm); err != nil {
 		return nil, held.refuse(err)

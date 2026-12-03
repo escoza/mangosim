@@ -27,6 +27,9 @@ Open the file in a browser. It is one self-contained HTML file, so you can attac
 - **Lanes.** One per node.
 - **Network.** TCP segments are drawn as rungs between the lanes.
 - **Faults.** The faults of the run are drawn.
+- **Events.** Every `EV` line the service wrote with `mangosim.Event` is a small mark in its node's lane, one colour per event kind, whatever else the line says (an event whose text ends in `refused` is the service's own event, not an injected fault). Above the timeline there is one checkbox per kind, with its colour and its count of lines. With more than 12 kinds the checkboxes give way to a text filter.
+- **Assertions.** A `VIOLATION ...` line printed by the service is a red mark.
+- **Output.** Any other line the service printed is a small grey mark. The "output" checkbox is on when the trace has no `EV` line, so a service that has not adopted events still shows where it printed. When many lines of one node fall close together in virtual time they draw as one mark, standing for the first of them; the tooltip says how many lines it holds.
 - **Links.** A click on a mark goes to its trace line, so you can read the lines around it.
 
 ## Which entry points it supports

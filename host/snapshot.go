@@ -37,14 +37,23 @@ import (
 )
 
 // Branch marks a branch point: the first scheduler point at or after At
-// where no node is still booting. Unless Keep is set, every random stream is
-// re-seeded there from Seed and the seeded random faults are planned then.
-// With Keep nothing changes (the point only serves as a snapshot point), so
-// Run with Branch{Keep: true} equals Run without a Branch.
+// where no node is still booting and no live node is parked in a host wait
+// (an fsync or spin wait, which a restored guest could not resume). Unless
+// Keep is set, every random stream is re-seeded there from Seed and the
+// seeded random faults are planned then. With Keep nothing changes (the
+// point only serves as a snapshot point), so Run with Branch{Keep: true}
+// equals Run without a Branch.
 type Branch struct {
-	At   time.Duration // the branch point is the first scheduler point at or after it with no node still booting
+	At   time.Duration // the branch point is the first scheduler point at or after it with no node booting or in a host wait
 	Seed uint64        // every random stream is re-seeded from it at the branch point (ignored with Keep)
 	Keep bool          // true: no re-seed and no fault re-plan; the point only serves as a snapshot point
+}
+
+// branchDue reports whether the branch point fires at this scheduler point
+// (Sim.loop's top, the one place a branch fires or a snapshot is taken).
+func (s *Sim) branchDue() bool {
+	b := s.cfg.Branch
+	return b != nil && !s.br.brDone && s.now >= int64(b.At) && !s.starting() && !s.deferBranch()
 }
 
 func (s *Sim) starting() bool {
@@ -129,10 +138,15 @@ type Snapshot struct {
 	At     time.Duration          // virtual time of the snapshot
 	Take   time.Duration          // wall time to take it (run to the branch point + copy)
 	Bytes  int                    // guest memory held
+	// Waited is non-nil when the branch point waited for a host wait to
+	// end: the first waiter and the first point it waited at (From, which
+	// equals At when the wait ended in the same instant); End is At.
+	Waited *HostWaitError
 }
 
 // ErrNoBranchPoint is returned by TakeSnapshot when the run ends (stop time,
-// or nothing left to run) before reaching its branch point.
+// or nothing left to run) before reaching its branch point; a *HostWaitError
+// Is it when a host wait deferred the point to the end.
 var ErrNoBranchPoint = errors.New("the run ended before the branch point")
 
 // TakeSnapshot runs cfg until its branch point and snapshots it there.
@@ -238,6 +252,7 @@ func (s *Sim) snapshot() (*Snapshot, error) {
 		sn.guests[name] = img
 		sn.Bytes += len(img.mem)
 	}
+	sn.Waited = s.waited(s.now, false)
 	sn.sim = s.clone()
 	return sn, nil
 }

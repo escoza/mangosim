@@ -148,7 +148,9 @@ without it, and must say why a package still fails (`Explain`).
    `TestRistrettoBadgerUnderHost`, `TestRistrettoBadgerCrash`,
    `TestReachFixCMmapGo`, `TestReachFixCMmapGoFlush` (the route's Flush
    makes a store through the mapping durable across a power loss, as
-   `TestRistrettoBadgerCrash` shows for badger). The pebble
+   `TestRistrettoBadgerCrash` shows for badger), `TestReachFixCMmapGoFlushErr`
+   (a failed write-back's error is returned) and `TestReachFixCMmapGoCycle`
+   (Unmap releases the mapping and its slice over 200 cycles). The pebble
    entry's guest test runs the built guest under the host (`-fs ext4`
    disk mode): `TestPebbleEntries`, `TestPebbleUnderHost`,
    `TestPebbleCrash`.

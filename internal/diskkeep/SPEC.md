@@ -93,8 +93,11 @@ and symbolic links (the model has none of them).
   byte-identical trees and manifests.
 - Names: a component that is empty, `.`, `..`, holds `/` or NUL, is over 255
   bytes or is not valid UTF-8 is refused, and nothing of that entry is
-  written; an entry whose absolute host path would be over 4095 bytes is
-  refused too. Control characters and every other byte legal on Linux are
+  written; an entry whose absolute host path would be over the host's
+  `PATH_MAX` less the NUL (`maxPathLen`: 4095 on Linux, 1023 on macOS and the
+  BSDs, chosen by build tag) is refused too. The cap counts DIR
+  symlink-resolved when that is longer than DIR as given, because the kernel
+  counts a link's target; a DIR that cannot be resolved is refused at `Open`. Control characters and every other byte legal on Linux are
   written verbatim.
 
 ## Determinism and trace obligations

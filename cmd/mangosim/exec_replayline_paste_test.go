@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -76,8 +77,8 @@ func pasteEnv(bin string) []string {
 // pastes it: `bash -c line`, with mangosim (bin) first on PATH and this
 // process's environment minus every MANGOSIM_ variable. It returns bash's
 // exit code, the output, and the report the line's mangosim exec names in its
-// last line. That report's directory is removed afterwards: a line without
-// MANGOSIM_OUT writes under the module's mangosim-out, as it does for a user.
+// last line. That report's directory is removed afterwards (removeOwnDir, up
+// to the module's mangosim-out, where a line without MANGOSIM_OUT writes).
 func pastedReplayLine(t *testing.T, bin, line string) (int, string, *execReport) {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
@@ -85,7 +86,6 @@ func pastedReplayLine(t *testing.T, bin, line string) (int, string, *execReport)
 		t.Skip("no bash")
 	}
 	out := filepath.Join(moduleRoot(), "mangosim-out")
-	_, statErr := os.Stat(out)
 	var so, se bytes.Buffer
 	c := exec.Command(bash, "-c", line)
 	c.Dir = t.TempDir()
@@ -108,9 +108,8 @@ func pastedReplayLine(t *testing.T, bin, line string) (int, string, *execReport)
 	report, _, _ := strings.Cut(so.String()[i+len(last):], "\n")
 	report = strings.TrimSpace(report)
 	t.Cleanup(func() {
-		os.RemoveAll(filepath.Dir(report))
-		if errors.Is(statErr, fs.ErrNotExist) {
-			os.RemoveAll(out)
+		if err := removeOwnDir(filepath.Dir(report), out); err != nil {
+			t.Errorf("removing the pasted line's report directory %s: %v", filepath.Dir(report), err)
 		}
 	})
 	b, err := os.ReadFile(strings.TrimSuffix(report, ".md") + ".json")
@@ -122,6 +121,134 @@ func pastedReplayLine(t *testing.T, bin, line string) (int, string, *execReport)
 		t.Fatal(err)
 	}
 	return rc, so.String() + se.String(), &rep
+}
+
+// removeOwnDir removes dir, the report directory a test's run wrote (all of
+// it: the run made it), then each of its empty parents up to and including
+// stop (the module's mangosim-out), so a run under a mangosim-out that did
+// not exist before leaves none behind. The parents go with os.Remove, never
+// RemoveAll: stop is shared with the other tests (a unit-gate shard is
+// another go test process on the same tree), and one that wrote under it
+// meanwhile keeps its files. The walk stays below stop: dir not under stop
+// goes alone, and a sibling of stop whose name starts with stop's is not
+// walked into. A directory gone already, dir or a parent (another test's
+// walk got there first), is no error and ends the walk. Stop is not stat'ed
+// before the run: that answer was the race this replaces.
+func removeOwnDir(dir, stop string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	for strings.HasPrefix(dir, stop+string(os.PathSeparator)) {
+		dir = filepath.Dir(dir)
+		if err := os.Remove(dir); err != nil {
+			// Not empty (ErrExist: rmdir's ENOTEMPTY, EEXIST): another test's
+			// files are in it, and it stays. Gone already: the same walk in
+			// another test got there first.
+			if errors.Is(err, fs.ErrExist) || errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// TestRemoveOwnDir: the cleanup of a run's report directory removes what the
+// run wrote and the parents it left empty, up to stop, and nothing else. It
+// is from TestExecShrinkReplayLineKnobs (unit gate 2026-12-02), whose cleanup
+// removed the whole mangosim-out because it did not exist before the run.
+func TestRemoveOwnDir(t *testing.T) {
+	// Paths relative to root, where stop is root/out: a report is
+	// <MANGOSIM_OUT>/<package import path>/report.json.
+	const (
+		parent = "exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec"
+		pkg    = parent + "/clockspin"
+		own    = pkg + "/report.json"
+		shard  = "out/exec/other/report.json" // a unit-gate shard's report, under stop
+	)
+	for _, c := range []struct {
+		name string
+		own  string   // the report file of the run, relative to root
+		keep []string // files of other tests, relative to root: planted, and must stay
+		dirs []string // other directories, relative to root, that must stay
+	}{
+		{"own dir and the empty parents go, stop included", "out/" + own, nil, nil},
+		{"a shard's report under stop stays, with its parents", "out/" + own, []string{shard}, nil},
+		{"a sibling beside the own dir stays", "out/" + own, []string{"out/" + pkg + "2/report.json"}, nil},
+		// A plan replay line's report (MANGOSIM_OUT=<recorded>/plan-replay)
+		// is not under stop: only it goes, though its parent is empty then.
+		{"a dir outside stop is removed alone", "elsewhere/pkg/plan-replay/report.json", []string{shard},
+			[]string{"elsewhere", "elsewhere/pkg"}},
+		{"a dir under a sibling of stop that starts with stop's name is removed alone", "out2/pkg/report.json", []string{shard}, []string{"out2"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			stop := filepath.Join(root, "out")
+			for _, f := range append([]string{c.own}, c.keep...) {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(root, f)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, f), []byte("x"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Twice: the second call finds everything gone already, as a
+			// cleanup does when another test's walk got there first.
+			for range 2 {
+				if err := removeOwnDir(filepath.Dir(filepath.Join(root, c.own)), stop); err != nil {
+					t.Fatalf("removeOwnDir: %v", err)
+				}
+			}
+			// What is left under root is exactly the other tests' files, the
+			// directories above them, and c.dirs: nothing of the run, and
+			// nothing else, gone or left.
+			want := slices.Clone(c.dirs)
+			for _, k := range c.keep {
+				want = append(want, k)
+				for d := filepath.Dir(k); d != "."; d = filepath.Dir(d) {
+					want = append(want, d)
+				}
+			}
+			var got []string
+			err := filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+				if err == nil && p != root {
+					got = append(got, strings.TrimPrefix(p, root+string(os.PathSeparator)))
+				}
+				return err
+			})
+			if err != nil {
+				t.Errorf("walking root after the cleanup: %v (root and what is not the run's must stay)", err)
+			}
+			slices.Sort(want)
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Errorf("left under root: %s\nwant exactly: %s", strings.Join(got, ", "), strings.Join(want, ", "))
+			}
+		})
+	}
+}
+
+// siblingUnderOut plants, under the module's mangosim-out, a file that stands
+// for another test's report (a unit-gate shard's), and registers, before the
+// caller's run registers its cleanup, the check that the file outlives that
+// cleanup (cleanups run last registered first).
+func siblingUnderOut(t *testing.T) {
+	t.Helper()
+	sib := filepath.Join(moduleRoot(), "mangosim-out", "exec", "sibling-of-"+t.Name(), "report.json")
+	if err := os.MkdirAll(filepath.Dir(sib), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sib, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := os.Stat(sib); err != nil {
+			t.Errorf("the pasted line's cleanup removed %s, another test's file (%v)", sib, err)
+		}
+		if err := removeOwnDir(filepath.Dir(sib), filepath.Join(moduleRoot(), "mangosim-out")); err != nil {
+			t.Errorf("removing the planted %s: %v", filepath.Dir(sib), err)
+		}
+	})
 }
 
 // oneRecord is the single (test, seed) record of the report a pasted line's
@@ -225,6 +352,9 @@ func checkShrinkPaste(t *testing.T, bin string, rec *execRecord, knobs string) {
 	if _, err := hex.DecodeString(sum); err != nil || len(sum) != 12 {
 		t.Fatalf("shrink's summary does not end in a 12-hex trace sha (got %q, %v):\n%s", sum, err, so.String())
 	}
+	// The shrink line sets no MANGOSIM_OUT, so the pasted exec writes under the
+	// module's mangosim-out; what another test left there outlives its cleanup.
+	siblingUnderOut(t)
 	rc, out, rep := pastedReplayLine(t, bin, line)
 	got := oneRecord(rep)
 	if rc != 1 || got == nil {

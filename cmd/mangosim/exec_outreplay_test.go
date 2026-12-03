@@ -108,7 +108,12 @@ func TestExecOutInsidePackageRejected(t *testing.T) {
 	// the run's own trace replays.
 	t.Run("under mangosim-out", func(t *testing.T) {
 		out := filepath.Join(pkgDir, "mangosim-out", "bh")
-		t.Cleanup(func() { os.RemoveAll(filepath.Join(pkgDir, "mangosim-out")) })
+		// Its own bh, then the empty parents up to the package's mangosim-out; a sibling there stays.
+		t.Cleanup(func() {
+			if err := removeOwnDir(out, filepath.Join(pkgDir, "mangosim-out")); err != nil {
+				t.Errorf("removing %s: %v", out, err)
+			}
+		})
 		rc, so, rep := runExec(t, outreplayDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:1", "MANGOSIM_OUT": out}, "-test.run=^TestSkip$")
 		if rc != 3 || len(rep.Tests) != 1 || rep.Tests[0].Seeds[0].Trace == "" {
 			t.Fatalf("exit %d (want 3, TestSkip is inconclusive), report %+v\n%s", rc, rep.Tests, so)

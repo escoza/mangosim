@@ -64,7 +64,7 @@ Files, by responsibility:
 | `streams.go` | the random-stream registry |
 | `clockcharge.go` | validation of `Config.ClockCharge` |
 | `clockphase.go` | `Config.ClockPhase`: the realtime phase, drawn once at init from its own PCG (Seed, `clockPhaseStream`), and `realBase`, the one reader of `epoch` (`TestEpochOnlyInRealBase`); off, no draw and realtime starts at `epoch` |
-| `spinyield.go` | `Config.SpinYield`: a spin wait after every 1024 host calls without a real block; the host-wait check for snapshots (`HostWaitError`); off, no wait, draw or trace line |
+| `spinyield.go` | `Config.SpinYield`: a spin wait after every 1024 host calls without a real block; the host-wait check that defers a branch point (`hostWaiting`, `deferBranch`, `HostWaitError`); off, no wait, draw or trace line |
 | `snapshot.go` | snapshot and fork of a whole simulation (`Config.Fast`) |
 | `compiler.go`, `wasmrw.go` | the compiled-module cache; the rewriter for the fast instantiation path |
 | `warm.go` | `Warm(wasm, fast, comp)`: the one-step run that caches the compiled guest before a sweep's workers start (`SPEC-compile.md`) |
@@ -82,9 +82,9 @@ Files, by responsibility:
 
    | tag | wait | woken by | clock steps | snapshot |
    |---|---|---|---|---|
-   | `subDisk` (3) | fsync latency (`hostWait`, `fs.go`) | its deadline (`sub.timed`) | not shifted | refused (`HostWaitError`) |
+   | `subDisk` (3) | fsync latency (`hostWait`, `fs.go`) | its deadline (`sub.timed`) | not shifted | the branch point waits for it to end (`deferBranch`; `Snapshot.Waited`) |
    | `subProc` (4) | `proc_wait` on a child (`proc.go`) | the child's exit | n/a | refused (children) |
-   | `subSpin` (5) | `Config.SpinYield` (`hostWait`, `spinyield.go`) | its deadline (`sub.timed`) | not shifted | refused (`HostWaitError`) |
+   | `subSpin` (5) | `Config.SpinYield` (`hostWait`, `spinyield.go`) | its deadline (`sub.timed`) | not shifted | the branch point waits for it to end (`deferBranch`; `Snapshot.Waited`) |
 
    With `Config.SpinYield` on, a node also yields after every 1024 host
    calls without a real block (`poll_oneoff` blocking, a host wait), traced
@@ -222,7 +222,23 @@ Files, by responsibility:
    child run equals the run from scratch with the same seed (keep and reseed
    forms). Tests: `TestForkKeepEqualsFresh`, `TestForkReseedEqualsFresh`
    (`snapshot_test.go`). A snapshot refuses writable mmap mappings
-   (`SPEC-mmap.md`).
+   (`SPEC-mmap.md`). The branch point (`Branch`, `branchDue` at the top of
+   `Sim.loop`, the one place a branch fires or a snapshot is taken) is the
+   first scheduler point at or after `At` with no node booting and no live
+   node in a host wait, so a fresh run with `Branch`, `TakeSnapshot` and a
+   fork agree on it, inside a wait too, and asking for that point again
+   gives the same point. The first deferral by a wait is recorded
+   (`Snapshot.Waited`: the first waiter in node order and the first point);
+   a run that ends while still deferred makes `TakeSnapshot` return a
+   `*HostWaitError` that `Is(ErrNoBranchPoint)`. `snapshot()` keeps its
+   refusal of a waiting node as a fail-closed guard. Tests:
+   `TestBranchPointSkipsHostWait`, `TestForkEqualsFreshAcrossHostWait`,
+   `TestBranchPointIdempotent`, `TestBranchPointWaitToEnd`,
+   `TestHostWaitingTable` (every order of its node sets:
+   `TestHostWaitingPermutations`), `TestBranchPointReportsFirstWaiter`,
+   `TestBranchPointRestartThenWait`, and `TestBranchWaitRecordNotPooled`
+   (a run on a pooled Sim reports its own record, never the earlier run's)
+   (`branchwait_test.go`).
 5. **A host change that must not change traces is checked by hashcheck.**
    `../hashcheck.sh` compares per-seed trace hashes of this tree with a
    baseline git ref (default origin/main) and requires them cmp-equal;
@@ -492,6 +508,7 @@ Files, by responsibility:
 ## Covers
 
 - `Config`, `Result`, `Run`, `Warm`, `WatchdogError`, `ErrWatchdogClock`, `ErrWallLimit`
+- `Branch`, `Snapshot`, `Snapshot.Waited`, `TakeSnapshot`, `ErrNoBranchPoint`, `HostWaitError`, `HostWaitError.Wait`
 - `HeaderVersion`, `HasTraceHeader`, `CheckTraceVersion`
 - `Header`, `NewHeader`, `NewForkHeader`, `HostVersion`, `ReadTraceFile`, `Header.DiskModel`, `Header.CheckStreams`, `ReplayHostWarning`,
   `ReplayHostIdentical`, `ReplayHostDiffers`

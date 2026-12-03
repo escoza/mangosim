@@ -1,0 +1,37 @@
+id	file	old	new
+ev-case-removed	viewer/viewer.go	\tif kind, ok := eventKind(msg); guest && ok {	\tif kind, ok := eventKind(msg); guest && ok && kind == "disabled" {
+ev-foldcase	viewer/viewer.go	\trest, ok := strings.CutPrefix(msg, "EV")\n\tif !ok {\n\t\treturn "", false\n\t}	\trest, ok := msg, len(msg) >= 2 && strings.EqualFold(msg[:2], "EV")\n\tif !ok {\n\t\treturn "", false\n\t}\n\trest = rest[2:]
+ev-prefix-any-suffix	viewer/viewer.go	\tif i == 0 {\n\t\treturn "", false // "EVX y", "EV=v": no white space after EV\n\t}	\tif i == -1 {\n\t\treturn "", false // "EVX y", "EV=v": no white space after EV\n\t}
+ev-separator-vtab	viewer/viewer.go	\tfor i < len(rest) && strings.IndexByte(ws, rest[i]) >= 0 {	\tfor i < len(rest) && (strings.IndexByte(ws, rest[i]) >= 0 || rest[i] == '\\v') {
+ev-kind-unicode-space	viewer/viewer.go	\tj := strings.IndexAny(rest, ws)\n	\tj := strings.IndexAny(rest, ws+"\\v\\u00a0")\n
+ev-kind-extends-to-field	viewer/viewer.go	\tj := strings.IndexAny(rest, ws)\n	\tj := len(rest)\n
+ev-bare-is-event	viewer/viewer.go	\tif j == 0 {\n\t\treturn "", false // a bare "EV" with white space after it: no kind\n\t}	\tif j == 0 {\n\t\treturn "", true // a bare "EV" with white space after it: no kind\n\t}
+ev-after-refused	viewer/viewer.go	\tif kind, ok := eventKind(msg); guest && ok {	\tif kind, ok := eventKind(msg); guest && ok && !strings.HasSuffix(msg, "refused") {
+ev-after-warn	viewer/viewer.go	\tif kind, ok := eventKind(msg); guest && ok {	\tif kind, ok := eventKind(msg); guest && ok && !strings.Contains(msg, "[WARN]") && !strings.Contains(msg, "[ERROR]") {
+ev-kind-dropped	viewer/viewer.go	\t\t\tmark("event").Name = kind\n	\t\t\tmark("event").Name = ""\n
+out-for-ev-too	viewer/viewer.go	\t\t\tmark("event").Name = kind\n\t\t\tm.countKind(kind)\n\t\t\tcontinue	\t\t\tmark("event").Name = kind\n\t\t\tmark("out")\n\t\t\tm.countKind(kind)\n\t\t\tcontinue
+kinds-not-counted	viewer/viewer.go	\t\t\tm.countKind(kind)\n\t\t\tcontinue	\t\t\t_ = kind\n\t\t\tcontinue
+kinds-count-not-incremented	viewer/viewer.go	\t\tm.Kinds[i].Count++	\t\tm.Kinds[i].Count += 0
+kinds-unsorted	viewer/viewer.go	\tm.Kinds = append(m.Kinds, EventKind{})\n\tcopy(m.Kinds[i+1:], m.Kinds[i:])\n\tm.Kinds[i] = EventKind{Name: name, Count: 1}	\t_ = i\n\tm.Kinds = append(m.Kinds, EventKind{Name: name, Count: 1})
+violation-mark-dropped	viewer/viewer.go	\tcase strings.HasPrefix(msg, "VIOLATION "):	\tcase strings.HasPrefix(msg, "VIOLATION-disabled "):
+out-for-violation-too	viewer/viewer.go	\t\tadd("assert")\n	\t\tadd("assert")\n\t\tadd("out")\n
+out-case-dropped	viewer/viewer.go	\tdefault:\n\t\tadd("out")\n\t}\n}	\tdefault:\n\t}\n}
+warn-precedence-flipped	viewer/viewer.go	\tcase strings.Contains(msg, "[WARN]") || strings.Contains(msg, "[ERROR]"):\n\t\tadd("warn")\n\tcase strings.HasPrefix(msg, "VIOLATION "):\n\t\tadd("assert")\n	\tcase strings.HasPrefix(msg, "VIOLATION "):\n\t\tadd("assert")\n\tcase strings.Contains(msg, "[WARN]") || strings.Contains(msg, "[ERROR]"):\n\t\tadd("warn")\n
+violation-no-space	viewer/viewer.go	\tcase strings.HasPrefix(msg, "VIOLATION "):	\tcase strings.HasPrefix(msg, "VIOLATION"):
+bucket-call-removed	viewer/viewer.go	\tbucketMarks(m)\n	\t_ = m\n
+bucket-guard-drops-events	viewer/viewer.go	\tif !hasOut && !bucketEvent {\n	\tif !hasOut {\n
+bucket-out-flag-never-set	viewer/viewer.go	\t\tcase "out":\n\t\t\thasOut = true\n	\t\tcase "out":\n\t\t\thasOut = false\n
+bucket-count-first-only	viewer/viewer.go	\tfor i := range m.Marks {\n\t\tswitch m.Marks[i].Kind {\n	\tfor i := range m.Marks[:min(1, len(m.Marks))] {\n\t\tswitch m.Marks[i].Kind {\n
+bucket-count-last-only	viewer/viewer.go	\tfor i := range m.Marks {\n\t\tswitch m.Marks[i].Kind {\n	\tfor i := range m.Marks[max(0, len(m.Marks)-1):] {\n\t\tswitch m.Marks[i].Kind {\n
+bucket-width-whole-run	viewer/viewer.go	\twidth := m.End / markBuckets\n	\twidth := m.End\n
+bucket-width-off-by-one	viewer/viewer.go	\twidth := m.End / markBuckets\n	\twidth := m.End / (markBuckets - 1)\n
+bucket-width-zero-unguarded	viewer/viewer.go	\tif width == 0 {\n\t\twidth = 1 // a run under markBuckets ns long: one bucket per ns\n\t}\n	\t_ = width\n
+bucket-kind-key-dropped	viewer/viewer.go	\t\tif k.Kind == "event" {\n\t\t\ts.kind = k.Name\n\t\t}\n	\t\tif k.Kind == "event" {\n\t\t\ts.kind = "event"\n\t\t}\n
+event-bound-at-50000	viewer/viewer.go	\tbucketEvent := nEvent > maxEventMarks\n	\tbucketEvent := nEvent >= maxEventMarks\n
+event-bound-never	viewer/viewer.go	\tbucketEvent := nEvent > maxEventMarks\n	\tbucketEvent := nEvent > maxEventMarks*2\n
+events-bucketed-under-bound	viewer/viewer.go	\t\tif k.Kind != "out" && !(k.Kind == "event" && bucketEvent) {\n	\t\tif k.Kind != "out" && k.Kind != "event" {\n
+assert-merged	viewer/viewer.go	\t\tif k.Kind != "out" && !(k.Kind == "event" && bucketEvent) {\n	\t\tif k.Kind != "out" && k.Kind != "assert" && !(k.Kind == "event" && bucketEvent) {\n
+bucket-merge-keeps-last	viewer/viewer.go	\t\t\tmarks[j].Count++\n	\t\t\tmarks[j].Count++\n\t\t\tmarks[j].T, marks[j].Line = k.T, k.Line\n
+bucket-merge-drops-count	viewer/viewer.go	\t\t\tmarks[j].Count++\n	\t\t\t_ = j\n
+bucket-last-mark-dropped	viewer/viewer.go	\tm.Marks = marks\n}	\tm.Marks = marks[:max(0, len(marks)-1)]\n}
+bucket-out-of-order	viewer/viewer.go	\tkept := map[slot]int{} // a bucket -> the index in marks of its kept mark\n\tmarks := m.Marks[:0]   // compacted in place: marks only grows below the mark being read\n\tfor _, k := range m.Marks {\n\t\tif k.Kind != "out" && !(k.Kind == "event" && bucketEvent) {\n\t\t\tmarks = append(marks, k)\n\t\t\tcontinue\n\t\t}\n\t\ts := slot{lane: k.Lane, b: k.T / width}\n\t\tif k.Kind == "event" {\n\t\t\ts.kind = k.Name\n\t\t}\n\t\tif j, ok := kept[s]; ok {\n\t\t\tmarks[j].Count++\n\t\t\tcontinue\n\t\t}\n\t\tkept[s] = len(marks)\n\t\tmarks = append(marks, k)\n\t}\n\tm.Marks = marks\n	\tkept := map[slot]int{} // a bucket -> the index in marks of its kept mark\n\tmarks := m.Marks[:0]   // compacted in place: marks only grows below the mark being read\n\tvar later []Mark\n\tfor _, k := range m.Marks {\n\t\tif k.Kind != "out" && !(k.Kind == "event" && bucketEvent) {\n\t\t\tmarks = append(marks, k)\n\t\t\tcontinue\n\t\t}\n\t\ts := slot{lane: k.Lane, b: k.T / width}\n\t\tif k.Kind == "event" {\n\t\t\ts.kind = k.Name\n\t\t}\n\t\tif j, ok := kept[s]; ok {\n\t\t\tlater[j].Count++\n\t\t\tcontinue\n\t\t}\n\t\tkept[s] = len(later)\n\t\tlater = append(later, k)\n\t}\n\tm.Marks = append(marks, later...)\n

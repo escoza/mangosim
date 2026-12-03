@@ -182,22 +182,22 @@ func TestSyncCostShortOSyncWrite(t *testing.T) {
 	}
 }
 
-// TestSyncCostForkRefused is the state matrix's fork row: a -branch point
-// that falls inside a default fsync wait (ext4, FsyncLat 0: spinwrite
-// fsyncs back to back, so every instant but the integer milliseconds is
-// inside a 1 ms wait) is refused with a *HostWaitError{Tag: subDisk}, as a
-// branch inside an -fsynclat or slow-disk wait is. Fail-closed by choice:
-// the fork errors and names the wait; it never silently moves the branch
-// point to the wait's end, which would fork a different state than the one
-// asked for.
-func TestSyncCostForkRefused(t *testing.T) {
+// TestSyncCostForkWaitsToEnd is the state matrix's fork row: a -branch
+// point asked for inside a default fsync wait (ext4 and xfs, FsyncLat 0:
+// spinwrite fsyncs back to back, so the node is in a 1 ms wait at every
+// scheduler point) waits for a point with no node in a host wait, as a
+// branch inside an -fsynclat or slow-disk wait does. None comes before the
+// stop time, so TakeSnapshot returns ErrNoBranchPoint as a *HostWaitError
+// naming the wait; it never forks a guest parked inside fd_sync.
+func TestSyncCostForkWaitsToEnd(t *testing.T) {
 	for _, fs := range []disk.FSProfile{disk.FSExt4, disk.FSXFS} {
 		c := swCfg(t, 0, time.Second, "-mode", "fsync", "-every", "1")
 		c.Disk = disk.Mode{FS: fs}
-		c.Branch = &Branch{At: 50*time.Millisecond + 500*time.Microsecond, Seed: 2}
+		at := 50*time.Millisecond + 500*time.Microsecond
+		c.Branch = &Branch{At: at, Seed: 2}
 		_, err := TakeSnapshot(spinwriteWasm(t), c)
 		var hw *HostWaitError
-		if !errors.As(err, &hw) || hw.Node != "n0.0" || hw.Tag != subDisk || err.Error() != "snapshot: n0.0 is waiting on an fsync" {
+		if !errors.Is(err, ErrNoBranchPoint) || !errors.As(err, &hw) || hw.Node != "n0.0" || hw.Tag != subDisk || hw.From < at || hw.End != time.Second {
 			t.Fatalf("%v: branch inside a default fsync wait: %v", fs, err)
 		}
 	}
@@ -407,13 +407,14 @@ func TestSyncCostStateMatrix(t *testing.T) {
 					}
 				})
 				t.Run("fork", func(t *testing.T) {
-					// refused with HostWaitError, as an -fsynclat wait is.
+					// the branch point waits for the wait's end, as for
+					// an -fsynclat wait (TestBranchPointSkipsHostWait).
 					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 					defer cancel()
 					c := smConfig(fs, call)
 					c.Harness.Ctx, c.Harness.Fast = ctx, true // a snapshot needs Fast
 					c.Branch = &Branch{At: k, Seed: 2}
-					_, err := TakeSnapshot(killfsyncWasm(t), c)
+					sn, err := TakeSnapshot(killfsyncWasm(t), c)
 					if call == "msync" {
 						// The guest's writable mapping refuses any snapshot
 						// first (snapshot.go): refused, fail-closed, as the
@@ -423,9 +424,11 @@ func TestSyncCostStateMatrix(t *testing.T) {
 						}
 						return
 					}
-					var hw *HostWaitError
-					if !errors.As(err, &hw) || hw.Node != "n0.0" || hw.Tag != subDisk {
+					if err != nil {
 						t.Fatalf("branch at %v inside the wait: %v", k, err)
+					}
+					if w := sn.Waited; w == nil || w.Node != "n0.0" || w.Tag != subDisk || sn.At < ack {
+						t.Fatalf("branch at %v inside the wait: point %v, Waited %+v; want at or after %v", k, sn.At, w, ack)
 					}
 				})
 				// The wait is not cut by a fault window opening or closing

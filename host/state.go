@@ -149,6 +149,13 @@ type simBranch struct {
 	brDone      bool            // the branch point has fired this run; a snapshot clone resumes past it
 	capture     func(*Sim) bool // snapshot hook at the branch point; true stops the run
 	pendingSeed uint64          // fork: branch seed to apply after restore
+	// The first deferral of a due branch point by a host wait (deferBranch):
+	// waitFrom is its virtual ns, waitNode the first waiting node there in
+	// s.nodes order ("" while no deferral happened) and waitTag its wait's
+	// sub tag. Later deferrals, a restart's boot included, keep them.
+	waitFrom int64  // virtual ns of the first deferral; 0 while none
+	waitNode string // first waiting node at waitFrom; "" while no deferral happened
+	waitTag  uint8  // that node's wait sub tag; 0 while no deferral happened
 }
 
 // simFast is Sim's fast-path state.

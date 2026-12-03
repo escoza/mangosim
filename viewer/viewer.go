@@ -42,7 +42,7 @@ type Model struct {
 	Incs   []Inc    `json:"incs"`   // node incarnations, in spawn order
 	Bands  []Band   `json:"bands"`  // fault intervals, in trace order
 	Segs   []Seg    `json:"segs"`   // delivered network segments, in trace order
-	Marks  []Mark   `json:"marks"`  // point events, in trace order
+	Marks  []Mark   `json:"marks"`  // point events, in trace order (time order)
 	Ops    []Op     `json:"ops"`    // client ops, in invocation order
 	Hits   []Hit    `json:"hits"`   // checker violations, in checker order; empty = none found
 	Groups []Group  `json:"groups"` // Hits merged by kind, term and consecutive index
@@ -53,6 +53,10 @@ type Model struct {
 	// Checks says what checker.Check did, so that an empty Hits list is
 	// never mistaken for "everything was verified".
 	Checks Checks `json:"checks"`
+	// Kinds lists the event kinds of the trace's "EV <kind>" lines with their
+	// line counts, sorted by name; the page draws one checkbox and one colour
+	// per entry. Empty = the trace has no EV line.
+	Kinds []EventKind `json:"kinds"`
 }
 
 // Checks is the outcome of the checker run behind the hits.
@@ -116,13 +120,22 @@ type Seg struct {
 
 // Mark is a point event on a lane (Lane -1: the network).
 type Mark struct {
-	T    int64  `json:"t"`             // virtual ns
-	Lane int    `json:"lane"`          // lane index; -1 = the network
-	Kind string `json:"k"`             // leader, append, apply, fault, warn
-	Line int    `json:"l"`             // 0-based trace line
-	Idx  uint64 `json:"i,omitempty"`   // raft log index (append, apply); 0 = none
-	Term uint64 `json:"m,omitempty"`   // raft term (leader, append, apply); 0 = none
-	Hit  bool   `json:"hit,omitempty"` // true: on a line a checker hit points to
+	T     int64  `json:"t"`             // virtual ns
+	Lane  int    `json:"lane"`          // lane index; -1 = the network
+	Kind  string `json:"k"`             // leader, append, apply, fault, warn, event, assert, out
+	Line  int    `json:"l"`             // 0-based trace line; of a merged mark (Count over 0), its first line
+	Idx   uint64 `json:"i,omitempty"`   // raft log index (append, apply); 0 = none
+	Term  uint64 `json:"m,omitempty"`   // raft term (leader, append, apply); 0 = none
+	Hit   bool   `json:"hit,omitempty"` // true: on a line a checker hit points to
+	Name  string `json:"n,omitempty"`   // event: the event kind, a name of Model.Kinds; "" = any other kind of mark
+	Count int    `json:"c,omitempty"`   // lines merged into this mark by bucketMarks (event, out); 0 = the mark is one line
+}
+
+// EventKind is one kind of guest event ("EV <kind> ...", mangosim.Event) in
+// the trace.
+type EventKind struct {
+	Name  string `json:"name"`  // the kind: the word after EV
+	Count int    `json:"count"` // EV lines of this kind in the trace, before any bucketing
 }
 
 // Op is a client operation, from invocation to its outcome.
@@ -179,7 +192,7 @@ var (
 // time and the lane map with the regex reader's prefix semantics
 // (timedPrefix).
 func Parse(tr []byte, title string) *Model {
-	m := &Model{Title: title}
+	m := &Model{Title: title, Kinds: []EventKind{}}
 	text := strings.TrimRight(string(tr), "\n")
 	if text != "" {
 		m.Lines = strings.Split(text, "\n")
@@ -258,6 +271,15 @@ func Parse(tr []byte, title string) *Model {
 			continue
 		}
 		msg, host, guest := ln.Msg, ln.Kind == trace.Host, ln.Kind == trace.Guest
+		if kind, ok := eventKind(msg); guest && ok {
+			// An event line is an event before anything else (SPEC invariant
+			// 5): the refused case and guestMark's warn case took "EV conn
+			// result=refused" for a fault and "EV io err=[ERROR]" for a
+			// warning, and the kind never reached the page.
+			mark("event").Name = kind
+			m.countKind(kind)
+			continue
+		}
 
 		switch {
 		case guest && strings.HasSuffix(msg, "refused"):
@@ -335,9 +357,7 @@ func Parse(tr []byte, title string) *Model {
 					logLines[lane][num(f[1])] = append(logLines[lane][num(f[1])], li)
 				}
 			default:
-				if strings.Contains(msg, "[WARN]") || strings.Contains(msg, "[ERROR]") {
-					mark("warn")
-				}
+				guestMark(mark, msg)
 			}
 		case host && who == "sim":
 			if p := rePart.FindStringSubmatch(msg); p != nil {
@@ -432,6 +452,7 @@ func Parse(tr []byte, title string) *Model {
 			m.Ops[i].To = last
 		}
 	}
+	bucketMarks(m)
 
 	// The client is the node that wrote "H" lines. checker.Check expects its
 	// id to equal the number of raft servers.
@@ -551,6 +572,134 @@ func timedPrefix(line string) (t int64, who string, ok bool) {
 		rest = rest[:i]
 	}
 	return t, rest, true
+}
+
+// Bounds of the guest marks on the timeline (SPEC, Invariants 5).
+const (
+	markBuckets   = 4000  // buckets over the run's virtual duration: at most one out mark, and one event mark per kind, per lane in each
+	maxEventMarks = 50000 // event marks kept one per line; above that they are bucketed like out marks
+)
+
+// eventKind says whether msg, the message of a guest line, is an event
+// line's, and names its kind: "EV", then white space (at least one byte of
+// " \t\n\f\r", Go regexp's \s), then the kind (at least one byte outside
+// that set), then anything. That is the message half of the kit's evRE
+// (checker.ParseEvents), the reader that gives an EV line its meaning, so
+// the same lines are events for both (TestEventClassIsTheKits): a \v or a
+// non-ASCII space, which strings.Fields would split on, is inside the kind
+// here as it is there, and no case variant or extension of "EV" is an event.
+// The fields after the kind are the kit's to judge: a line it cannot read it
+// reports as a malformed event and drops, where the page still draws the
+// event. mangosim.Event writes only this shape, with one space.
+func eventKind(msg string) (kind string, ok bool) {
+	const ws = " \t\n\f\r" // Go regexp \s, as timedPrefix
+	rest, ok := strings.CutPrefix(msg, "EV")
+	if !ok {
+		return "", false
+	}
+	i := 0
+	for i < len(rest) && strings.IndexByte(ws, rest[i]) >= 0 {
+		i++
+	}
+	if i == 0 {
+		return "", false // "EVX y", "EV=v": no white space after EV
+	}
+	rest = rest[i:]
+	j := strings.IndexAny(rest, ws)
+	if j < 0 {
+		j = len(rest)
+	}
+	if j == 0 {
+		return "", false // a bare "EV" with white space after it: no kind
+	}
+	return rest[:j], true
+}
+
+// guestMark draws the mark of a guest line that is no event and that none of
+// the op and raft cases took, so a guest line draws at most one mark (SPEC
+// invariant 5): a line holding "[WARN]" or "[ERROR]" is a warn mark, as the
+// regex reader drew it; "VIOLATION <msg>", a failed assertion of the guest's
+// own, an assert mark; anything else the guest printed, an out mark. An
+// event line (eventKind) never gets here: Parse draws it first, whatever it
+// holds or ends in. "VIOLATION " is read with its space, as sim's built-in
+// check reads it (sim/sim.go, builtin), so a bare "VIOLATION" is output.
+// bucketMarks bounds the event and out marks once the whole trace is read.
+func guestMark(add func(string) *Mark, msg string) {
+	switch {
+	case strings.Contains(msg, "[WARN]") || strings.Contains(msg, "[ERROR]"):
+		add("warn")
+	case strings.HasPrefix(msg, "VIOLATION "):
+		add("assert")
+	default:
+		add("out")
+	}
+}
+
+// countKind adds one EV line of kind name to m.Kinds, kept sorted by name so
+// the page's checkboxes and colours are a pure function of the trace.
+func (m *Model) countKind(name string) {
+	i := sort.Search(len(m.Kinds), func(i int) bool { return m.Kinds[i].Name >= name })
+	if i < len(m.Kinds) && m.Kinds[i].Name == name {
+		m.Kinds[i].Count++
+		return
+	}
+	m.Kinds = append(m.Kinds, EventKind{})
+	copy(m.Kinds[i+1:], m.Kinds[i:])
+	m.Kinds[i] = EventKind{Name: name, Count: 1}
+}
+
+// bucketMarks bounds the guest marks of m now that the end time is known:
+// out marks, and event marks when there are more than maxEventMarks of them,
+// are merged to at most one mark per lane (and event kind) per bucket, a
+// bucket being a markBuckets-th of the run's virtual duration in integer ns.
+// The first line of a bucket keeps its mark and counts the lines merged into
+// it (Count); the other lines draw nothing. The marks are walked in trace
+// order and compacted in place, so they stay in time order (the page's
+// lowerBound window). Assert marks, and event marks under the bound, stay one
+// per line.
+func bucketMarks(m *Model) {
+	var nEvent int
+	var hasOut bool
+	for i := range m.Marks {
+		switch m.Marks[i].Kind {
+		case "out":
+			hasOut = true
+		case "event":
+			nEvent++
+		}
+	}
+	bucketEvent := nEvent > maxEventMarks
+	if !hasOut && !bucketEvent {
+		return
+	}
+	width := m.End / markBuckets
+	if width == 0 {
+		width = 1 // a run under markBuckets ns long: one bucket per ns
+	}
+	type slot struct {
+		lane int    // the lane the merged marks are on (Mark.Lane); -1 = a who that is no node
+		kind string // the event kind; "" for out
+		b    int64  // bucket index: the line's time over width
+	}
+	kept := map[slot]int{} // a bucket -> the index in marks of its kept mark
+	marks := m.Marks[:0]   // compacted in place: marks only grows below the mark being read
+	for _, k := range m.Marks {
+		if k.Kind != "out" && !(k.Kind == "event" && bucketEvent) {
+			marks = append(marks, k)
+			continue
+		}
+		s := slot{lane: k.Lane, b: k.T / width}
+		if k.Kind == "event" {
+			s.kind = k.Name
+		}
+		if j, ok := kept[s]; ok {
+			marks[j].Count++
+			continue
+		}
+		kept[s] = len(marks)
+		marks = append(marks, k)
+	}
+	m.Marks = marks
 }
 
 // ranChecks lists the check classes of rules, in order.

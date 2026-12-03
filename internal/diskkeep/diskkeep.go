@@ -43,9 +43,8 @@ const (
 	entryCost = 4096
 	// maxNameLen is the longest name written, in bytes (Linux NAME_MAX).
 	maxNameLen = 255
-	// maxPathLen is the longest absolute host path of a written entry, in
-	// bytes (PATH_MAX without the NUL), so it can be opened by path.
-	maxPathLen = 4095
+	// maxPathLen, the longest absolute host path of a written entry, is per
+	// OS: pathmax_bsd.go (1023, macOS and the BSDs) and pathmax_other.go (4095).
 
 	// defaultMaxMiB is the bound in MiB when the user gives none.
 	defaultMaxMiB = 1024
@@ -203,13 +202,28 @@ func (r *Request) Open(run RunInfo) (*Sink, error) {
 	}); err != nil {
 		return nil, err
 	}
+	// The kernel counts the path with every symbolic link resolved (macOS
+	// namei adds a link's target length), so the cap counts the longer of
+	// DIR as given and DIR resolved. A directory that cannot be resolved is
+	// refused: there is no bound to count against.
+	capDir, err := evalSymlinks(r.dir)
+	if err != nil {
+		return nil, fmt.Errorf("%s %q: resolving the directory for the path bound: %w", r.origin, r.dir, err)
+	}
+	if len(capDir) < len(r.dir) {
+		capDir = r.dir
+	}
 	root, err := parent.OpenRoot(base)
 	if err != nil {
 		return nil, fmt.Errorf("%s %q: %w", r.origin, r.dir, err)
 	}
 	r.used = true
-	return &Sink{root: root, dir: r.dir, maxBytes: r.maxBytes, maxName: r.maxName, run: run, caps: []capEntry{}}, nil
+	return &Sink{root: root, dir: capDir, maxBytes: r.maxBytes, maxName: r.maxName, run: run, caps: []capEntry{}}, nil
 }
+
+// evalSymlinks resolves DIR for the path cap in Open; a variable only so a
+// test can make the resolution fail (TestOpenUnresolvable).
+var evalSymlinks = filepath.EvalSymlinks
 
 // openChecked, when set, runs inside Open after Check passed and before
 // DIR's parent is opened, so a test can swap something in for DIR between

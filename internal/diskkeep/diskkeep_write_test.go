@@ -110,32 +110,7 @@ func TestHostileNames(t *testing.T) {
 		{"walk-error", brokenTree{errors.New("boom")}, []string{"crash-0001-n2: walk: boom"}},
 	}
 	for _, c := range refused {
-		t.Run(c.name, func(t *testing.T) {
-			base := t.TempDir()
-			keep := filepath.Join(base, "keep")
-			s := openSink(t, keep, "")
-			s.PowerLoss(2, "n2", 1, c.tree)
-			if s.err == nil {
-				t.Fatalf("want an error; the tree under DIR is %d entries", len(listDir(t, keep)))
-			}
-			for _, w := range append([]string{capDir}, c.want...) {
-				if !strings.Contains(s.err.Error(), w) {
-					t.Errorf("err = %v; want it to contain %q", s.err, w)
-				}
-			}
-			if ok, outside := inside(t, keep, capDir); !ok {
-				t.Errorf("%d entries outside the capture, first %q", len(outside), first(outside))
-			}
-			if manifestExists(keep) {
-				t.Error("a manifest was written for a refused tree")
-			}
-			if ents, err := os.ReadDir(base); err != nil || len(ents) != 1 || ents[0].Name() != "keep" {
-				t.Errorf("DIR's parent holds %v (%v); want only keep, so nothing escaped DIR", ents, err)
-			}
-			if _, err := s.Close(traceSHA, true); err != s.err {
-				t.Errorf("Close = %v; want the sticky error", err)
-			}
-		})
+		t.Run(c.name, func(t *testing.T) { checkRefused(t, c.tree, c.want) })
 	}
 	written := []struct {
 		name string
@@ -147,51 +122,23 @@ func TestHostileNames(t *testing.T) {
 		{"control", tree(eFile("a\nb", []byte("1")), eFile("\x1b[2J", []byte("2")))},
 		{"dash-tilde", tree(eFile("-rf", nil), eFile("~", nil))},
 		{"linux-bytes", tree(eFile("a\\b", []byte("1")), eFile("a:b", []byte("2")), eFile("a*b", []byte("3")), eFile("trailing ", []byte("4")), eFile("trailing.", []byte("5")), eFile(" lead", []byte("6")))},
-		{"case-fold", tree(eFile("A", []byte("upper")), eFile("a", []byte("lower")))},
 		{"nested-and-empty", tree(eDir("z"), eDir("z/a"), eFile("z/a/f", []byte("f")), eFile("empty", nil), eDir("emptydir"))},
 	}
 	for _, c := range written {
-		t.Run(c.name, func(t *testing.T) {
-			keep := filepath.Join(t.TempDir(), "keep")
-			s := openSink(t, keep, "")
-			s.PowerLoss(2, "n2", 1, c.tree)
-			if s.err != nil {
-				t.Fatalf("a legal name was refused: %v", s.err)
-			}
-			sum, err := s.Close(traceSHA, true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := listDir(t, keep); !reflect.DeepEqual(got, wantTree(capDir, c.tree)) {
-				t.Fatalf("tree = %v, want %v", got, wantTree(capDir, c.tree))
-			}
-			var files int
-			m := readManifest(t, keep)
-			for _, e := range c.tree {
-				if e.dir {
-					continue
-				}
-				files++
-				b, err := os.ReadFile(filepath.Join(keep, capDir, filepath.FromSlash(e.path)))
-				if err != nil || !bytes.Equal(b, e.data) {
-					t.Errorf("%s: read back %q, %v; want %q", e.path, b, err, e.data)
-				}
-				want := fileEntry{Path: e.path, Size: int64(len(e.data)), SHA256: hex.EncodeToString(sha256Bytes(e.data))}
-				found := false
-				for _, f := range m.Captures[0].Files {
-					if f == want {
-						found = true
-					}
-				}
-				if !found {
-					t.Errorf("%s: manifest lacks %+v", e.path, want)
-				}
-			}
-			if sum.Files != files {
-				t.Errorf("summary files = %d, want %d", sum.Files, files)
-			}
-		})
+		t.Run(c.name, func(t *testing.T) { checkWritten(t, c.tree) })
 	}
+	// Names that differ only in case: legal on Linux, a collision on a
+	// case-folding volume (APFS, the default macOS one), where SPEC.md's
+	// non-goal has the sink refuse the second name. Which of the two a
+	// host does is probed, not assumed from GOOS.
+	t.Run("case-fold", func(t *testing.T) {
+		tr := tree(eFile("A", []byte("upper")), eFile("a", []byte("lower")))
+		if foldsCase(t, t.TempDir()) {
+			checkRefused(t, tr, []string{`crash-0001-n2 "a": `, "file exists"})
+			return
+		}
+		checkWritten(t, tr)
+	})
 	t.Run("planted file is not overwritten", func(t *testing.T) {
 		keep := filepath.Join(t.TempDir(), "keep")
 		planted := filepath.Join(keep, capDir, "a")
@@ -294,11 +241,12 @@ func TestHostileNames(t *testing.T) {
 				name    string
 				over    int // bytes over an exact fit
 				refused bool
-			}{{"4094", -1, false}, {"4095", 0, false}, {"4096", 1, true}} {
+			}{{"cap-1", -1, false}, {"cap", 0, false}, {"cap+1", 1, true}} {
 				t.Run(kind.name+" "+c.name, func(t *testing.T) {
 					keep := filepath.Join(t.TempDir(), "keep")
 					s := openSink(t, keep, "")
-					tree := nested(maxPathLen-(len(keep)+1+len(capDir)+1)+c.over, kind.file)
+					kl := kernelLen(t, keep)
+					tree := nested(maxPathLen-(kl+1+len(capDir)+1)+c.over, kind.file)
 					s.PowerLoss(2, "n2", 1, tree)
 					last := tree[len(tree)-1].path
 					if !c.refused {
@@ -313,7 +261,7 @@ func TestHostileNames(t *testing.T) {
 						}
 						if kind.file {
 							if b, err := os.ReadFile(filepath.Join(keep, capDir, filepath.FromSlash(last))); err != nil || string(b) != "x" {
-								t.Errorf("the file at a host path of %d bytes: %q, %v; want it readable by path", len(keep)+1+len(capDir)+1+len(last)+1, b, err)
+								t.Errorf("the file at a host path of %d bytes: %q, %v; want it readable by path", kl+1+len(capDir)+1+len(last)+1, b, err)
 							}
 						}
 						return
@@ -337,6 +285,138 @@ func TestHostileNames(t *testing.T) {
 			}
 		}
 	})
+}
+
+// checkRefused writes tree through a fresh sink and checks that the sink
+// refused it with an error holding every string of want, left nothing outside
+// the capture directory, wrote no manifest and keeps the error sticky.
+func checkRefused(t *testing.T, tree Tree, want []string) {
+	t.Helper()
+	base := t.TempDir()
+	keep := filepath.Join(base, "keep")
+	s := openSink(t, keep, "")
+	s.PowerLoss(2, "n2", 1, tree)
+	if s.err == nil {
+		t.Fatalf("want an error; the tree under DIR is %d entries", len(listDir(t, keep)))
+	}
+	for _, w := range append([]string{capDir}, want...) {
+		if !strings.Contains(s.err.Error(), w) {
+			t.Errorf("err = %v; want it to contain %q", s.err, w)
+		}
+	}
+	if ok, outside := inside(t, keep, capDir); !ok {
+		t.Errorf("%d entries outside the capture, first %q", len(outside), first(outside))
+	}
+	if manifestExists(keep) {
+		t.Error("a manifest was written for a refused tree")
+	}
+	if ents, err := os.ReadDir(base); err != nil || len(ents) != 1 || ents[0].Name() != "keep" {
+		t.Errorf("DIR's parent holds %v (%v); want only keep, so nothing escaped DIR", ents, err)
+	}
+	if _, err := s.Close(traceSHA, true); err != s.err {
+		t.Errorf("Close = %v; want the sticky error", err)
+	}
+}
+
+// checkWritten writes tree through a fresh sink and checks that every entry
+// is on disk, its file bytes read back, and the manifest lists each file.
+func checkWritten(t *testing.T, tree fakeTree) {
+	t.Helper()
+	keep := filepath.Join(t.TempDir(), "keep")
+	s := openSink(t, keep, "")
+	s.PowerLoss(2, "n2", 1, tree)
+	if s.err != nil {
+		t.Fatalf("a legal name was refused: %v", s.err)
+	}
+	sum, err := s.Close(traceSHA, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := listDir(t, keep); !reflect.DeepEqual(got, wantTree(capDir, tree)) {
+		t.Fatalf("tree = %v, want %v", got, wantTree(capDir, tree))
+	}
+	var files int
+	m := readManifest(t, keep)
+	for _, e := range tree {
+		if e.dir {
+			continue
+		}
+		files++
+		b, err := os.ReadFile(filepath.Join(keep, capDir, filepath.FromSlash(e.path)))
+		if err != nil || !bytes.Equal(b, e.data) {
+			t.Errorf("%s: read back %q, %v; want %q", e.path, b, err, e.data)
+		}
+		want := fileEntry{Path: e.path, Size: int64(len(e.data)), SHA256: hex.EncodeToString(sha256Bytes(e.data))}
+		found := false
+		for _, f := range m.Captures[0].Files {
+			if f == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: manifest lacks %+v", e.path, want)
+		}
+	}
+	if sum.Files != files {
+		t.Errorf("summary files = %d, want %d", sum.Files, files)
+	}
+}
+
+// foldsCase reports whether the volume under dir folds case: it creates x and
+// looks for X.
+func foldsCase(t *testing.T, dir string) bool {
+	t.Helper()
+	probe, err := os.MkdirTemp(dir, "fold")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return probeFold(
+		func(name string) error { return os.WriteFile(filepath.Join(probe, name), nil, 0o644) },
+		func(name string) error { _, err := os.Lstat(filepath.Join(probe, name)); return err },
+	)
+}
+
+// probeFold is foldsCase's decision over a create and a stat: a volume folds
+// case when the upper-case name of a created lower-case one exists.
+func probeFold(create, stat func(name string) error) bool {
+	if err := create("x"); err != nil {
+		return false
+	}
+	return stat("X") == nil
+}
+
+// TestProbeFold runs the probe against a fake case-folding store and a fake
+// exact one, so the probe's decision is covered on a Linux volume that does
+// not fold. A create that fails is no fold.
+func TestProbeFold(t *testing.T) {
+	store := func(fold bool) (create, stat func(string) error) {
+		have := map[string]bool{}
+		key := func(n string) string {
+			if fold {
+				return strings.ToLower(n)
+			}
+			return n
+		}
+		return func(n string) error { have[key(n)] = true; return nil },
+			func(n string) error {
+				if have[key(n)] {
+					return nil
+				}
+				return os.ErrNotExist
+			}
+	}
+	for _, c := range []struct {
+		name string
+		fold bool
+	}{{"folding", true}, {"exact", false}} {
+		create, stat := store(c.fold)
+		if got := probeFold(create, stat); got != c.fold {
+			t.Errorf("%s store: probeFold = %v, want %v", c.name, got, c.fold)
+		}
+	}
+	if probeFold(func(string) error { return os.ErrPermission }, func(string) error { return nil }) {
+		t.Error("probeFold with a failing create = true, want false")
+	}
 }
 
 func sha256Bytes(b []byte) []byte {

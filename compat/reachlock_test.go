@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.escoza.com/mangosim/compat"
+	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/host"
 )
 
@@ -124,6 +125,24 @@ func TestReachFixBBoltLock(t *testing.T) {
 	}
 }
 
+// bbolt v1.4.0 and v1.3.12: the read-only open shares the lock. The guest
+// test of testdata/reachlock, in a guest each, as TestReachFixBBoltLock runs
+// the others: two read-only opens of one database hold the lock at once, a
+// read-write open with a timeout is refused with ErrTimeout while a reader
+// holds it, and one succeeds once the readers close. An overlay whose
+// read-only open took the exclusive lock times out at the second open.
+func TestReachFixBBoltReadOnlyLock(t *testing.T) {
+	const path = "go.etcd.io/bbolt"
+	for _, ver := range []string{"v1.4.0", "v1.3.12"} {
+		t.Run(ver, func(t *testing.T) {
+			dir, p := reachProbe(t, path, ver, path)
+			wasm := reachTestBinary(t, dir, p, ".", "reachlock_bbolt_test.go")
+			passed(t, runTests(t, wasm, `^TestReachBboltReadOnlyLock$`), "TestReachBboltReadOnlyLock")
+			debug.FreeOSMemory() // the guest is done; give its memory back before the next
+		})
+	}
+}
+
 // The reach fix C overlays: the lock and mmap ones run upstream's own tests
 // under the host at their versions, the stubs guest tests over their API.
 
@@ -202,6 +221,36 @@ func TestReachFixCEtcdSockopt(t *testing.T) {
 	passed(t, runTests(t, reachTestBinaryVet(t, dir, p, false, pkg), `^TestReachEtcdSockopt$`), "TestReachEtcdSockopt")
 }
 
+// reachMmapRun runs one guest test of the mmap-go probe module (wasm) in a
+// node for 3 s and returns the run. The disk is drop mode, named so no test
+// below runs under another by default: zero Torn (a power loss drops every
+// unsynced sector), zero FS (no writeback commits an unflushed store before
+// the crash) and zero LostFsyncProb.
+func reachMmapRun(t *testing.T, wasm []byte, test string, picks []host.DiskPick, kills ...host.Kill) *host.Result {
+	t.Helper()
+	r, err := host.Run(wasm, host.Config{RunSpec: host.RunSpec{
+		Seed: 1, Nodes: 1, StopAt: 3 * time.Second, Net: host.DefaultNet(), Env: []string{"TMPDIR=/"},
+		Disk: disk.Mode{}, DiskPicks: picks,
+		Args:  func(int) []string { return []string{"-test.run", "^" + test + "$", "-test.v"} },
+		Kills: kills,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// reachMmapLines are the guest's REACH lines of the run.
+func reachMmapLines(r *host.Result) []string {
+	var got []string
+	for _, l := range xsysLines(r.Trace) {
+		if strings.HasPrefix(l, "REACH ") {
+			got = append(got, l)
+		}
+	}
+	return got
+}
+
 // mmap-go v1.2.0's Flush under a power loss: the guest tests of
 // testdata/reachlock, in a node each. The first incarnation maps a file it has
 // synced, stores through the mapping and, in the flushed test, calls Flush,
@@ -225,23 +274,48 @@ func TestReachFixCMmapGoFlush(t *testing.T) {
 		{"unflushed-kill", "TestReachMmapUnflushed", "REACH READY\nREACH GOT 131072 bytes store=true", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r, err := host.Run(wasm, host.Config{RunSpec: host.RunSpec{
-				Seed: 1, Nodes: 1, StopAt: 3 * time.Second, Net: host.DefaultNet(), Env: []string{"TMPDIR=/"},
-				Args:  func(int) []string { return []string{"-test.run", "^" + tc.test + "$", "-test.v"} },
-				Kills: []host.Kill{{Node: 0, At: 500 * time.Millisecond, RestartAt: 600 * time.Millisecond, PowerLoss: tc.power}},
-			}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, l := range xsysLines(r.Trace) {
-				if strings.HasPrefix(l, "REACH ") {
-					got = append(got, l)
-				}
-			}
-			if s := strings.Join(got, "\n"); s != tc.want {
+			r := reachMmapRun(t, wasm, tc.test, nil, host.Kill{Node: 0, At: 500 * time.Millisecond, RestartAt: 600 * time.Millisecond, PowerLoss: tc.power})
+			if s := strings.Join(reachMmapLines(r), "\n"); s != tc.want {
 				t.Fatalf("guest lines:\n%s\nwant:\n%s\ntrace:\n%s", s, tc.want, tail(r.Trace, 40))
 			}
 		})
 	}
+}
+
+// mmap-go v1.2.0's Flush when the write-back fails (host/SPEC-mmap.md,
+// invariant 3: an injected EIO applies to msync as to fd_sync): the guest
+// test maps a synced file, stores through the mapping and calls Flush, and a
+// DiskPick fails the fsync of that msync with EIO, the node's 4th
+// fault-eligible op (create, write, fd_sync, msync). flush() must return the
+// error; Result.DiskFaults names the fault, so a shift in that op order fails here.
+func TestReachFixCMmapGoFlushErr(t *testing.T) {
+	const path, ver = "github.com/blevesearch/mmap-go", "v1.2.0"
+	dir, p := reachProbe(t, path, ver, path)
+	wasm := reachTestBinary(t, dir, p, ".", "reachlock_mmap_test.go")
+	r := reachMmapRun(t, wasm, "TestReachMmapFlushErr", []host.DiskPick{{Node: 0, Op: 3, Errno: disk.EIO}})
+	if got := strings.Join(reachMmapLines(r), "\n"); got != "REACH FLUSH nil=false errno=29" { // 29: WASI EIO
+		t.Fatalf("guest lines:\n%s\nwant Flush to return the EIO\ntrace:\n%s", got, tail(r.Trace, 40))
+	}
+	if len(r.DiskFaults) != 1 || r.DiskFaults[0].Errno != disk.EIO || !strings.HasPrefix(r.DiskFaults[0].What, "fsync ino=") {
+		t.Fatalf("DiskFaults %v: want the pick to fail one fsync with EIO", r.DiskFaults)
+	}
+}
+
+// mmap-go v1.2.0's Unmap over map/unmap cycles of one file (the guest test:
+// 200 cycles of 1 MiB): each Unmap releases the mapping, so the host's
+// registry drops it (a store through the unmapped slice does not reach the
+// file, which keeps the last cycle's byte) and the x/sys overlay's table lets
+// go of the slice, so guest memory stays bounded (PeakMemPages).
+func TestReachFixCMmapGoCycle(t *testing.T) {
+	const path, ver = "github.com/blevesearch/mmap-go", "v1.2.0"
+	dir, p := reachProbe(t, path, ver, path)
+	wasm := reachTestBinary(t, dir, p, ".", "reachlock_mmap_test.go")
+	r := reachMmapRun(t, wasm, "TestReachMmapCycle", nil)
+	if got := strings.Join(reachMmapLines(r), "\n"); got != "REACH CYCLE first=199" {
+		t.Errorf("guest lines:\n%s\nwant the store through the unmapped slice not to reach the file\ntrace:\n%s", got, tail(r.Trace, 40))
+	}
+	if r.PeakMemPages >= 1600 { // 100 MiB: the head reaches 200 pages, the kept slices 3200 at least
+		t.Errorf("peak %d pages: the unmapped slices are not released", r.PeakMemPages)
+	}
+	t.Logf("peak %d pages of guest memory", r.PeakMemPages)
 }

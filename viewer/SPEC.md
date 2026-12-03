@@ -18,8 +18,11 @@ not run a simulation, own an invariant, or reach the network.
   (`viewer.go:706`). The only caller outside the package is `mangosim view`
   (`cmd/mangosim/view.go:53`).
 - `Parse(trace, title) *Model` builds the model (`viewer.go:174`). `Model`,
-  `Header`, `Lane`, `Inc`, `Band`, `Seg`, `Mark`, `Op`, `Hit`, `Group`
-  and `Checks` are its JSON shape.
+  `Header`, `Lane`, `Inc`, `Band`, `Seg`, `Mark`, `EventKind`, `Op`, `Hit`,
+  `Group` and `Checks` are its JSON shape. `Model.Kinds` lists the event
+  kinds of the trace's `EV <kind>` lines with their counts, sorted by name;
+  a `Mark` of kind `event` carries its kind in `Name`, and a merged mark
+  (`bucketMarks`) the lines it stands for in `Count`.
 - The run report has one document and two renderers (`report.go`).
   `run.json` (format `ReportFormat`, `mangosim-report/1`) is the
   `Report` struct encoded as JSON, and `Report` with its parts
@@ -145,12 +148,56 @@ not run a simulation, own an invariant, or reach the network.
    counts for the end time and the lanes and draws nothing. An empty
    trace still renders (`TestEmptyTrace`); an 8k-line trace renders quickly
    (`TestLargeTrace`).
+   **A guest line always draws at most one mark.** An event line is an event
+   first, before anything else the line holds or ends in (`eventKind`, asked
+   ahead of the fault and the warn case): its message is `EV`, white space
+   (Go regexp's `\s`, ` \t\n\f\r`, at least one byte), a kind (the first run
+   of bytes outside that set) and anything. That is the message half of the
+   kit's `evRE` (`checker.ParseEvents`, the reader that gives an EV line its
+   meaning); `TestEventClassIsTheKits` keeps the same lines events for both,
+   of the same kind: no case variant, extension or other position of `EV` is
+   an event, a `\v` or a non-ASCII space is inside the kind rather than a
+   separator, and a bare `EV` is output. So `EV conn result=refused` is an
+   event of kind `conn`, not a fault, `EV io err=[ERROR]` an event of kind
+   `io`, not a warning, and the kind of each reaches `Model.Kinds`. The
+   fields after the kind are the kit's to judge: a line it cannot read it
+   reports as a malformed event and drops; the page still draws the event.
+   A guest line that is no event and that none of the op and raft cases took
+   draws one guest mark (`guestMark`): `warn` for a line holding `[WARN]` or
+   `[ERROR]`, as the regex reader drew it; `assert` for a `VIOLATION <msg>`
+   line (the shape sim's built-in check reads, the space included: a bare
+   `VIOLATION` is output); and `out` for anything else the guest printed.
+   The regex reader is frozen and still draws an `EV` line that ends in
+   `refused` or holds `[WARN]`/`[ERROR]` as a fault or a warning: those
+   lines are the diff rows of `TestParseLineShapes`. The guest marks are
+   bounded once the end time is
+   known (`bucketMarks`): `out` marks, and `event` marks when there are more
+   than 50,000 of them, are merged to at most one per lane (and event kind)
+   per 1/4000 of the run's virtual duration, in integer ns; the first line
+   of a bucket keeps the mark and `Count` says how many lines merged into
+   it. Marks stay in time order (the page's `lowerBound` window), every line
+   is still stood for, and no kind disappears (`TestEventMarks`,
+   `TestGuestLineOneMark`, `TestOutMarksBucketed`, `TestOutMarksBounded`,
+   `TestMarksSorted`, `TestKindsSurviveBucketing`; on every recorded trace
+   of the repo's testdata, `checkGuestMarks` inside
+   `TestParseMatchesFieldsReaderOnTestdata`). The regex reader of the
+   differential tests predates the guest marks and stays frozen: the two
+   readers are compared with the guest marks stripped from both
+   (`withoutGuestMarks`). The page draws the guest marks in the `warn` row
+   of their lane, one colour per event kind by its index in `Model.Kinds`,
+   with one checkbox per kind (a text filter above 12 kinds) and an
+   "output" checkbox that is on only when the trace has no `EV` line; it
+   skips a guest mark that lands on the pixel, lane and kind of one it just
+   drew.
 
 ## Determinism and trace obligations
 
 Output is a pure function of `(trace, title)`: no clock reads, randomness
 or environment in `Render`; ordering of hits and lines is by explicit
-`sort` calls (`viewer.go:628-682`). `time` is imported only for
+`sort` calls (`viewer.go:628-682`). `Model.Kinds` is kept sorted by name
+and the mark buckets are integer nanoseconds over the run's end time, so
+the page's colours and merged marks do not depend on a map's order or on a
+float (`TestRenderTwiceIdentical`). `time` is imported only for
 `time.ParseDuration` of trace timestamps (`viewer.go:211`). The one
 nondeterminism is cost: `checker.Check` may spend its porcupine time budget
 (see `checker/SPEC.md`), so a hard history can make `mangosim view` slow and
@@ -165,9 +212,9 @@ on any recorded trace.
 
 ## Non-goals
 
-- No checks, no verdict of its own, no network, no server.
-- No timeline of `EV` kit events: kit violations and warnings appear only
-  as the checker reports them (`kit_test.go`).
+- No checks, no verdict of its own, no network, no server. The guest's
+  `EV` lines are drawn as marks (invariant 5), but the kit's verdict on
+  them appears only as the checker reports it (`kit_test.go`).
 - Not a trace editor or diff tool.
 
 ## Covers
@@ -178,8 +225,8 @@ on any recorded trace.
 - `Report`, `ReportText`, `ReportTool`, `ReportHashes`, `ReportKV`,
   `ReportFile`, `ReportTrace`, `ReportLinks`, `noteLinks`, `unlinked`,
   `ReportFormat`, `ErrReportFormat`, `ErrCut`
-- `Model`, `Checks`, `Header`, `Lane`, `Inc`, `Band`, `Seg`, `Mark`, `Op`,
-  `Hit`, `Group`
+- `Model`, `Checks`, `Header`, `Lane`, `Inc`, `Band`, `Seg`, `Mark`,
+  `EventKind`, `Op`, `Hit`, `Group`, `eventKind`, `guestMark`, `bucketMarks`
 
 ## Appendix: behaviour reference (formerly README.md)
 
@@ -195,6 +242,7 @@ The output is one file with inline CSS and JS: no network access, no CDN, no ser
 - **Segments:** each delivered TCP segment is a rung from the sender lane to the receiver lane at its delivery time.
 - **Faults:** bands for partitions, one-way cuts, isolated leaders, pauses and kills (until the next spawn); a power loss on an already-down process (`KILL (power loss, process down)`) adds only its fault mark — the node's open down band stands, since the process state does not change; a kill deferred past an fsync (`KILL (deferred: fsync in progress)`) opens its band at its death line `KILL (after fsync)`, not at the kill; marks for kills, clock steps, disk crashes, lost fsyncs; the network lane shows drops, partition holds, resets and refused dials.
 - **Raft events:** leader flags, `APPEND` ticks, `APPLY` ticks, WARN/ERROR lines.
+- **Guest events, assertions and output:** every `EV <kind>` line (`mangosim.Event`) is a small mark of its kind's colour in the `WARN` row of its lane, whatever else the line holds or ends in (`EV conn result=refused` is the service's event, not an injected fault), with a checkbox per kind above the timeline (a text filter above 12 kinds); a `VIOLATION <msg>` line is a red mark; every other guest line is a small grey mark, shown by the "output" checkbox, which is on only when the trace has no `EV` line. Many lines of one lane inside 1/4000 of the run draw as one mark, standing for its first line; the tooltip says how many lines it holds. A click on any of them goes to its trace line.
 - **Invariant hits: one source of truth.** The viewer has no checks of its own. It calls `checker.Check` (the call `raftsim` makes) on the trace and shows every violation it returns: linearizability (porcupine), election safety, state machine safety, state machine chain, acked write never applied (the ACK line plus whatever sits at that index instead), acked write lost (APPLY form and final-log form), acked write lost everywhere (the ACK line plus each named final DUMP line), leader completeness (the APPLY lines at the index plus the APPEND lines at it, of every term), log matching on every stored entry, log matching on the final log dumps (the #721 class) and committed entry lost. Each violation is mapped to the trace lines it is about (the LEADER, APPEND, APPLY or LOG lines involved) and boxed; consecutive indexes merge, so #695 shows as `log matching (131-133, t4)`. A violation that names no line, such as "history is not linearizable", gets a dashed chip marked `[not localized]` and no highlights. Because `checker.Check` reports strings, the viewer parses their format to find the lines; the localizers are one table (`rules` in viewer.go); `TestEveryViolationFormatLocalized` reads the violation formats out of `checker/checker.go` and fails when one has no rule or no "checks run" entry, and `TestEveryCheckerClass` requires a hit of every class and checks that the viewer shows exactly as many hits as `checker.Check` reports.
 - **What ran is always stated.** Under the chips the page lists the checks that ran, the number of raft servers it assumed (the client is the node that wrote `H` lines), the checker's summary and its warnings (for example "only 2/3 servers dumped their logs", or "linearizability check timed out", which means that class was not verified). A trace with no raft events (a kv trace) reads "NOT CHECKED", never "clean". `checker.Check` can take up to its 20 s porcupine budget on a hard history, so `mangosim view` can be slow on such a trace.
 - **Click to the trace line:** clicking any mark, rung, bar or band selects its line in the pane below; clicking a line centres the timeline on it. The filter box and "only lines of the selected hit" narrow the pane.
