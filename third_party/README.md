@@ -73,6 +73,9 @@ differ, so each has its own directory.
 | `compat/_overlay/github.com/prometheus/prometheus@v0.309.1/tsdb/fileutil/flock_wasip1.go` | github.com/prometheus/prometheus v0.309.1 | Apache-2.0 | `prometheus` |
 | `compat/_overlay/github.com/prometheus/procfs@v0.10.1/fs_statfs_wasip1.go` | github.com/prometheus/procfs v0.10.1 | Apache-2.0 | `procfs` |
 | `compat/_overlay/github.com/syndtr/goleveldb@v1.0.0/leveldb/storage/file_storage_wasip1.go` | github.com/syndtr/goleveldb v1.0.0 | BSD-2-Clause | `goleveldb` |
+| `compat/_overlay/go.etcd.io/etcd/client/pkg/v3@v3.5.27/transport/sockopt_wasm.go` | go.etcd.io/etcd/client/pkg/v3 v3.5.27, v3.5.17 and v3.5.33 (one overlay directory for all three; the file is v3.6.4's transport/sockopt_wasm.go) | Apache-2.0 | `etcd-client-pkg` |
+| `compat/_overlay/go.etcd.io/etcd/client/pkg/v3@v3.5.27/fileutil/lock_flock.go` | go.etcd.io/etcd/client/pkg/v3 v3.5.27, v3.5.17 and v3.5.33 (one overlay directory for all three) | Apache-2.0 | `etcd-client-pkg` |
+| `compat/_overlay/github.com/blevesearch/mmap-go@v1.2.0/mmap_wasm.go` | github.com/blevesearch/mmap-go v1.2.0 | BSD-3-Clause | `mmap-go` |
 
 ### Derived files without a copyright line
 
@@ -86,6 +89,8 @@ differ, so each has its own directory.
 | `compat/_overlay/github.com/bgentry/speakeasy@v0.1.0/speakeasy_wasip1.go` | github.com/bgentry/speakeasy v0.1.0 and v0.2.0 | MIT | `speakeasy` |
 | `compat/_overlay/github.com/bgentry/speakeasy@v0.2.0/speakeasy_wasip1.go` | github.com/bgentry/speakeasy v0.1.0 and v0.2.0 | MIT | `speakeasy` |
 | `compat/_overlay/github.com/go-kit/log@v0.2.1/term/terminal_wasip1.go` | github.com/go-kit/log v0.2.1 | MIT | `go-kit-log` |
+| `compat/_overlay/github.com/cheggaaa/pb/v3@v3.0.8/termutil/term_wasip1.go` | github.com/cheggaaa/pb/v3 v3.0.8 (mirrors term_appengine.go) | MIT | `pb` |
+| `compat/_overlay/github.com/moby/sys/user@v0.4.0/lookup_wasip1.go` | github.com/moby/sys/user v0.4.0 (its LICENSE is the Apache-2.0 text, byte for byte `apache-2.0/LICENSE`) | Apache-2.0 | `apache-2.0` |
 | `compat/_overlay/github.com/sirupsen/logrus@v1.4.0/terminal_check_wasip1.go` | github.com/sirupsen/logrus v1.4.0 and v1.9.3 | MIT | `logrus` |
 | `compat/_overlay/github.com/sirupsen/logrus@v1.9.3/terminal_check_wasip1.go` | github.com/sirupsen/logrus v1.4.0 and v1.9.3 | MIT | `logrus` |
 | `compat/_overlay/golang.org/x/sys@any/unix/mangosim_wasip1.go` | golang.org/x/sys v0.50.0 (mangosim's own file, written for that module path) | BSD-3-Clause | `x-sys` |
@@ -120,7 +125,9 @@ differ, so each has its own directory.
 Directory contents (all upstream files, unchanged): `go-stdlib` and `x-sys`
 hold `LICENSE` and `PATENTS`; `speakeasy` holds `LICENSE` and
 `LICENSE_WINDOWS`; `etcd-v3.3.27`, `go-systemd`, `coreos-pkg`, `procfs` and `prometheus`
-hold `LICENSE` and `NOTICE`; the others hold `LICENSE` only. prometheus/prometheus's
+hold `LICENSE` and `NOTICE`; the others (`pb` and `mmap-go` among them) hold `LICENSE`
+only. moby/sys/user's LICENSE is the Apache-2.0 text itself, so its row names
+`apache-2.0`. prometheus/prometheus's
 LICENSE is procfs's text; its NOTICE is its own, so it has its own directory. `go-stdlib`'s
 texts are identical in go1.24.4, go1.25.0, go1.26.10 and go1.27.3. pebble's
 `rawalloc` is Apache-2.0 but upstream ships no Apache text, so those files point

@@ -55,7 +55,10 @@ without it, and must say why a package still fails (`Explain`).
    `TestRistrettoPinMismatchRefused` (each of an entry's two Replace pins),
    `TestPebblePinMismatchRefused` (each Pin and Retag of the pebble and
    procfs entries), `TestReachFixBEntries` (each Pin and Retag of the bbolt
-   v1.3.12/v1.4.0, pebble v1 and v2.1.4 and prometheus entries).
+   v1.3.12/v1.4.0, pebble v1 and v2.1.4 and prometheus entries),
+   `TestReachFixCEntries` (each Pin, Replace and Retag of the etcd client/pkg
+   v3.5 (three releases), bbolt v1.3.10, pb, mmap-go, goleveldb and
+   moby/sys/user entries).
 2. **Strict `Resolve`, lenient `Prepare`.** An unsupported version of a known
    module is an error from `Resolve`/`Write`, and a `Skipped` entry (with
    `Supported`, `Target`, `Main`, `Note`) from `Prepare*`. `Prepare` never
@@ -109,7 +112,8 @@ without it, and must say why a package still fails (`Explain`).
    writes no modfile. Tests: `TestX7Vendor`, `TestAnyVersionVendor`,
    `TestXsysVendor`, `TestReachFixBEntries` (the pebble/v2 v2.1.4 and
    prometheus v0.309.1 entries, which inngest and cortex build from a vendor
-   tree).
+   tree), `TestReachFixCEntries` (the etcd client/pkg v3.5.17 entry, which
+   cortex builds from a vendor tree).
 5a. **A vendor tree drops only what it does not compile.** `go mod vendor`
    leaves out the packages nothing imports, so an entry's `Add`, `Pin`,
    `Replace` or `Retag` file whose directory does not exist in the vendored
@@ -138,10 +142,13 @@ without it, and must say why a package still fails (`Explain`).
    `TestBboltUnitTests`, `TestRaftX2Builds`, `TestXsysBuilds`, `TestXsysVet`, `TestTerminalEntriesUnderHost`,
    `TestGoTestVetsPackageImportingCompatModule`. An entry whose module
    builds for wasip1 as upstream ships it and fails at run time (ristretto's
-   ENOSYS mmap; `upstreamBuilds` in `x7_test.go`) must build without the
-   overlay too, and a guest test shows the failure without it and the fix
-   with it: `TestRistrettoEntry`, `TestRistrettoMmapErrnos`,
-   `TestRistrettoBadgerUnderHost`, `TestRistrettoBadgerCrash`. The pebble
+   ENOSYS mmap, mmap-go's ENOTSUP; `upstreamBuilds` in `x7_test.go`) must
+   build without the overlay too, and a guest test shows the failure without
+   it and the fix with it: `TestRistrettoEntry`, `TestRistrettoMmapErrnos`,
+   `TestRistrettoBadgerUnderHost`, `TestRistrettoBadgerCrash`,
+   `TestReachFixCMmapGo`, `TestReachFixCMmapGoFlush` (the route's Flush
+   makes a store through the mapping durable across a power loss, as
+   `TestRistrettoBadgerCrash` shows for badger). The pebble
    entry's guest test runs the built guest under the host (`-fs ext4`
    disk mode): `TestPebbleEntries`, `TestPebbleUnderHost`,
    `TestPebbleCrash`.

@@ -141,19 +141,11 @@ func (s *Sim) kill(id int, powerLoss bool) {
 		// No killKids, releaseFDs or terminate: there is no process. The
 		// same disk crash the live path runs, in the same trace order.
 		s.tracef(n.name, trace.FmtKillPowerLossDown)
-		rep := s.disks[id].Crash()
-		s.closeRemountedWindows(id)
-		s.traceCrossFile(n.name, rep.CrossFile)
-		s.tracef(n.name, trace.FmtDiskCrash, rep)
+		s.crashDisk(id)
 		return
 	}
 	if powerLoss {
-		defer func() {
-			rep := s.disks[id].Crash()
-			s.closeRemountedWindows(id)
-			s.traceCrossFile(n.name, rep.CrossFile)
-			s.tracef(n.name, trace.FmtDiskCrash, rep)
-		}()
+		defer func() { s.crashDisk(id) }()
 		s.tracef(n.name, trace.FmtKillPowerLoss)
 	} else if tag, ok := n.inHostWait(); ok && tag == subDisk {
 		// SIGKILL does not interrupt an fsync on Linux: the process stays
@@ -179,6 +171,24 @@ func (s *Sim) kill(id int, powerLoss bool) {
 	s.powerLoss = false
 	s.terminate(n)
 	n.state = stDead
+}
+
+// crashDisk is the disk crash of a power loss on node id, the same on both
+// of kill's paths (a live process, after its teardown; a process that is
+// already down): the crash, its cross-file line and the "disk crash:" line in
+// that order. It ends with the disk tap's power-loss capture, after that
+// trace line, so the tap sees the disk as recovery will (every file's bytes
+// are its durable bytes) and adds no row of its own. One helper, so a tap
+// cannot be taken on one path only.
+func (s *Sim) crashDisk(id int) {
+	n := s.nodes[id]
+	rep := s.disks[id].Crash()
+	s.closeRemountedWindows(id)
+	s.traceCrossFile(n.name, rep.CrossFile)
+	s.tracef(n.name, trace.FmtDiskCrash, rep)
+	if t := s.cfg.DiskTap; t != nil {
+		t.PowerLoss(id, n.name, s.now, s.disks[id])
+	}
 }
 
 // dieKilled applies a kill deferred past a disk latency wait
@@ -273,6 +283,12 @@ func (n *node) writeOut(b []byte) {
 		}
 		n.sim.tracef(n.name, trace.FmtGuestOut, n.outBuf[:i])
 		n.sim.armCheck(n, n.outBuf[:i])
+		// The tap gets the line here, after its trace row and before outBuf
+		// moves past it (line aliases outBuf). flushOut's unterminated tail
+		// is not passed on.
+		if t := n.sim.cfg.DiskTap; t != nil {
+			t.OutLine(n.id, n.name, n.sim.now, n.outBuf[:i], n.sim.disks[n.id])
+		}
 		if bytes.HasPrefix(n.outBuf, []byte("LEADER ")) {
 			n.sim.leader = n.id
 		}

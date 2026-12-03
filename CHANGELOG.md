@@ -2,6 +2,21 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0, only the commands, flags, settings, Go packages and file formats that [compatibility](docs/compatibility.md#stable-commands-and-settings-in-0x) lists as stable are kept across 0.x releases.
 
+## [Unreleased]
+
+## [0.2.1] - 2026-12-03
+
+0.2.0 was tagged but never released: its continuous integration failed on the published tree, because four of the tree's own checks read files or caches that exist only in the development repository. 0.2.1 is the first release of the 0.2 line. Everything listed under 0.2.0 below ships in it, plus the changes here.
+
+### Added
+
+- `mangosim exec` builds six more modules on wasip1: etcd's `client/pkg/v3` v3.5.17, v3.5.27 and v3.5.33 (socket options fail as "not supported on WASM", as upstream v3.6 does), bbolt v1.3.10, pb v3.0.8's `termutil`, blevesearch's `mmap-go` v1.2.0 (on mangosim's own memory mappings), the 2022 goleveldb that crossplane pins, and `moby/sys/user` v0.4.0.
+
+### Fixed
+
+- The published tree's own checks pass outside the development repository, with no Go build cache set and an empty home directory: the help-code baseline matches the published commands, the host test's file-count floor counts the published files, `TestExecCompileCacheCounts` no longer depends on `GOCACHE`, and the dead-code test no longer counts a helper whose only caller is not published.
+- The user docs name the current commands and flags (`mangosim raftsim`, `shrink -exec`, `-mix slowdisk=N`), and list which commands exit 0 and which exit 2 on `-h`.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

@@ -1,10 +1,10 @@
 // Package diskkeep writes a replayed run's kept disk trees into a host
 // directory: one capture per power loss, one at a test's first error line,
 // one per node at the end of the run, each under a size bound and named in a
-// manifest that is written only when the tree is complete. It imports no
-// other package of this module: the Tree interface is its only view of a
-// disk, and nothing here reads the host, the trace or the clock. See
-// SPEC.md for the layout, the manifest fields and the invariants.
+// manifest that is written only when the tree is complete. It imports only
+// disk, for the Tree alias that is its one view of a disk, and nothing here
+// reads the host, the trace or the clock. See SPEC.md for the layout, the
+// manifest fields and the invariants.
 package diskkeep
 
 import (
@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"go.escoza.com/mangosim/disk"
 )
 
 const (
@@ -237,9 +239,13 @@ func (r *Request) Used() bool {
 // (Walk). path is never empty and may be kept; data is nil for a directory
 // and aliases the disk's page cache for a file, so fn must not modify or
 // keep it.
-type Tree interface {
-	Walk(fn func(path []string, dir bool, data []byte) error) error
-}
+//
+// It is an alias of disk.Tree, not a type of this package: Go matches a
+// method's parameter types by identity, so for *Sink to satisfy the
+// host.DiskSink interface (which names disk.Tree) the two must be the same
+// type. That is how a *Sink reaches the host's tap without host importing
+// this package.
+type Tree = disk.Tree
 
 // Sink receives a run's captures and writes them under DIR. Its methods are
 // called from the host's goroutine only; it has no lock. The first failure

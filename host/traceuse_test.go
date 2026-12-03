@@ -18,12 +18,25 @@ import (
 
 // treeSources lists the non-test Go files of the gosim2 tree (host's parent
 // directory: every module, the adapters' included), by slash path relative
-// to gosim2/, with their sources. testdata, vendor, hidden and "_"-prefixed
-// directories are skipped (the last hold the stdlib overlay's patch
-// fragments, which are not Go files).
+// to gosim2/, with their sources, and fails t when the walk did not see the
+// tree (checkTree). testdata, vendor, hidden and "_"-prefixed directories
+// are skipped (the last hold the stdlib overlay's patch fragments, which are
+// not Go files).
 func treeSources(t *testing.T) map[string]string {
 	t.Helper()
-	const root = ".."
+	files, err := sourcesUnder("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkTree(files); err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// sourcesUnder is the walk of treeSources over root: the non-test Go files
+// under it, by slash path relative to root, with their sources.
+func sourcesUnder(root string) (map[string]string, error) {
 	files := map[string]string{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -50,13 +63,93 @@ func treeSources(t *testing.T) map[string]string {
 		files[name] = string(b)
 		return nil
 	})
+	return files, err
+}
+
+// treeAnchors are files the walk of treeSources must find: one the scans'
+// rows name (host/header.go: ReadTraceFile), and the command's entry point.
+// They hold in this repository and in the public export alike.
+var treeAnchors = [...]string{"host/header.go", "cmd/mangosim/main.go"}
+
+// minTreeSources is how many non-test Go files the walk must find at least.
+// It is far under both counts so that it holds in the public export too
+// (scripts/export.sh): 351 in the repository, 295 in the export, at the
+// change that lowered it from 300 (397 when it was written), where the
+// export's 295 failed three tests of this file. A walk from an empty or a
+// wrong root is caught by treeAnchors, which a count alone cannot: a wrong
+// root may hold many Go files and none of ours.
+const minTreeSources = 150
+
+// checkTree is treeSources's guard over what the walk found: nil when it
+// saw this tree, else the reason it did not. Every scan that reads the
+// tree goes through it (TestTreeSourcesGuard pins each reason).
+func checkTree(files map[string]string) error {
+	if len(files) < minTreeSources {
+		return fmt.Errorf("the walk found %d non-test Go files, want at least %d: it is not seeing the tree", len(files), minTreeSources)
+	}
+	for _, a := range treeAnchors {
+		if _, ok := files[a]; !ok {
+			return fmt.Errorf("the walk found %d non-test Go files but not %s: it is not seeing the tree", len(files), a)
+		}
+	}
+	return nil
+}
+
+// TestTreeSourcesGuard: checkTree refuses a walk that saw too few files, one
+// that saw enough but is missing an anchor (a wrong root with many Go files:
+// the first and the last anchor are judged, so a loop over the anchors that
+// stops early is caught), and passes this tree's own walk; and sourcesUnder
+// of an empty root finds nothing and reports no error, which is what the
+// floor then refuses.
+func TestTreeSourcesGuard(t *testing.T) {
+	real, err := sourcesUnder("..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) < 300 { // 397 at the PR: the walk skips testdata, vendor and hidden directories
-		t.Fatalf("the walk found %d non-test Go files under %s: it is not seeing the tree", len(files), root)
+	if err := checkTree(real); err != nil {
+		t.Fatal(err)
 	}
-	return files
+	if len(real) < minTreeSources {
+		t.Fatalf("this tree holds %d non-test Go files, under the floor %d: lower minTreeSources", len(real), minTreeSources)
+	}
+	empty, err := sourcesUnder(t.TempDir())
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("sourcesUnder of an empty dir = %d files, %v; want 0, nil", len(empty), err)
+	}
+	if err := checkTree(empty); err == nil || !strings.Contains(err.Error(), "found 0 non-test Go files") {
+		t.Errorf("checkTree of an empty walk = %v, want the floor error", err)
+	}
+	// Enough files for the floor, no anchor: a wrong root.
+	fake := map[string]string{}
+	for i := 0; i < minTreeSources; i++ {
+		fake[fmt.Sprintf("other/pkg%d/x.go", i)] = "package other\n"
+	}
+	for i := 0; i <= len(treeAnchors); i++ { // 0: no anchor; k: the first k anchors only
+		for _, a := range treeAnchors[:i] {
+			fake[a] = "package x\n"
+		}
+		err := checkTree(fake)
+		if i == len(treeAnchors) {
+			if err != nil {
+				t.Errorf("checkTree with every anchor = %v, want nil", err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "but not "+treeAnchors[i]) {
+			t.Errorf("checkTree with %d of %d anchors = %v, want the error naming %s", i, len(treeAnchors), err, treeAnchors[i])
+		}
+	}
+	// One short of the floor, anchors or not.
+	short := map[string]string{}
+	for name := range real {
+		if len(short) == minTreeSources-1 {
+			break
+		}
+		short[name] = real[name]
+	}
+	if err := checkTree(short); err == nil || !strings.Contains(err.Error(), "want at least") {
+		t.Errorf("checkTree of %d files = %v, want the floor error", len(short), err)
+	}
 }
 
 // sortedNames returns the keys of files in order, so a scan reports the
@@ -1574,6 +1667,13 @@ func TestTraceUseConstructorsCatchMutations(t *testing.T) {
 	}
 }
 
+// minParsePlanCallers is how many non-test callers of ParsePlan the tree
+// must hold at least. The plan the scan came from lists 8; the public export
+// (scripts/export.sh) ships 7 of them (adapters/nats/cmd/natsim is not
+// shipped), and this repository 8, so the floor is the shipped count: it
+// holds in both trees, and a caller removed from either still fails here.
+const minParsePlanCallers = 7
+
 // TestParsePlanNoteHandled: every call of ParsePlan in the tree's non-test
 // code keeps the note (its second result): a caller that drops it with the
 // blank identifier is refused here, since the compiler cannot tell a dropped
@@ -1583,8 +1683,8 @@ func TestParsePlanNoteHandled(t *testing.T) {
 	for _, e := range errs {
 		t.Error(e)
 	}
-	if sites < 8 {
-		t.Errorf("the scan saw %d ParsePlan calls, want at least the 8 callers the plan lists: it has gone vacuous", sites)
+	if sites < minParsePlanCallers {
+		t.Errorf("the scan saw %d ParsePlan calls, want at least %d: it has gone vacuous", sites, minParsePlanCallers)
 	}
 }
 

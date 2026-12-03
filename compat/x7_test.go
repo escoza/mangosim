@@ -22,7 +22,16 @@ func x7Pkg(m *compat.Module) string {
 	case "github.com/go-kit/log":
 		return m.Path + "/term"
 	case "go.etcd.io/etcd/client/pkg/v3":
+		if strings.HasPrefix(m.Version, "v3.5.") {
+			return m.Path + "/transport" // the reach fix C entries: the sockopt retag and add
+		}
 		return m.Path + "/fileutil"
+	case "github.com/cheggaaa/pb/v3":
+		// The entry adds termutil/term_wasip1.go, and termutil is the package
+		// tidb's error names. The root imports fatih/color, whose go-isatty
+		// v0.0.12 (pb's own go.mod) has no wasip1 file, so a probe module of
+		// pb alone cannot build the root; tidb's build list holds a newer one.
+		return m.Path + "/termutil"
 	case "github.com/coreos/go-systemd/v22":
 		return m.Path + "/journal"
 	case "github.com/dgraph-io/ristretto/v2":
@@ -118,8 +127,12 @@ func wasip1(dir string, flags []string, pkg string) ([]byte, error) {
 
 // upstreamBuilds are the X7 entries whose module builds for wasip1 as upstream
 // ships it and fails at run time instead: ristretto's z answers ENOSYS from
-// mmap, which TestRistrettoBadgerUnderHost shows.
-var upstreamBuilds = map[string]bool{"github.com/dgraph-io/ristretto/v2@v2.2.0": true}
+// mmap, which TestRistrettoBadgerUnderHost shows; mmap-go's mmap_wasm.go answers
+// ENOTSUP, which TestReachFixCMmapGo shows.
+var upstreamBuilds = map[string]bool{
+	"github.com/dgraph-io/ristretto/v2@v2.2.0": true,
+	"github.com/blevesearch/mmap-go@v1.2.0":    true, // mmap_wasm.go builds and answers ENOTSUP
+}
 
 // Every X7 entry: the module version does not build for wasip1 as upstream
 // ships it (except upstreamBuilds, which must), compat.Prepare applies the entry (and only that one) to it
@@ -183,8 +196,8 @@ func TestX7EntriesBuild(t *testing.T) {
 			}
 		})
 	}
-	if n != 23 {
-		t.Errorf("only %d X7 entries; want 23: sockaddr 2, logrus 5, goleveldb 2, speakeasy 2, go-kit/log 1, etcd fileutil 1, go-systemd journal 1, ristretto 1, bbolt 2, pebble 4, procfs 1, prometheus 1", n)
+	if n != 31 {
+		t.Errorf("only %d X7 entries; want 31: sockaddr 2, logrus 5, goleveldb 3, speakeasy 2, go-kit/log 1, etcd fileutil 1, etcd transport 3, go-systemd journal 1, ristretto 1, bbolt 3, pebble 4, procfs 1, prometheus 1, pb 1, mmap-go 1, moby/sys/user 1", n)
 	}
 }
 
@@ -323,8 +336,13 @@ func TestMergeOverlays(t *testing.T) {
 // of a locked database in the same node must fail, a read-only one must
 // share), pass under the mangosim host on the simulated disk with the entry's
 // flock overlay.
-func TestX7GoleveldbStorageTests(t *testing.T) {
-	const path, ver = "github.com/syndtr/goleveldb", "v1.0.0"
+func TestX7GoleveldbStorageTests(t *testing.T) { goleveldbStorageTests(t, "v1.0.0") }
+
+// goleveldbStorageTests runs goleveldb's own leveldb/storage tests at ver
+// under the host with the entry's flock overlay.
+func goleveldbStorageTests(t *testing.T, ver string) {
+	t.Helper()
+	const path = "github.com/syndtr/goleveldb"
 	pkg := path + "/leveldb/storage"
 	dir := x7Module(t, path, ver, pkg)
 	p := compat.Prepare(goCmd, dir, "", t.TempDir())

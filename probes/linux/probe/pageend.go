@@ -90,15 +90,6 @@ func PageEndData(s, n int) []byte {
 	return b
 }
 
-// PageEndCut is the split arm's cut: the first page end strictly inside (s, s+n), else the
-// middle of the append (53300+3000 has no page end inside it).
-func PageEndCut(s, n int) int {
-	if c := (s/PageEndPage + 1) * PageEndPage; c < s+n {
-		return c
-	}
-	return s + n/2
-}
-
 // ClassifyPageEnd names what a holds (data is PageEndData of the variant's cell): "empty",
 // "badprefix" (a byte below min(len, S) is not the fsynced data), "short" (a correct prefix
 // shorter than S), "old" (exactly S), "over" (longer than S+N), and for S < len <= S+N what the

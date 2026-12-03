@@ -416,7 +416,24 @@ func (s *Sim) result(wall time.Time, compile time.Duration) (*Result, error) {
 		}
 		return nil, fmt.Errorf("%w after %v of wall time (virtual %v, %d steps): %w%s", ErrStopped, time.Since(wall).Round(time.Millisecond), time.Duration(s.now), s.steps, cause, starved)
 	}
+	// Here, not in finish: a stopped run also runs finish, and its disks are
+	// cut at an arbitrary point, so it gets no end capture.
+	if t := s.cfg.DiskTap; t != nil {
+		t.End(s.nodeNames(), s.now, s.disks)
+	}
 	return r, nil
+}
+
+// nodeNames is the trace name of each node's current incarnation, by node
+// id, as the disk tap's End call names s.disks.
+func (s *Sim) nodeNames() []string {
+	names := make([]string, len(s.nodes))
+	for i, n := range s.nodes {
+		if n != nil {
+			names[i] = n.name
+		}
+	}
+	return names
 }
 
 func (s *Sim) finish(wall time.Time, compile time.Duration) *Result {

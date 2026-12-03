@@ -1,5 +1,13 @@
 package disk
 
+// Tree is the read-only view of a disk that Walk gives: *FS implements it.
+// It is the boundary a keep-disk writer (internal/diskkeep) and the host's
+// tap (host.DiskTap) share, so neither needs the other's types: the writer's
+// Tree is this type (an alias), and a *disk.FS is handed to it as a Tree.
+type Tree interface {
+	Walk(fn func(path []string, dir bool, data []byte) error) error
+}
+
 // Walk calls fn for every directory and regular file under the root, a
 // directory before its entries, entries in sorted name order. path is the
 // components from the root (never empty); data is the file's current

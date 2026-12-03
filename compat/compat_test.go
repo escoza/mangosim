@@ -49,9 +49,9 @@ func build(t *testing.T, bd compat.Build, args ...string) []byte {
 
 var reBad = regexp.MustCompile(`(?m)^.*--- (FAIL|SKIP).*\n.*$`)
 
-// runTests runs a `go test -c` binary as a single guest on the simulated
-// disk and returns its trace.
-func runTests(t *testing.T, wasm []byte, run string) []byte {
+// runGuest runs a `go test -c` binary as a single guest on the simulated
+// disk with -test.run run and returns its trace, whatever the outcome.
+func runGuest(t *testing.T, wasm []byte, run string) []byte {
 	t.Helper()
 	r, err := host.Run(wasm, host.Config{
 		RunSpec: host.RunSpec{
@@ -69,13 +69,21 @@ func runTests(t *testing.T, wasm []byte, run string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(r.Trace, []byte("exit 0")) || !bytes.Contains(r.Trace, []byte("| PASS")) {
-		t.Fatalf("tests did not pass:\n%s", tail(r.Trace, 60))
+	return r.Trace
+}
+
+// runTests runs a `go test -c` binary as a single guest on the simulated
+// disk, fails unless every selected test passed, and returns its trace.
+func runTests(t *testing.T, wasm []byte, run string) []byte {
+	t.Helper()
+	tr := runGuest(t, wasm, run)
+	if !bytes.Contains(tr, []byte("exit 0")) || !bytes.Contains(tr, []byte("| PASS")) {
+		t.Fatalf("tests did not pass:\n%s", tail(tr, 60))
 	}
-	if m := reBad.FindAll(r.Trace, -1); m != nil {
+	if m := reBad.FindAll(tr, -1); m != nil {
 		t.Fatalf("tests failed or skipped:\n%s", bytes.Join(m, []byte("\n")))
 	}
-	return r.Trace
+	return tr
 }
 
 func tail(b []byte, n int) []byte {

@@ -104,8 +104,12 @@ host:HostExports
 host:ModuleHashes
 host:Precompile
 host:StrictHost
+host:TapFor
 host:TimedKinds
 host:UseCompileCacheDir
+host:sinkTap.End
+host:sinkTap.OutLine
+host:sinkTap.PowerLoss
 internal/diskkeep:Parse
 internal/diskkeep:Request.Check
 internal/diskkeep:Request.Open

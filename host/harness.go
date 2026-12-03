@@ -70,4 +70,14 @@ type Harness struct {
 	// run uses (compiler.go). Nil (the default) uses DefaultCompiler(), the
 	// process-wide one, and changes nothing; it never changes a trace.
 	Compiler *Compiler
+	// DiskTap, when non-nil, is shown a node's disk right after each power
+	// loss, at each complete line of its stdout or stderr (fd 1 and 2 share
+	// the output buffer), and every node's disk at the end of the run
+	// (DiskTap). Nil (the default) is off and changes nothing: one nil check
+	// per power loss and per output line. A tap changes no trace either: the
+	// host draws nothing, traces nothing and reads no clock for it, and a
+	// tap may only read the disk (disk.FS.Walk).
+	// It does not go with a branched run (Config.Branch), which Run,
+	// TakeSnapshot and a fork's adjust all refuse.
+	DiskTap DiskTap
 }

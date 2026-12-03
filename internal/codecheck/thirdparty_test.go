@@ -57,6 +57,8 @@ var tpDirSPDX = map[string]string{
 	"go-systemd":         "Apache-2.0",
 	"goleveldb":          "BSD-2-Clause",
 	"logrus":             "MIT",
+	"mmap-go":            "BSD-3-Clause",
+	"pb":                 "MIT",
 	"pebble":             "BSD-3-Clause",
 	"procfs":             "Apache-2.0",
 	"prometheus":         "Apache-2.0",

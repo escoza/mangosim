@@ -15,6 +15,7 @@ defaults Ctx=nil
 defaults Disk={SectorSize:0 Torn:true LostFsyncProb:0 FileSyncCommitsJournal:false AtomicTruncate:false EIOProb:0 ENOSPCProb:0 FsyncLat:0s ReadLat:0s WriteLat:0s OpLat:0s FsyncErr:linux PageSize:0 TornProfile:posix FS:ext4}
 defaults DiskFaults=nil
 defaults DiskPicks=nil
+defaults DiskTap=nil
 defaults Env=nil
 defaults Fast=true
 defaults FaultFrom=2s

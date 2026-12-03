@@ -10,9 +10,9 @@ the package does and promises.
 Write a replayed run's kept disk trees into a host directory the user names,
 so a report can rest on the bytes a checker reads, not on mangosim's word.
 The package turns `Tree` walks into a host directory tree under an `*os.Root`
-with the name checks, the size bound and a manifest. It must not import any
-other package of this module, read the host, the trace or the clock, or
-change a run: it only writes under DIR.
+with the name checks, the size bound and a manifest. It imports no package
+of this module but `disk` (the `Tree` alias, below), and it must not read the
+host, the trace or the clock, or change a run: it only writes under DIR.
 
 ## Layout
 
@@ -38,7 +38,10 @@ Guest names live only below a capture directory, so none can collide with
   reproduced) (Summary, error)` ends the tree. The first failure is sticky.
 - `Tree`: `Walk(fn func(path []string, dir bool, data []byte) error) error`;
   `*disk.FS` implements it. `data` aliases the page cache; the sink writes
-  before it returns and keeps nothing of it.
+  before it returns and keeps nothing of it. `Tree` is an alias of
+  `disk.Tree`: a method's parameter types match by identity, so a `*Sink`
+  satisfies the host's `host.DiskSink` (which names `disk.Tree`) and the
+  host's tap adapts it without importing this package.
 - Triggers of `ErrorLine`: `ErrorMark` (`fail-n<node>`), `HiddenMark`
   (`hidden-n<node>`). Each fires at most once per run; a second call with the
   same trigger is a sticky error.

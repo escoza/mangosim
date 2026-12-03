@@ -4,6 +4,7 @@
 (*Sim).closeLinux	0	"net"	"conn=%d close by %s: RST (unread %dB)"	ep.conn, ep.owner.name, len(ep.rbuf)
 (*Sim).closeLinux	1	"net"	"conn=%d close by %s: FIN"	ep.conn, ep.owner.name
 (*Sim).countSpin	0	n.name	"spinyield %v"	s.cfg.SpinYield
+(*Sim).crashDisk	0	n.name	"disk crash: %v"	rep
 (*Sim).deliverRST	0	"net"	"conn=%d RST to %s"	p.conn, p.owner.name
 (*Sim).dial	0	n.name	"dial %s refused"	guestStr(addr)
 (*Sim).dial	1	n.name	"dial %s conn=%d fd=%d syn@%v"	guestStr(addr), cid, fd, time.Duration(at)
@@ -51,12 +52,10 @@
 (*Sim).heldAtArrival	2	"net"	"held %s n%d->n%d by partition (in flight) until %v"	segName(e.kind), from, to, time.Duration(heal)
 (*Sim).heldAtArrival	3	"net"	"held %s n%d->n%d behind an in-flight hold until %v"	segName(e.kind), from, to, time.Duration(ep.heldTo)
 (*Sim).kill	0	n.name	"KILL (power loss, process down)"	-
-(*Sim).kill	1	n.name	"disk crash: %v"	rep
-(*Sim).kill	2	n.name	"disk crash: %v"	rep
-(*Sim).kill	3	n.name	"KILL (power loss)"	-
-(*Sim).kill	4	n.name	"KILL (deferred: fsync in progress)"	-
-(*Sim).kill	5	n.name	"KILL (deferred: disk op)"	-
-(*Sim).kill	6	n.name	"KILL"	-
+(*Sim).kill	1	n.name	"KILL (power loss)"	-
+(*Sim).kill	2	n.name	"KILL (deferred: fsync in progress)"	-
+(*Sim).kill	3	n.name	"KILL (deferred: disk op)"	-
+(*Sim).kill	4	n.name	"KILL"	-
 (*Sim).latencyOp	0	"net"	"drop %s n%d->n%d (retransmit after %v)"	what, from, to, c.RTO
 (*Sim).latencyOp	1	"net"	"held %s n%d->n%d by partition until %v"	what, from, to, time.Duration(heal)
 (*Sim).liveClear	0	"sim"	"LIVENESS clear at %v (core links clear)"	time.Duration(clear)

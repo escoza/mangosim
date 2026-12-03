@@ -75,7 +75,7 @@ GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false -modfile=targets/raft
 mangosim raftsim -seed 415 -trace t.txt
 ```
 
-The build line is the one the [raft reproduction walkthrough](reproducing-695.md) uses; the walkthrough's `raftsim` exits 1 for seed 415 because that seed violates. Then:
+The build line is the one the [raft reproduction walkthrough](reproducing-695.md) uses; the walkthrough's `mangosim raftsim` exits 1 for seed 415 because that seed violates. Then:
 
 ```
 mangosim replay -from t.txt -at 2s                              # resume from 2 s

@@ -26,17 +26,6 @@ func TestParsePageEnd(t *testing.T) {
 	}
 }
 
-func TestPageEndCut(t *testing.T) {
-	for _, tc := range []struct{ s, n, want int }{
-		{57341, 127, 57344}, {57341, 6000, 57344}, {57250, 6000, 57344},
-		{57344, 6000, 61440}, {53300, 3000, 54800}, {57343, 1, 57343}, {57343, 2, 57344},
-	} {
-		if got := PageEndCut(tc.s, tc.n); got != tc.want {
-			t.Errorf("PageEndCut(%d, %d) = %d, want %d", tc.s, tc.n, got, tc.want)
-		}
-	}
-}
-
 func TestPageEndData(t *testing.T) {
 	b := PageEndData(30, 5)
 	if string(b) != "abcdefghijklmnopqrstuvwxyzabcdEFGHI" {

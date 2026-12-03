@@ -530,6 +530,112 @@ var Modules = []Module{
 		Census: []string{"cortexproject/cortex"},
 	},
 
+	// Reach fix C: the next first errors after fix B.
+	//
+	// etcd client/pkg/v3 v3.5.x (easegress pins v3.5.27, cortex vendors
+	// v3.5.17, tidb pins v3.5.33): transport/sockopt_unix.go names every OS but Windows and
+	// Solaris, so it builds for wasip1 and needs syscall.SOL_SOCKET and
+	// unix.SO_REUSEPORT, which wasip1 has no number for. v3.6 answers wasm
+	// with transport/sockopt_wasm.go ("not supported on WASM"), which v3.5.x
+	// lacks: that file is added and sockopt_unix.go retagged. The two
+	// three releases' pinned files are byte-identical, so v3.5.17 and
+	// v3.5.33 share the directory. fileutil/lock_flock.go is replaced as the v3.6.4 entry
+	// replaces it (same file: upstream's differs from v3.6.4's only in its
+	// "// +build" line and its EWOULDBLOCK comparison), so that transport,
+	// which imports fileutil, builds without the syscall std set.
+	{
+		Path: "go.etcd.io/etcd/client/pkg/v3", Version: "v3.5.27",
+		Add:     []string{"transport/sockopt_wasm.go"},
+		Replace: map[string]string{"fileutil/lock_flock.go": "f756de0a86bf181e4c69f5c4c0e5b7464449f873e07c2a24209330ff7a75c5ec"},
+		Retag: map[string]Retag{
+			"transport/sockopt_unix.go": {SHA256: "e79f5f44e2112124cf52a896612f6e19469e5e7fb704aad777441018cbb6c679", Line: "//go:build !windows && !solaris"},
+		},
+		Kind:   "stub",
+		Note:   "transport/sockopt_wasm.go (upstream v3.6's file: setReusePort and setReuseAddress fail \"not supported on WASM\"), transport/sockopt_unix.go retagged; fileutil/lock_flock.go replaced by the v3.6.4 entry's file (syscall.Flock on the mangosim flock table), as transport imports fileutil",
+		Census: []string{"easegress-io/easegress"},
+	},
+	{
+		Path: "go.etcd.io/etcd/client/pkg/v3", Version: "v3.5.17", Share: "v3.5.27",
+		Add:     []string{"transport/sockopt_wasm.go"},
+		Replace: map[string]string{"fileutil/lock_flock.go": "f756de0a86bf181e4c69f5c4c0e5b7464449f873e07c2a24209330ff7a75c5ec"},
+		Retag: map[string]Retag{
+			"transport/sockopt_unix.go": {SHA256: "e79f5f44e2112124cf52a896612f6e19469e5e7fb704aad777441018cbb6c679", Line: "//go:build !windows && !solaris"},
+		},
+		Kind:   "stub",
+		Note:   "the v3.5.27 entry's files (upstream's three pinned files are byte-identical): transport/sockopt_wasm.go for wasip1, sockopt_unix.go retagged; fileutil/lock_flock.go replaced by the v3.6.4 entry's file",
+		Census: []string{"cortexproject/cortex"},
+	},
+	{
+		Path: "go.etcd.io/etcd/client/pkg/v3", Version: "v3.5.33", Share: "v3.5.27",
+		Add:     []string{"transport/sockopt_wasm.go"},
+		Replace: map[string]string{"fileutil/lock_flock.go": "f756de0a86bf181e4c69f5c4c0e5b7464449f873e07c2a24209330ff7a75c5ec"},
+		Retag: map[string]Retag{
+			"transport/sockopt_unix.go": {SHA256: "e79f5f44e2112124cf52a896612f6e19469e5e7fb704aad777441018cbb6c679", Line: "//go:build !windows && !solaris"},
+		},
+		Kind:   "stub",
+		Note:   "the v3.5.27 entry's files (upstream's three pinned files are byte-identical): transport/sockopt_wasm.go for wasip1, sockopt_unix.go retagged; fileutil/lock_flock.go replaced by the v3.6.4 entry's file",
+		Census: []string{"pingcap/tidb"},
+	},
+	// bbolt v1.3.10 (tidb pins it): the three retagged files, and the files
+	// bolt_wasip1.go and bolt_wasm.go stand in for (bolt_unix.go, the per-arch
+	// sizes), are byte-identical to v1.3.12's; db.go and tx.go differ in error
+	// texts and gofail lines only. It shares that overlay directory.
+	{
+		Path: "go.etcd.io/bbolt", Version: "v1.3.10", Share: "v1.3.12",
+		Add: []string{"bolt_wasip1.go", "bolt_wasm.go"},
+		Retag: map[string]Retag{
+			"bolt_unix.go":  {SHA256: "afd70596af6f1d37b68e02eecabda77dfc160c023dc7bf07123b3d60340009c7", Line: "//go:build !windows && !plan9 && !solaris && !aix"},
+			"mlock_unix.go": {SHA256: "5323153b5536a1e2cbc206c1d78961c21fee047cc1ce8424dfe7b0274554471c", Line: "//go:build !windows"},
+			"unix_test.go":  {SHA256: "f5a97bb53a730d8ced002d0f98ab779a6b31ebd58aebb83c896d4b8d6cf39af0", Line: "//go:build !windows", Test: true},
+		},
+		Kind:   "add",
+		Note:   "the v1.3.12 entry's files (upstream's three retagged files are byte-identical): bolt_wasip1.go (ErrTimeout) and bolt_wasm.go (maxMapSize, maxAllocSize); bolt_unix.go and mlock_unix.go retagged",
+		Census: []string{"pingcap/tidb"},
+	},
+	// cheggaaa/pb v3.0.8 (tidb): termutil has a file per OS and none for
+	// wasip1, so term.go's lockEcho, unlockEcho and unlockSignals have no
+	// definition.
+	{
+		Path: "github.com/cheggaaa/pb/v3", Version: "v3.0.8",
+		Add:    []string{"termutil/term_wasip1.go"},
+		Kind:   "stub",
+		Note:   "no terminal: term_appengine.go's answer (TerminalWidth fails \"Not supported\"), lockEcho failing the same way so RawModeOn never claims a raw mode it did not set, unlockSignals as term_x.go lists it",
+		Pin:    map[string]string{"termutil/term_appengine.go": "e8d3c41ee69194c909fb7b291af30a8f035acc7fd077046e0bbe00239ae386c7"},
+		Census: []string{"pingcap/tidb"},
+	},
+	// blevesearch/mmap-go v1.2.0 (bleve): builds for wasip1 as upstream ships
+	// it, but its mmap_wasm.go (chosen by GOARCH) answers ENOTSUP, so scorch
+	// cannot open a segment.
+	{
+		Path: "github.com/blevesearch/mmap-go", Version: "v1.2.0",
+		Replace: map[string]string{"mmap_wasm.go": "092d8a755c0b133019f53b7753bc920bd93b8c6df4a3902a7a1dd6af1c0f6f4e"},
+		Pin:     map[string]string{"mmap_unix.go": "682578ab2f3ccaba5cd9f09ac1a11f02ec059d52d38cc6f526590598a3a1f703"},
+		Kind:    "route",
+		Note:    "mmap_wasm.go replaced: mmap_unix.go for wasip1, on the x/sys overlay's Mmap, Msync, Mlock, Munlock and Munmap (the host's mapping registry, host/MMAP.md) instead of ENOTSUP",
+		Census:  []string{"blevesearch/bleve"},
+	},
+	// goleveldb v1.0.1-0.20220721030215-126854af5e6d (crossplane pins it):
+	// file_storage_unix.go is the v1.0.0 file with a "//go:build" line
+	// added, so it shares that overlay directory and takes the same edit.
+	{
+		Path: "github.com/syndtr/goleveldb", Version: "v1.0.1-0.20220721030215-126854af5e6d", Share: "v1.0.0",
+		Add:    []string{"leveldb/storage/file_storage_wasip1.go"},
+		Kind:   "route",
+		Note:   "file_storage_unix.go for wasip1 (the v1.0.0 entry's file), its Flock call on the mangosim flock table",
+		Pin:    map[string]string{"leveldb/storage/file_storage_unix.go": "a882255471f591b5cae07a3950f67dbc08592192efb7905e84e04d87495aa7c2"},
+		Census: []string{"crossplane/crossplane"},
+	},
+	// moby/sys/user v0.4.0 (lakeFS pins it): lookup_unix.go names the unixes,
+	// so idtools_unix.go (!windows) has no LookupUser on wasip1.
+	{
+		Path: "github.com/moby/sys/user", Version: "v0.4.0",
+		Add:    []string{"lookup_wasip1.go"},
+		Kind:   "add",
+		Note:   "lookup_unix.go for wasip1: the lookups open /etc/passwd and /etc/group through os and fail with the open error where the node has no such file",
+		Pin:    map[string]string{"lookup_unix.go": "6b9caaf7be4a17bc7b24c601f7237145cf18410e1ee3b293846a5d2b31affdee"},
+		Census: []string{"treeverse/lakeFS"},
+	},
+
 	// prometheus/procfs v0.10.1 (pebble/v2 v2.1.7 pins it, through
 	// client_golang): fs_statfs_type.go builds for wasip1 and needs
 	// syscall.Statfs_t. Upstream's fs_statfs_notype.go for wasip1, the type

@@ -312,6 +312,9 @@ func (cfg Config) check() error {
 // missing from ForkWith's own hand-kept list, and a fork accepted a config
 // Run refuses (review 1216 B3).
 func (cfg Config) checkForkAdjust() error {
+	if cfg.DiskTap != nil && cfg.Branch != nil {
+		return errors.New("host: Config.DiskTap does not combine with a branch re-seed (-branch): a fork clones the Sim, and one tap shared by forks would interleave its captures")
+	}
 	if _, _, err := cfg.schedMode(); err != nil {
 		return err
 	}

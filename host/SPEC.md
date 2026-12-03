@@ -332,6 +332,30 @@ Files, by responsibility:
   spinning (never-yielding) guest is not bounded by it — only `Config.Ctx`
   or the watchdog is (`TestWallLimitStopsYieldingGuest` pins the yielding
   case on both engines).
+- `Config.DiskTap` (`disktap.go`) nil (the default) is off and changes
+  nothing: one nil check per power loss and per output line, no call. A tap
+  is shown the disk at three points and nowhere else: `Sim.crashDisk`, the
+  one helper both of `kill`'s paths end with, after the node's "disk crash:"
+  line (`PowerLoss`: the durable bytes, as recovery reads them; in every
+  node state, live, dead or mid-restart, `TestDiskTapNodeStates`);
+  `node.writeOut`, after each complete line of stdout or stderr's own row
+  (fd 1 and 2 share the output buffer) and before the line's buffer moves on
+  (`OutLine`; `flushOut`'s unterminated tail is not passed on); and
+  `Sim.result`, after its stopped-run return, so a stopped run gets no end
+  capture (`TestDiskTapStoppedNoEnd`; `End`: every node's disk in the page
+  cache view). Every call carries the disk of the node it names, never
+  another node's, and no node is skipped (`TestDiskTapPerNode`: three nodes
+  with distinct disks, on the host tap and through `TapFor`).
+  The calls draw from no stream, write no trace row and read no clock, so a
+  run that finishes has the same trace with any tap
+  (`TestDiskTapTraceIdentical`: nil, a recording tap, one that walks the
+  disk at every line, and a `diskkeep.Sink` through `TapFor`; hashcheck).
+  A tap may only read the disk (`disk.FS.Walk`) and keeps nothing of the
+  bytes it is handed. It does not go with a branch: `checkForkAdjust` refuses
+  it, so `Run`, `TakeSnapshot` and a fork's adjust all do
+  (`TestDiskTapRefusedWithBranch`). `TapFor` adapts a `DiskSink` (a
+  `*diskkeep.Sink`, whose `Tree` is `disk.Tree`) to the tap for the replays
+  whose captures are the power-loss and end points.
 - `NetConfig.PowerLoss` `PowerLossReset` (the default) adds no event, draw or
   trace line (hashcheck; Silent without a power loss: `TestSilentOffUnchanged`). `PowerLossSilent` draws
   nothing new: its timers are `now` plus constants of `nettime.go`, stopped
@@ -478,3 +502,4 @@ Files, by responsibility:
 - `PowerLossMode`, `PowerLossReset`, `PowerLossSilent`, `ParsePowerLoss`
 - `ClockPhaseMode`, `ClockPhaseNone`, `ClockPhaseSeed`, `ParseClockPhase`
 - `DiskPick`, `ParsePick`, `PickFlag`, `PickFlagUsage`, `PickArgs`, `FDiskPick`, `InjectedFault`, `DiskFaultLines`
+- `DiskTap`, `DiskSink`, `TapFor`

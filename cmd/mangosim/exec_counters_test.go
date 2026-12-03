@@ -123,6 +123,20 @@ func counterTmp(t *testing.T) counterPaths {
 	return counterPaths{filepath.Join(tmp, "exec"), filepath.Join(tmp, "counts"), filepath.Join(tmp, "kept.wasm"), filepath.Join(tmp, "stderr"), t.TempDir()}
 }
 
+// goCacheDir is the go command's build cache in this test process (`go env
+// GOCACHE`): what a sub-run gets as its GOCACHE. A sub-run whose HOME is a
+// temp dir would else use $HOME/.cache/go-build when the caller does not
+// export GOCACHE (GitHub Actions does not; our shells do), so what exists
+// under that HOME would depend on the caller's environment.
+func goCacheDir(t *testing.T) string {
+	t.Helper()
+	b, err := exec.Command("go", "env", "GOCACHE").Output()
+	if err != nil || len(strings.Fields(string(b))) != 1 {
+		t.Fatalf("go env GOCACHE: %v\n%s", err, b)
+	}
+	return strings.TrimSpace(string(b))
+}
+
 // counterEnv is envWith of the fixture's own settings on top of extra, for
 // the paths p.
 func (p counterPaths) env(t *testing.T, extra ...string) []string {
@@ -137,9 +151,11 @@ func (p counterPaths) env(t *testing.T, extra ...string) []string {
 	// The fixture's own settings come first, so an extra of the same key wins
 	// (os/exec keeps the last of a duplicate): the cache rows set MANGOSIM_J=1,
 	// because with J workers a Fast pool makes up to J runtimes and Compiles
-	// counts each.
+	// counts each. GOCACHE is the test process's, so a row's HOME=<temp dir>
+	// never makes the go command create <temp dir>/.cache/go-build.
 	return envWith(append([]string{"MANGOSIM_TEST_SELF=" + self, "MANGOSIM_TEST_WRAP=" + p.wrap, counterFileEnv + "=" + p.counts,
-		counterKeepEnv + "=" + p.keep, "MANGOSIM_TEST_STDERR=" + p.stderr, "MANGOSIM_OUT=" + p.out, "MANGOSIM_SEEDS=1:4", "MANGOSIM_J=2"}, extra...)...)
+		counterKeepEnv + "=" + p.keep, "MANGOSIM_TEST_STDERR=" + p.stderr, "MANGOSIM_OUT=" + p.out, "MANGOSIM_SEEDS=1:4", "MANGOSIM_J=2",
+		"GOCACHE=" + goCacheDir(t)}, extra...)...)
 }
 
 // goTestCounted runs eval "$(mangosim env)" then go test -count=1 -exec
@@ -247,8 +263,12 @@ func TestExecCompileCacheCounts(t *testing.T) {
 	if a, b := maskCounterOut(t, coldOut), maskCounterOut(t, warmOut); a != b {
 		t.Fatalf("cold and warm output differ:\n-- cold --\n%s\n-- warm --\n%s", a, b)
 	}
-	// Positive control: off compiles in memory (Compiles 1) and writes no
-	// entry, not under the user cache dir either.
+	// Positive control: off compiles in memory (Compiles 1) and writes no entry
+	// anywhere: nothing at all under the user cache dir (<home>/.cache). The go
+	// command's own GOCACHE is not under this HOME (counterPaths.env pins it),
+	// so it does not make the dir either; the stat of the whole .cache is what
+	// catches an off that writes a compile cache anywhere in it, not only under
+	// mangosim/.
 	rc, offOut, off, _ := goTestCounted(t, dir, "MANGOSIM_J=1", "MANGOSIM_CACHE=off", "HOME="+home, "XDG_CACHE_HOME=")
 	counted("off", rc, offOut, off)
 	if _, err := os.Stat(filepath.Join(home, ".cache")); !os.IsNotExist(err) {

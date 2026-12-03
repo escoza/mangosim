@@ -12,14 +12,18 @@ import (
 	"go.escoza.com/mangosim/compat"
 )
 
+// reachEntry is one reach fix entry under test: the module path and version,
+// and whether the census repo builds the module from a vendor tree.
+type reachEntry struct {
+	path, ver string
+	vendored  bool
+}
+
 // reachFixB is the 0.2.0 reach fix B: the bbolt releases bleve and easegress
 // pin, pebble v1 (two releases over one overlay directory), pebble/v2 v2.1.4
 // (over v2.1.7's) and prometheus v0.309.1. vendored is whether the census
 // repo builds the module from a vendor tree (inngest, cortex).
-var reachFixB = []struct {
-	path, ver string
-	vendored  bool
-}{
+var reachFixB = []reachEntry{
 	{"go.etcd.io/bbolt", "v1.4.0", false},
 	{"go.etcd.io/bbolt", "v1.3.12", false},
 	{"github.com/cockroachdb/pebble", "v1.1.5", false},
@@ -84,13 +88,33 @@ func mappedOurs(t *testing.T, name string, p compat.Prep, m *compat.Module, vend
 	}
 }
 
+// reachFixC is the reach fix C entries: etcd client/pkg/v3 v3.5.27 (easegress),
+// v3.5.17 (cortex vendors it) and v3.5.33 (tidb), bbolt v1.3.10 (tidb), cheggaaa/pb v3.0.8
+// (tidb), blevesearch/mmap-go v1.2.0 (bleve), goleveldb at the release
+// crossplane pins and moby/sys/user v0.4.0 (lakeFS).
+var reachFixC = []reachEntry{
+	{"go.etcd.io/etcd/client/pkg/v3", "v3.5.27", false},
+	{"go.etcd.io/etcd/client/pkg/v3", "v3.5.17", true},
+	{"go.etcd.io/etcd/client/pkg/v3", "v3.5.33", false},
+	{"go.etcd.io/bbolt", "v1.3.10", false},
+	{"github.com/cheggaaa/pb/v3", "v3.0.8", false},
+	{"github.com/blevesearch/mmap-go", "v1.2.0", false},
+	{"github.com/syndtr/goleveldb", "v1.0.1-0.20220721030215-126854af5e6d", false},
+	{"github.com/moby/sys/user", "v0.4.0", false},
+}
+
 // Each entry applies to a module requiring it, in both layouts, mapping every
-// file it adds or retags to ours exactly once; a wrong sha on any pin or retag
-// (each in turn) refuses the whole entry and the note names the file; and a
-// vendor tree of the module, which is how inngest and cortex build it, gets the
-// entry in place: the vendored package builds with the overlay and not without.
-func TestReachFixBEntries(t *testing.T) {
-	for _, tc := range reachFixB {
+// file it adds or retags to ours exactly once; a wrong sha on any pin, replace
+// or retag (each in turn) refuses the whole entry and the note names the file;
+// and a vendor tree of the module, which is how inngest and cortex build it,
+// gets the entry in place: the vendored package builds with the overlay and
+// not without.
+func TestReachFixBEntries(t *testing.T) { reachEntries(t, reachFixB) }
+
+func TestReachFixCEntries(t *testing.T) { reachEntries(t, reachFixC) }
+
+func reachEntries(t *testing.T, entries []reachEntry) {
+	for _, tc := range entries {
 		t.Run(tc.path+"@"+tc.ver, func(t *testing.T) {
 			i := pebbleEntry(t, tc.path, tc.ver)
 			m := compat.Modules[i]
@@ -109,6 +133,9 @@ func TestReachFixBEntries(t *testing.T) {
 			for k := range saved.Pin {
 				pins = append(pins, "pin "+k)
 			}
+			for k := range saved.Replace {
+				pins = append(pins, "replace "+k)
+			}
 			for k, rt := range saved.Retag {
 				if !rt.Test {
 					pins = append(pins, "retag "+k)
@@ -118,10 +145,14 @@ func TestReachFixBEntries(t *testing.T) {
 				t.Run(which, func(t *testing.T) {
 					bad := saved
 					bad.Pin, bad.Retag = maps.Clone(saved.Pin), maps.Clone(saved.Retag)
+					bad.Replace = maps.Clone(saved.Replace)
 					kind, k, _ := strings.Cut(which, " ")
-					if kind == "pin" {
+					switch kind {
+					case "pin":
 						bad.Pin[k] = strings.Repeat("0", 64)
-					} else {
+					case "replace":
+						bad.Replace[k] = strings.Repeat("0", 64)
+					default:
 						r := bad.Retag[k]
 						r.SHA256 = strings.Repeat("0", 64)
 						bad.Retag[k] = r

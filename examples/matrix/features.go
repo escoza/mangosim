@@ -68,6 +68,7 @@ var cfgWiring = map[string]string{
 	"StrictUnsupported": "how an unsupported call ends a guest; not a fault",
 	"Argv0":             "guest argv[0]",
 	"Compiler":          "compile cache; never changes a trace",
+	"DiskTap":           "observation only: a tap may only read the disk, and changes no trace",
 }
 
 // configFieldNames are the field names of t, descending into embedded structs
