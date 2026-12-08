@@ -19,7 +19,9 @@ jobs:
             echo "$sum  /tmp/$f" | shasum -a 256 -c -
             mkdir -p "$HOME/sdk"
             tar -C "$HOME/sdk" -xzf "/tmp/$f"
-            echo 'export PATH="$HOME/sdk/go/bin:$PATH"' >> "$BASH_ENV"
+            # Every child bash reads BASH_ENV again: prepend only if absent, so that a
+            # test's stand-in go stays first on PATH.
+            echo 'case ":$PATH:" in *":$HOME/sdk/go/bin:"*) ;; *) export PATH="$HOME/sdk/go/bin:$PATH" ;; esac' >> "$BASH_ENV"
       - run:
           name: ci.sh test
           command: bash scripts/ci.sh test
