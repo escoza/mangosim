@@ -250,7 +250,13 @@ func TestBranchEqualsFreshBranch(t *testing.T) {
 	wasmPath, wasm := buildRaft(t)
 	trace, o := seedTrace(t, wasm, 2, 3, 6*time.Second)
 	at := 2 * time.Second
-	dir, so := branchTraces(t, wasmPath, trace, "2s", "1:10")
+	// -at 2s is a point no host wait moved: stderr stays empty (no N1), and
+	// each fork's point is the asked-for time.
+	dir := t.TempDir()
+	rc, so, se := replayArgs(t, wasmPath, "-from", trace, "-at", "2s", "-branch", "1:10", "-out", dir)
+	if (rc != 0 && rc != 1) || se != "" {
+		t.Fatalf("-branch 1:10: rc=%d\n%s\n%s", rc, so, se)
+	}
 	if !strings.Contains(so, "10 forks of seed 2 at 2s: ") || !strings.Contains(so, "(forks are not seeds)") {
 		t.Fatalf("summary:\n%s", so)
 	}
@@ -272,7 +278,7 @@ func TestBranchEqualsFreshBranch(t *testing.T) {
 		if h.TraceSHA256 != fresh.Result.TraceHash || !bytes.Equal(body, fresh.Result.Trace) {
 			t.Fatalf("fork %d differs from a fresh raftsim -branch run: %s vs %s", s, h.TraceSHA256, fresh.Result.TraceHash)
 		}
-		if h.Fork == nil || *h.Fork != (host.ForkInfo{Base: 2, At: "2s", Seed: s}) || h.Target != "raft" || h.Seed != s {
+		if h.Fork == nil || *h.Fork != (host.ForkInfo{Base: 2, At: "2s", Seed: s, Point: "2s"}) || h.Target != "raft" || h.Seed != s {
 			t.Fatalf("fork %d header: %+v", s, h)
 		}
 		if !strings.Contains(strings.Join(h.Args, " "), fmt.Sprintf("-seed %d", s)) || !strings.Contains(strings.Join(h.Args, " "), "-branch 2s -base 2") || !strings.HasPrefix(h.Replay, "mangosim replay ") {
@@ -280,7 +286,7 @@ func TestBranchEqualsFreshBranch(t *testing.T) {
 		}
 	}
 	// A fork trace is not a trace to resume from.
-	rc, _, se := replayArgs(t, wasmPath, "-from", filepath.Join(dir, "fork-2-2s-1.trace"), "-at", "1s")
+	rc, _, se = replayArgs(t, wasmPath, "-from", filepath.Join(dir, "fork-2-2s-1.trace"), "-at", "1s")
 	if rc != 2 || !strings.Contains(se, "use the fork's own header: mangosim replay") {
 		t.Fatalf("-from a fork trace: rc=%d %s", rc, se)
 	}

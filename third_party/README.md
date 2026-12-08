@@ -94,6 +94,7 @@ differ, so each has its own directory.
 | `compat/_overlay/github.com/sirupsen/logrus@v1.4.0/terminal_check_wasip1.go` | github.com/sirupsen/logrus v1.4.0 and v1.9.3 | MIT | `logrus` |
 | `compat/_overlay/github.com/sirupsen/logrus@v1.9.3/terminal_check_wasip1.go` | github.com/sirupsen/logrus v1.4.0 and v1.9.3 | MIT | `logrus` |
 | `compat/_overlay/golang.org/x/sys@any/unix/mangosim_wasip1.go` | golang.org/x/sys v0.50.0 (mangosim's own file, written for that module path) | BSD-3-Clause | `x-sys` |
+| `stdoverlay/_overlay/syscall/syscall/fs_wasip1.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.0, go1.27.3 (fragment: upstream's type Stat_t from syscall/fs_wasip1.go plus Rdev; not a file) | BSD-3-Clause | `go-stdlib` |
 
 ### mangosim's own files
 

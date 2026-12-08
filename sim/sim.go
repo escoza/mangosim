@@ -26,6 +26,10 @@
 //	MANGOSIM_OUT=dir     output directory                   default <module root>/mangosim-out
 //	MANGOSIM_CACHE=dir   persistent compile cache, or "off" default <user cache dir>/mangosim/wazero
 //	MANGOSIM_REPLAY=f    replay trace file f instead of sweeping (see Run)
+//	MANGOSIM_PLAN=f      run fault plan f (a mangosim shrink plan) instead of sweeping (see Run)
+//	MANGOSIM_SHRINK=f    shrink the trace request file f names (mangosim shrink -sim sets it)
+//	MANGOSIM_KEEP_DISK=d with MANGOSIM_REPLAY: write the replayed seed's surviving files to directory d
+//	MANGOSIM_KEEP_DISK_MAX_MB=n  with it: the most MiB the tree may take  default 1024
 //	MANGOSIM_FASTPATH=1  build the guest with the sha256/crc32 host fast paths (fastpath) default off
 //
 // The compile cache is wazero's (the -cache of raftsim and mangosim sweep): it
@@ -81,6 +85,7 @@ import (
 	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/fastpath"
 	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/internal/diskkeep"
 	"go.escoza.com/mangosim/internal/gitignore"
 	"go.escoza.com/mangosim/shard"
 )
@@ -630,7 +635,7 @@ func (s Scenario) precompile(m *host.Module) error {
 }
 
 func (s Scenario) config(seed uint64) host.Config {
-	c := host.Config{RunSpec: host.RunSpec{Seed: seed, Nodes: max(s.Nodes, 1), StopAt: s.Stop, Net: host.DefaultNet(), Args: s.Args}, Harness: host.Harness{Fast: true}}
+	c := host.Config{RunSpec: host.RunSpec{Crash: host.CrashOff, Seed: seed, Nodes: max(s.Nodes, 1), StopAt: s.Stop, Net: host.DefaultNet(), Args: s.Args}, Harness: host.Harness{Fast: true}}
 	c.Compiler = compiler(nil)
 	if c.StopAt == 0 {
 		c.StopAt = 10 * time.Second
@@ -678,7 +683,24 @@ func (s Scenario) timeout() time.Duration {
 
 // runOne runs and checks one seed, within the scenario's Timeout.
 func (s Scenario) runOne(m *host.Module, seed uint64) (r *Result, viol []checker.Violation, inconclusive []string, err error) {
-	c := s.config(seed)
+	return s.runCfg(m, s.config(seed))
+}
+
+// runPlan runs and checks the plan p of this scenario: its seed's config with
+// p as the fault plan (host.Config.Plan), within the scenario's Timeout. It is
+// the one setter of Config.Plan for a Scenario run (RaftOptions.Plan sets it
+// for raft runs, table.go); a lifted plan
+// (host.LiftPlan) makes the host skip the seed's legacy draw, so the counts
+// on the config apply no fault twice.
+func (s Scenario) runPlan(m *host.Module, p *host.Plan) (r *Result, viol []checker.Violation, inconclusive []string, err error) {
+	c := s.config(p.Seed)
+	c.Plan = p
+	return s.runCfg(m, c)
+}
+
+// runCfg runs and checks one config c, within the scenario's Timeout.
+func (s Scenario) runCfg(m *host.Module, c host.Config) (r *Result, viol []checker.Violation, inconclusive []string, err error) {
+	seed := c.Seed
 	if limit := s.timeout(); limit > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
@@ -894,6 +916,22 @@ func sweep(s Scenario, o Options, testCmd, modRoot string) (*Report, error) {
 // outcomes are the ReplayStatus values; go test can only tell 0 (identical,
 // no violations) from 1 (all others), so the messages name the outcome, and
 // `mangosim replay <trace>` runs this replay and exits with the status itself.
+//
+// With MANGOSIM_PLAN=<plan file> (experimental for sim.Run) it runs that one
+// fault plan of this scenario, a plan mangosim shrink wrote, and fails the
+// test if a check fires; with MANGOSIM_SHRINK=<request file> (set by mangosim
+// shrink -sim) it shrinks the faults of a recorded trace of this scenario to
+// a plan. Nothing is written under the output directory in either mode. A
+// plan or trace of another scenario is skipped, and at most one of the three
+// variables may be set.
+//
+// MANGOSIM_KEEP_DISK=<dir> (experimental; `mangosim replay -keep-disk` sets it
+// for a sim: trace) applies to MANGOSIM_REPLAY only: the replay writes the
+// files that survive each power loss, and the files at the end of the run, to
+// dir, and MANIFEST.json last, only when the replay reproduced the trace and
+// the tree is whole. With a sweep, MANGOSIM_PLAN or MANGOSIM_SHRINK it is an
+// error, and nothing is written. A trace of another scenario is skipped
+// before dir is made.
 func Run(t TB, s Scenario) {
 	t.Helper()
 	o, err := EnvOptions()
@@ -907,8 +945,37 @@ func Run(t TB, s Scenario) {
 		return
 	}
 	compiler(t)
-	if f := os.Getenv("MANGOSIM_REPLAY"); f != "" {
-		replay(t, s, f)
+	req, err := diskkeep.Parse(os.Getenv(keepEnv), os.Getenv(keepEnvBound), keepEnv)
+	if err != nil {
+		t.Errorf("mangosim: %v", err)
+		return
+	}
+	var keep *keepRequest
+	if req != nil {
+		keep = &keepRequest{open: func(run diskkeep.RunInfo) (keepSink, error) {
+			sk, err := req.Open(run)
+			if err != nil {
+				return nil, err // a nil *diskkeep.Sink in keepSink would not be nil
+			}
+			return sk, nil
+		}, dir: req.Dir()}
+	}
+	if re, f, err := rerunOf(os.Getenv); err != nil {
+		t.Errorf("mangosim: %v", err)
+		return
+	} else if re != nil {
+		switch {
+		case keep == nil:
+			re.run(t, s, f)
+		case re.kept == nil:
+			t.Errorf("mangosim: %s goes with MANGOSIM_REPLAY only: %s does not capture a disk", keepEnv, re.env)
+		default:
+			re.kept(t, s, f, keep)
+		}
+		return
+	}
+	if keep != nil {
+		t.Errorf("mangosim: %s needs MANGOSIM_REPLAY: without a replay, Run sweeps a seed range and captures no disk", keepEnv)
 		return
 	}
 	rep, err := sweep(s, o, testCommand(t), moduleRoot())
@@ -983,6 +1050,7 @@ func Run(t TB, s Scenario) {
 			fmt.Fprintf(&b, "      %s\n", v)
 		}
 		fmt.Fprintf(&b, "    replay: %s\n    view:   mangosim view %s\n", f.Replay, f.Trace)
+		fmt.Fprintf(&b, "    shrink: %s\n", shrinkLine(f.Trace))
 	}
 	t.Errorf("%s", strings.TrimRight(b.String(), "\n"))
 }
@@ -1002,16 +1070,6 @@ func testCommand(t TB) string {
 		parts[i] = "^" + regexp.QuoteMeta(p) + "$"
 	}
 	return fmt.Sprintf("go test %s -run %s -count=1", shq(pkg), shq(strings.Join(parts, "/")))
-}
-
-var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
-
-// shq quotes s for sh when it needs it.
-func shq(s string) string {
-	if shellSafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // rel shortens a path relative to the module root when that is shorter.
@@ -1077,7 +1135,27 @@ func (st ReplayStatus) String() string {
 // skipped (no status).
 func replay(t TB, s Scenario, file string) {
 	t.Helper()
-	st, ok := replayStatus(t, s, file)
+	replayKept(t, s, file, nil)
+}
+
+// Names of the disk-capture settings Run reads (the same as cmd/mangosim's).
+const (
+	keepEnv      = "MANGOSIM_KEEP_DISK"
+	keepEnvBound = "MANGOSIM_KEEP_DISK_MAX_MB"
+)
+
+// keepRequest is a parsed MANGOSIM_KEEP_DISK setting as a replay uses it,
+// built by Run from a *diskkeep.Request; nil = no capture. sim holds the
+// request through these two values, not through the concrete type (B1).
+type keepRequest struct {
+	open func(run diskkeep.RunInfo) (keepSink, error) // opens the capture tree of one run (diskkeep.Request.Open)
+	dir  string                                       // the capture directory, for messages
+}
+
+// replayKept is replay with the disk capture of keep (nil = off).
+func replayKept(t TB, s Scenario, file string, keep *keepRequest) {
+	t.Helper()
+	st, ok := replayStatus(t, s, file, keep)
 	if !ok {
 		return
 	}
@@ -1088,58 +1166,45 @@ func replay(t TB, s Scenario, file string) {
 	}
 }
 
-func replayStatus(t TB, s Scenario, file string) (ReplayStatus, bool) {
+// replayStatus replays file and returns the outcome; ok is false when the trace
+// is of another scenario (skipped). With keep set, the request is opened after
+// the trace is loaded (a skipped scenario makes no DIR) and before the run,
+// whose power losses and end go to the tree, and the tree is closed after the
+// run with whether it reproduced the recorded body (keepEnd): a tree that
+// failed or a run that differs has no MANIFEST.json.
+func replayStatus(t TB, s Scenario, file string, keep *keepRequest) (ReplayStatus, bool) {
 	t.Helper()
-	if !exists(file) && !filepath.IsAbs(file) {
-		// go test runs in the package directory; a relative path is also
-		// tried against the module root (where mangosim-out lives).
-		if alt := filepath.Join(moduleRoot(), file); exists(alt) {
-			file = alt
-		}
-	}
-	raw, err := os.ReadFile(file)
-	var hdr host.Header
-	var body []byte
-	if err == nil {
-		hdr, body, err = host.ReadTraceFile(raw, host.TraceForRerun) // a replay runs the seed: a trace of another stream layout is refused
-	}
+	l, err := loadTrace(t, s, file, "replay", "MANGOSIM_REPLAY")
 	if err != nil {
-		t.Errorf("mangosim: replay REFUSED: MANGOSIM_REPLAY=%s: %v", file, err)
+		t.Errorf("%v", err)
 		return ReplayRefused, true
 	}
-	if hdr.Target != "sim:"+s.name() {
-		t.Logf("mangosim: skipping scenario %q: MANGOSIM_REPLAY trace is from %q", s.name(), hdr.Target)
+	if l == nil {
 		return 0, false
 	}
-	wasm, err := Build(s.Guest)
-	if err != nil {
-		t.Errorf("mangosim: replay REFUSED (could not run): %v", err)
-		return ReplayRefused, true
-	}
-	// Loaded once: the replay's one hash of the module (host.ModuleHashes).
-	mod := host.Load(wasm)
-	cd := s.config(hdr.Seed).Disk // the scenario's own model: a recorded one that differs is refused (Diff)
-	cur := host.NewModuleHeader(mod, hdr.Seed, nil, disk.Model{FS: cd.FS, FsyncErr: cd.FsyncErr})
-	hard, soft := hdr.DiffSplit(cur)
-	if host.StrictHost() {
-		hard = append(hard, soft...)
-	}
-	if len(hard) > 0 {
-		t.Errorf("mangosim: replay REFUSED: refusing to replay %s (seed %d): the build differs from the one that wrote it\n  %s", file, hdr.Seed, strings.Join(hard, "\n  "))
-		return ReplayRefused, true
-	}
-	hostChange := ""
-	if !host.StrictHost() {
-		if hostChange = hdr.HostChange(cur); hostChange != "" {
-			t.Logf("mangosim: %s", host.ReplayHostWarning(file, hostChange))
+	file, hdr, body, mod, hostChange := l.file, l.hdr, l.body, l.mod, l.hostChange
+	cfg := s.config(hdr.Seed)
+	var sink keepSink
+	if keep != nil {
+		sk, err := keep.open(diskkeep.RunInfo{Target: hdr.Target, Seed: hdr.Seed})
+		if err != nil {
+			t.Errorf("mangosim: replay REFUSED (%s): %v", keepEnv, err)
+			return ReplayRefused, true
 		}
+		sink = sk
+		cfg.DiskTap = host.TapFor(sk)
 	}
-	r, viol, inc, err := s.runOne(mod, hdr.Seed)
+	r, viol, inc, err := s.runCfg(mod, cfg)
 	if err != nil {
+		keepEnd(t, keep, sink, "", false)
 		t.Errorf("mangosim: replay REFUSED (could not run): seed %d errored: %v", hdr.Seed, err)
 		return ReplayRefused, true
 	}
-	if string(r.Trace) != string(body) {
+	reproduced := string(r.Trace) == string(body)
+	if !keepEnd(t, keep, sink, r.TraceHash, reproduced) && reproduced {
+		return ReplayRefused, true
+	}
+	if !reproduced {
 		if hostChange != "" {
 			t.Errorf("mangosim: %s (seed %d, trace sha256 %s, file says %s)", host.ReplayHostDiffers(file, hostChange), hdr.Seed, r.TraceHash, hdr.TraceSHA256)
 			return ReplayDiffers, true
@@ -1164,6 +1229,100 @@ func replayStatus(t TB, s Scenario, file string) (ReplayStatus, bool) {
 	}
 	t.Logf("mangosim: no check fires on seed %d", hdr.Seed)
 	return ReplayClean, true
+}
+
+// keepSink is the open capture tree of a replay (a *diskkeep.Sink): the
+// host's two capture points and Close. replayStatus holds it through this
+// interface (B1), so sim never depends on the sink's write state.
+type keepSink interface {
+	host.DiskSink
+	Close(traceSHA256 string, reproduced bool) (diskkeep.Summary, error)
+}
+
+// keepEnd ends the tree of a replay opened with sink (a no-op without keep)
+// and reports whether it is whole. A tree that failed, or a run that is not the
+// recorded one, is told on t and has no MANIFEST.json. The caller's status is
+// the replay's own, except that a reproduced run with a failed tree is refused
+// (the caller reads false), so a replay never claims a capture it did not make.
+func keepEnd(t TB, keep *keepRequest, sink keepSink, traceSHA256 string, reproduced bool) bool {
+	if sink == nil {
+		return true
+	}
+	t.Helper()
+	if _, err := sink.Close(traceSHA256, reproduced); err != nil {
+		t.Errorf("mangosim: %s: %v; the tree in %s is incomplete (no MANIFEST.json)", keepEnv, err, keep.dir)
+		return false
+	}
+	return true
+}
+
+// loaded is a recorded trace of a scenario, read and checked for a re-run
+// (loadTrace).
+type loaded struct {
+	file       string       // the trace file, resolved against the module root when relative
+	hdr        host.Header  // the trace's header
+	body       []byte       // the trace body the header's hash covers
+	mod        *host.Module // the scenario's guest, built and loaded once
+	hostChange string       // the host change the header shows (host.Header.HostChange); "" = none
+}
+
+// loadTrace reads file and checks it for a re-run of s, the checks every
+// re-run of a recorded trace makes (a replay, a shrink): the header and the
+// body's hash, the target, the guest build, and the build identity in the
+// header's hard fields (all of them under MANGOSIM_STRICT_HOST). kind names
+// the re-run and env the variable that gave file, in the messages. A trace of
+// another scenario is logged and returns nil, nil; a refusal returns its
+// message as the error, which the caller reports.
+func loadTrace(t TB, s Scenario, file, kind, env string) (*loaded, error) {
+	t.Helper()
+	file = resolveFile(file)
+	raw, err := os.ReadFile(file)
+	var hdr host.Header
+	var body []byte
+	if err == nil {
+		hdr, body, err = host.ReadTraceFile(raw, host.TraceForRerun) // a re-run runs the seed: a trace of another stream layout is refused
+	}
+	if err != nil {
+		return nil, fmt.Errorf("mangosim: %s REFUSED: %s=%s: %v", kind, env, file, err)
+	}
+	if hdr.Target != "sim:"+s.name() {
+		t.Logf("mangosim: skipping scenario %q: %s trace is from %q", s.name(), env, hdr.Target)
+		return nil, nil
+	}
+	wasm, err := Build(s.Guest)
+	if err != nil {
+		return nil, fmt.Errorf("mangosim: %s REFUSED (could not run): %v", kind, err)
+	}
+	// Loaded once: the re-run's one hash of the module (host.ModuleHashes).
+	mod := host.Load(wasm)
+	cd := s.config(hdr.Seed).Disk // the scenario's own model: a recorded one that differs is refused (Diff)
+	cur := host.NewModuleHeader(mod, hdr.Seed, nil, disk.Model{FS: cd.FS, FsyncErr: cd.FsyncErr})
+	hard, soft := hdr.DiffSplit(cur)
+	if host.StrictHost() {
+		hard = append(hard, soft...)
+	}
+	if len(hard) > 0 {
+		return nil, fmt.Errorf("mangosim: %s REFUSED: refusing to %s %s (seed %d): the build differs from the one that wrote it\n  %s", kind, kind, file, hdr.Seed, strings.Join(hard, "\n  "))
+	}
+	l := &loaded{file: file, hdr: hdr, body: body, mod: mod}
+	if !host.StrictHost() {
+		if l.hostChange = hdr.HostChange(cur); l.hostChange != "" {
+			t.Logf("mangosim: %s", host.ReplayHostWarning(file, l.hostChange))
+		}
+	}
+	return l, nil
+}
+
+// resolveFile is file, or when it does not exist and is relative, the same
+// path under the module root when that exists: go test runs in the package
+// directory, and mangosim-out lives at the module root.
+func resolveFile(file string) string {
+	if !exists(file) && !filepath.IsAbs(file) {
+		if alt := filepath.Join(moduleRoot(), file); exists(alt) {
+			return alt
+		}
+	}
+	return file
 }
 
 // ---- shard target ----
@@ -1287,7 +1446,7 @@ func (t *runTarget) replayCmd(seed uint64) string {
 
 // faultsJSONNote is the "note" of every faults.json a sim sweep writes: what
 // the file holds, in a reader's words and with no internal code name.
-const faultsJSONNote = "the options that generate the faults plus the plan lines the host traced; this file is a record, not a replayable fault plan (mangosim shrink refuses it)"
+const faultsJSONNote = "the options that generate the faults plus the plan lines the host traced; this file is a record, not a replayable fault plan (shrink the failing run with mangosim shrink -sim on the trace.txt beside it)"
 
 func (t *runTarget) Artifacts(seed uint64, o *shard.Outcome) map[string][]byte {
 	cmd := t.replayCmd(seed)
@@ -1312,6 +1471,9 @@ func (t *runTarget) Artifacts(seed uint64, o *shard.Outcome) map[string][]byte {
 	}
 	report := fmt.Sprintf("scenario %s seed %d\n%s\n\nreplay: %s\nview:   mangosim view %s\n",
 		t.s.name(), seed, text, cmd, tr)
+	if cmd != "" && len(o.Violations) > 0 {
+		report += "shrink: " + shrinkLine(tr) + "\n"
+	}
 	return map[string][]byte{
 		"trace.txt":   h.Marshal(o.Trace),
 		"faults.json": append(j, '\n'),

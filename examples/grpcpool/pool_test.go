@@ -85,7 +85,7 @@ func TestPoolPlantedBugIsCaught(t *testing.T) {
 //
 //	MANGOSIM_DEMO_BUG=1 mangosim test ./examples/grpcpool -seeds 1:40
 func TestPoolDemoBug(t *testing.T) {
-	if os.Getenv("MANGOSIM_DEMO_BUG") == "" && os.Getenv("MANGOSIM_REPLAY") == "" {
+	if os.Getenv("MANGOSIM_DEMO_BUG") == "" && os.Getenv("MANGOSIM_REPLAY") == "" && os.Getenv("MANGOSIM_PLAN") == "" && os.Getenv("MANGOSIM_SHRINK") == "" {
 		t.Skip("set MANGOSIM_DEMO_BUG=1 to run the buggy build as a failing test")
 	}
 	sim.Run(t, scenario(false))

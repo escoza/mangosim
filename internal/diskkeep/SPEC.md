@@ -33,7 +33,14 @@ Guest names live only below a capture directory, so none can collide with
 - `Request`: a parsed setting, built only by `Parse(dir, maxMB, origin)`;
   `nil` is off. `Check` applies the DIR rules before any run; `Open(RunInfo)`
   creates DIR and returns a `*Sink`, once per request; `Used` reports whether
-  `Open` succeeded (a nil request is used).
+  `Open` succeeded (a nil request is used). `Origin` (the setting's name as
+  typed) and `Dir` (the absolute DIR) are for a caller's own messages; both are
+  `""` for a nil request. A caller whose replay runs in a child process (a
+  `sim:` trace's `go test`) does not `Open`: it `Check`s, calls `Delegate`
+  (which marks the request used), hands the child `Dir` and `MaxMiB`, and
+  after the child calls `ReadSummary(RunInfo, traceSHA256)`, which refuses a
+  missing or malformed `MANIFEST.json`, an unknown format, and one of another
+  target, seed or trace hash.
 - `Sink`: `PowerLoss`, `End` and `ErrorLine` take captures; `Close(traceSHA256,
   reproduced) (Summary, error)` ends the tree. The first failure is sticky.
 - `Tree`: `Walk(fn func(path []string, dir bool, data []byte) error) error`;
@@ -120,6 +127,7 @@ row. Its input is the walks the host hands it.
 
 ## Covers
 
-`Request`, `Parse`, `Check`, `Open`, `Used`, `RunInfo`, `Tree`, `Sink`,
+`Request`, `Parse`, `Check`, `Open`, `Used`, `Origin`, `Dir`, `MaxMiB`,
+`Delegate`, `ReadSummary`, `countCaptures`, `RunInfo`, `Tree`, `Sink`,
 `PowerLoss`, `End`, `ErrorLine`, `ErrorMark`, `HiddenMark`, `Close`,
 `Summary`, `checkName`, `charge`, `writeTree`, `entryCost`.

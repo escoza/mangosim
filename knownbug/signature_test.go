@@ -107,9 +107,11 @@ func TestConsequenceCheck(t *testing.T) {
 // judge PR deletes its own entry; TestJudgesCallKnownbug fails on a stale
 // one.
 var judgePending = map[string]string{
+	"badger": "PR G wires mangosim sweep (targets/raft/target.go), whose family target badger judges the badger guest under its own name",
 	"nats":   "PR F wires natsim (adapters/nats/cmd/natsim/main.go)",
 	"pebble": "PR D wires the pebble target (targets/pebble/target.go)",
 	"raft":   "PR G wires mangosim sweep (targets/raft/target.go)",
+	"rosedb": "PR G wires mangosim sweep (targets/raft/target.go), whose family target rosedb judges the rosedb guest under its own name",
 }
 
 // driverJudged maps each target whose judge is the shared driver to the

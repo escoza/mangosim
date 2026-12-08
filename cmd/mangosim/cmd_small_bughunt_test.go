@@ -202,6 +202,14 @@ func TestTestCmdHostEnvAfterMangosimEnv(t *testing.T) {
 }
 
 func TestHostTestEnv(t *testing.T) {
+	// mangosimFlags is what `mangosim env` puts in GOFLAGS in a shell with no
+	// GOFLAGS of its own: its -modfile, -overlay and -mod=mod (envGoflags), then
+	// -trimpath. It exports the same value as MANGOSIM_ENV_GOFLAGS, exports
+	// MANGOSIM_ENV_USER_GOFLAGS empty, and exports MANGOSIM_ENV_GOMOD naming the
+	// module the modfile is for. Without a user GOFLAGS nothing overrides a
+	// leaked entry, so the output must carry none of it.
+	const cacheDir = "/c/mangosim/compat-0be0a3a1f9c2"
+	mangosimFlags := "-modfile=" + cacheDir + "/mangosim.mod -overlay=" + cacheDir + "/overlay.json -mod=mod -trimpath"
 	for _, c := range []struct {
 		name string
 		in   []string
@@ -214,9 +222,14 @@ func TestHostTestEnv(t *testing.T) {
 			[]string{"MANGOSIM_ENV_USER_GOFLAGS=-v", "MANGOSIM_ENV_GOFLAGS=-v -trimpath", "GOFLAGS=-v"}},
 		{"mangosim flags only", []string{"GOFLAGS=-trimpath", "MANGOSIM_ENV_GOFLAGS=-trimpath"}, []string{"MANGOSIM_ENV_GOFLAGS=-trimpath"}},
 		{"last GOFLAGS wins", []string{"GOFLAGS=-a", "GOFLAGS=-v"}, []string{"GOFLAGS=-v"}},
+		{"mangosim env no user GOFLAGS", []string{"A=1", "GOOS=wasip1", "GOARCH=wasm", "MANGOSIM_ENV_USER_GOFLAGS=",
+			"MANGOSIM_ENV_GOFLAGS=" + mangosimFlags, "MANGOSIM_ENV_GOMOD=/src/gosim2/go.mod", "GOFLAGS=" + mangosimFlags},
+			[]string{"A=1", "MANGOSIM_ENV_USER_GOFLAGS=", "MANGOSIM_ENV_GOFLAGS=" + mangosimFlags, "MANGOSIM_ENV_GOMOD=/src/gosim2/go.mod"}},
 	} {
-		if got := hostTestEnv(c.in); fmt.Sprint(got) != fmt.Sprint(c.want) {
-			t.Errorf("%s: hostTestEnv(%q) = %q, want %q", c.name, c.in, got, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			if got := hostTestEnv(c.in); fmt.Sprint(got) != fmt.Sprint(c.want) {
+				t.Errorf("hostTestEnv(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
 	}
 }

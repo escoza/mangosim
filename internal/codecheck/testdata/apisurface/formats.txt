@@ -30,6 +30,7 @@ Plan.Target json="target" type=string omitempty
 Plan.Seed json="seed" type=uint64
 Plan.Args json="args" type=[]string omitempty
 Plan.Gen json="generator" type=*PlanGen omitempty
+Plan.Lifted json="lifted" type=bool omitempty
 Plan.Derived json="derived" type=bool omitempty
 Plan.Note json="note" type=string omitempty
 Plan.Faults json="faults" type=[]FaultEvent
@@ -38,6 +39,7 @@ Plan.Supervisor json="supervisor" type=*SupervisorSpec omitempty
 ForkInfo.Base json="base" type=uint64
 ForkInfo.At json="at" type=string
 ForkInfo.Seed json="seed" type=uint64
+ForkInfo.Point json="point" type=string omitempty
 SwarmChoice.Modes json="modes" type=[]string omitempty
 SwarmChoice.EIO json="eio" type=float64 omitempty
 SwarmChoice.ENOSPC json="enospc" type=float64 omitempty

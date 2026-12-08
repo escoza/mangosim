@@ -30,6 +30,9 @@ const (
 	FmtConnFIN                  = "conn=%d FIN to %s"
 	FmtConnLOSTReset            = "conn=%d LOST %dB n%d->n%d (reset after %v)"
 	FmtConnLostToPartition      = "conn=%d %s lost to partition (tick %d)"
+	FmtConnProbeClose           = "conn=%d probe close (%s)"
+	FmtConnProbeDiscard         = "conn=%d probe discard %dB (further data discarded silently)"
+	FmtConnProbeOpen            = "conn=%d probe open to %s syn@%v"
 	FmtConnRESETFault           = "conn=%d RESET fault"
 	FmtConnRSTTo                = "conn=%d RST to %s"
 	FmtConnRefusedAtArrival     = "conn=%d refused at arrival"
@@ -42,6 +45,14 @@ const (
 	FmtConnSYNPoweredOffLost    = "conn=%d SYN to powered-off %s lost (send %d)"
 	FmtConnSYNRetxStopped       = "conn=%d SYN retransmit stopped: %s %s"
 	FmtConnTimeout              = "conn=%d %s timeout at %s"
+	FmtCrashScopeArmed          = "crash scope: armed dir=%s mode=%v"
+	FmtCrashScopeClosed         = "crash scope: closed dir=%s with no crash: %s"
+	FmtCrashScopeEndRefused     = "crash scope: end refused: the open scope is on %s's disk"
+	FmtCrashScopeGraftFailed    = "crash scope: graft of %s failed: %s"
+	FmtCrashScopeNoCrash        = "crash scope: no crash (%d disk ops in scope)"
+	FmtCrashScopePowerLoss      = "crash scope: power loss after disk op %d of %d"
+	FmtCrashScopeRefused        = "crash scope: refused dir=%s: %s"
+	FmtCrashScopeSurvive        = "crash scope: %d files, %d bytes survive in %s"
 	FmtCrossFile                = "CROSS-FILE %s"
 	FmtDialConn                 = "dial %s conn=%d fd=%d syn@%v"
 	FmtDialRefused              = "dial %s refused"
@@ -186,6 +197,9 @@ var Kinds = []HostKind{
 	{Name: "ConnFIN", Format: FmtConnFIN, Doc: "The host delivers a connection's FIN to the peer socket."},
 	{Name: "ConnLOSTReset", Format: FmtConnLOSTReset, Doc: "A segment is lost for good and the host resets the connection after the RTO."},
 	{Name: "ConnLostToPartition", Format: FmtConnLostToPartition, Doc: "A connection's probe or retransmit is lost to a partition at its tick."},
+	{Name: "ConnProbeClose", Format: FmtConnProbeClose, Doc: "A silent-prober connection closes or ends for the reason it names."},
+	{Name: "ConnProbeDiscard", Format: FmtConnProbeDiscard, Doc: "The host discards the first data written to a silent-prober connection and drops later writes silently."},
+	{Name: "ConnProbeOpen", Format: FmtConnProbeOpen, Doc: "The host opens a silent-prober TCP connection to a listening socket."},
 	{Name: "ConnRESETFault", Format: FmtConnRESETFault, Doc: "The host injects a reset fault on a connection."},
 	{Name: "ConnRSTTo", Format: FmtConnRSTTo, Doc: "The host delivers a RST to a socket."},
 	{Name: "ConnRefusedAtArrival", Format: FmtConnRefusedAtArrival, Doc: "A SYN arrives where no connection can be accepted and the host refuses it."},
@@ -198,6 +212,14 @@ var Kinds = []HostKind{
 	{Name: "ConnSYNPoweredOffLost", Format: FmtConnSYNPoweredOffLost, Doc: "A send of a SYN reaches a powered-off host and is lost."},
 	{Name: "ConnSYNRetxStopped", Format: FmtConnSYNRetxStopped, Doc: "The host stops a SYN's retransmits for the reason it names."},
 	{Name: "ConnTimeout", Format: FmtConnTimeout, Doc: "A connection's keepalive, retransmit or SYN timer gives up."},
+	{Name: "CrashScopeArmed", Format: FmtCrashScopeArmed, Doc: "A guest's crash/recover helper opens a crash scope on a directory."},
+	{Name: "CrashScopeClosed", Format: FmtCrashScopeClosed, Doc: "The end of the process that opened a crash scope (its exit, a kill, a signal, or a power loss) closes the scope with no crash."},
+	{Name: "CrashScopeEndRefused", Format: FmtCrashScopeEndRefused, Doc: "A node ends a crash scope another disk's node opened, and the scope stays open."},
+	{Name: "CrashScopeGraftFailed", Format: FmtCrashScopeGraftFailed, Doc: "The host could not replace a crash scope's directory with the crashed image's."},
+	{Name: "CrashScopeNoCrash", Format: FmtCrashScopeNoCrash, Doc: "A crash scope ends with no crash point chosen and the directory stays as it is."},
+	{Name: "CrashScopePowerLoss", Format: FmtCrashScopePowerLoss, Doc: "A crash scope ends and its image, taken after the chosen disk op, loses power."},
+	{Name: "CrashScopeRefused", Format: FmtCrashScopeRefused, Doc: "The host refuses to open a crash scope and says why."},
+	{Name: "CrashScopeSurvive", Format: FmtCrashScopeSurvive, Doc: "The host replaces a crash scope's directory with what survived the power loss."},
 	{Name: "CrossFile", Format: FmtCrossFile, Doc: "The host reports a cross-file fault's armed pairing or refuses one."},
 	{Name: "DialConn", Format: FmtDialConn, Doc: "The host connects a guest's dial and hands it the connection's file descriptor."},
 	{Name: "DialRefused", Format: FmtDialRefused, Doc: "The host refuses a guest's dial to an address no node listens on."},

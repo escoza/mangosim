@@ -131,7 +131,7 @@ func preflipExecDrive(t *testing.T, name, dir string) (*execRun, *host.Result, o
 	x := preflipExecRun(t, name, dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	r, oc := x.run(ctx, x.h.Plan)
+	r, oc := x.run(ctx, x.crash, x.h.Plan)
 	if r == nil {
 		t.Fatalf("execRun.run of the fixture returned no result (class %s)", oc.Class)
 	}
@@ -218,7 +218,7 @@ func TestPreflipReplayRaft(t *testing.T) {
 	}
 	var so, se bytes.Buffer
 	file := filepath.Join("testdata", "preflip", name)
-	rc, _ := replayFileRelax(file, wasmPath, nightlyCache(), false, false, &so, &se)
+	rc, _ := replayFileRelax(file, wasmPath, nightlyCache(), false, false, nil, &so, &se)
 	wantNoAckedOpReplay(t, "mangosim replay of the fixture", rc, &so, &se, "trace identical to "+file)
 	if !strings.Contains(so.String(), "trace identical to "+file) || strings.Contains(so.String(), "DIFFERS") {
 		t.Fatalf("the replay did not reproduce the fixture:\n%s\n%s", so.String(), se.String())
@@ -259,7 +259,7 @@ func TestPreflipReplayFork(t *testing.T) {
 	wasmPath, _ := buildRaft(t)
 	var so, se bytes.Buffer
 	file := filepath.Join("testdata", "preflip", name)
-	rc, _ := replayFileRelax(file, wasmPath, nightlyCache(), false, false, &so, &se)
+	rc, _ := replayFileRelax(file, wasmPath, nightlyCache(), false, false, nil, &so, &se)
 	wantNoAckedOpReplay(t, "mangosim replay of the fork fixture", rc, &so, &se, "trace identical to "+file)
 	if !strings.Contains(so.String(), "trace identical to "+file) || strings.Contains(so.String(), "DIFFERS") {
 		t.Fatalf("the replay did not reproduce the fork fixture:\n%s\n%s", so.String(), se.String())

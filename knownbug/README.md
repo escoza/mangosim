@@ -25,6 +25,14 @@ One `Bug` per row of `bugs.json`. Field docs are on the Go types in `knownbug.go
   every text the checker can print under that class is not a pin (review 811 B1): it
   switches that checker off in every run with the root.
 
+**Target and the raft family.** A row's `target` names the sweep family the bug belongs to
+(`Targets`, `knownbug.go`). `mangosim sweep -target badger` and `-target rosedb` are the raft
+runner under their own names (`targets/raft.Families`): the same scenario and the same checks
+as `raft`, on the family's own guest, and the name the trace header, the shard directory and
+the record carry. A bug of the badger guest is therefore a row under `badger`, never under
+`raft`: a row excuses only seeds its own family's sweep judges. Until the raft path judges its
+sweeps (PR G3), no row excuses a badger or rosedb seed.
+
 The data is parsed once at the edge into a typed `Registry` (R3). Python and shell read the
 same rows through `mangosim knownbug -json`. Per-adapter checks (the class exists in the
 checker, the mask file exists, the repro args parse) are callbacks in `Checks`, because the

@@ -109,7 +109,7 @@ func kvOne(stdout io.Writer, wasm []byte, cfg host.Config, tracePath string, kvG
 // time. A host.Run error of a seed exits 2.
 func kvSweep(wasm []byte, mk func(uint64) host.Config, n, jobs int, hashes string) (*kvTally, time.Duration, error) {
 	c := mk(0)
-	warm := host.Config{RunSpec: host.RunSpec{Nodes: 1, StopAt: 1, MemPages: c.MemPages}, Harness: host.Harness{Fast: c.Fast, Compiler: c.Compiler, GuestProf: c.GuestProf}}
+	warm := host.Config{RunSpec: host.RunSpec{Crash: host.CrashOff, Nodes: 1, StopAt: 1, MemPages: c.MemPages}, Harness: host.Harness{Fast: c.Fast, Compiler: c.Compiler, GuestProf: c.GuestProf}}
 	if _, err := host.Run(wasm, warm); err != nil {
 		return nil, 0, err
 	}

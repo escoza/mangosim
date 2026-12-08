@@ -33,7 +33,7 @@ mangosim replay mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetc
 ```
 
 The trace shows the failure at virtual time 0.0485 s. Three runs of seed 91
-give the same `trace_sha256` in the trace header, `082ac3a8...5c57a`.
+give the same `trace_sha256` in the trace header, `337e2117...4e8af`.
 `91:91` runs a single seed, so that run's report says `stable-fail`, not
 `flaky`: the roll-up `flaky` needs at least one seed that passes and one that
 fails, and one seed can only ever be one of them (see

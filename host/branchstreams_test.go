@@ -45,7 +45,11 @@ var branchExempt = map[string]branchExemptEntry{
 	"swarmSchedStream": {"swarm.go:245: the sched-knob draw sits inside the same config-time SwarmDraw", "swarmSchedStream"},
 	"livenessStream":   {"liveness.go:117: checkLiveness refuses the liveness phase with a branch, and the core is drawn once at resolve time", "does not combine with a branch re-seed"},
 	"pctcpStream":      {"netsched.go:68: checkNetSched refuses Config.NetSched with a branch re-seed", "cfg.Branch != nil"},
-	"clockPhaseStream": {"clockphase.go:67: the phase is drawn once at init from a PCG local to drawClockPhase, never a Sim stream; a branch keeps the run's realtime base (TestClockPhaseSurvivesSnapshot)", "func drawClockPhase"},
+	"crashPickStream":  {"snapshot.go:233: a branch starts from a snapshot, which crashSnapshotErr refuses once a crash scope opened (the only time the stream exists)", "crashSnapshotErr"},
+	"crashImageStream": {"snapshot.go:233: a branch starts from a snapshot, which crashSnapshotErr refuses once a crash scope opened (the only time the stream exists)", "crashSnapshotErr"},
+	"crashImageAt":     {"snapshot.go:233: a branch starts from a snapshot, which crashSnapshotErr refuses once a crash scope opened (the only time an image stream exists)", "crashSnapshotErr"},
+	"netProbeStream":   {"arm.go:159: armInit refuses Config.Arm with a branch re-seed, and the prober coin draws only under Config.Arm", "Config.Arm does not support a branch re-seed"},
+	"clockPhaseStream": {"clockphase.go:71: the phase is drawn once at init from a PCG local to drawClockPhase, never a Sim stream; a branch keeps the run's realtime base (TestClockPhaseSurvivesSnapshot)", "func drawClockPhase"},
 }
 
 // branchSeedErrors checks applyBranch's re-seeds against the registry. consts

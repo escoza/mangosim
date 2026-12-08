@@ -153,6 +153,9 @@ func TestReadEIOCompanionPerturbation(t *testing.T) {
 	if got := excusedWith(r, " data file (input/output error)"); got != 1 || !r.OK() {
 		t.Fatalf("control: want ok with 1 read excuse; got %d (%s)", got, r.Summary())
 	}
+	if why := newCaveats(join(base), 1).readLost("c1-171"); why == "" {
+		t.Fatal("control: readLost leaves c1-171")
+	}
 	retag := func(sub, from, to string) []string {
 		return edit(base, func(l string) []string {
 			if strings.Contains(l, sub) {
@@ -205,8 +208,14 @@ func TestReadEIOCompanionPerturbation(t *testing.T) {
 		if got := excusedWith(r, " data file (input/output error)"); got != 0 {
 			t.Errorf("%s: want the event dropped (0 read excuses); got %d (%s)", c.name, got, r.Summary())
 		}
-		if violations(r, "ack-without-effect") != 1 || !hasViolation(r, "c1-171") {
-			t.Errorf("%s: want c1-171 back as a violation; got %v (%s)", c.name, r.Violations, r.Summary())
+		// c1-171's pub.ok (9.194 s) follows n0's power loss (9.112 s) with no
+		// start between, so with rule 5 gone rule 1's in-flight form takes
+		// it: the probe of rule 5's binding is readLost itself.
+		if why := newCaveats(join(c.ls), 1).readLost("c1-171"); why != "" {
+			t.Errorf("%s: want rule 5 to leave c1-171; readLost = %q", c.name, why)
+		}
+		if len(r.Violations) != 0 || excusedWith(r, "power loss of n0 at 9.112344625s, the first server kill since the pub.inv") != 1 {
+			t.Errorf("%s: want c1-171 excused by the in-flight form only; got %v (%s)", c.name, r.Violations, r.Summary())
 		}
 	}
 }

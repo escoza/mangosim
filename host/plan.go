@@ -46,6 +46,12 @@ type Plan struct {
 	// run of the plan draws nothing from it (planRandom); nil means no draw
 	// (a hand-written plan on a run with no random faults).
 	Gen *PlanGen `json:"generator,omitempty"`
+	// Lifted marks a plan that lists the run's legacy random partitions and
+	// kills (Net.RandPartitions, RandKills) as events too, with IDs before the
+	// generator's (LiftPlan): a run of it skips that draw, whatever the counts
+	// on the Config say. false: a run of the plan draws them, as GeneratePlan
+	// leaves them out.
+	Lifted bool `json:"lifted,omitempty"`
 	// Derived marks a plan that is not a subset of the run it came from:
 	// the shrinker merged faults or moved them in time. Note says how.
 	Derived bool         `json:"derived,omitempty"`
@@ -420,13 +426,51 @@ func (p *Plan) Validate(servers int) error {
 }
 
 // GeneratePlan materialises the seeded random faults cfg would draw, without
-// running anything: Run with cfg.Plan set to it equals Run of cfg.
+// running anything: Run with cfg.Plan set to it equals Run of cfg. The kv
+// harness's legacy draws (Net.RandPartitions, RandKills) are left out: a run
+// of the plan draws them itself. LiftPlan is the plan that lists them.
 func GeneratePlan(cfg Config) (*Plan, error) {
 	if cfg.Plan != nil {
 		return cfg.Plan.Clone(), nil
 	}
+	p, _, err := genPlan(cfg)
+	return p, err
+}
+
+// LiftPlan is GeneratePlan plus the legacy draws: the random partitions
+// (Net.RandPartitions) and kills (RandKills) planFaults draws at t=0, as
+// partition and kill events with IDs before the timed draw's, so a run of
+// the plan applies every fault in the order the seed run does, and Lifted is
+// set. A run of the plan, its JSON file read back (ParsePlan) and the
+// Config's counts left as they were, is cfg's run byte for byte:
+// planFaults skips the legacy draw under a lifted plan, and the events'
+// apply writes the lists and trace lines the draw wrote. The explicit
+// partitions and kills (Net.Partitions, Kills) stay the Config's. A cfg with
+// a Plan is refused: a lift reads a seed run's draws.
+func LiftPlan(cfg Config) (*Plan, error) {
+	if cfg.Plan != nil {
+		return nil, errors.New("host: LiftPlan: Config.Plan is set; a lift reads a seed run's draws, so Plan stays nil")
+	}
+	p, legacy, err := genPlan(cfg)
+	if err != nil {
+		return nil, err
+	}
+	for i := range p.Faults {
+		p.Faults[i].ID += len(legacy)
+	}
+	p.Faults = append(legacy, p.Faults...)
+	p.Lifted = true
+	p.Sort()
+	return p, nil
+}
+
+// genPlan is the body GeneratePlan and LiftPlan share: the plan of the timed
+// draw (sorted by time), and the legacy draws it was made after, which
+// planFaults makes first, as a run does. The checks run before any draw:
+// planFaults would panic where checkFaults refuses (RandKills on one server).
+func genPlan(cfg Config) (*Plan, []FaultEvent, error) {
 	if cfg.Branch != nil && !cfg.Branch.Keep {
-		return nil, errors.New("fault plans do not support a branch re-seed (-branch)")
+		return nil, nil, errors.New("fault plans do not support a branch re-seed (-branch)")
 	}
 	if cfg.Nodes == 0 {
 		cfg.Nodes = 3
@@ -435,7 +479,7 @@ func GeneratePlan(cfg Config) (*Plan, error) {
 		cfg.Servers = cfg.Nodes
 	}
 	if err := cfg.checkFaults(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	s := &Sim{cfg: cfg, pcg: map[*rand.Rand]*rand.PCG{}}
 	s.initStreams()
@@ -448,7 +492,25 @@ func GeneratePlan(cfg Config) (*Plan, error) {
 	p.Liveness = ResolveLiveness(cfg) // the core pinned, so the plan replays without the draw
 	p.Supervisor = ResolveSupervisor(cfg)
 	p.Sort()
-	return p, nil
+	return p, legacyEvents(s, len(cfg.Net.Partitions), len(cfg.Kills)), nil
+}
+
+// legacyEvents is the legacy draws planFaults made on s, as plan events with
+// IDs from 0 in draw order: the random partitions, s.parts past its first
+// parts (the explicit ones), then the random kills, s.cfg.Kills past its
+// first kills (the explicit ones). Each holds what its faultKinds row's
+// apply reads (a partition on its side for its window; a kill whose Dur is
+// its restart delay), so applying the events writes the list entries and the
+// trace lines the draw wrote.
+func legacyEvents(s *Sim, parts, kills int) []FaultEvent {
+	var evs []FaultEvent
+	for _, p := range s.parts[parts:] {
+		evs = append(evs, FaultEvent{ID: len(evs), At: Dur(p.From), Kind: FPartition, Nodes: p.Side, Dur: Dur(p.To - p.From)})
+	}
+	for _, k := range s.cfg.Kills[kills:] {
+		evs = append(evs, FaultEvent{ID: len(evs), At: Dur(k.At), Kind: FKill, Nodes: []int{k.Node}, Dur: Dur(k.RestartAt - k.At)})
+	}
+	return evs
 }
 
 // planGen resolves the seeded draw for the current virtual time; false if
@@ -575,12 +637,14 @@ func (s *Sim) applyFaults(evs []FaultEvent) {
 // picks: the op faults (IsOpFault) and the disk pick. Anything else is
 // unknown.
 func validateOpFault(e FaultEvent, bad func(string, ...any)) {
-	switch e.Kind {
-	case FDiskEIO, FDiskENOSPC, FNetDrop, FNetReset, FNetLoss, FUDPLoss, FUDPReorder, FUDPDup, FSYNDrop, FFINDrop:
+	switch r := opRow(e.Kind); {
+	case r != nil && r.check != nil:
+		r.check(e, bad)
+	case r != nil:
 		if e.Op < 0 {
 			bad("negative op index")
 		}
-	case FDiskPick:
+	case e.Kind == FDiskPick:
 		if len(e.Nodes) != 1 {
 			bad("want exactly one node, have %v", e.Nodes)
 		}
@@ -642,21 +706,12 @@ func (e FaultEvent) String() string {
 }
 
 // describeOp renders the arm kinds the seeded draw never picks: the op
-// faults and the disk pick.
+// faults (their opKinds row's noun) and the disk pick.
 func (e FaultEvent) describeOp(b *strings.Builder) {
-	switch e.Kind {
-	case FDiskEIO, FDiskENOSPC:
-		fmt.Fprintf(b, " %s disk op #%d", e.nodeStr(), e.Op)
-	case FDiskPick:
+	if r := opRow(e.Kind); r != nil {
+		fmt.Fprintf(b, " %s %s #%d", e.nodeStr(), r.noun, e.Op)
+	} else if e.Kind == FDiskPick {
 		fmt.Fprintf(b, " %s disk op #%d (since boot) returns %s", e.nodeStr(), e.Op, e.Path)
-	case FNetDrop, FNetReset, FNetLoss:
-		fmt.Fprintf(b, " %s segment #%d", e.nodeStr(), e.Op)
-	case FUDPLoss, FUDPReorder, FUDPDup:
-		fmt.Fprintf(b, " %s datagram #%d", e.nodeStr(), e.Op)
-	case FSYNDrop:
-		fmt.Fprintf(b, " %s SYN #%d", e.nodeStr(), e.Op)
-	case FFINDrop:
-		fmt.Fprintf(b, " %s FIN #%d", e.nodeStr(), e.Op)
 	}
 }
 

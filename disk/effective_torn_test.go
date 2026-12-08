@@ -24,8 +24,8 @@ func TestEffectiveTornProfile(t *testing.T) {
 	for p := TornProfileMode(0); !strings.HasPrefix(p.String(), "TornProfileMode("); p++ {
 		profiles = append(profiles, p)
 	}
-	if len(profiles) != 3 {
-		t.Fatalf("torn profiles %v, want posix, ordered and writeback", profiles)
+	if len(profiles) != 4 {
+		t.Fatalf("torn profiles %v, want posix, ordered, writeback and ordered512", profiles)
 	}
 	cells := 0
 	for fs := range FSProfile(len(fsProfiles)) {

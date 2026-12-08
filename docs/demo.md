@@ -18,23 +18,23 @@ MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:50 -j 2 || test 
 
 ```
 ...
-  httpretry-buggy          50 seeds 1:50  25 violating  0 inconclusive  0 errored  4.7s
+  httpretry-buggy          50 seeds 1:50  22 violating  0 inconclusive  0 errored  2.5s
     ...
-    seed 4: at-most-once: effect "c1-pay-2" applied 3 times (n0.0@457.973037ms, n0.0@463.317322ms, n0.0@466.707743ms)
+    seed 4: at-most-once: effect "c2-pay-1" applied 2 times (n0.0@461.117268ms, n0.0@463.161012ms)
       replay: cd /home/you/mangosim && MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/4/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
       view:   mangosim view mangosim-out/httpretry-buggy/fail/4/trace.txt
     ...
-  httpretry-fixed          50 seeds 1:50  0 violating  0 inconclusive  0 errored  3.4s
+  httpretry-fixed          50 seeds 1:50  0 violating  0 inconclusive  0 errored  2.0s
 ```
 
-25 of the 50 seeds charged a payment more than once; the fixed version of the service, run on the same seeds, reported no violation. That is no proof it is correct: the planted bug found on the same seeds is what shows the check can fire here, and for your own service only a planted-bug canary on the same options shows that. Seed 4 charged the payment `c1-pay-2` three times. The trace is plain text, one line per event; the server's three charges are in it:
+22 of the 50 seeds charged a payment more than once; the fixed version of the service, run on the same seeds, reported no violation. That is no proof it is correct: the planted bug found on the same seeds is what shows the check can fire here, and for your own service only a planted-bug canary on the same options shows that. Seed 4 charged the payment `c2-pay-1` twice. The trace is plain text, one line per event; the server's two charges are in it:
 
 ```sh doccheck
-grep -c "EV effect id=c1-pay-2" mangosim-out/httpretry-buggy/fail/4/trace.txt
+grep -c "EV effect id=c2-pay-1" mangosim-out/httpretry-buggy/fail/4/trace.txt
 ```
 
 ```
-3
+2
 ```
 
 Replay seed 4 from its trace:
@@ -45,16 +45,16 @@ mangosim replay mangosim-out/httpretry-buggy/fail/4/trace.txt || test $? -eq 1
 
 ```
 mangosim: in /home/you/mangosim: MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/4/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
---- FAIL: TestIdempotencyDemoBug (0.77s)
-    httpretry_test.go:141: mangosim: replay of seed 4 reproduces /home/you/mangosim/mangosim-out/httpretry-buggy/fail/4/trace.txt exactly (trace sha256 0747aa8a5ee202ea56f9a2fbcbbddda1fe96eb06e82fd1c5ca9eefe18fdb55b3, 210 lines)
+--- FAIL: TestIdempotencyDemoBug (0.67s)
+    httpretry_test.go:141: mangosim: replay of seed 4 reproduces /home/you/mangosim/mangosim-out/httpretry-buggy/fail/4/trace.txt exactly (trace sha256 b6c9f7b42ca2238c307419934c36ff2582bbcadb96f472b66b1be49629c740e4, 212 lines)
     ...
 FAIL
-FAIL	go.escoza.com/mangosim/examples/httpretry	0.777s
+FAIL	go.escoza.com/mangosim/examples/httpretry	0.671s
 FAIL
 mangosim replay: identical-violating (exit 1)
 ```
 
-The replay ran seed 4 again and got the same trace, byte for byte, and the same three charges. Why it happens (a partition, then three copies of one request arriving within 9 ms) is walked through in the [quickstart](quickstart.md#3-find-the-bug).
+The replay ran seed 4 again and got the same trace, byte for byte, and the same two charges. Why it happens (a partition, then two copies of one request arriving 2 ms apart) is walked through in the [quickstart](quickstart.md#3-find-the-bug).
 
 ## Act 2: a flaky test, pinned to a seed
 
@@ -95,7 +95,7 @@ mangosim replay mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetc
 ```
 
 ```
-mangosim replay: exec:TestFetch seed 91: identical trace 082ac3a89eca208368db1a5e71fe9ce17eed50c3b2dafb44c7b5d5d9dd65c57a; class fail
+mangosim replay: exec:TestFetch seed 91: identical trace 337e211766bd2d20fcf17e43a2fefa08b2ccf690791b555063c9eb3fea34e8af; class fail
 ```
 
 "identical trace" means the re-run produced the recorded trace byte for byte; the hash is the trace's sha256. It fails again, which is the point.
@@ -118,7 +118,7 @@ mangosim replay -wasm mangosim-out/from-a/test-*.wasm mangosim-out/from-a/TestFe
 ```
 
 ```
-mangosim replay: exec:TestFetch seed 91: identical trace 082ac3a89eca208368db1a5e71fe9ce17eed50c3b2dafb44c7b5d5d9dd65c57a; class fail
+mangosim replay: exec:TestFetch seed 91: identical trace 337e211766bd2d20fcf17e43a2fefa08b2ccf690791b555063c9eb3fea34e8af; class fail
 ```
 
 The same hash as in act 2: the second machine ran the recorded seed and got the same trace, byte for byte. (When these docs are checked, this act runs on the same machine as act 2, from the copied files.)

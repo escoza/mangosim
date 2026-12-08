@@ -6,7 +6,7 @@ The output below is one run on Linux (amd64) with Go 1.27.3, trimmed with `...`.
 
 ## 1. Install
 
-You need Linux (amd64 or arm64) and Go 1.26 or newer ([platforms and Go versions](compatibility.md#platforms-and-go-versions)). The example in step 2 lives in the repository, so clone it first (`git clone https://github.com/escoza/mangosim`), then, in the directory of the checkout that holds `go.mod`:
+You need Linux (amd64 or arm64) or macOS, and Go 1.26 or newer. Linux amd64 and arm64 are tested; on macOS, CI passes its `test` job and steps 1 and 2 of this quickstart ([platforms and Go versions](compatibility.md#platforms-and-go-versions)). The example in step 2 lives in the repository, so clone it first (`git clone https://github.com/escoza/mangosim`), then, in the directory of the checkout that holds `go.mod`:
 
 ```sh doccheck
 go install ./cmd/mangosim
@@ -33,14 +33,14 @@ mangosim test ./examples/httpretry -seeds 1:50 -j 2
 
 ```
 mangosim: go test -count=1 -p 1 -timeout 0 ./examples/httpretry  (seeds 1:50, -j 2, out mangosim-out)
-ok  	go.escoza.com/mangosim/examples/httpretry	55.691s
+ok  	go.escoza.com/mangosim/examples/httpretry	31.902s
 mangosim: results in mangosim-out
   (violating: a check failed. inconclusive: no violation, but a check could not decide; never a pass, fails the run. errored: no verdict, e.g. a timeout)
-  httpretry-fixed          50 seeds 1:50  0 violating  0 inconclusive  0 errored  3.6s
-    seeds where each fault hit during the workload (of 50): partition 43 (held traffic 43, dropped traffic 0), message lost 0, kill 50, power loss 0, disk error 0; workload window (first to last line a guest printed) starts 0s..0s, ends 932ms..2.832s
+  httpretry-fixed          50 seeds 1:50  0 violating  0 inconclusive  0 errored  2.0s
+    seeds where each fault hit during the workload (of 50): partition 43 (held traffic 43, dropped traffic 0), message lost 0, kill 50, power loss 0, disk error 0; fired only outside the workload, not counted: held traffic 1; workload window (first to last line a guest printed) starts 0s..0s, ends 800ms..2.972s
 ```
 
-Exit code 0: 50 seeds, no violation. A seed is one number that decides every random choice in a run. The first run spends most of its time compiling; the seeds themselves took 3.6 s ([why](troubleshooting.md#the-first-run-is-slow)).
+Exit code 0: 50 seeds, no violation. A seed is one number that decides every random choice in a run. The first run spends most of its time compiling; the seeds themselves took 2.0 s ([why](troubleshooting.md#the-first-run-is-slow)).
 
 ## 3. Find the bug
 
@@ -55,19 +55,19 @@ Exit code 1. The summary at the end:
 ```
 mangosim: results in mangosim-out
   (violating: a check failed. inconclusive: no violation, but a check could not decide; never a pass, fails the run. errored: no verdict, e.g. a timeout)
-  httpretry-buggy          50 seeds 1:50  25 violating  0 inconclusive  0 errored  4.7s
-    seeds where each fault hit during the workload (of 50): partition 43 (held traffic 43, dropped traffic 0), message lost 0, kill 50, power loss 0, disk error 0; workload window (first to last line a guest printed) starts 0s..0s, ends 932ms..2.832s
-    seed 4: at-most-once: effect "c1-pay-2" applied 3 times (n0.0@457.973037ms, n0.0@463.317322ms, n0.0@466.707743ms)
+  httpretry-buggy          50 seeds 1:50  22 violating  0 inconclusive  0 errored  2.5s
+    seeds where each fault hit during the workload (of 50): partition 43 (held traffic 43, dropped traffic 0), message lost 0, kill 50, power loss 0, disk error 0; fired only outside the workload, not counted: held traffic 1; workload window (first to last line a guest printed) starts 0s..0s, ends 800ms..2.972s
+    seed 4: at-most-once: effect "c2-pay-1" applied 2 times (n0.0@461.117268ms, n0.0@463.161012ms)
       replay: cd /home/you/mangosim && MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/4/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
       view:   mangosim view mangosim-out/httpretry-buggy/fail/4/trace.txt
-    seed 5: at-most-once: effect "c2-pay-5" applied 3 times (n0.0@1.018039213s, n0.0@1.024293933s, n0.0@1.026996949s)
+    seed 6: at-most-once: effect "c1-pay-3" applied 4 times (n0.0@1.307025419s, n0.0@1.309824085s, n0.0@1.310142821s, n0.0@1.310425777s)
     ...
-    ... and 20 more under mangosim-out/httpretry-buggy/fail/
-  httpretry-fixed          50 seeds 1:50  0 violating  0 inconclusive  0 errored  3.4s
+    ... and 17 more under mangosim-out/httpretry-buggy/fail/
+  httpretry-fixed          50 seeds 1:50  0 violating  0 inconclusive  0 errored  2.0s
     ...
 ```
 
-25 seeds are **violating**: a payment was charged more than once. In seed 4 a partition cut the server off while a client was paying; the client retried, and when the partition healed three copies of the request arrived within 9 ms and the buggy handler charged all three ([the trace shows it](writing-tests.md#reading-the-results)).
+22 seeds are **violating**: a payment was charged more than once. In seed 4 a partition cut the server off while a client was paying; the client retried, and when the partition healed two copies of the request arrived 2 ms apart and the buggy handler charged both ([the trace shows it](writing-tests.md#reading-the-results)).
 
 ## 4. Replay the failing run
 
@@ -78,12 +78,12 @@ cd /home/you/mangosim && MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpret
 ```
 
 ```
---- FAIL: TestIdempotencyDemoBug (0.77s)
-    httpretry_test.go:141: mangosim: replay of seed 4 reproduces /home/you/mangosim/mangosim-out/httpretry-buggy/fail/4/trace.txt exactly (trace sha256 0747aa8a5ee202ea56f9a2fbcbbddda1fe96eb06e82fd1c5ca9eefe18fdb55b3, 210 lines)
+--- FAIL: TestIdempotencyDemoBug (0.62s)
+    httpretry_test.go:141: mangosim: replay of seed 4 reproduces /home/you/mangosim/mangosim-out/httpretry-buggy/fail/4/trace.txt exactly (trace sha256 b6c9f7b42ca2238c307419934c36ff2582bbcadb96f472b66b1be49629c740e4, 212 lines)
     httpretry_test.go:141: mangosim: replay REPRODUCED the failure: seed 4 is byte-identical to the recording and violates, as it did then (the expected outcome of replaying a failing seed; go test reports it as FAIL):
-          at-most-once: effect "c1-pay-2" applied 3 times (n0.0@457.973037ms, n0.0@463.317322ms, n0.0@466.707743ms)
+          at-most-once: effect "c2-pay-1" applied 2 times (n0.0@461.117268ms, n0.0@463.161012ms)
 FAIL
-FAIL	go.escoza.com/mangosim/examples/httpretry	0.774s
+FAIL	go.escoza.com/mangosim/examples/httpretry	0.629s
 FAIL
 ```
 
@@ -96,7 +96,7 @@ mangosim view mangosim-out/httpretry-buggy/fail/4/trace.txt
 ```
 
 ```
-wrote mangosim-out/httpretry-buggy/fail/4/trace.html (37073 bytes, 210 trace lines)
+wrote mangosim-out/httpretry-buggy/fail/4/trace.html (44224 bytes, 212 trace lines)
 ```
 
 Open `trace.html` in a browser: one lane per node, with the messages and faults between them. Your own checks are not drawn yet; see `report.txt`.

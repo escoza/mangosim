@@ -96,7 +96,7 @@ func HostConfig(seed uint64, o RaftOptions) host.Config {
 	if o.Swarm {
 		panic("sim.HostConfig: resolve a -swarm run first (scenario.Resolve with the guest)")
 	}
-	c := host.Config{RunSpec: host.RunSpec{Seed: seed, Net: host.DefaultNet(), FaultFrom: faultFrom, FaultTo: faultTo}}
+	c := host.Config{RunSpec: host.RunSpec{Crash: host.CrashOff, Seed: seed, Net: host.DefaultNet(), FaultFrom: faultFrom, FaultTo: faultTo}}
 	for _, r := range Table {
 		if r.Host != nil {
 			r.Host(o, &c)

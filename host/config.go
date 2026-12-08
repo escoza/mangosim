@@ -296,6 +296,9 @@ func (cfg Config) check() error {
 	if err := cfg.checkClockPhase(); err != nil {
 		return err
 	}
+	if err := cfg.checkEpoch(); err != nil {
+		return err
+	}
 	if err := cfg.checkForkAdjust(); err != nil {
 		return err
 	}
@@ -324,10 +327,31 @@ func (cfg Config) checkForkAdjust() error {
 	if err := cfg.checkSpinYield(); err != nil {
 		return err
 	}
+	if err := cfg.checkWallLimitCalls(); err != nil {
+		return err
+	}
 	if err := cfg.checkWatchdog(); err != nil {
 		return err
 	}
 	return cfg.checkNetSched()
+}
+
+// checkWallLimitCalls validates Config.WallLimitCalls (R22): it is a
+// modifier of Config.WallLimit, the same bound read at host calls too, so
+// it needs WallLimit > 0; and it does not go with a cancellable Config.Ctx,
+// whose compiled checks already bound the run: two bounds on one run would
+// race to stop it and blur which one did.
+func (cfg Config) checkWallLimitCalls() error {
+	if !cfg.WallLimitCalls {
+		return nil
+	}
+	if cfg.WallLimit <= 0 {
+		return errors.New("host: Config.WallLimitCalls needs Config.WallLimit > 0: it is that bound, read at host calls too")
+	}
+	if cfg.preempt() {
+		return errors.New("host: Config.WallLimitCalls does not go with a cancellable Config.Ctx: the checks Ctx compiles already bound the run")
+	}
+	return nil
 }
 
 // checkPlan validates Config.Plan against the cluster.
@@ -352,22 +376,29 @@ func (cfg Config) checkPlan() error {
 // get wrong where a parsed plan (ParsePlan) cannot: with Ops set, OpsVersion
 // is the plan's version, 1 to maxPlanVersion (0 would read a version 2 plan
 // as this host's, and replay it without the SYN and FIN drops its seed drew,
-// arm.go), and a plan older than ctlPlanVersion holds no syn-drop or
-// fin-drop event: no host that wrote such a plan could record one.
+// arm.go), and a plan holds no op kind before its opKinds row's since (a
+// plan older than ctlPlanVersion no syn-drop or fin-drop event): no host
+// that wrote such a plan could record one.
 func (cfg Config) checkArm() error {
 	a := cfg.Arm
-	if a == nil || a.Ops == nil {
+	if a == nil {
+		return nil
+	}
+	if !(a.ProbeProb >= 0 && a.ProbeProb <= 1) {
+		return fmt.Errorf("host: Config.Arm: ProbeProb %v, want 0 to 1", a.ProbeProb)
+	}
+	if a.ProbeProb > 0 && a.On == "" {
+		return fmt.Errorf("host: Config.Arm: ProbeProb %v needs Arm.On (a fault window)", a.ProbeProb)
+	}
+	if a.Ops == nil {
 		return nil
 	}
 	if a.OpsVersion < 1 || a.OpsVersion > maxPlanVersion {
 		return fmt.Errorf("host: Config.Arm: OpsVersion %d with Ops set, want the plan's version, 1 to %d", a.OpsVersion, maxPlanVersion)
 	}
-	if a.OpsVersion >= ctlPlanVersion {
-		return nil
-	}
 	for _, e := range a.Ops {
-		if e.Kind == FSYNDrop || e.Kind == FFINDrop {
-			return fmt.Errorf("host: Config.Arm: %s in a version %d plan: a plan decides SYN and FIN drops from version %d, so an older one holds no such event", e.Kind, a.OpsVersion, ctlPlanVersion)
+		if r := opRow(e.Kind); r != nil && a.OpsVersion < r.since {
+			return fmt.Errorf("host: Config.Arm: %s in a version %d plan: a plan holds %s events from version %d, so an older one holds no such event", e.Kind, a.OpsVersion, e.Kind, r.since)
 		}
 	}
 	return nil

@@ -32,7 +32,7 @@ func fixture(t *testing.T) []byte {
 func render(t *testing.T, trace []byte) string {
 	t.Helper()
 	var buf bytes.Buffer
-	if err := Render(&buf, trace, "fixture.txt"); err != nil {
+	if err := Render(&buf, trace, "fixture.txt", Recorded{}); err != nil {
 		t.Fatal(err)
 	}
 	return buf.String()
@@ -381,7 +381,7 @@ func TestSelfContained(t *testing.T) {
 	// A hostile trace must not break out of the script or the title.
 	evil := "0.000000000 n0.0  | APPEND 1 1 0 </script><script>alert(1)</script>\n"
 	var buf bytes.Buffer
-	if err := Render(&buf, []byte(evil), "<b>x</b>"); err != nil {
+	if err := Render(&buf, []byte(evil), "<b>x</b>", Recorded{}); err != nil {
 		t.Fatal(err)
 	}
 	page := buf.String()
@@ -677,7 +677,7 @@ func TestPlaceholderCollision(t *testing.T) {
 func render2(t *testing.T, trace []byte, title string) string {
 	t.Helper()
 	var buf bytes.Buffer
-	if err := Render(&buf, trace, title); err != nil {
+	if err := Render(&buf, trace, title, Recorded{}); err != nil {
 		t.Fatal(err)
 	}
 	return buf.String()

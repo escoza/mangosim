@@ -11,92 +11,74 @@ import (
 	"go.escoza.com/mangosim/knownbug"
 	"go.escoza.com/mangosim/shard"
 	"go.escoza.com/mangosim/sim"
+	"go.escoza.com/mangosim/targets/raft"
 )
 
-// TestRegistryHashFilesAndJudges pins the callers a registry target must
-// reach outside the table: its step 0 hash file (scripts/targethash/<name>.txt,
-// H1), a knownbug.Targets row whose judge is the target's own target.go, and,
-// when it has an artifactreg.Targets row, that row's Dir is targets/<name>
-// (its traces and its check package moved with it).
-func TestRegistryHashFilesAndJudges(t *testing.T) {
-	for _, tg := range All {
-		if fi, err := os.Stat("../scripts/targethash/" + tg.Name + ".txt"); err != nil || fi.Size() == 0 {
-			t.Errorf("target %q: no step 0 hash file scripts/targethash/%s.txt (%v)", tg.Name, tg.Name, err)
-		}
-		judge := ""
-		for _, k := range knownbug.Targets {
-			if k.Name == tg.Name {
-				judge = k.Judge
-			}
-		}
-		if want := "targets/" + tg.Name + "/target.go"; judge != want {
-			t.Errorf("target %q: knownbug judge %q, want %q", tg.Name, judge, want)
-		}
-		for _, a := range artifactreg.Targets {
-			if a.Name == tg.Name && a.Dir != "targets/"+tg.Name {
-				t.Errorf("target %q: artifactreg Dir %q, want targets/%s", tg.Name, a.Dir, tg.Name)
-			}
-		}
-	}
-}
-
-// TestTargetsRegistered pins the registry against the tree: every
-// targets/<name> package is one All entry named like its directory (a target
-// package forgotten in the table, or a renamed directory, fails), the table
-// is fit for the usage text, and every registered target is a knownbug
-// target family whose judge file exists (the adapters register in step 6, so
-// the reverse direction is not asserted yet).
-func TestTargetsRegistered(t *testing.T) {
-	// Every directory with a target.go has exactly one entry named like it,
-	// and every entry has such a directory.
+// realRegistry is the registry as the tree and the tables hold it: All, the
+// targets/<name>/target.go directories, and the knownbug and artifactreg
+// rows. hash and judgeFile answer yes: a test that judges the files sets its
+// own.
+func realRegistry(t *testing.T) reg {
+	t.Helper()
 	dirents, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var dirs []string
+	var pkgs []string
 	for _, e := range dirents {
 		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
 			if _, err := os.Stat(e.Name() + "/target.go"); err == nil {
-				dirs = append(dirs, e.Name())
+				pkgs = append(pkgs, e.Name())
 			}
 		}
 	}
-	slices.Sort(dirs)
-	if names := Names(); !slices.Equal(names, dirs) {
-		t.Fatalf("registry names %v, want one entry per target.go directory %v", names, dirs)
-	}
+	yes := func(string) bool { return true }
+	g := reg{rows: knownbug.Targets, arts: artifactreg.Targets, hash: yes, judgeFile: yes}
+	g.all, g.pkgs = All, pkgs
+	return g
+}
 
-	// The table is fit for the usage text: unique sorted names, and no
-	// half-filled entry.
-	got := Names()
-	if !slices.IsSorted(got) {
-		t.Errorf("Names() %v is not sorted", got)
+// TestTargetsRegistered pins the registry against the tree and the tables
+// (reg.problems on the real ones): every targets/<name> package is one All
+// entry named like its directory (a target package forgotten from the
+// table, or a renamed directory, fails), every other entry is a family of a
+// registered target (the raft runner's, targets/raft.Families, which have no
+// package of their own) and every family is registered under its own name,
+// the table is fit for the usage text, and every registered target is a
+// knownbug target family with a row of its own whose judge is its own
+// target.go (a family's: its runner's) and an artifactreg Dir that followed
+// its check package.
+func TestTargetsRegistered(t *testing.T) {
+	for _, p := range realRegistry(t).problems() {
+		t.Error(p)
 	}
-	if len(slices.Compact(slices.Clone(got))) != len(got) {
-		t.Errorf("Names() %v holds duplicates", got)
-	}
-	for _, tg := range All {
-		if tg.Name == "" || tg.Summary == "" || tg.Guest == "" || tg.WASM == "" || tg.Flags == nil || tg.Seed == nil {
-			t.Errorf("All entry %+v: Name, Summary, Guest, WASM, Flags and Seed must all be set", tg)
-		}
-	}
-
-	// Every registered target is a knownbug target family whose judge file
-	// exists (knownbug.Targets' Judge paths are relative to mangosim/).
-	for _, tg := range All {
-		var judge string
-		for _, k := range knownbug.Targets {
-			if k.Name == tg.Name {
-				judge = k.Judge
-			}
-		}
-		if judge == "" {
-			t.Errorf("target %q has no knownbug.Targets row", tg.Name)
+	for _, f := range raft.Families {
+		i := slices.IndexFunc(All, func(t sim.Target) bool { return t.Name == f.Name })
+		if i < 0 {
+			t.Errorf("raft family %q is missing from All", f.Name)
 			continue
 		}
-		if _, err := os.Stat("../" + judge); err != nil {
-			t.Errorf("target %q: knownbug judge file %s does not exist", tg.Name, judge)
+		if All[i].Family != raft.Target.Name || All[i].WASM != f.Name+".wasm" {
+			t.Errorf("All entry %q: Family %q, WASM %q; want the raft runner's family with its own wasm", f.Name, All[i].Family, All[i].WASM)
 		}
+	}
+}
+
+// TestRegistryHashFilesAndJudges pins the files a registry target must
+// reach: its step 0 hash file (scripts/targethash/<name>.txt, H1, non-empty)
+// and the judge file its knownbug row names (relative to mangosim/).
+func TestRegistryHashFilesAndJudges(t *testing.T) {
+	g := realRegistry(t)
+	g.hash = func(name string) bool {
+		fi, err := os.Stat("../scripts/targethash/" + name + ".txt")
+		return err == nil && fi.Size() > 0
+	}
+	g.judgeFile = func(path string) bool {
+		_, err := os.Stat("../" + path)
+		return err == nil
+	}
+	for _, p := range g.problems() {
+		t.Error(p)
 	}
 }
 

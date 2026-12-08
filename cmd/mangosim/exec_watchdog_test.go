@@ -6,23 +6,23 @@ package main
 // and re-armed by replay and shrink; a run the watchdog stops is never
 // "reproduced" by a replay and never chased by the shrinker. The tests are
 // load-independent (R25): the class and reason tests are unit tests on
-// classify, the one guest-driving test that needs a trip either sees it or
-// the timeout reason that names the starved step (the host guard's designed
-// answer on an oversubscribed box), and the replay/shrink test derives its
-// window from the recorded run's own wall time and skips on a box whose
-// measured cpu share — marks around the recording run, so both sides of the
-// ratio cover the same interval — is under the guard's 0.5.
+// classify, and the guest-driving tests run an infinite busy loop (TestBusy)
+// whose outcome does not race a finite spin against wall time: on any box
+// that gives the guest thread half a core within the timeout, the watchdog
+// trips (and replay and shrink see it and refuse); on an oversubscribed box,
+// the host guard's designed answer is a timeout whose reason names the
+// starved step, which TestExecWatchdogOn logs and TestExecWatchdogReplayAndShrink
+// skips with.
 
 import (
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -170,7 +170,7 @@ func TestExecWatchdogReachesHostConfig(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg := (&execPlan{o: o, comp: host.DefaultCompiler()}).hostConfig(context.Background(), 7, nil, nil, nil)
+		cfg := (&execPlan{o: o, comp: host.DefaultCompiler()}).hostConfig(context.Background(), host.CrashSeeded, 7, nil, nil, nil)
 		if cfg.Watchdog != tc.want {
 			t.Errorf("MANGOSIM_WATCHDOG=%q: the run carries host.Config.Watchdog=%v, want %v (as parsed, 0 = off)", tc.set, cfg.Watchdog, tc.want)
 		}
@@ -215,7 +215,7 @@ func TestExecWatchdogReachesShrinkHostConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Header.Exec[watchdog]=%q: %v, want %v", tc.set, err, tc.want)
 		}
-		cfg := (&execRun{h: host.Header{Seed: 7}, watchdog: wd, comp: host.DefaultCompiler()}).hostConfig(context.Background(), nil, nil)
+		cfg := (&execRun{h: host.Header{Seed: 7}, watchdog: wd, comp: host.DefaultCompiler()}).hostConfig(context.Background(), host.CrashSeeded, nil, nil)
 		if cfg.Watchdog != tc.want {
 			t.Errorf("Header.Exec[watchdog]=%q: the re-run carries host.Config.Watchdog=%v, want %v (as parsed, 0 = off)", tc.set, cfg.Watchdog, tc.want)
 		}
@@ -294,83 +294,53 @@ func TestExecWatchdogVirtualLimitUnchanged(t *testing.T) {
 	}
 }
 
-// spinWatchdogFloor is the least re-arm window TestExecWatchdogReplayAndShrink
-// accepts: under it a window would sit at clock-granularity scale (the plan
-// banned a 5ms window for exactly that, review r1 BLOCKING 2).
-const spinWatchdogFloor = 10 * time.Millisecond
-
 // TestExecWatchdogReplayAndShrink: the trace header's watchdog reaches a
-// replay's and a shrink's re-run. The recorded run is a real spinwrite.TestSpin
-// (a bounded fd_write spin that always fails, so it records a trace with a
-// fault plan); the test rewrites only the header's watchdog key through the
-// host's own header marshal — a mangosim-exec-written trace can never carry a
-// watchdog that its own run tripped, because a watchdog stop leaves no Result
-// and so no trace — with a window derived from the recorded run's own wall
-// time (a quarter of it: the spin is one step, so the same work on any box
-// this side of 4x faster still trips), and both commands then re-run the real
-// guest with the knob armed: the replay is stopped with no trace to compare
-// (exit 3, the message names the watchdog, never "reproduced"), and the
-// shrinker refuses the run as not a failure (exit 2, "nothing to shrink"), so
-// a watchdog hit is never chased. On a starved box (cpuShare over the host
-// guard's 0.5) an armed watchdog cannot trip by design and the re-run would
-// reproduce the recorded trace, so the test skips there, saying why.
+// replay's and a shrink's re-run. The test records a real classify.TestFail
+// run (which finishes immediately and records a trace with a fault plan under
+// MANGOSIM_FAULTS=net), then retargets the trace header through the host's own
+// header marshal — a mangosim-exec-written trace can never carry a watchdog
+// that its own run tripped, because a watchdog stop leaves no Result and so
+// no trace — to classify.TestBusy (an infinite busy loop) with an armed 200ms
+// watchdog and an 8s wall timeout. Because TestBusy never exits on its own,
+// the re-run cannot outrun the watchdog regardless of CPU speed or recording
+// wall jitter: on any box that gives the guest thread half a core within 8s,
+// replay is stopped with no trace to compare (exit 3, naming the watchdog,
+// never "reproduced"), and shrink refuses the run as not a failure (exit 2,
+// "nothing to shrink", no plan written). On an oversubscribed box where the
+// guest thread stays under 0.5 cpu/wall for the whole 8s, the host guard's
+// designed answer is a timeout whose reason says the armed watchdog saw the
+// step starved, and the test skips with that message.
 func TestExecWatchdogReplayAndShrink(t *testing.T) {
-	wasm := buildTestWasm(t, filepath.Join(testWd, spinwriteDir))
-	// builtAt is the instant the wasm build (a child `go test -c`) finished.
-	// The guard's marks below must both come after it: the build's CPU is a
-	// child process's and never shows in this process's rusage (RUSAGE_SELF),
-	// so any of its wall inside the interval dilutes the ratio — round 1's
-	// own interval bug, which review r2's m0-before-build mutant re-opens.
-	builtAt := time.Now()
+	wasm := buildTestWasm(t, filepath.Join(testWd, classifyDir))
 	// MANGOSIM_FAULTS=net gives the trace a fault plan (nothing is injected:
-	// the fixture only writes), so mangosim shrink -exec accepts it.
-	m0 := cpuMarkNow()
-	if m0.wall.Before(builtAt) {
-		t.Fatalf("starved-box guard: first mark %v is before the wasm build finished at %v: the interval must be the recording run alone (the build's wall would dilute the ratio while its CPU stays invisible to RUSAGE_SELF)", m0.wall, builtAt)
-	}
-	rc, out, rep := runExec(t, spinwriteDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:1", "MANGOSIM_FAULTS": "net",
-		"MANGOSIM_TIMEOUT": "30s", "MANGOSIM_WATCHDOG": "1m"}, "-test.run=^TestSpin$")
-	m1 := cpuMarkNow()
-	tt := testByName(rep, "TestSpin")
+	// TestFail makes no net calls), so mangosim shrink -exec accepts it.
+	rc, out, rep := runExec(t, classifyDir, wasm, map[string]string{
+		"MANGOSIM_SEEDS":    "1:1",
+		"MANGOSIM_FAULTS":   "net",
+		"MANGOSIM_TIMEOUT":  "30s",
+		"MANGOSIM_WATCHDOG": "1m",
+	}, "-test.run=^TestFail$")
+	tt := testByName(rep, "TestFail")
 	if rc != 1 || tt == nil || len(tt.Seeds) != 1 || tt.Seeds[0].Trace == "" {
-		t.Fatalf("exit %d, %+v, want exit 1 and TestSpin's recorded trace\n%s", rc, tt, out)
+		t.Fatalf("exit %d, %+v, want exit 1 and TestFail's recorded trace\n%s", rc, tt, out)
 	}
-	w := time.Duration(tt.Seeds[0].WallNS)
-	// The starved-box guard: this process's CPU per wall time over ONE
-	// interval, cpuMarkNow taken immediately before and after the recording
-	// run (the run's own wasm compile and report write are inside the marks;
-	// the test binary's build, before them, is not). The round-0 version
-	// divided a CPU span that started before the wasm build by the guest
-	// run's own WallNS alone, so the two sides covered different spans and
-	// the ratio could not read under 0.5 (review r1 BLOCKING 2). Read like
-	// the host watchdog's own starvation guard (host/watchdog.go
-	// watchdogMinCPU, 0.5): under 0.5 the box gives this process less than
-	// half the interval as CPU, the same starvation that keeps the guard's
-	// watchdog from tripping, so the re-run below would reproduce the
-	// recorded trace instead of being stopped.
-	ratio, measured := cpuShare(m0, m1)
-	if !measured {
-		t.Fatalf("starved-box guard: no measurement over the %v recording run (unreadable marks, a non-positive wall or a negative CPU span): a healthy run must measure a share, not take the sentinel 1", m1.wall.Sub(m0.wall))
-	}
-	share := min(ratio, 1) // parallel CPU over one wall interval is a full share, not more
-	if share < 0.5 {
-		t.Skipf("box starved: cpu/wall=%.3f over the %v recording run, under the host watchdog's 0.5 guard, so an armed watchdog cannot trip and the re-run reproduces the recorded trace instead (rerun on an unloaded box)", ratio, m1.wall.Sub(m0.wall))
-	}
-	t.Logf("starved-box guard: cpu/wall=%.3f (measured) over the %v recording run (the recorded TestSpin run itself was %v wall)", ratio, m1.wall.Sub(m0.wall), w)
-	window := w / 4
-	if window < spinWatchdogFloor {
-		t.Fatalf("TestSpin's whole run is only %v wall: the %v window would sit at clock-granularity scale (re-measure and lengthen the fixture's spin)", w, window)
-	}
-	t.Logf("recorded TestSpin run: %v wall, re-armed watchdog %v", w, window)
-	trace := traceWithWatchdog(t, tt.Seeds[0].Trace, window.String())
+	trace := traceForWatchdogTest(t, tt.Seeds[0].Trace, "TestFail", "TestBusy", "8s", "200ms")
 
 	var so, se bytes.Buffer
 	if rc := replayCmd([]string{trace}, &so, &se); rc != 3 {
 		t.Errorf("replay exit %d, want 3 (no trace to compare)\nstdout:\n%s\nstderr:\n%s", rc, so.String(), se.String())
 	}
-	if msg := so.String(); !strings.Contains(msg, "watchdog") || !strings.Contains(msg, "no trace to compare") {
+	msg := so.String()
+	if strings.Contains(msg, "saw the step starved") {
+		t.Skipf("box starved during replay: %s", strings.TrimSpace(msg))
+	}
+	if !strings.Contains(msg, "watchdog") || !strings.Contains(msg, "no trace to compare") {
 		t.Errorf("replay message does not name the watchdog and the missing trace:\n%s", msg)
 	}
+	if strings.Contains(msg, "reproduced") {
+		t.Errorf("replay message must never say reproduced on a watchdog run:\n%s", msg)
+	}
+	t.Logf("replay: %s", strings.TrimSpace(msg))
 
 	so.Reset()
 	se.Reset()
@@ -378,12 +348,54 @@ func TestExecWatchdogReplayAndShrink(t *testing.T) {
 	if rc := shrinkCmd([]string{"-exec", trace, "-o", plan, "-budget", "10"}, &so, &se); rc != 2 {
 		t.Errorf("shrink exit %d, want 2 (refused)\nstdout:\n%s\nstderr:\n%s", rc, so.String(), se.String())
 	}
-	if msg := se.String(); !strings.Contains(msg, clsWatchdog) || !strings.Contains(msg, "not a failure: nothing to shrink") {
-		t.Errorf("shrink refusal does not name the watchdog class:\n%s", msg)
+	smsg := se.String()
+	if strings.Contains(smsg, "saw the step starved") {
+		t.Skipf("box starved during shrink: %s", strings.TrimSpace(smsg))
+	}
+	if !strings.Contains(smsg, clsWatchdog) || !strings.Contains(smsg, "not a failure: nothing to shrink") {
+		t.Errorf("shrink refusal does not name the watchdog class:\n%s", smsg)
 	}
 	if _, err := os.Stat(plan); err == nil {
 		t.Error("the shrinker wrote a plan for a watchdog run: it must refuse before shrinking")
 	}
+	t.Logf("shrink: %s", strings.TrimSpace(smsg))
+}
+
+// traceForWatchdogTest retargets a recorded trace file from fromTest to toTest
+// with the given timeout and watchdog durations through the host's own header
+// marshal, so replay and shrink run toTest under those limits with the
+// recorded wasm, mount and fault plan.
+func traceForWatchdogTest(t *testing.T, trace, fromTest, toTest, timeout, watchdog string) string {
+	t.Helper()
+	b := readTraceBytes(t, trace)
+	h, body, err := host.ReadTraceFile(b, host.TraceForRerun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Target = "exec:" + toTest
+	h.Exec["test"] = toTest
+	h.Exec["timeout"] = timeout
+	h.Exec["watchdog"] = watchdog
+	if h.Plan != nil {
+		h.Plan.Target = h.Target
+	}
+	args := slices.Clone(h.Args)
+	replaced := false
+	for i, a := range args {
+		if a == "-test.run=^"+fromTest+"$" {
+			args[i] = "-test.run=^" + toTest + "$"
+			replaced = true
+		}
+	}
+	if !replaced {
+		t.Fatalf("trace %s: no -test.run=^%s$ arg in %q", trace, fromTest, h.Args)
+	}
+	h.Args = args
+	p := filepath.Join(t.TempDir(), "trace.txt")
+	if err := os.WriteFile(p, h.Marshal(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 // TestExecWatchdogKeepsErrStopped: the run error of a watchdog stop still
@@ -397,107 +409,5 @@ func TestExecWatchdogKeepsErrStopped(t *testing.T) {
 	var wd *host.WatchdogError
 	if !errors.As(err, &wd) || wd.Node != "n0" || wd.Step != 418 {
 		t.Errorf("errors.As does not find the *WatchdogError: %v", err)
-	}
-}
-
-// cpuMark is this process's CPU (user+sys) and the wall clock read together
-// at one instant, so a share taken between two marks compares one interval on
-// both of its sides.
-type cpuMark struct {
-	// cpu is the process's user+sys CPU at the mark.
-	cpu time.Duration
-	// wall is the wall clock at the mark.
-	wall time.Time
-	// ok is false when the rusage could not be read, so no share exists.
-	ok bool
-}
-
-// cpuMarkNow takes a cpuMark of this process.
-func cpuMarkNow() cpuMark {
-	m := cpuMark{wall: time.Now()}
-	var ru syscall.Rusage
-	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
-		return m
-	}
-	m.cpu = time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
-	m.ok = true
-	return m
-}
-
-// cpuShare is this process's CPU between two marks per the wall time between
-// the same two marks, read like the host watchdog's starvation guard for the
-// guest's thread (host/watchdog.go watchdogMinCPU, 0.5): under 0.5 the box
-// gave the process less than half the interval as CPU. The two scales differ:
-// cpuShare is process-wide (RUSAGE_SELF sums every thread of this process),
-// while the guard it imitates reads the watched step's own OS thread alone
-// (host/watchdog.go threadCPU), so the caller's skip at a process share of
-// 0.5 fires at a per-thread share below the guard's 0.5 by whatever the
-// process's other threads took: with G the guest thread's share and O the
-// rest, G + O < 0.5 skips at G < 0.5 - O. The healthy box above, its guest
-// pegging its one pinned thread (G = 1), puts the other threads at O =
-// 0.03-0.09, so that boundary sits at a guest-thread share of about
-// 0.41-0.47 — under the guard's own 0.5, never above it. The ratio is raw
-// and may read above 1 — this process runs several threads, and a healthy
-// GOMAXPROCS=2 box measures 1.03-1.09 CPU-seconds per wall-second over a
-// recording run (review r2's probe), so the caller clamps it to 1 before the
-// skip decision. Only what no interval can yield is cannot-measure —
-// unreadable marks, a non-positive wall, a negative CPU span — and returns
-// the sentinel share 1 with ok false, so a broken measurement can only lose
-// the skip, never invent starvation.
-func cpuShare(from, to cpuMark) (ratio float64, ok bool) {
-	if !from.ok || !to.ok {
-		return 1, false
-	}
-	cpu := to.cpu - from.cpu
-	wall := to.wall.Sub(from.wall)
-	if wall <= 0 || cpu < 0 {
-		return 1, false
-	}
-	return float64(cpu) / float64(wall), true
-}
-
-// TestCPUShare pins cpuShare on synthetic marks: a quiet interval (all the
-// wall as CPU) reads 1, half the CPU reads 0.5, a fully descheduled interval
-// reads 0 (the skip case), and more CPU than wall reads the raw ratio above 1
-// as a MEASURED value — this process runs several threads, and a healthy
-// GOMAXPROCS=2 box measures 1.03-1.09 over a recording run (review r2), so
-// the round-1 "more CPU than wall → cannot measure" arm swallowed every
-// healthy run into the sentinel. Only unreadable marks, a non-positive wall
-// and a negative CPU span are the sentinel (share 1, ok false). Every
-// rejection row trips exactly one arm — its other marks are readable, its
-// wall span positive and its CPU span non-negative — so dropping any one arm
-// fails exactly its own row (review r2: the round-1 rows were masked, each
-// tripping two arms at once).
-func TestCPUShare(t *testing.T) {
-	t0 := time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
-	// pair builds two readable marks dwall apart whose CPU differs by dcpu.
-	pair := func(dcpu, dwall time.Duration) (cpuMark, cpuMark) {
-		return cpuMark{cpu: 10 * time.Second, wall: t0, ok: true},
-			cpuMark{cpu: 10*time.Second + dcpu, wall: t0.Add(dwall), ok: true}
-	}
-	quietFrom, quietTo := pair(200*time.Millisecond, 200*time.Millisecond)
-	halfFrom, halfTo := pair(100*time.Millisecond, 200*time.Millisecond)
-	idleFrom, idleTo := pair(0, 200*time.Millisecond)
-	parallelFrom, parallelTo := pair(400*time.Millisecond, 200*time.Millisecond)
-	for _, tc := range []struct {
-		name     string
-		from, to cpuMark
-		want     float64 // the raw ratio; 1 for the sentinel rows
-		measured bool    // false: the sentinel (cannot measure), not a value
-	}{
-		{"quiet: all the wall as CPU", quietFrom, quietTo, 1, true},
-		{"half the CPU", halfFrom, halfTo, 0.5, true},
-		{"idle: no CPU at all (the skip case)", idleFrom, idleTo, 0, true},
-		{"parallel: more CPU than wall is measured, not a sentinel", parallelFrom, parallelTo, 2, true},
-		{"sentinel: unreadable from-mark", cpuMark{wall: t0}, cpuMark{cpu: 100 * time.Millisecond, wall: t0.Add(200 * time.Millisecond), ok: true}, 1, false},
-		{"sentinel: unreadable to-mark", cpuMark{wall: t0, ok: true}, cpuMark{cpu: 100 * time.Millisecond, wall: t0.Add(200 * time.Millisecond)}, 1, false},
-		{"sentinel: zero wall", cpuMark{cpu: time.Second, wall: t0, ok: true}, cpuMark{cpu: 2 * time.Second, wall: t0, ok: true}, 1, false},
-		{"sentinel: negative wall", cpuMark{cpu: time.Second, wall: t0.Add(100 * time.Millisecond), ok: true}, cpuMark{cpu: 1500 * time.Millisecond, wall: t0, ok: true}, 1, false},
-		{"sentinel: negative CPU span", cpuMark{cpu: time.Second, wall: t0, ok: true}, cpuMark{cpu: 0, wall: t0.Add(time.Second), ok: true}, 1, false},
-	} {
-		got, measured := cpuShare(tc.from, tc.to)
-		if math.Abs(got-tc.want) > 1e-9 || measured != tc.measured {
-			t.Errorf("%s: cpuShare=(%g, measured=%v), want (%v, %v)", tc.name, got, measured, tc.want, tc.measured)
-		}
 	}
 }

@@ -1,18 +1,22 @@
 exit 2
 --- stdout
 --- stderr
-usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] <trace>
+usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>
        mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]
        mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]
-       mangosim replay <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
+       mangosim replay [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
   -at duration
-    	experimental: with -from: the branch point, virtual time (the first scheduler point at or after it, once every node has booted)
+    	experimental: with -from: the branch point, virtual time (the first scheduler point at or after it, once every node has booted, with no node in an fsync or spin wait; a wait moves it to the next such point, noted on stderr, and a move past 1s is refused with the point to ask for instead)
   -branch A:B
     	experimental: with -from: fork the seeds A:B from the branch point, each re-seeded, and write each as a fork trace (-out). Forks are not seeds
   -cache string
     	persistent wazero compilation cache dir
   -from FILE
     	experimental: resume the raft trace FILE from a mid-run state: run its seed to -at, snapshot, and check the resumed run reproduces the rest of the trace
+  -keep-disk DIR
+    	experimental: write the replayed seed's surviving files to DIR (must not exist, or be empty): one directory per power loss, the failing line and the end of the run, and MANIFEST.json last
+  -keep-disk-max-mb string
+    	experimental: with -keep-disk: the most MiB the tree may take (default 1024); a tree over it is an error and has no MANIFEST.json
   -no-relax-check
     	experimental: do not replay a violating raft trace with the realistic torn rule (-tornprofile ordered in place of posix) to tag it survives, strict-only (likely model artefact; confirm with a causal A/B) or n/a
   -out DIR

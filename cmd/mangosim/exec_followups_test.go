@@ -219,7 +219,7 @@ func TestInternalErrorExitsTwo(t *testing.T) {
 		if roll != rollInternal {
 			t.Errorf("%s: rollup %s, want %s", c.name, roll, rollInternal)
 		}
-		for _, env := range []*execOpts{{}, {flakyOK: true}, {incOK: true}, {unsOK: true}, {flakyOK: true, incOK: true, unsOK: true}} {
+		for _, env := range []*execOpts{{}, {excused: exc(rollFlaky)}, {excused: exc(rollInconclusive)}, {excused: exc(rollUnsupported)}, {excused: exc(rollFlaky, rollInconclusive, rollUnsupported)}} {
 			// the other tests of the package are clean, flaky or skipped
 			counts := map[string]int{roll: 1, rollStablePass: 3, rollFlaky: 1, rollInconclusive: 1}
 			if got := exitOf(counts, env); got != 2 {
@@ -233,7 +233,7 @@ func TestInternalErrorExitsTwo(t *testing.T) {
 		t.Errorf("fail + internal: rollup %s (%s)", roll, reason)
 	}
 	// negatives: the excuses still work for what they cover
-	o := &execOpts{flakyOK: true, incOK: true}
+	o := &execOpts{excused: exc(rollFlaky, rollInconclusive)}
 	if got := exitOf(map[string]int{rollFlaky: 1, rollInconclusive: 1, rollStablePass: 1}, o); got != 0 {
 		t.Errorf("flaky + inconclusive under their excuses: exit %d, want 0", got)
 	}

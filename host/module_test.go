@@ -57,6 +57,7 @@ var cmdHashSites = []hashSite{
 	{"shrinkExecCmd:Sum256", "the trace body, for the shrink's summary line"},
 	{"snapshotDir:New", "the package directory's files, for mount_sha256"},
 	{"snapshotDir:Sum256", "the time zone database file, for zoneinfo_sha256"},
+	{"(*keepRun).attach:Sum256", "the trace body, to tell the replayed run from the recorded one (replay -keep-disk writes MANIFEST.json for the recorded one only)"},
 	{"(*caseTarget).Options:Sum256", "the case's fault plan, for plan_sha256"},
 }
 

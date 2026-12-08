@@ -64,6 +64,12 @@ func (fs *FS) Crash() CrashReport {
 	if torn && len(fs.journal) > 0 {
 		keep = fs.rng.IntN(len(fs.journal) + 1)
 	}
+	if fs.ext4Image {
+		// ext4's file fsync commits the running transaction with the file
+		// (jbd2): the names logged before the last successful file fsync
+		// are durable, whatever the draw (FS.syncMark). The draw stays.
+		keep = max(keep, fs.syncMark)
+	}
 	cross, refused := fs.crossPlan(torn, keep) // a cross-file pick (SetCrashPick) raises keep; it draws nothing
 	if cross != nil {
 		keep = cross.keep
@@ -90,6 +96,9 @@ func (fs *FS) Crash() CrashReport {
 			continue
 		}
 		rep.DirtySectors += len(in.dirty)
+		if fs.ext4Image {
+			fs.applyBase(in) // a committed size change is never torn back
+		}
 		if torn && (len(in.dirty) > 0 || len(in.data) != len(in.dur)) && fs.inFlight(in, now) {
 			cross.tear(fs, in, &rep, tags, now) // fs.tear, a pick's a or b forced after its draws
 		}
@@ -106,6 +115,7 @@ func (fs *FS) Crash() CrashReport {
 		in.wbMap, in.wbSnap = false, nil
 		in.syncCommit = false
 		in.sizePending = false
+		in.clearImageMarks()
 	}
 	// Drop inodes unreachable from the durable tree.
 	reach := map[uint64]bool{}
@@ -164,8 +174,14 @@ func dirtySecs(in *Inode) []int64 {
 // tearPosix is a torn crash of file in under TornPosix, and under
 // TornWriteback (the same draws, plus one garbage seed), and under
 // TornOrdered for a file that did not grow: a coin for the size if it
-// changed, then a coin per dirty sector in offset order. A sector in a bad
-// range is lost whatever its coin: its write fails.
+// changed, then a coin per dirty sector in offset order, kept or dropped
+// per overGrain (overKeep: per page under TornOrdered on ext4, xfs and an
+// ext4 image, per sector otherwise). A sector in a bad range is lost
+// whatever its coin, and under the page grain so is every dirty sector of
+// its page: its write fails. On an ext4 image
+// (FS.ext4Image) a truncate is one change (Mode.AtomicTruncate), and the
+// bytes a shrink cut (Inode.cutLow) are their durable bytes at the old size
+// and zero or rewritten at the new one.
 //
 // Under TornPosix a dropped appended sector inside the new size raises
 // TagTornAppendNonprefix (tornNonprefix) into tags.
@@ -178,9 +194,22 @@ func (fs *FS) tearPosix(in *Inode, rep *CrashReport, tags strictSet) {
 	}
 	nd := make([]byte, size)
 	copy(nd, in.dur)
+	hi := size // a kept sector's bytes from here keep their durable bytes
+	if cut := in.cutLow; fs.ext4Image && cut > 0 && cut < dsize {
+		// Bytes a shrink cut are freed blocks (tearBytes): the new size
+		// means the shrink committed, so they read zero or a later write;
+		// at the old size they are their durable bytes.
+		if size < dsize {
+			clear(nd[cut:size])
+		} else {
+			hi = cut
+		}
+	}
 	var lost []int64 // TornWriteback: appended sectors inside size not kept
-	for _, s := range dirtySecs(in) {
-		if fs.tearCoin(2, 0, 1) == 0 || fs.badSector(in, s) {
+	secs := dirtySecs(in)
+	kept := fs.overKeep(in, secs)
+	for i, s := range secs {
+		if !kept[i] {
 			if fs.mode.TornProfile == TornWriteback && max(s*ss, dsize) < min((s+1)*ss, size) {
 				lost = append(lost, s)
 			}
@@ -200,6 +229,9 @@ func (fs *FS) tearPosix(in *Inode, rep *CrashReport, tags strictSet) {
 		// A sector beyond the current data (shrunk file) reads as
 		// zeros, or keeps its durable bytes with AtomicTruncate.
 		for i := a; i < b; i++ {
+			if i >= hi {
+				break
+			}
 			if i < int64(len(in.data)) {
 				nd[i] = in.data[i]
 			} else if !fs.mode.AtomicTruncate {
@@ -227,13 +259,55 @@ func (fs *FS) tearPosix(in *Inode, rep *CrashReport, tags strictSet) {
 // tearGrain is the unit in which a torn ordered crash moves an append's
 // durable size and data: the page (pageSize) under a modelled profile
 // (fsProfile.data != 0: ext4 and xfs move i_size per page, ext4 at
-// mpage_map_and_submit_extent, xfs at I/O completion in xfs_setfilesize),
-// the sector otherwise (FSPosix, the device's own grain). It draws nothing.
+// mpage_map_and_submit_extent, xfs at I/O completion in xfs_setfilesize)
+// and on an ext4 image (FS.ext4Image, whatever its profile), the sector
+// otherwise (FSPosix, the device's own grain). Under TornOrdered it is also
+// an overwrite's grain (overGrain). It draws nothing.
 func (fs *FS) tearGrain() int64 {
-	if fs.prof().data != 0 {
+	if fs.prof().data != 0 || fs.ext4Image {
 		return fs.pageSize()
 	}
 	return int64(fs.mode.SectorSize)
+}
+
+// overGrain is the unit in which a torn crash keeps or drops an overwrite
+// below the durable size (overKeep): tearGrain under TornOrdered (the page
+// under ext4, xfs and an ext4 image: 4 KiB-atomic storage with a 4 KiB
+// block, Mode.PageSize; the sector under FSPosix, the device's own grain),
+// and the sector under every other profile (TornPosix, TornWriteback, and
+// TornOrdered512, the sector-atomic device, C44). It draws nothing.
+func (fs *FS) overGrain() int64 {
+	if fs.mode.TornProfile == TornOrdered {
+		return fs.tearGrain()
+	}
+	return int64(fs.mode.SectorSize)
+}
+
+// overKeep is which of the dirty sectors secs (offset order) of file in a
+// torn crash keeps, as overwrites: one coin tearCoin(2, 0, 1) per sector,
+// drawn in offset order as the sector coin always was, then grouped by
+// overGrain. Every sector of a group takes the coin of the group's first
+// (lowest) sector; the group's other coins are drawn and dropped (H1), so
+// the draws are the sector coin's under every grain, and a group is kept
+// with probability 1/2. A group with a dirty sector in a bad range keeps
+// none (the page's write fails); a clean sector in the group is not
+// asked. With the sector grain a group is one sector: keep is the coin
+// and not bad, the sector coin itself.
+func (fs *FS) overKeep(in *Inode, secs []int64) []bool {
+	ss, g := int64(fs.mode.SectorSize), fs.overGrain()
+	keep := make([]bool, len(secs))
+	for i := 0; i < len(secs); {
+		k, bad := fs.tearCoin(2, 0, 1) == 1, fs.badSector(in, secs[i])
+		j := i + 1
+		for ; j < len(secs) && secs[j]*ss/g == secs[i]*ss/g; j++ {
+			fs.tearCoin(2, 0, 1) // drawn and dropped: the group follows its first (H1)
+			bad = bad || fs.badSector(in, secs[j])
+		}
+		for ; i < j; i++ {
+			keep[i] = k && !bad
+		}
+	}
+	return keep
 }
 
 // tearSize is the durable size a torn ordered crash gives an append whose last
@@ -272,10 +346,55 @@ func (fs *FS) tearLimit(cut, csize, dsize int64) int64 {
 	return cut
 }
 
+// tearSplit sorts file in's dirty sectors for tearOrdered, given its
+// durable size dsize (0 after a truncate) and current size csize: over is
+// the overwrites (wholly below dsize), app the appended sectors in offset
+// order, up to the first one in a bad range or, after a failed fsync
+// dropped pages (Inode.dropped), up to the first gap; cut is the first byte
+// the append could not write (csize = no cut). On an ext4 image
+// (FS.ext4Image) a sector of a zero extension no write has filled is in
+// neither: it holds no data and reads zero under any size (its size is
+// tearOrdered's growth). It draws nothing.
+func (fs *FS) tearSplit(in *Inode, dsize, csize int64) (over, app []int64, cut int64) {
+	ss := int64(fs.mode.SectorSize)
+	first := dsize / ss // the first sector holding a byte at or past dsize
+	if fs.ext4Image && in.baseSet && in.baseLow <= dsize {
+		// Past a committed base's low (applyBase) the blocks were freed by
+		// a shrink or never allocated by a growth: a write there is a fresh
+		// delalloc block, appended data in offset order, not an overwrite.
+		// The sector holding the low is in an allocated block: an
+		// overwrite, whose truncate-zeroed tail moves no size.
+		first = (in.baseLow + ss - 1) / ss
+	}
+	badApp := false // the append reached a sector in a bad range
+	cut = csize
+	for _, s := range dirtySecs(in) {
+		switch {
+		case s < first:
+			over = append(over, s)
+		case fs.ext4Image && in.inHole(s*ss, (s+1)*ss): // in neither
+		case s*ss < csize && !badApp && (!in.dropped || s == first+int64(len(app))):
+			if badApp = fs.badSector(in, s); badApp {
+				cut = s * ss
+			} else {
+				app = append(app, s)
+			}
+		}
+	}
+	if in.dropped {
+		// The append ends at its first gap: past it the page cache may hold
+		// dropped bytes, which never reach the disk, so no size covers them.
+		cut = min(cut, (first+int64(len(app)))*ss)
+	}
+	return over, app, cut
+}
+
 // tearOrdered is a torn crash under TornOrdered of a file that grew
 // (len(data) > len(dur)), or of one truncated to 0 since its data was
 // last durable (trunc), whatever its size. A dirty sector wholly below the durable size is
-// an overwrite and keeps its own coin, in offset order (C44). The other
+// an overwrite, kept or dropped per overGrain in offset order (overKeep:
+// per page under TornOrdered on ext4, xfs and an ext4 image, per sector
+// under TornOrdered512 and FSPosix; C44 for the sector). The other
 // dirty sectors inside the current size (the one holding the durable end
 // of file, then the appended ones) are the append: one draw keeps a prefix
 // of them, extended over every appended sector in the grain (tearGrain: page
@@ -292,7 +411,8 @@ func (fs *FS) tearLimit(cut, csize, dsize int64) int64 {
 // failed fsync dropped pages (Inode.dropped), the append ends at the first
 // gap, so dropped bytes never reach durable state. A sector in a bad range
 // is never kept (its write fails): an overwrite there keeps its durable
-// bytes, and the append ends before it.
+// bytes, with every dirty overwrite sector of its group (overKeep), and
+// the append ends before it.
 //
 // The sizeAhead draw is bounded by ahead, the highest size the commit may
 // carry over appended sectors it drops: limit when the file's own I/O has
@@ -328,6 +448,22 @@ func (fs *FS) tearLimit(cut, csize, dsize int64) int64 {
 // appended bytes written or zero. Every draw above still runs, and its
 // result is dropped (H1).
 //
+// On an ext4 image (FS.ext4Image) a zero extension not yet durable
+// (Inode.growTo above the durable size: a growing truncate or fallocate)
+// is one more element of the prefix, placed after the appended sectors
+// below its start: kept, the size is at least its new size; not kept, the
+// size stays at or below its old size, and the page grain does not carry
+// the prefix past it. Its sectors that no write filled (Inode.holes) are
+// not appended data: they read zero under any size. So a truncate-up
+// alone gives the old size or the new one, never a page or a sector
+// between (ext4_setattr logs i_disksize whole). A growth a fsync of any
+// file or directory committed is already in the durable data (applyBase),
+// so it is not torn; past that base's low a write is a fresh block, in the
+// appended prefix (tearSplit). Bytes a shrink cut below the durable size
+// (Inode.cutLow) are freed blocks, never written before the shrink
+// commits: they keep their durable bytes at or below the durable size and
+// read zero or a later write's bytes past it (tearBytes).
+//
 // With trunc the file tears as truncate-then-append (ALICE's "O_TRUNC
 // Append -> Any op" holds on ext4-ordered, XFS and btrfs; C45, C52): the
 // truncate is the first element of the prefix, so the same one draw picks
@@ -341,27 +477,7 @@ func (fs *FS) tearOrdered(in *Inode, rep *CrashReport, trunc bool, now int64) {
 	if trunc {
 		dsize = 0
 	}
-	first := dsize / ss // the first sector holding a byte at or past dsize
-	var over, app []int64
-	badApp := false // the append reached a sector in a bad range
-	cut := csize    // the first byte the append could not write; csize = no cut
-	for _, s := range dirtySecs(in) {
-		switch {
-		case s < first:
-			over = append(over, s)
-		case s*ss < csize && !badApp && (!in.dropped || s == first+int64(len(app))):
-			if badApp = fs.badSector(in, s); badApp {
-				cut = s * ss
-			} else {
-				app = append(app, s)
-			}
-		}
-	}
-	if in.dropped {
-		// The append ends at its first gap: past it the page cache may hold
-		// dropped bytes, which never reach the disk, so no size covers them.
-		cut = min(cut, (first+int64(len(app)))*ss)
-	}
+	over, app, cut := fs.tearSplit(in, dsize, csize)
 	limit := fs.tearLimit(cut, csize, dsize)
 	if fs.mapWait(in) {
 		// Before its map commit the flusher's size is in no commit
@@ -372,16 +488,31 @@ func (fs *FS) tearOrdered(in *Inode, rep *CrashReport, trunc bool, now int64) {
 		limit = min(limit, dsize)
 	}
 	var keep []int64
-	for _, s := range over {
-		if fs.tearCoin(2, 0, 1) == 1 && !fs.badSector(in, s) {
-			keep = append(keep, s)
+	for i, k := range fs.overKeep(in, over) {
+		if k {
+			keep = append(keep, over[i])
 		}
 	}
 	size := dsize
-	if trunc || len(app) > 0 {
+	// grow: under FS.ext4Image, a zero extension (Inode.growTo) not yet
+	// durable is one element of the prefix, after the appended sectors
+	// below its start (written before it) and before the rest: ext4 logs a
+	// growing truncate's or fallocate's size whole in one handle
+	// (ext4_setattr sets i_disksize to the new size), and jbd2 commits
+	// handles in order, so the size is the old one or the new one, and a
+	// page written back after the growth carries no size of its own.
+	grow := fs.ext4Image && in.growTo > dsize
+	grown := false // the growth was kept
+	if trunc || len(app) > 0 || grow {
 		n := len(app) + 1
 		if trunc {
 			n++ // the truncate itself leads the prefix
+		}
+		p := len(app) // the growth's place in the prefix: the appended sectors below its start
+		if grow {
+			n++
+			for p = 0; p < len(app) && app[p]*ss < in.growFrom; p++ {
+			}
 		}
 		k := fs.tearCoin(n, 0, n-1)
 		k0 := k // the draw, for tearSynced
@@ -397,15 +528,27 @@ func (fs *FS) tearOrdered(in *Inode, rep *CrashReport, trunc bool, now int64) {
 			}
 			k--
 		}
+		if grown = grow && k > p; grown {
+			k-- // the growth was kept; k counts appended sectors again
+		} else if grow {
+			// The growth is not durable, so nothing written after it is:
+			// the size stays at or below the file's size before it.
+			limit = min(limit, max(dsize, in.growFrom))
+		}
 		if k > 0 {
 			// The kept prefix takes the rest of the page of its last sector:
 			// a page under a modelled profile is written whole or not at
 			// all, holes included (a sparse gap is not dirty and reads as
 			// zeros, its own data). With the sector grain the loop never
-			// runs. No draw.
+			// runs. Without the growth a sector it takes past the growth's
+			// place starts at or past the size's cap (limit), so it is not
+			// kept (kk below). No draw.
 			for spp := fs.tearGrain() / ss; k < len(app) && app[k]/spp == app[k-1]/spp; k++ {
 			}
 			size = fs.tearSize((app[k-1]+1)*ss, limit)
+		}
+		if grown {
+			size = max(size, min(in.growTo, csize))
 		}
 		// An appended sector at or past the size is not durable (xfs: a
 		// cut's page floor can lie below the kept prefix's last sector).
@@ -458,16 +601,104 @@ func (fs *FS) tearOrdered(in *Inode, rep *CrashReport, trunc bool, now int64) {
 		}
 		keep = append(keep, app[:kk]...)
 	}
+	if fs.ext4Image && in.baseSet && !trunc {
+		// A committed base (applyBase): its size is the journal's, so no
+		// prefix of the fresh-block sectors below it ends the file there.
+		size = max(size, dsize)
+	}
+	in.dur = fs.tearBytes(in, keep, size, dsize, trunc)
+	rep.KeptSectors += len(keep)
+}
+
+// clearImageMarks ends file in's image marks (growFrom, growTo, cutLow,
+// the size log and its base): its durable data now holds every truncate
+// logged. persistFile, Crash, applySnap and commitSizes call it. No draws.
+func (in *Inode) clearImageMarks() {
+	in.growFrom, in.growTo, in.cutLow = 0, 0, 0
+	in.logMark, in.logTo = 0, 0
+	in.baseSet, in.baseSize, in.baseLow, in.baseTrunc = false, 0, 0, 0
+}
+
+// baseLen is the size the image's tear of file in starts from: its
+// committed base's (Inode.baseSet), else its durable size. No draws.
+func (in *Inode) baseLen() int64 {
+	if in.baseSet {
+		return in.baseSize
+	}
+	return int64(len(in.dur))
+}
+
+// foldLog makes file in's size log its base when a fsync (FS.syncs, now
+// syncs) followed the last truncate logged: that jbd2 commit held every
+// truncate logged before it, a growth, a shrink or a truncate to 0 alike,
+// so the base cuts the bytes at the lowest size any of them gave and
+// ends at the last one's size. The growth and cut marks restart from
+// that base. The log stays: a second fold of it gives the same base, and
+// the next truncate logs over it. No draws.
+func (in *Inode) foldLog(syncs uint64) {
+	if in.logMark == 0 || in.logMark-1 == syncs {
+		return // nothing logged, or no commit since
+	}
+	low := int64(len(in.dur))
+	if in.baseSet {
+		low = in.baseLow
+	}
+	if in.truncSeq != in.truncDur {
+		low = 0 // a truncate to 0 was logged (a base's low is 0 since)
+	} else if in.cutLow != 0 {
+		low = min(low, in.cutLow)
+	}
+	in.baseSet, in.baseSize, in.baseLow, in.baseTrunc = true, in.logTo, low, in.truncSeq
+	in.growFrom, in.growTo, in.cutLow = 0, 0, 0
+}
+
+// applyBase starts file in's crash on an ext4 image (FS.ext4Image) from
+// what the journal committed for it: the size log a fsync followed is
+// folded, and the durable data becomes the base, its bytes below baseLow
+// then zeros to baseSize, with every truncate to 0 in it durable. The
+// tear then works from that base: a commit is never torn back. No draws.
+func (fs *FS) applyBase(in *Inode) {
+	in.foldLog(fs.syncs)
+	if !in.baseSet {
+		return
+	}
+	nd := make([]byte, in.baseSize)
+	copy(nd, in.dur[:min(int64(len(in.dur)), in.baseLow)])
+	in.dur = nd
+	in.truncDur = max(in.truncDur, in.baseTrunc)
+}
+
+// tearBytes is tearOrdered's durable data for file in: size bytes, its
+// durable bytes (none after a truncate to 0, trunc) with the dirty sectors
+// keep holding their live bytes, dsize the durable size the tear started
+// from. It draws nothing.
+func (fs *FS) tearBytes(in *Inode, keep []int64, size, dsize int64, trunc bool) []byte {
+	ss := int64(fs.mode.SectorSize)
 	nd := make([]byte, size)
 	if !trunc {
 		copy(nd, in.dur)
 	}
-	for _, s := range keep {
-		a, b := s*ss, min((s+1)*ss, size)
-		copy(nd[a:b], in.data[a:b])
+	hi := size // the kept sectors' bytes end here
+	if cut := in.cutLow; fs.ext4Image && !trunc && cut > 0 && cut < dsize {
+		// A shrink below the durable size since then freed the blocks of
+		// bytes cut to dsize, and ext4 writes no freed block before its
+		// commit: past dsize something written after the shrink is kept,
+		// so the shrink committed and those bytes read zero or what a
+		// later write put in a fresh block; at or below dsize the shrink
+		// did not commit and they are their durable bytes.
+		if size > dsize {
+			clear(nd[cut:dsize])
+		} else {
+			hi = min(size, cut)
+		}
 	}
-	rep.KeptSectors += len(keep)
-	in.dur = nd
+	for _, s := range keep {
+		a, b := s*ss, min((s+1)*ss, hi)
+		if a < b {
+			copy(nd[a:b], in.data[a:b])
+		}
+	}
+	return nd
 }
 
 // tearSynced is tearOrdered's durable size and kept count of appended

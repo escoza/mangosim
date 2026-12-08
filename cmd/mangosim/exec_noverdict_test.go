@@ -85,19 +85,19 @@ func TestNoVerdictLine(t *testing.T) {
 		{name: "f1 u1 i1 s1", tests: []execTest{fail, uns, inc, skip}, wantExit: 1, want: "FAIL"},
 		// The excuses: an excused class leaves the line, and the anchor moves
 		// to the class that is left.
-		{name: "unsOK u1", o: execOpts{unsOK: true}, tests: []execTest{pass, uns}, wantExit: 0, want: "PASS"},
-		{name: "unsOK u1 s1: no skip-only wording", o: execOpts{unsOK: true}, tests: []execTest{uns, skip}, wantExit: 3, want: nv("0 failed, 1 skipped", "skipped-tests")},
-		{name: "unsOK u1 i1", o: execOpts{unsOK: true}, tests: []execTest{uns, inc}, wantExit: 3, want: nv("0 failed, 1 inconclusive", "inconclusive")},
-		{name: "incOK i1 s1", o: execOpts{incOK: true}, tests: []execTest{pass, inc, skip}, wantExit: 0, want: "PASS"},
-		{name: "incOK u1 i1 s1", o: execOpts{incOK: true}, tests: []execTest{uns, inc, skip}, wantExit: 3, want: nv("0 failed, "+u1, "unsupported-call")},
-		{name: "incOK unsOK u1 i1 s1", o: execOpts{incOK: true, unsOK: true}, tests: []execTest{uns, inc, skip}, wantExit: 0, want: "PASS"},
-		{name: "flakyOK flaky", o: execOpts{flakyOK: true}, tests: []execTest{flaky}, wantExit: 0, want: "PASS"},
-		{name: "flakyOK flaky s1: no skip-only wording", o: execOpts{flakyOK: true}, tests: []execTest{flaky, skip}, wantExit: 3, want: nv("0 failed, 1 skipped", "skipped-tests")},
+		{name: "unsOK u1", o: execOpts{excused: exc(rollUnsupported)}, tests: []execTest{pass, uns}, wantExit: 0, want: "PASS"},
+		{name: "unsOK u1 s1: no skip-only wording", o: execOpts{excused: exc(rollUnsupported)}, tests: []execTest{uns, skip}, wantExit: 3, want: nv("0 failed, 1 skipped", "skipped-tests")},
+		{name: "unsOK u1 i1", o: execOpts{excused: exc(rollUnsupported)}, tests: []execTest{uns, inc}, wantExit: 3, want: nv("0 failed, 1 inconclusive", "inconclusive")},
+		{name: "incOK i1 s1", o: execOpts{excused: exc(rollInconclusive)}, tests: []execTest{pass, inc, skip}, wantExit: 0, want: "PASS"},
+		{name: "incOK u1 i1 s1", o: execOpts{excused: exc(rollInconclusive)}, tests: []execTest{uns, inc, skip}, wantExit: 3, want: nv("0 failed, "+u1, "unsupported-call")},
+		{name: "incOK unsOK u1 i1 s1", o: execOpts{excused: exc(rollInconclusive, rollUnsupported)}, tests: []execTest{uns, inc, skip}, wantExit: 0, want: "PASS"},
+		{name: "flakyOK flaky", o: execOpts{excused: exc(rollFlaky)}, tests: []execTest{flaky}, wantExit: 0, want: "PASS"},
+		{name: "flakyOK flaky s1: no skip-only wording", o: execOpts{excused: exc(rollFlaky)}, tests: []execTest{flaky, skip}, wantExit: 3, want: nv("0 failed, 1 skipped", "skipped-tests")},
 		{name: "flaky u1, no excuse", tests: []execTest{flaky, uns}, wantExit: 1, want: "FAIL"},
-		{name: "internal u1 (exit 2)", o: execOpts{unsOK: true, incOK: true, flakyOK: true}, tests: []execTest{intl, uns}, wantExit: 2, want: "FAIL"},
+		{name: "internal u1 (exit 2)", o: execOpts{excused: exc(rollUnsupported, rollInconclusive, rollFlaky)}, tests: []execTest{intl, uns}, wantExit: 2, want: "FAIL"},
 		// The package-level unsupported path (no test run).
 		{name: "package unsupported", pkgUns: "client x", wantExit: 3, want: nv("0 failed, 1 unsupported (no test run: client x)", "unsupported-call")},
-		{name: "package unsupported, unsOK", o: execOpts{unsOK: true}, pkgUns: "client x", wantExit: 0, want: "PASS"},
+		{name: "package unsupported, unsOK", o: execOpts{excused: exc(rollUnsupported)}, pkgUns: "client x", wantExit: 0, want: "PASS"},
 		// The skip is the typed field: a "t.Skip:" reason without it is an
 		// inconclusive, and one non-skip inconclusive seed makes the test one.
 		{name: "skip reason text without the field", tests: []execTest{fake}, wantExit: 3, want: nv("0 failed, 1 inconclusive", "inconclusive")},
@@ -110,7 +110,7 @@ func TestNoVerdictLine(t *testing.T) {
 		// inconclusive. A skip beside an unknown class is no skip either.
 		{name: "skip and unsupported seeds", tests: []execTest{pass, skipU}, wantExit: 3, want: nv("0 failed, 1 unsupported (TestSU: "+uReason+")", "unsupported-call")},
 		{name: "skip and unsupported seeds, beside a skip", tests: []execTest{skip, skipU}, wantExit: 3, want: nv("0 failed, 1 unsupported (TestSU: "+uReason+"), 1 skipped", "unsupported-call")},
-		{name: "unsOK skip and unsupported seeds", o: execOpts{unsOK: true}, tests: []execTest{pass, skipU}, wantExit: 3, want: nv("0 failed, 1 inconclusive", "inconclusive")},
+		{name: "unsOK skip and unsupported seeds", o: execOpts{excused: exc(rollUnsupported)}, tests: []execTest{pass, skipU}, wantExit: 3, want: nv("0 failed, 1 inconclusive", "inconclusive")},
 		{name: "skip and unknown-class seeds", tests: []execTest{pass, skipB}, wantExit: 3, want: nv("0 failed, 1 inconclusive", "inconclusive")},
 		// Two unsupported tests: the count is 2 and the first is named.
 		{name: "two unsupported", tests: []execTest{uns, uns2, skip}, wantExit: 3, want: nv("0 failed, 2 unsupported (TestU: "+uReason+"), 1 skipped", "unsupported-call")},
@@ -199,14 +199,14 @@ func noVerdictSeedSet(t *testing.T, set int, order []int, recs []execRecord) {
 	if tt.Rollup != wantRoll {
 		t.Fatalf("seed set %05b in order %v: rollup %s, want %s", set, order, tt.Rollup, wantRoll)
 	}
-	for _, o := range []execOpts{{}, {unsOK: true}, {incOK: true}, {unsOK: true, incOK: true}} {
+	for _, o := range []execOpts{{}, {excused: exc(rollUnsupported)}, {excused: exc(rollInconclusive)}, {excused: exc(rollInconclusive, rollUnsupported)}} {
 		want := "PASS"
 		switch {
-		case set&sUns != 0 && !o.unsOK:
+		case set&sUns != 0 && !o.excused[rollUnsupported]:
 			want = nv("1 unsupported (TestT: "+uReason+")", "unsupported-call")
-		case set&(sSkip|sInc|sBogus) != 0 && !o.incOK && set&^sPass == sSkip:
+		case set&(sSkip|sInc|sBogus) != 0 && !o.excused[rollInconclusive] && set&^sPass == sSkip:
 			want = nv("1 skipped (every test that did not pass called t.Skip)", "skipped-tests")
-		case set&(sSkip|sInc|sBogus) != 0 && !o.incOK:
+		case set&(sSkip|sInc|sBogus) != 0 && !o.excused[rollInconclusive]:
 			want = nv("1 inconclusive", "inconclusive")
 		}
 		wantExit := 3
@@ -218,7 +218,7 @@ func noVerdictSeedSet(t *testing.T, set int, order []int, recs []execRecord) {
 		var b bytes.Buffer
 		printVerdict(&b, rep, &o)
 		if got := strings.TrimSuffix(b.String(), "\n"); rep.Exit != wantExit || got != want {
-			t.Errorf("seed set %05b in order %v, unsOK %v, incOK %v: exit %d, line\n %q\nwant exit %d, line\n %q", set, order, o.unsOK, o.incOK, rep.Exit, got, wantExit, want)
+			t.Errorf("seed set %05b in order %v, %s: exit %d, line\n %q\nwant exit %d, line\n %q", set, order, okSet(o), rep.Exit, got, wantExit, want)
 		}
 	}
 }

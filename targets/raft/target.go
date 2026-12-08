@@ -1,7 +1,9 @@
 // Package raft is the hashicorp/raft target: the raftguest scenario as a
 // sim.Target (the registry entry targets.All holds), the per-seed runner
 // mangosim sweep and the nightly drive, and the bounded scenario runs behind
-// both. See SPEC.md.
+// both. The same runner serves the family targets (Families: the kit guests
+// badger and rosedb, each under its own registry name, its Family naming
+// raft). See SPEC.md.
 package raft
 
 import (
@@ -20,15 +22,52 @@ import (
 	"go.escoza.com/mangosim/sim"
 )
 
+// raftName is the registry name of the raft target: Target.Name, and the
+// name the runner New builds reports (a constant: Target's literal names
+// New, so New cannot read Target).
+const raftName = "raft"
+
 // Target is the raft registry entry (targets.All).
 var Target = sim.Target{
-	Name:    "raft",
+	Name:    raftName,
 	Summary: "hashicorp/raft 3-node kv (raftguest)",
 	Guest:   "./raftguest",
 	Modfile: "targets/raft/modfiles/raft-4c8f61a.mod",
 	WASM:    "raft.wasm",
 	Flags:   flags,
 	Seed:    New,
+}
+
+// Badger is the badger family entry (Families): the badger guest
+// (adapters/badger, built by its build.sh) run by the raft runner.
+var Badger = family("badger", "badger v4 store, one server (adapters/badger): the raft runner's family", "badger.wasm", "./adapters/badger/guest")
+
+// Rosedb is the rosedb family entry (Families): the rosedb guest
+// (adapters/rosedb, built by its build.sh) run by the raft runner.
+var Rosedb = family("rosedb", "rosedb store, one server (adapters/rosedb): the raft runner's family", "rosedb.wasm", "./adapters/rosedb/guest")
+
+// Families are the family targets of the raft runner: kit guests that
+// `mangosim sweep -target <name>` runs through this package, each a
+// targets.All entry under its own name (the spelling of artifactreg.Targets).
+// An entry is Target with its own Name, Summary, WASM and Guest, and Family
+// naming the raft target: the scenario, the flags, the checks and the
+// per-seed runner are the raft target's, so a family seed and the raft seed
+// run from the same guest and options have the same trace. Only the name
+// differs, and it is the name the shard directory, the record and the trace
+// header carry. A new family is one line here and one in targets.All (name
+// order).
+var Families = []sim.Target{Badger, Rosedb}
+
+// family is the registry entry of a family target: Target under name, with
+// the summary, the wasm and the guest package of that guest, and Family set
+// to the raft target's name. Modfile is raftguest's and does not apply to
+// another guest; Flags stay Target's, and the runner is the one New builds,
+// under the family's name (newNamed).
+func family(name, summary, wasm, guest string) sim.Target {
+	t := Target
+	t.Name, t.Summary, t.WASM, t.Guest, t.Modfile = name, summary, wasm, guest, ""
+	t.Family, t.Seed = raftName, newNamed(name)
+	return t
 }
 
 // flags registers the raft scenario flags (sim.Register, shared with
@@ -40,12 +79,24 @@ func flags(fs *flag.FlagSet) (o *sim.RaftOptions, resolve func() error) {
 }
 
 // New builds the per-seed raft runner (Target.Seed).
-func New(s sim.SeedSpec) shard.Target {
-	return &target{wasm: s.Wasm, o: s.O, optArgs: sim.Args(s.O), noRelax: s.NoRelax, bounds: s.Bounds}
+func New(s sim.SeedSpec) shard.Target { return newNamed(raftName)(s) }
+
+// newNamed is the Seed constructor of a registry entry: the runner New
+// builds, reporting name (Name, the trace header's Target, the record's
+// target). The run itself does not read the name: a family seed and the raft
+// seed drawn from the same guest, options and bounds have the same trace.
+func newNamed(name string) func(sim.SeedSpec) shard.Target {
+	return func(s sim.SeedSpec) shard.Target {
+		return &target{name: name, wasm: s.Wasm, o: s.O, optArgs: sim.Args(s.O), noRelax: s.NoRelax, bounds: s.Bounds}
+	}
 }
 
 // target adapts the hashicorp/raft scenario to shard.Target.
 type target struct {
+	// name is the registry name the runner reports (Name): Target's ("raft")
+	// or a family's. Empty on a zero target: no registered runner is built
+	// without it (New, newNamed).
+	name string
 	// wasm is the guest module bytes the runner instantiates per seed.
 	wasm []byte
 	// o is the resolved scenario options (sim.RaftOptions, from the flags).
@@ -62,7 +113,10 @@ type target struct {
 	bounds sim.Bounds
 }
 
-func (t *target) Name() string { return "raft" }
+// Name is the registry name the runner was built under: Target's ("raft")
+// or a family's (newNamed). The shard directory (shard.Spec.Prefix), the
+// record and the trace header (Artifacts) carry it.
+func (t *target) Name() string { return t.name }
 
 // Options is the run id (sim.RunID): the canonical JSON of every setting
 // that changes a seed's result, defaults resolved, the mix as the weights
@@ -152,11 +206,15 @@ func (t *target) replayArgs(seed uint64) (args []string, c *host.SwarmChoice, m 
 // is a D2 plan file (format mangosim-fault-plan, version 1; the pre-D2 file had
 // no version field): `raftsim -plan faults.json` reproduces the seed's trace
 // on the same guest, and `mangosim shrink -plan faults.json` minimises it.
+// The trace header's Target is the runner's name, a family's included; the
+// plan keeps the "raft" that scenario.PlanFor writes, the target whose
+// scenario and flags replay and shrink it (mangosim shrink -plan takes it as
+// the default target's).
 func (t *target) Artifacts(seed uint64, o *shard.Outcome) map[string][]byte {
 	args, choice, model := t.replayArgs(seed)
 	var fj []byte
 	h := host.NewHeader(t.wasm, seed, args, model)
-	h.Target = t.Name() // the registry name, so mangosim replay dispatches on it
+	h.Target = t.name // the registry name the runner was built under, so mangosim replay dispatches on it
 	if p, err := scenario.PlanFor(seed, t.o, scenario.GuestOf(t.wasm)); err != nil {
 		fj, _ = json.Marshal(map[string]string{"error": err.Error()}) // unreachable: a sweep has no -branch
 	} else {

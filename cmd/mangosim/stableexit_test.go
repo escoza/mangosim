@@ -39,8 +39,10 @@ var (
 	precedenceRE = regexp.MustCompile(`(?m)^When more than one row applies, (\d) wins over (\d) and (\d) over (\d)\.`)
 	// resultNamesRE is the page's list of the stable result names.
 	resultNamesRE = regexp.MustCompile("(?m)The (\\w+) result names in the table above are stable: (`[a-z-]+`(?:, `[a-z-]+`)*)\\.")
-	// excuseRE is a MANGOSIM_<CLASS>_OK setting name.
-	excuseRE = regexp.MustCompile(`^MANGOSIM_([A-Z]+)_OK$`)
+	// excuseRE is a MANGOSIM_<CLASS>_OK setting name; the class is the
+	// result name or the tag it excuses in upper case, its hyphens as
+	// underscores (MANGOSIM_FAULT_SURFACED_OK).
+	excuseRE = regexp.MustCompile(`^MANGOSIM_([A-Z]+(?:_[A-Z]+)*)_OK$`)
 	// faultsRowRE is the value cell of the MANGOSIM_FAULTS settings row.
 	faultsRowRE = regexp.MustCompile("^a profile name: (`[a-z-]+`(?:, `[a-z-]+`)*) \\(the names are stable; their rates are not\\); (`[a-z-]+`(?:, `[a-z-]+`)*) and (`[a-z-]+`) are experimental$")
 	// stdSetsRE is the page's sentence on the -std set names.
@@ -187,7 +189,7 @@ func parseRunExitRule(page string, known []string) (runExitRule, error) {
 	}
 	for _, s := range stable {
 		if m := excuseRE.FindStringSubmatch(s); m != nil {
-			cls := strings.ToLower(m[1])
+			cls := strings.ToLower(strings.ReplaceAll(m[1], "_", "-"))
 			if !slices.Contains(known, cls) {
 				return r, fmt.Errorf("setting %s excuses %q, which is not a result name", s, cls)
 			}
@@ -231,6 +233,8 @@ var countVariants = []int{-1, 0, 1, 2}
 // ignores is seen), and compares each code with the page's rule: a class is
 // present when its count is at least one test, and the rule is read off the
 // page's table, precedence sentence and Settings table, never off exitOf.
+// execOptions runs with MANGOSIM_FAULTS=disk: an excuse that needs faults
+// (MANGOSIM_FAULT_SURFACED_OK) is refused without a profile.
 func execExitProblems(r runExitRule, known []string, exit func(map[string]int, *execOpts) int) []string {
 	var probs []string
 	settings := slices.Sorted(maps.Keys(r.excuses))
@@ -247,8 +251,11 @@ func execExitProblems(r runExitRule, known []string, exit func(map[string]int, *
 			on[s] = mask&(1<<i) != 0
 		}
 		o, err := execOptions(func(k string) string {
-			if on[k] {
+			switch {
+			case on[k]:
 				return "1"
+			case k == "MANGOSIM_FAULTS":
+				return "disk"
 			}
 			return ""
 		})
@@ -416,11 +423,19 @@ func readRollups(t *testing.T) []string {
 	return known
 }
 
+// exitClasses is the set of classes TestStableExecExit judges exitOf on: the
+// result names (readRollups), then the fault-surfaced tag, which
+// MANGOSIM_FAULT_SURFACED_OK excuses and exitCounts counts a tagged
+// fault-fail under.
+func exitClasses(known []string) []string {
+	return append(slices.Clone(known), tagFaultSurfaced)
+}
+
 // TestStableExecExit: exitOf gives, for every result name and pair of
 // names under every MANGOSIM_*_OK combination, the code the page's table,
 // precedence sentence and Settings table give.
 func TestStableExecExit(t *testing.T) {
-	known := readRollups(t)
+	known := exitClasses(readRollups(t))
 	r, err := parseRunExitRule(readCompatibility(t), known)
 	if err != nil {
 		t.Fatal(err)
@@ -492,13 +507,13 @@ func (m exitModel) exit(c map[string]int, o *execOpts) int {
 	if m.failLast != nil {
 		fail = m.failLast(c[rollWatchdog]) || c[rollStableFail]+c[rollFaultFail]+c[rollTimeout] > 0
 	}
-	if fail || (gt0(m.flaky, c[rollFlaky]) && !o.flakyOK) {
+	if fail || (gt0(m.flaky, c[rollFlaky]) && !o.excused[rollFlaky]) {
 		return 1
 	}
-	if gt0(m.inconclusive, c[rollInconclusive]) && !o.incOK {
+	if gt0(m.inconclusive, c[rollInconclusive]) && !o.excused[rollInconclusive] {
 		return 3
 	}
-	if gt0(m.unsupported, c[rollUnsupported]) && !o.unsOK {
+	if gt0(m.unsupported, c[rollUnsupported]) && !o.excused[rollUnsupported] {
 		return 3
 	}
 	return 0
@@ -543,7 +558,7 @@ func TestStableExitRuleFixtures(t *testing.T) {
 		return func(in *input) { in.exit = f }
 	}
 	const (
-		row1 = "| 1 | at least one test is `stable-fail`, `flaky`, `fault-fail`, `timeout` or `watchdog` |"
+		row1 = "| 1 | at least one test is `stable-fail`, `flaky`, `fault-fail`, `timeout` or `watchdog`, a fault-fail test tagged `fault-surfaced` unless `MANGOSIM_FAULT_SURFACED_OK=1` excuses it |"
 		row3 = "| 3 | no failure, but some seeds were `inconclusive` or `unsupported` |"
 		prec = "When more than one row applies, 2 wins over 1 and 1 over 3."
 	)
@@ -567,14 +582,14 @@ func TestStableExitRuleFixtures(t *testing.T) {
 		{"precedence inverted", pageEdit(prec, "When more than one row applies, 1 wins over 2 and 2 over 3."), "= 2, docs/compatibility.md says 1"},
 		{"excuse of an unknown class", pageEdit("`MANGOSIM_FLAKY_OK`, ", "`MANGOSIM_FLAKY_OK`, `MANGOSIM_SLOW_OK`, "), `excuses "slow"`},
 		{"exit: inconclusive is 1", exitWith(func(c map[string]int, o *execOpts) int {
-			if c[rollInconclusive] > 0 && !o.incOK {
+			if c[rollInconclusive] > 0 && !o.excused[rollInconclusive] {
 				return 1
 			}
 			return exitOf(c, o)
 		}), "exitOf([inconclusive])"},
 		{"exit: MANGOSIM_INCONCLUSIVE_OK ignored", exitWith(func(c map[string]int, o *execOpts) int {
 			cp := *o
-			cp.incOK = false
+			cp.excused[rollInconclusive] = false
 			return exitOf(c, &cp)
 		}), "MANGOSIM_INCONCLUSIVE_OK:true"},
 		{"exit: internal below the failures", exitWith(func(c map[string]int, o *execOpts) int {
@@ -584,7 +599,7 @@ func TestStableExitRuleFixtures(t *testing.T) {
 			return exitOf(c, o)
 		}), "exitOf([stable-fail internal])"},
 		{"exit: MANGOSIM_FLAKY_OK excuses fault-fail", exitWith(func(c map[string]int, o *execOpts) int {
-			if o.flakyOK && c[rollFaultFail] > 0 {
+			if o.excused[rollFlaky] && c[rollFaultFail] > 0 {
 				cp := maps.Clone(c)
 				delete(cp, rollFaultFail)
 				return exitOf(cp, o)
@@ -614,7 +629,7 @@ func TestStableExitRuleFixtures(t *testing.T) {
 		{"profile: a new profile", func(in *input) {
 			in.profiles = maps.Clone(in.profiles)
 			in.profiles["slow"] = execProfile{}
-		}, "execProfiles has [all-linux default disk-linux slow]"},
+		}, "execProfiles has [all-linux default disk-linux probe slow]"},
 		{"profile: row reshaped", pageEdit("their rates are not); `default`", "their rates are not), `default`"), "MANGOSIM_FAULTS row"},
 		{"std: sched listed stable", pageEdit("`syscall` and `none` are stable; the sets `sched` and", "`syscall`, `sched` and `none` are stable; the sets `fastpath` and"), "the -std sentence gives the tiers"},
 		{"std: tier flipped in the table", func(in *input) {
@@ -638,10 +653,11 @@ func TestStableExitRuleFixtures(t *testing.T) {
 			if err != nil {
 				probs = append(probs, err.Error())
 			}
-			if r, err := parseRunExitRule(in.page, known); err != nil {
+			classes := exitClasses(known)
+			if r, err := parseRunExitRule(in.page, classes); err != nil {
 				probs = append(probs, err.Error())
 			} else {
-				probs = append(probs, execExitProblems(r, known, in.exit)...)
+				probs = append(probs, execExitProblems(r, classes, in.exit)...)
 			}
 			probs = append(probs, resultNameProblems(in.page, known)...)
 			probs = append(probs, faultProfileProblems(in.page, in.profiles)...)

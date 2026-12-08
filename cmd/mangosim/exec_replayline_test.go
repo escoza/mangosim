@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -26,8 +27,16 @@ import (
 // needs no carrying, and that no printer can skip either helper.
 
 // knobVal is a value as a header records it for knob i of execReplayKnobs:
-// no two alike, so a value printed under another knob's name fails.
-func knobVal(i int) string { return strconv.Itoa(i+1) + "ms" }
+// no two alike, so a value printed under another knob's name fails. A
+// duration for the duration knobs; the clock epoch takes an RFC3339 time, so
+// its value is one (in host's window), and no other knob's value parses as
+// one.
+func knobVal(i int) string {
+	if execReplayKnobs[i].key == "clock_epoch" {
+		return fmt.Sprintf("20%02d-01-01T00:00:00Z", i+1)
+	}
+	return strconv.Itoa(i+1) + "ms"
+}
 
 // TestExecReplayLineEnvPrefix: replayEnvPrefix sets MANGOSIM_WHOLE=1 for a
 // whole-binary header, then every knob the header's exec section records and
@@ -145,7 +154,7 @@ var execHeaderKeys = map[string]struct{ kind, why, cond string }{
 	"target":               {keyMeta, "exec: and the display name of exec.test, which the line carries", ""},
 	"replay":               {keyMeta, "the mangosim replay command, another way back to this trace", ""},
 	"plan":                 {keyPlan, "the plan file itself (writePlanFile)", ""},
-	"env":                  {keyMeta, "the guest environment mangosim exec builds itself (ZONEINFO from exec.zoneinfo_guest); the line's run builds it again", "only when it is not empty"},
+	"env":                  {keyMeta, "the guest environment mangosim exec builds itself (ZONEINFO from exec.zoneinfo_guest); the line's run builds it again, and replayEnvPrefix prints its execGuestEnv variables", "only when it is not empty"},
 	"sched":                {keyMeta, "the build's sched set, which guest_sha256 pins; the mode is exec.sched", "only for a binary built with the sched set"},
 	"disk":                 {keyPlan, "execModel of the fault profile, which the plan's args carry (setFaults)", ""},
 	"exec.wasm":            {keyPrinted, "the line's wasm argument", ""},
@@ -197,17 +206,25 @@ func TestExecReplayLineHeaderKeys(t *testing.T) {
 	env := map[string]string{"MANGOSIM_WHOLE": "1", "MANGOSIM_FAULTS": "net", "MANGOSIM_FAULT_RATE": "2", "MANGOSIM_FAULTS_MIN": "1",
 		"MANGOSIM_NETCLOSE": "linux", "MANGOSIM_SCHED": "fifo", "MANGOSIM_SEEDS": "1:6", "MANGOSIM_J": "2",
 		"MANGOSIM_TIMEOUT": "5m", "MANGOSIM_VIRTUAL_LIMIT": "30m", "MANGOSIM_WATCHDOG": "1m",
-		"MANGOSIM_CLOCK_CHARGE": "1us", "MANGOSIM_CLOCK_PHASE": "seed", "MANGOSIM_READ_LAT": "2us", "MANGOSIM_WRITE_LAT": "3us",
+		"MANGOSIM_CLOCK_CHARGE": "1us", "MANGOSIM_CLOCK_PHASE": "seed", "MANGOSIM_CLOCK_EPOCH": "2026-12-01T00:00:00Z", "MANGOSIM_READ_LAT": "2us", "MANGOSIM_WRITE_LAT": "3us",
 		"MANGOSIM_OP_LAT": "4us", "MANGOSIM_SPIN_YIELD": "5us",
-		"MANGOSIM_FLAKY_OK": "1", "MANGOSIM_INCONCLUSIVE_OK": "1", "MANGOSIM_UNSUPPORTED_OK": "1",
+		"MANGOSIM_FLAKY_OK": "1", "MANGOSIM_INCONCLUSIVE_OK": "1", "MANGOSIM_UNSUPPORTED_OK": "1", "MANGOSIM_FAULT_SURFACED_OK": "1",
 		// The compile cache knobs, not at their defaults: a dir of this
 		// test's own and a cap under the default. They choose where the
 		// compiled code of the same wasm is kept and which old entries the
 		// trim deletes, so they record no header key; if a writer ever
 		// records one, the loop below must classify it.
-		"MANGOSIM_CACHE": t.TempDir(), "MANGOSIM_CACHE_MAX": "1048576"}
+		"MANGOSIM_CACHE": t.TempDir(), "MANGOSIM_CACHE_MAX": "1048576",
+		// The worker's way out: the runs are checked in one process (as
+		// execMain's always are); it records no header key.
+		execPreemptEnv: "1",
+		// The examples' demo switch (execGuestEnv): it reaches the guest,
+		// so the header's env records it, and the line repeats it.
+		"MANGOSIM_DEMO_BUG": "1"}
 	for _, e := range envSettings {
-		if execKnob(e) && env[e.name] == "" && e.name != "MANGOSIM_PLAN" && e.name != "MANGOSIM_REPLAY" && e.name != "MANGOSIM_OUT" {
+		// MANGOSIM_EXEC_WORKER is internal (the supervisor's FIFO): set by
+		// hand it ends the run with exit 2 before any run, so no recording has it.
+		if execKnob(e) && env[e.name] == "" && e.name != "MANGOSIM_PLAN" && e.name != "MANGOSIM_REPLAY" && e.name != "MANGOSIM_OUT" && e.name != execWorkerEnv {
 			t.Errorf("%s (%s): an exec knob this recording does not set; set it, so the key it records is classified", e.name, e.doc)
 		}
 	}
@@ -277,6 +294,9 @@ func TestExecReplayLineHeaderKeys(t *testing.T) {
 	head, _, ok := strings.Cut(rec.PlanReplay, " mangosim exec ")
 	if !ok || !strings.Contains(head, " MANGOSIM_WHOLE=1") {
 		t.Errorf("a whole-binary line without MANGOSIM_WHOLE=1:\n%s", rec.PlanReplay)
+	}
+	if !slices.Contains(h.Env, "MANGOSIM_DEMO_BUG=1") || !strings.Contains(head+" ", " MANGOSIM_DEMO_BUG=1 ") {
+		t.Errorf("MANGOSIM_DEMO_BUG=1: recorded env %q; the line must repeat it:\n%s", h.Env, rec.PlanReplay)
 	}
 	for _, k := range execReplayKnobs {
 		v, ok := h.Exec[k.key]

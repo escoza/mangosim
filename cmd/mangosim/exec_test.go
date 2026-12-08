@@ -133,19 +133,19 @@ func TestExecExitCodes(t *testing.T) {
 		want   int
 	}{
 		{map[string]int{rollStablePass: 3, rollUnsupported: 1}, *o, 3},
-		{map[string]int{rollStablePass: 3, rollUnsupported: 1}, execOpts{unsOK: true}, 0},
-		{map[string]int{rollUnsupported: 1, rollStableFail: 1}, execOpts{unsOK: true}, 1},
-		{map[string]int{rollUnsupported: 1, rollInconclusive: 1}, execOpts{unsOK: true}, 3},
-		{map[string]int{rollUnsupported: 1, rollInconclusive: 1}, execOpts{incOK: true}, 3},
-		{map[string]int{rollUnsupported: 1, rollInconclusive: 1}, execOpts{incOK: true, unsOK: true}, 0},
+		{map[string]int{rollStablePass: 3, rollUnsupported: 1}, execOpts{excused: exc(rollUnsupported)}, 0},
+		{map[string]int{rollUnsupported: 1, rollStableFail: 1}, execOpts{excused: exc(rollUnsupported)}, 1},
+		{map[string]int{rollUnsupported: 1, rollInconclusive: 1}, execOpts{excused: exc(rollUnsupported)}, 3},
+		{map[string]int{rollUnsupported: 1, rollInconclusive: 1}, execOpts{excused: exc(rollInconclusive)}, 3},
+		{map[string]int{rollUnsupported: 1, rollInconclusive: 1}, execOpts{excused: exc(rollInconclusive, rollUnsupported)}, 0},
 		{map[string]int{rollStablePass: 3, rollStableFail: 1}, *o, 1},
 		{map[string]int{rollStablePass: 3, rollTimeout: 1}, *o, 1},
 		{map[string]int{rollFaultFail: 1}, *o, 1},
 		{map[string]int{rollFlaky: 1}, *o, 1},
-		{map[string]int{rollFlaky: 1}, execOpts{flakyOK: true}, 0},
+		{map[string]int{rollFlaky: 1}, execOpts{excused: exc(rollFlaky)}, 0},
 		{map[string]int{rollInconclusive: 1}, *o, 3},
-		{map[string]int{rollInconclusive: 1, rollTimeout: 1}, execOpts{incOK: true}, 1},
-		{map[string]int{rollInconclusive: 1}, execOpts{incOK: true}, 0},
+		{map[string]int{rollInconclusive: 1, rollTimeout: 1}, execOpts{excused: exc(rollInconclusive)}, 1},
+		{map[string]int{rollInconclusive: 1}, execOpts{excused: exc(rollInconclusive)}, 0},
 	} {
 		if got := exitOf(c.counts, &c.o); got != c.want {
 			t.Errorf("exitOf(%v, %+v) = %d, want %d", c.counts, c.o, got, c.want)

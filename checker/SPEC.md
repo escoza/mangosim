@@ -25,8 +25,10 @@ porcupine budget, see Invariants), or import `host`.
   and text fields, read with `Class()` and `Text()` (`String` is the text,
   `Texts` the texts of a list). Only `NewViolation` and `Violationsf` (or the
   zero value, whose class and text are "") make one, so its class is
-  `Class(Text())`, fixed where the violation is made and never re-parsed.
-  It encodes to JSON as `{"Class":…,"Text":…}` and decodes only when the
+  `Class(Text())`, fixed where the violation is made and never re-parsed;
+  inside package checker `violationAt` and `(*parsed).viol` make one with
+  its time, `At()` (see "Violation time").
+  It encodes to JSON as `{"Class":…,"Text":…}` (no time) and decodes only when the
   class is `Class` of the text. `Violation` is an alias of the type in
   `checker/internal/violation`, the one package that touches the fields, so
   the compiler rejects a literal with elements, a field write or a
@@ -80,12 +82,32 @@ Callers may rely on these. The test that enforces each is named.
    no kit or store violations; in particular a refused append or a failed
    restart is not a store violation without the `STORE kind=` line.
    `TestNoEventsIsNoOp`, `TestClean`, `TestNoStoreKindLineNoStoreViolation`,
-   `TestStoreAppendRefusedSilent`. The one exception is `guestFatalRules`: a
-   server's own `FATAL` line at its first boot (incarnation 0), with no disk
-   fault injected on that node before it, is a violation (`guest fatal: ...`)
-   with or without a `STORE kind=` line, because that server never ran and
-   the run would otherwise pass as clean with warnings only.
-   `TestGuestFatalFires`, `TestGuestFatalSilent`; end to end,
+   `TestStoreAppendRefusedSilent`. The one exception is `guestFatalRulesWith`: a
+   server's own `FATAL` or `panic:` line on its first incarnation (incarnation
+   0), with no injected disk error (`disk.IsErrorTrace`: excluding a lost fsync,
+   which returns OK and leaves the page cache intact before any crash) on that
+   node before it, is a violation (`guest fatal: ...`) with or without a
+   `STORE kind=` line, because a first-incarnation fatal or unrecovered panic
+   with no disk error is a real guest/store failure and the run would otherwise
+   pass as clean or with warnings only. When `Check` / `CheckWith` runs, an
+   incarnation-0 `panic:` whose text is, in full, one of the raft invariant
+   panics another node's amnesia can raise in a peer (`peerAmnesiaPanics`, a
+   documented list per guest: etcd/raft's maybeAppend "entry N conflict with
+   committed entry [committed(M)]" and commitTo "tocommit(N) is out of range
+   [lastIndex(M)]. Was the raft log corrupted, truncated, or lost?";
+   hashicorp/raft has none) and that comes at or after any server's amnesiac
+   boot (`amnesia.tagAnyAfter`, every boot before it is named) carries the
+   `[node-amnesia: ...]` tag, so it does not flip an amnesia-only seed to
+   untagged. Every other panic text (a store-bug panic after another node's
+   amnesia included), `FATAL` lines and pre-amnesia panics stay untagged.
+   `TestGuestFatalFires`, `TestGuestFatalSilent`,
+   `TestGuestFatalLostFsyncNoExemption`,
+   `TestGuestFatalFirstIncarnationPanicMidRun`, `TestGuestFatalPanicBoundaries`,
+   `TestGuestFatalRealTracePeerAmnesiaTagged`,
+   `TestGuestFatalPeerAmnesiaBoundaries`, `TestGuestFatalPeerAmnesiaPanicText`,
+   `TestGuestFatalPeerAmnesiaPanicTextSubstitution`,
+   `TestGuestFatalPeerAmnesiaTwoBoots`,
+   `TestGuestFatalRealTraceStoreBugPanicUntagged`; end to end,
    `scenario.TestX2StoreBugRefusalIsBad`. It runs in `Check` and `CheckWith`
    only, not in `CheckKit` (sim.Run, `mangosim test`): `KitConfig` has no server
    count yet (board follow-up).
@@ -139,9 +161,12 @@ Callers may rely on these. The test that enforces each is named.
    dump, which the stale-entry rule above leaves silent; hash chain
    `TestChainDivergence`; stale read and indeterminate write
    `TestStaleRead`, `TestInfoWriteMayApply`; committed entry lost (the final
-   log at an applied, committed, normal-type index differs in term or hash
-   from what was applied, in every readable dump block, an earlier one
-   included: invariant 22) `TestCommittedEntryLost`.
+   log at an applied, committed index differs in type, term or hash from
+   the command that was applied, in every readable dump block, an earlier
+   one included: invariant 22; an APPLY is printed for a command entry
+   only, so an entry of another type there, a noop or a configuration,
+   always differs) `TestCommittedEntryLost`,
+   `TestCommittedEntryLostNoopOverwrite`.
    **Acked write lost everywhere** (`checkAckedEverywhere`): an
    acknowledged put whose index no readable final dump accounts for, when at
    least a quorum (`servers/2 + 1`) of readable final dumps exists, is a
@@ -150,9 +175,15 @@ Callers may rely on these. The test that enforces each is named.
    for the op when it is the node's latest block (not bad), finished, whole
    (`dumpCovers`) and later than the ack: a dump older than the ack is not
    final evidence and counts as missing. A dump accounts for the index when
-   it holds an entry there (the entry's content is "acked write lost"'s
-   job) or the node's snapshot covers it: a snapshot the node applied to
-   (`snap > 0`, `snap <= applied`) at or above the index (`accounts`). The
+   it holds an entry there that is not a stale entry "acked write lost"
+   excuses (any other entry's content is "acked write lost"'s job, which
+   flags it) or the node's snapshot covers it: a snapshot the node applied
+   to (`snap > 0`, `snap <= applied`) at or above the index (`accounts`).
+   The excused stale entry (another entry than the acked command, past the
+   node's commit, of a term below the ack's: `staleExcused`) is legal
+   because it is not the write, so it does not hold the write
+   `TestAckedEverywhereStaleEntryNoAccount`,
+   `TestAckedWriteOlderTermOverwriteEverywhere`. The
    excuses, and why each is legitimate: a snapshot cover (the entry is in
    the snapshot; whether its content is right is for other rules); a
    trailing-log truncation alone (`first > idx`, `snap < idx`) is no
@@ -240,12 +271,22 @@ Callers may rely on these. The test that enforces each is named.
    L7d nothing to decide), `TestLeaderCompletenessAmnesiaTag` (L8, L8b);
    the pinned counts `TestRealTraceAmnesiaTagged` (etcdraft-s26973,
    -s36690, -s83807 grow by the rule's violations).
-9. Store rules fire only without an injected disk error on the node, and are
-   silent otherwise: `TestStoreAppendRefusedFires`, `TestStoreAppendRefusedSilent`,
-   `TestStoreRecoveryFires`, `TestStoreRecoverySilent`; EROFS (fs-readonly)
-   exempts a node too `TestStoreRecoveryEROFSExempt`; a fault line alone, an
-   error on another node or one after the failure does not
-   `TestStoreRecoveryNotExempt`.
+9. Store rules fire only without an injected disk error on the node
+   (`disk.IsErrorTrace`: EIO, ENOSPC, EROFS, or pending-errseq fsync EIO) or a
+   lost fsync (`disk: fsync ino=N LOST`) followed by a power loss (`disk crash:`)
+   on that node, and are silent otherwise: `TestStoreAppendRefusedFires`,
+   `TestStoreAppendRefusedSilent`, `TestStoreRecoveryFires`,
+   `TestStoreRecoverySilent`; EROFS (fs-readonly) exempts a node too
+   `TestStoreRecoveryEROFSExempt`; a fault line alone, an error on another node
+   or one after the failure does not `TestStoreRecoveryNotExempt`. A lost fsync
+   without a subsequent power loss on that node returns OK and leaves the page
+   cache intact, so it does not exempt a plain-kill restart
+   (`TestStoreRecoveryLostFsyncNoPowerLoss`, `TestStoreRecoveryLostFsyncControl`,
+   `TestStoreRecoveryLostFsyncWithPowerLossExempt`,
+   `TestStoreRecoveryLostFsyncCrashBoundaries`). Real disk errors keep
+   exempting the node across later incarnations because an EIO/ENOSPC can leave
+   latent on-disk damage that an intermediate restart never reads at `Open`
+   (`TestStoreRecoveryEIOTwoIncarnationsBackExempt`).
 10. `Class` splits "log matching" into stored-entry and final-log classes.
     `TestClass`.
 11. `TLANDJSON` returns the `TLA {` message lines of a trace, one per line with
@@ -346,9 +387,12 @@ Callers may rely on these. The test that enforces each is named.
     at 3.286s; ...]` (first of each kind per core node, node order) and
     `LivenessResult.Damaged` lists the same. The tag is a hint for the
     reader, not a verdict: no tag means the core was undamaged before `At`.
-    The `store recovery` and `guest fatal` rules do NOT accompany it: both
-    go silent after an injected disk error (a fail-stop is how raft is meant
-    to react), so a faulted run's liveness violation carries only the tag.
+    The `store recovery` and `guest fatal` rules go silent after an injected
+    real disk error (`disk.IsErrorTrace`, or a lost fsync realized by a power
+    loss for `store recovery`), whereas the liveness damage tag uses
+    `disk.IsFaultTrace` (including a lost fsync without a power loss), so a
+    lost-fsync-only run can carry both `core-damaged-before-at` and `store
+    recovery` or `guest fatal`.
     `TestLivenessCoreDamaged` (tagged: fault, fail-stop, both; untagged:
     clean core, fault after `At`, fault on a node outside the core, a
     non-fault `disk:` line).
@@ -361,10 +405,15 @@ Callers may rely on these. The test that enforces each is named.
 15. A missing progress is one violation naming the observable state at the
     bound, tested in this order: no core leader (no core node was leader at
     any time in the window; a leader is a LEADER line not followed by that
-    incarnation entering follower or candidate state, so a stable leader with
-    no new LEADER line in the window counts; a leader whose node has a later
-    incarnation in the trace was killed and no longer counts,
-    `TestLivenessStaleLeader`), leader without commit (no core
+    incarnation entering follower or candidate state, storing an APPEND at a
+    higher term — etcdraft discards its logger and prints no follower-state
+    line — or ending via a host kill/exit line or a newer incarnation's
+    `spawn` or guest line at or before `start`, while a deferred kill leaves
+    the process alive until it finishes and a kill/exit strictly after
+    `start` still leaves the leader counted at `start`; a stable leader with
+    no new LEADER line in the window counts; `TestLivenessStaleLeader`,
+    `TestLivenessDeadLeaderCountsAtStart`, `TestLivenessDeadLeaderControl`,
+    `TestLivenessHostDeathAndBoundaries`), leader without commit (no core
     node applied past the baseline), client stuck (the core applied new
     entries, the client got no ack). Divergence from VOPR: a core with no
     primary at all is a violation, not inconclusive, because the core is
@@ -423,7 +472,12 @@ Callers may rely on these. The test that enforces each is named.
     beyond the storage contract: a lost fsync on that node (`disk: fsync
     ino=N LOST`, `-lostfsync`, `disk.TagLostFsync`), then that node's next
     `disk crash:` line showing lost state (`files 0`, or fewer journal ops
-    kept than there were), both before the boot. `Report.Amnesia` describes
+    kept than there were), both before the boot. The crash cause is cleared
+    as soon as the node recovers (`RECOVER`, or a raftguest `STORE` with
+    `last > 0`), applies (`APPLY`), or appends (`APPEND` at any index,
+    consuming the cause on index 1 as well), so a stale crash cause never
+    tags a later empty boot after a clean recovery and a plain kill (which
+    keeps the page cache and writes no `disk crash:` line). `Report.Amnesia` describes
     each such boot. An honest disk error (EIO, ENOSPC, EROFS, a
     pending-errseq fsync EIO) is never the cause: it is legal on Linux and
     the target or its store must handle it (seed 36690: an EIO on a
@@ -434,10 +488,16 @@ Callers may rely on these. The test that enforces each is named.
     machine or chain conflict; the conflicting `APPLY` or the ack's server
     of an acked write lost; a final dump of a log check. Linearizability and
     acked write never applied name no node and are never tagged; nor are a
-    violation between other nodes, one whose evidence on that node predates
-    the boot, the store, guest-fatal, liveness and kit violations, an empty
-    boot with no earlier persisted state (an incarnation whose predecessor
-    never applied) and an empty boot without that cause. The class and the
+    violation between other nodes (except an incarnation-0 `panic:` in
+    `guestFatalRulesWith` whose text is one of `peerAmnesiaPanics` and that
+    comes at or after any server's amnesiac boot, which carries the tag
+    because peer amnesia can trigger those raft invariant panics, such as
+    "conflict with committed entry", on a never-restarted node; any other
+    panic text, `FATAL` lines and pre-amnesia panics stay untagged (Invariant
+    1 above names the tests)), one whose evidence on that node
+    predates the boot, the store, `FATAL` guest-fatal, liveness and kit
+    violations, an empty boot with no earlier persisted state (an incarnation
+    whose predecessor never applied) and an empty boot without that cause. The class and the
     count are unchanged. The summary adds `amnesia_tagged=N untagged=M`
     over every violation when there was an amnesiac boot.
     `TestAmnesiaClasses`, `TestAmnesiaNeedsEarlierPersistedState`,
@@ -445,7 +505,9 @@ Callers may rely on these. The test that enforces each is named.
     and n1 before n2 boots empty, after an EIO or a lost fsync, untagged),
     `TestAmnesiaTagNeedsInvolvement`, `TestAmnesiaAbsentStaysUntagged`,
     `TestAmnesiaIgnoresDeadIncarnation` (a dead incarnation's line after
-    its successor started is ignored), `TestAmnesiaLivenessUntagged`; real
+    its successor started is ignored), `TestAmnesiaLivenessUntagged`,
+    `TestAmnesiaStaleCauseAfterCleanRecovery`, `TestAmnesiaStaleCauseControl`,
+    `TestAmnesiaCauseClearedBoundaries`; real
     traces `TestRealTraceAmnesiaTagged` (26973: 103 of 208 tagged; 83807:
     140 of 275; 36690: no amnesia, none tagged) and
     `TestRealTraceWithoutFaultIsUntagged` (83807 without its lost fsync: the
@@ -506,26 +568,47 @@ Callers may rely on these. The test that enforces each is named.
     stopped on its own, and the adapter's restart failure judges it. And the
     excuse needs every server shown down (`serverNotDown`): the servers are
     nodes 0 to the `dump-failed` ack's node - 1 (the raftguest client's id is
-    the number of servers) plus every other node on a trace line, and the
-    last incarnation of each has to end in an `exit 1` that `legs.backedAt`
-    backs at its instant, or an `exit 137` with a host kill line (`KILL`,
-    `KILL (power loss)` or a `trace.KillAfter` line: `KILL (after fsync)`,
-    `KILL (after disk op)`) of that incarnation at its
-    instant. That exit has to come strictly before the `dump-failed` ack's
-    instant (the trace times compared as numbers, `traceTime`): an exit at
-    the ack's own instant keeps the violations, because the client had not
+    the number of servers) plus every other node on a trace line, and each
+    has to be down at the `dump-failed` ack's instant. Down is an `exit 1`
+    that `legs.backedAt` backs at its instant, or an `exit 137` with a host
+    kill line (`KILL`, `KILL (power loss)` or a `trace.KillAfter` line:
+    `KILL (after fsync)`, `KILL (after disk op)`) of that incarnation at its
+    instant, and that exit has to come strictly before the ack's instant
+    (the trace times compared as numbers, `traceTime`): an exit at the
+    ack's own instant keeps the violations, because the client had not
     seen it when its dump failed (fail closed), and so does an exit after
-    the ack (a server that hung through the dump and stopped later). A
-    server with no trace line, a last incarnation with no exit line (a hang,
-    a restarted server that stays up), an `exit 0`, a 137 with no host kill
-    (a guest's own 137, the host's stop) and any other status keep the
-    violations. `AckHasEffect`, with no trace, never excuses.
+    the ack (a server that hung through the dump and stopped later). Which
+    exit counts depends on whether the server node prints a ready line
+    (`serverUpLine`, `| SERVER up `, the line nutsdb, rosedb, badger,
+    bbolt and pebble print once the store is open and they listen) on any
+    line of the trace. A node with one is judged at the ack's instant: its
+    state is that of its latest incarnation that printed the ready line at
+    or before the ack (up; a ready line at the ack's instant is up, fail
+    closed) or exited strictly before it. An incarnation with no ready line
+    by the ack (only spawned, or still in its open: pebble's
+    `| SERVER errtext`, `| SERVER open begin` and `| SERVER open done` are
+    not ready lines) does not replace an earlier incarnation's exit, and
+    nothing after the ack counts, so a server stopped before the ack that
+    restarts after it, or restarts and has not printed its ready line by
+    the ack, is down. A node with no ready line on any line cannot be told
+    spawned from up, and fails closed to its last incarnation on any trace
+    line: down only when that incarnation's last exit line is down as
+    above, so a restart that serves, before or after the ack, keeps the
+    violations. nsq's guest prints no ready line (its post-`nsqd.Main`
+    line, `| SERVER stopped ...`, is printed once the listeners are
+    closed), so every nsq trace takes that fallback. A server with no
+    state by the ack (no trace line, a first
+    incarnation still in its open), one up at the ack (a hang), an
+    `exit 0`, a 137 with no host kill (a guest's own 137, the host's stop)
+    and any other status keep the violations. `AckHasEffect`, with no
+    trace, never excuses.
     `TestDumpFailedNoAckIsInconclusive` (nutsdb seed 454042's lines),
     `TestDumpFailedWithAckStaysViolation`, `TestDumpFailedGuardIsTheDumpFailedAck`,
     `TestDumpFailedRestartFailedKeepsItsVerdict`, `TestDumpFailedNoAckWithAdapterViolation`,
     `TestDumpFailedBackedExitIsInconclusive`, `TestDumpFailedUnbackedExitStaysViolation`,
     `TestDumpFailedUnparsableExitStaysViolation`, `TestDumpFailedAckHasEffectWithoutTrace`,
-    `TestDumpFailedNeedsEveryServerDown`;
+    `TestDumpFailedNeedsEveryServerDown`, `TestDumpFailedStateAtTheAck`,
+    `TestDumpFailedNsqNoReadyLine`;
     `adapters/badger/recovery` `TestScenarioNotExcused` (three unbacked exits
     stay violations with no warning).
 22. The raft-history parse fails closed (`Report.Unreadable`, also in
@@ -677,7 +760,7 @@ Callers may rely on these. The test that enforces each is named.
     an `APPLY` in). Every other pass that splits lines itself skips a
     refused line: liveness (its role pass, which also taints on the first
     skipped line itself, and its damage tags), `storeRules` and
-    `guestFatalRules` (`TestMalformedPrefixGuestLineIsRefused`,
+    `guestFatalRulesWith` (`TestMalformedPrefixGuestLineIsRefused`,
     `TestLivenessSkipTaints`, `TestRefusedGuestLineFeedsNoPass`,
     `TestLinePrefixGrammar`, `TestClassifyGrammar`, which moved to the
     `trace` package with the parser). `TestOneByteEditIsRefusedOrSame`
@@ -811,6 +894,115 @@ Callers may rely on these. The test that enforces each is named.
     HostBound lists exactly what it did before, and every reader that
     judges by `Inconclusive()` (nightly, replay, raftcmd, relax) sees the
     cap. Like a vacuous run, it is not a violation. `TestInconclusiveHostBound`.
+25. `store unreadable` (`storeUnreadable`, `storeunreadable.go`) names the
+    store's own open error behind a failed dump. `CheckKit` prints it right
+    after the `dump-failed` `ack-without-effect` violation of `AckHasEffect`
+    and nowhere else, one line per server node in node order, so it never
+    stands alone, never replaces or excuses a violation, and never changes a
+    verdict; a run that does not print that violation (an effect for it, the
+    restart-failed or the unacked excuse of invariant 21) prints none.
+    `AckHasEffect` has no trace and never prints it. Guest line contract
+    (R15): a kit guest that cannot open its store prints `| FATAL open
+    <dir>: <err>` and exits 1 at that instant (restart form), or prints
+    `| DUMPERR open <dir>: <err>` when the dump's reopen fails with the
+    server up (dump form); `DUMPERR close: ...` and `DUMPERR read journal:
+    ...` are not open failures. A server node (any node but the
+    `dump-failed` ack's) has a record in force at the ack when the latest of
+    its incarnations with an exit line strictly before the ack or a
+    `serverUpLine` at or before it (its own last such line in trace order)
+    is an `exit 1` strictly before the ack, with a `| FATAL open ` line of
+    that incarnation at the exit's instant and no `serverUpLine` of it at or
+    before that instant; or, failing that, when the latest incarnation with a
+    line strictly before the ack has as its last `| DUMPERR ` line before the
+    ack a `| DUMPERR open ` one. The incarnation read there is the state
+    `serverNotDown` reads for a node with a `serverUpLine` on some line of
+    the trace, and not for a node with none (a guest that prints no ready
+    line, as nsq's): `serverNotDown` falls back there to the last
+    incarnation on any line, at any time, but `storeUnreadable` has no such
+    fallback and reads the latest incarnation that exited strictly before
+    the ack. So a later incarnation only spawned or hung before the ack, or
+    exiting at or after it, leaves the earlier one's record in force (the
+    line is printed, though `serverNotDown` reads the node as up there), and
+    a later one with an exit line strictly before the ack is the one read,
+    whatever its status. Ties fail closed: a record at the ack's instant is
+    not in force. The record is
+    printed only when it is the store's own error: its text names no
+    injected errno's message (`injectedErrnoTexts`: input/output error, I/O
+    error, no space left on device, read-only file system, any case), the
+    host injected no disk error (`disk.IsErrorTrace`, a pending-errseq fsync
+    EIO included) into that incarnation at its instant, and that
+    incarnation sent no `restart-failed-` ack, backed or not. Lines
+    `trace.Parse` refuses (invariant 22) are skipped. The line ends with the
+    last `disk.IsErrorTrace` line of the node, any incarnation, strictly
+    before the record (its `diskErrno` and time), or `no disk error injected
+    on nN before it`, as `store append refused` does. Text:
+    `store unreadable: n0.3 could not open its store at 9.140000000
+    (restart): open /data: store table 1 is missing (the last
+    injected disk error on n0 before it was EIO at 6.290000000)`.
+    `TestStoreUnreadableRestart`, `TestStoreUnreadableDumpReopen`,
+    `TestStoreUnreadableMatrix`, `TestStoreUnreadableHistory`,
+    `TestStoreUnreadableNeverAlone`, `TestStoreUnreadableNoReadyLine`; the
+    pebble and nsq checks drop or move it with the `dump-failed` line
+    (`TestHarnessAckExplainedStoreUnreadable`,
+    `TestUndecidedMovesOnlyConsumeClasses`).
+
+## Violation time
+
+`Violation.At()` is the virtual time of the trace line that completes the
+violation, or `-1` when the violation is untimed. It is not printed and not
+encoded: the JSON form is `{"Class":…,"Text":…}` as before, so no record,
+golden or trace byte depends on it, and a decoded violation is untimed. The
+zero value, `NewViolation`, `Violationsf` and `NewAt` with a negative time are
+untimed. No reader of `At()` exists yet; the contract a reader must keep (G3
+wires `knownbug.Match`'s consequence and `PreFault` rules to it) is that an
+untimed violation matches no rule that needs a time, so untimed is the
+fail-closed side.
+
+Inside package checker every violation goes through `violationAt(at, ...)` or
+`(*parsed).viol(at, ...)`, and each site states `at`: the line's time, or the
+named constant `noTime` when the class has no single instant (an end-of-run
+verdict) or is not timed yet. `TestViolationSitesDeclareTime` type-checks
+the package (`go/types`) and judges each name by the object it denotes, never by its spelling. It fails
+when a non-test file of the package other than `violation.go` refers to
+`NewViolation`, `Violationsf`, or any package-level name of the `violation`
+package other than `Class`; when it refers to `violationAt` other than as
+the direct callee of a call, or to `(*parsed).viol` other than as the
+method of a method call (no parenthesised call, function, method or method
+expression value, alias or argument); when it declares or refers to any
+other method named `viol` (an interface's, a type constraint's or another
+type's: a call through an interface or constraint dispatches to
+`(*parsed).viol` without referring to it); or when a site's `at` is the
+identifier `noTime` but not the package constant (a parameter, `:=` or `var`
+of that name gives the site a time, and its class must then be timed). A
+site whose format names no class (a `%` before the first `:`, or a format
+that is not a constant string) takes its class from an argument the scan
+does not read: when its `at` is the package constant `noTime` it is allowed
+anywhere, and otherwise it is a forwarder, and the only forwarder allowed
+is `(*parsed).viol`'s one `violationAt(at, "%s%s", ...)` in parse.go, whose
+`at` is `viol`'s own parameter. The `at` of a timed class's site is
+compared with the table below by the text of its expression. A line time
+that does not parse gives `noTime`, never 0.
+
+The timed classes and the line each one's time is (append-only: a class moves
+from `noTime` to timed only in a PR that names the known-bug row needing it;
+`TestViolationTimesGolden` pins each row):
+
+| Class | `At()` is the time of |
+|---|---|
+| `ack-without-effect` | the `ack` event of the violation (`e.At`) |
+| `lease exclusivity` | the later of the two holders' grants: the start of the overlap of the first reported pair of that holder pair (trace order), not necessarily the earliest overlap |
+| `log matching (stored entries)` | the second `APPEND` line that stored the conflicting entry |
+| `store recovery` | the host `exit N` line of the restarted incarnation |
+| `guest fatal` | the incarnation-0 `FATAL` or `panic:` line |
+| `store unreadable` | the failed open (the `exit 1` of the restart form, the `DUMPERR` of the dump form) |
+
+Every other class is `noTime`: `at-most-once`, `fencing`, `convergence`,
+`liveness` (kit and K5), `kv linearizability`, `store append refused`,
+`election safety`, `state machine chain`, `state machine safety`,
+`acked write never applied`, `acked write lost`, `acked write lost
+everywhere`, `linearizability`, `log matching (final logs)`, `committed entry
+lost`, `leader completeness`. Violations made outside package checker
+(adapters, `sim`) are untimed; an adapter's judge passes its own times.
 
 ## Rule registry
 
@@ -875,11 +1067,11 @@ text keeps its historical prefixes, for example `at-most-once:` and
 
 - `Check`, `CheckWith`, `Report`, `Op`, `Dump`
 - `Bucket` (the sweep report's row label of one violation, from the same tags countTags counts; the shard record's buckets field)
-- `Violation`, `NewViolation`, `Violationsf`, `Texts` (the methods Class, Text, String and the JSON pair are declared in checker/internal/violation, not here)
+- `Violation`, `NewViolation`, `Violationsf`, `Texts` (the methods Class, Text, At, String and the JSON pair, and the constructor NewAt, are declared in checker/internal/violation, not here)
 - `Class`, `ClassIs`, `ClassMatches`, `CmdHash`, `Prune`, `TLANDJSON`
 - `NoPrune`, `LinTimeout`, `LinResult`
 - `NoAckedOp` (the warning and `Report.NoEvidence` reason of a run with no acknowledged op, invariant 22)
-- `LivenessResult`, `checkLiveness`, `parsePhase`, `nodeNum`, `fieldAt`
+- `LivenessResult`, `checkLiveness`, `hostDead`, `parsePhase`, `nodeNum`, `fieldAt`
 - `amnesia`, `newAmnesia`, `amnesiaTag`, `amnesiaEvent`, `ref`, `whoRef`, `nodeRef`, `crashDropped`, `tagFor`
 - `KitConfig`, `ConvergeConfig`, `ProgressConfig`, `KitEvent`, `KitReport`
 - `ParseEvents`, `CheckKit`
@@ -891,10 +1083,11 @@ text keeps its historical prefixes, for example `at-most-once:` and
 - Rule registry: `kitRule`, `kitRules` and its entries `at-most-once`,
   `ack-has-effect`, `lease-exclusivity`, `fencing`, `convergence`,
   `kv-linearizable`, `progress`
-- `kvLinearizable`, `storeRules`, `guestFatalRules`, `kvModel`, `dumpCovers`
-- `checkAckedEverywhere`, `accounts`, `anyAccounts`, `finalDumps`, `dumpRefs`, `dumpText` (the rule "acked write lost everywhere", invariant 8)
+- `kvLinearizable`, `storeRules`, `guestFatalRulesWith`, `kvModel`, `dumpCovers`
+- `checkAckedEverywhere`, `accounts`, `anyAccounts`, `ackTerm`, `staleExcused` (shared with checkAckedDumps), `finalDumps`, `dumpRefs`, `dumpText` (the rule "acked write lost everywhere", invariant 8)
 - `checkLeaderCompleteness`, `lNotDecided` (the rule "leader completeness", invariant 8)
 - `vacuousReasons`, `diskFaultFirst`, `UsageExit`, `VacuousNoOps`, `HarnessScope`, `kitClientOps`, `RestartFailedPrefix`, `RestartFailedIncarnations`
+- `storeUnreadable`, `unreadRecord`, `carriesInjectedErrno`, `injectedErrnoTexts`, `openFatal`, `openDumpErr`, `dumpErrLine` (the class "store unreadable", invariant 25)
 - `dumpNeverRanUnacked`, `dumpFailedAck`, `dumpExcuseBlocker`, `serverNotDown`, `traceTime`, `hostKill`, `ackedWrites`, `noAckedPutID`, `unbackedExit`, `isExitLine`, `startupLegs`, `legs`
 - `Verdict`, `VerdictOK`, `VerdictInconclusive`, `VerdictHarnessError`, `VerdictBad`, `Summarize`
 
@@ -993,6 +1186,11 @@ mangosim.Event("ack", "id", key)   // optionally "scope", as above
 
 Violation: `ack-without-effect: "k" acknowledged by n1.0@1.2s but no effect was
 ever recorded`.
+
+When the unmatched ack is the harness `dump-failed` and a server could not open
+its store with the store's own error (`| FATAL open <dir>: <err>` and `exit 1`,
+or `| DUMPERR open <dir>: <err>`), a `store unreadable: ...` line follows it,
+naming that error (invariant 25).
 
 This is weaker than "no acknowledged write is lost", and the difference
 matters:

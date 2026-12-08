@@ -116,13 +116,14 @@ func testCmd(args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
-// hostTestEnv is environ as the host-side go test of `mangosim test` should see
-// it. After eval "$(mangosim env)" the shell exports GOOS=wasip1 GOARCH=wasm and
-// a GOFLAGS with mangosim's -overlay, -modfile and -trimpath: they are meant for
-// the stock go command building a guest, and here they would build the test
-// binary itself (the host side of sim.Run, which builds its own guest) for
-// wasip1, where it cannot run. GOOS and GOARCH are dropped, and GOFLAGS is
-// the caller's own (userGoflags).
+// hostTestEnv is environ as the host-side go children of `mangosim test`,
+// `mangosim replay` (of a sim.Run trace), and `mangosim bench` should see it.
+// After eval "$(mangosim env)" the shell exports GOOS=wasip1 GOARCH=wasm and a
+// GOFLAGS with mangosim's -overlay, -modfile and -trimpath: they are meant for
+// the stock go command building a guest, and here they would build a native
+// test or benchmark binary for wasip1 (exec format error) or carry mangosim
+// env's overlay and modfile into bench's own builds. GOOS and GOARCH are
+// dropped, and GOFLAGS is the caller's own (userGoflags).
 func hostTestEnv(environ []string) []string {
 	get := func(k string) string {
 		v := ""

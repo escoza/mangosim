@@ -187,7 +187,7 @@ func TestExecReplayRecordedModel(t *testing.T) {
 		t.Fatalf("loadExecRun: model %v, profile fsyncerr %v; want %v", x.model, x.prof.Disk.FsyncErr, ran)
 	}
 	var so, se bytes.Buffer
-	if rc := replayExec(trace, h, body, "", &so, &se); rc != 1 || !strings.Contains(so.String(), "identical trace") {
+	if rc := replayExec(trace, h, body, "", nil, &so, &se); rc != 1 || !strings.Contains(so.String(), "identical trace") {
 		t.Fatalf("replay of a fresh disk-linux trace: rc %d, want 1 (identical, failing)\n%s%s", rc, so.String(), se.String())
 	}
 
@@ -211,12 +211,12 @@ func TestExecReplayRecordedModel(t *testing.T) {
 	if x.model != other || x.prof.Disk.FsyncErr != other.FsyncErr {
 		t.Fatalf("loadExecRun of a header recording %v: model %v, profile fsyncerr %v (the profile table's, not the header's)", other, x.model, x.prof.Disk.FsyncErr)
 	}
-	if c := x.hostConfig(context.Background(), nil, nil); c.Disk.FS != other.FS {
+	if c := x.hostConfig(context.Background(), host.CrashSeeded, nil, nil); c.Disk.FS != other.FS {
 		t.Fatalf("re-run config FS = %v, want the recorded %v", c.Disk.FS, other.FS)
 	}
 	so.Reset()
 	se.Reset()
-	if rc := replayExec(p, h2, body2, "", &so, &se); rc == 2 || strings.Contains(se.String(), "refusing") {
+	if rc := replayExec(p, h2, body2, "", nil, &so, &se); rc == 2 || strings.Contains(se.String(), "refusing") {
 		t.Fatalf("replay of a header recording %v: rc %d, refused (the build check compared against another model)\n%s%s", other, rc, so.String(), se.String())
 	}
 }

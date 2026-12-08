@@ -35,6 +35,8 @@ canvas.drag { cursor: grabbing; }
 .row:hover { background: #eaeef2; }
 .row .n { position: absolute; left: 0; width: 50px; text-align: right; color: var(--mut); }
 .row.hit { background: #ffebe9; }
+.row.bef { box-shadow: inset 4px 0 0 #bf8700; }
+#run { font-size: 12px; color: #6a737d; }
 .row.flt { color: #8250df; }
 .row.sel { background: #fff8c5; outline: 1px solid #d4a72c; }
 </style>
@@ -86,10 +88,23 @@ const chips = $("chips");
 const C = M.checks;
 {
   const s = document.createElement("span");
-  if (!M.hits.length && C.verified && C.warnings.length) { s.className = "warn"; s.textContent = "checker.Check: 0 violations, but " + C.warnings.length + " warning(s), not everything was verified (see below)"; }
-  else if (!M.hits.length && C.verified) { s.className = "ok"; s.textContent = "checker.Check: 0 violations"; }
-  else if (!M.hits.length) { s.className = "warn"; s.textContent = "NOT CHECKED: no raft events in this trace"; }
-  else { s.style.color = "#6a737d"; s.textContent = "checker.Check: " + M.hits.length + " violation" + (M.hits.length > 1 ? "s" : "") + ":"; }
+  const VH = M.hits.filter(h => h.src === "view");
+  if (!VH.length && C.verified && C.warnings.length) { s.className = "warn"; s.textContent = "checker.Check: 0 violations, but " + C.warnings.length + " warning(s), not everything was verified (see below)"; }
+  else if (!VH.length && C.verified) { s.className = "ok"; s.textContent = "checker.Check: 0 violations"; }
+  else if (!VH.length) { s.className = "warn"; s.textContent = "NOT CHECKED: no raft events in this trace"; }
+  else { s.style.color = "#6a737d"; s.textContent = "checker.Check: " + VH.length + " violation" + (VH.length > 1 ? "s" : "") + ":"; }
+  chips.appendChild(s);
+}
+{
+  // what the run itself recorded (faults.json beside the trace); text only
+  const R = M.run, s = document.createElement("span"); s.id = "run";
+  const note = R.hasSeed ? (R.seedChecked ? "; its seed " + R.seed + " matches the trace header" : "; its seed " + R.seed + " was not checked (the trace has no header)") : "";
+  if (R.state === "none") s.textContent = "run record: none (no faults.json beside this trace); the verdict is the viewer's own checker.Check";
+  else if (R.state === "plan") s.textContent = "run record: " + R.source + " is a fault plan, not a record of a run; it says nothing about the verdict";
+  else if (R.state === "noplan") s.textContent = "run record: " + R.source + " says the sweep could not generate the run's fault plan (" + R.noplan + "); it says nothing about the verdict";
+  else if (R.state === "failed") s.textContent = "run record (" + R.source + "): " + R.violations + " violation" + (R.violations > 1 ? "s" : "") + " recorded by the run" + note;
+  else if (R.state === "inconclusive") s.textContent = "run record (" + R.source + "): inconclusive: " + R.inconclusive.join("; ") + note;
+  else s.textContent = "run record (" + R.source + "): no violations recorded" + note;
   chips.appendChild(s);
 }
 const chipEls = M.groups.map((g, gi) => {
@@ -116,6 +131,7 @@ let sel = -1, activeGroup = -1;
 const hot = new Set();
 M.hits.forEach(h => h.lines.forEach(l => hot.add(l)));
 let hotG = new Set();
+let befG = new Set(); // lines of the faults before the focused hits
 
 function size() {
   W = Math.max(400, tl.clientWidth); dpr = window.devicePixelRatio || 1;
@@ -392,13 +408,15 @@ cv.addEventListener("mouseleave", () => tip.style.display = "none");
 cv.addEventListener("dblclick", resetZoom);
 $("reset").onclick = resetZoom;
 ["cSeg", "cApp", "cApl", "cOps", "cOut"].forEach(id => $(id).onchange = redraw);
-function resetZoom() { t0 = 0; t1 = END * 1.002; activeGroup = -1; hotG = new Set(); chipEls.forEach(c => c.classList.remove("on")); $("msg").textContent = ""; recompute(); clamp(); redraw(); renderPane(); }
+function resetZoom() { t0 = 0; t1 = END * 1.002; activeGroup = -1; hotG = new Set(); befG = new Set(); chipEls.forEach(c => c.classList.remove("on")); $("msg").textContent = ""; recompute(); clamp(); redraw(); renderPane(); }
 
 function focusGroup(gi) {
   const g = M.groups[gi];
   activeGroup = gi; hotG = new Set(g.lines); recompute();
+  const gh = M.hits.filter(h => h.kind === g.kind && h.term === g.term && (!g.from || (h.index >= g.from && h.index <= g.to)));
+  befG = new Set(); gh.forEach(h => h.before.forEach(l => befG.add(l)));
   chipEls.forEach((c, i) => c.classList.toggle("on", i === gi));
-  $("msg").textContent = M.hits.filter(h => h.kind === g.kind && h.term === g.term && (!g.from || (h.index >= g.from && h.index <= g.to))).map(h => h.msg).join("\n");
+  $("msg").textContent = gh.map(h => "[" + h.src + "] " + h.msg + (h.line < 0 ? " (checked at the end of the run; no trace line)" : "") + (h.before.length ? "\n    faults before it: line " + h.before.map(l => l + 1).join(", ") : "")).join("\n");
   if (!g.lines.length) { redraw(); renderPane(); return; } // nothing to highlight or zoom to
   const pad = Math.max(60e6, (g.t1 - g.t0) * 0.6);
   t0 = g.t0 - pad; t1 = g.t1 + pad; clamp();
@@ -417,7 +435,7 @@ function renderPane() {
   const frag = document.createDocumentFragment();
   for (let i = a; i < b; i++) {
     const l = lineAt(i), d = document.createElement("div");
-    d.className = "row" + (hotG.has(l) ? " hit" : hot.has(l) ? " hit" : "") + (l === sel ? " sel" : "") + (/ (KILL|PAUSE|CLOCK|disk crash|held|drop)/.test(lines[l].slice(0, 60)) ? " flt" : "");
+    d.className = "row" + (hotG.has(l) ? " hit" : hot.has(l) ? " hit" : "") + (befG.has(l) ? " bef" : "") + (l === sel ? " sel" : "") + (/ (KILL|PAUSE|CLOCK|disk crash|held|drop)/.test(lines[l].slice(0, 60)) ? " flt" : "");
     d.style.top = i * RH + "px"; d.dataset.l = l;
     const s = document.createElement("span"); s.className = "n"; s.textContent = l + 1;
     d.appendChild(s); d.appendChild(document.createTextNode(lines[l]));

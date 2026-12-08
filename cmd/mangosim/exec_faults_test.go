@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -88,8 +89,11 @@ func TestExecFaultsDisk(t *testing.T) {
 	if rec.Baseline != clsPass || rec.FaultsInjected == 0 || !strings.Contains(rec.FaultKinds, "disk-") || rec.Tag != tagFaultSurfaced {
 		t.Errorf("seed %d: %+v", rec.Seed, rec)
 	}
-	if !strings.Contains(out, fmt.Sprintf("failing seeds [%d", rec.Seed)) || !strings.Contains(out, "plan replay: ") || !strings.Contains(out, rec.FaultPlan) {
-		t.Errorf("summary does not name the seed, the plan and the replay:\n%s", out)
+	// The summary folds the test into its one fault-surfaced line (it has no
+	// row: TestExecFaultSurfacedCollapse reads the line); the untagged
+	// TestIgnoresWriteErrors below keeps its row, with its plan and replay.
+	if n := len(regexp.MustCompile(`(?m)^mangosim exec:   fault-surfaced: 1 tests failed only on an injected error their own check reported \([^)]*\); list: `).FindAllString(out, -1)); n != 1 || strings.Contains(out, "TestWriteFsyncRead failing seeds") {
+		t.Errorf("summary does not fold TestWriteFsyncRead into one fault-surfaced line:\n%s", out)
 	}
 	// The trace shows the window opening, then the fault, then the failure.
 	tr, err := os.ReadFile(rec.Trace)
@@ -118,6 +122,8 @@ func TestExecFaultsDisk(t *testing.T) {
 		t.Errorf("TestIgnoresWriteErrors: %+v, want fault-fail, untagged", ig)
 	} else if r := firstSeed(ig, clsFaultFail); r.Tag != "" {
 		t.Errorf("TestIgnoresWriteErrors seed %d tagged %q", r.Seed, r.Tag)
+	} else if !strings.Contains(out, "TestIgnoresWriteErrors failing seeds ["+fmt.Sprint(r.Seed)) || !strings.Contains(out, "plan replay: ") || !strings.Contains(out, "fault plan "+shellQuote(r.FaultPlan)) {
+		t.Errorf("summary does not give the untagged test its row with the seed, the plan and the replay:\n%s", out)
 	}
 	// init does 400 disk ops in every run: they are outside the window.
 	if no := testByName(rep, "TestNoIO"); no == nil || no.Rollup != rollStablePass {
@@ -383,9 +389,28 @@ func TestFaultSurfaced(t *testing.T) {
 		{[]string{"=== RUN   TestA", "    a_test.go:9: ", "        \tError:      \tReceived unexpected error:", "        \t            \tinput/output error", "panic: boom", "--- FAIL: TestA (0.00s)"}, false},
 		{[]string{"=== RUN   TestA", "    a_test.go:9: ", "        \tError:      \tReceived unexpected error:", "        \t            \tinput/output error", "    a_test.go:12: contents differ", "--- FAIL: TestA (0.00s)"}, false},
 		{[]string{"=== RUN   TestA", "    a_test.go:9: ", "        \tError:      \tReceived unexpected error:", "        \t            \tparse error", "--- FAIL: TestA (0.00s)", "=== RUN   TestB", "        \t            \tinput/output error"}, false},
+		// Every error block of the test must name an injected error, not only
+		// the first or the last one printed: a block that failed on the test's
+		// own data check leaves the seed untagged in either order.
+		{[]string{"=== RUN   TestA", "    x_test.go:10: contents differ: got \"a\" want \"b\"", "    x_test.go:12: close: write /tmp/f: input/output error", "--- FAIL: TestA (0.00s)"}, false},
+		{[]string{"=== RUN   TestA", "    x_test.go:12: close: write /tmp/f: input/output error", "    x_test.go:10: contents differ: got \"a\" want \"b\"", "--- FAIL: TestA (0.00s)"}, false},
+		// Subtests are the test's error blocks too: a mismatch in one and an
+		// injected error in another is untagged; injected errors in both are
+		// tagged.
+		{[]string{"=== RUN   TestA", "=== RUN   TestA/sub1", "    x_test.go:10: contents differ: got \"a\" want \"b\"", "--- FAIL: TestA/sub1 (0.00s)", "=== RUN   TestA/sub2", "    x_test.go:12: close: write /tmp/f: input/output error", "--- FAIL: TestA/sub2 (0.00s)", "--- FAIL: TestA (0.00s)"}, false},
+		{[]string{"=== RUN   TestA", "=== RUN   TestA/sub1", "    x_test.go:12: close: write /tmp/f: input/output error", "--- FAIL: TestA/sub1 (0.00s)", "=== RUN   TestA/sub2", "    x_test.go:14: read /tmp/f: input/output error", "--- FAIL: TestA/sub2 (0.00s)", "--- FAIL: TestA (0.00s)"}, true},
+		// The plain rule reads a ^V in front of a line as no indent: a
+		// ^V-prefixed header is still a header, a ^V-prefixed unindented line
+		// still none, and a ^V-prefixed 8-space line still a continuation.
+		{[]string{"=== RUN   TestA", "\x16    x_test.go:12: close: input/output error", "--- FAIL: TestA (0.00s)"}, true},
+		{[]string{"=== RUN   TestA", "\x16x_test.go:12: close: input/output error", "--- FAIL: TestA (0.00s)"}, false},
+		{[]string{"=== RUN   TestA", "    x_test.go:10: contents differ", "\x16        store: flush: input/output error", "--- FAIL: TestA (0.00s)"}, true},
 	} {
-		if got := faultSurfaced("TestA", c.out, eio); got != c.want {
+		if got := faultSurfaced("TestA", c.out, errBlocks{rule: rulePlain}, eio); got != c.want {
 			t.Errorf("%q: %v, want %v", c.out, got, c.want)
+		}
+		if faultSurfaced("TestA", c.out, errBlocks{}, eio) {
+			t.Errorf("%q: tagged under ruleUnread", c.out)
 		}
 	}
 	rs := func(cls ...string) []execRecord {
@@ -408,6 +433,274 @@ func TestFaultSurfaced(t *testing.T) {
 			t.Errorf("rollup(%v) = %s, want %s", c.cls, got, c.want)
 		}
 	}
+}
+
+// TestExitFaultSurfacedBlocks runs the tag through the real path, classify
+// (readErrBlocks) -> attribute (faultSurfaced) -> rollTest -> execExit, over
+// the shapes an error block can take in a test's output, under both rules.
+// Each row is the output as a guest whose testing marks errors writes it
+// under -test.v=test2json (^V frames, ^O..^N around each t.Error and t.Fatal
+// message); the plain rule's run is the same lines with the marks removed,
+// as a Go 1.25 or 1.26 guest prints them under -test.v=true. The expected
+// values come from one rule: a fault-fail seed is tagged iff the test's
+// output has at least one error block, every block of every -test.count
+// iteration names an injected error (EIO here), and every iteration that
+// failed has a block, an iteration the run ended inside (own === RUN, no
+// own verdict frame: log.Fatal, os.Exit) counting as a failed one with
+// none, and then, with MANGOSIM_FAULT_SURFACED_OK set, it exits
+// 0; an untagged one exits 1 with or without the excuse. Under ruleMarks a
+// block is a marked span and nothing else; under rulePlain it is a header
+// indented by four spaces or more and its deeper lines.
+func TestExitFaultSurfacedBlocks(t *testing.T) {
+	v := func(l string) string { return execVerdictMarker + l }              // a testing frame
+	e := func(l string) string { return execErrorMarker + l + errEndMarker } // a one-line t.Error message
+	run, fail, pass, skip := v("=== RUN   TestA"), v("--- FAIL: TestA (0.00s)"), v("--- PASS: TestA (0.00s)"), v("--- SKIP: TestA (0.00s)")
+	logFatal := "2026/12/05 11:13:14 contents differ: got a want b" // std log.Fatal's line; the process exits with no frame
+	mismatch := "    x_test.go:10: contents differ: got \"a\" want \"b\""
+	eioLine := "    x_test.go:12: close: write /tmp/f: input/output error"
+	guestEIO := "store: flush: input/output error"
+	logEIO := "2026/12/05 10:00:00 wal.go:88: sync: input/output error" // std log, LstdFlags|Lshortfile
+	joined := "progress 3/10" + e(mismatch)
+	sub := func(n string) string { return v("=== RUN   TestA/" + n) }
+	subFail := func(n string) string { return v("--- FAIL: TestA/" + n + " (0.00s)") }
+	for _, c := range []struct {
+		name  string
+		raw   []string // the guest's lines as written; the run exits 1
+		marks bool     // tagged under ruleMarks
+		plain bool     // tagged under rulePlain (the same lines, marks removed)
+	}{
+		// plain blocks
+		{"the injected error only", []string{run, e(eioLine), fail}, true, true},
+		{"a data block only", []string{run, e(mismatch), fail}, false, false},
+		{"data block, then the injected error", []string{run, e(mismatch), e(eioLine), fail}, false, false},
+		{"the injected error, then a data block", []string{run, e(eioLine), e(mismatch), fail}, false, false},
+		{"two injected errors", []string{run, e(eioLine), e("    x_test.go:14: read /tmp/f: input/output error"), fail}, true, true},
+		// joined: guest output without a newline, then the test's error
+		{"joined data block, then the injected error", []string{run, joined, e(eioLine), fail}, false, false},
+		{"the injected error, then a joined data block", []string{run, e(eioLine), joined, fail}, false, false},
+		{"a joined data block only", []string{run, joined, fail}, false, false},
+		{"a joined injected error only", []string{run, "progress 3/10" + e("    x_test.go:12: close: input/output error"), fail}, true, true},
+		{"guest text naming the error before a joined data block", []string{run, "flush: input/output error" + e("    x_test.go:10: contents differ"), fail}, false, false},
+		{"a joined data block with a 4-space guest line after it", []string{run, joined, "    " + guestEIO, fail}, false, false},
+		{"a joined data block, a testing continuation naming the error", []string{run, "progress 3/10" + execErrorMarker + mismatch, "        " + guestEIO + errEndMarker, fail}, true, true},
+		// continuation lines
+		{"data header, a tab-indented guest line naming the error", []string{run, e(mismatch), "\t" + guestEIO, fail}, false, false},
+		{"data header, a guest line indented like the header", []string{run, e(mismatch), "    " + guestEIO, fail}, false, false},
+		{"data header, a guest line at 5 spaces naming the error", []string{run, e(mismatch), "     " + guestEIO, fail}, false, false},
+		{"data header, a guest line at 7 spaces naming the error", []string{run, e(mismatch), "       " + guestEIO, fail}, false, false},
+		{"data header, an unindented guest line naming the error", []string{run, e(mismatch), guestEIO, fail}, false, false},
+		{"the injected error, then an unindented guest line", []string{run, e(eioLine), guestEIO, fail}, true, true},
+		{"a message's second line (8 spaces) names the error", []string{run, execErrorMarker + "    x_test.go:10: contents differ", "        " + guestEIO + errEndMarker, fail}, true, true},
+		{"data header, then a deeper-indented header naming the error", []string{run, e(mismatch), e("        x_test.go:14: read /tmp/f: input/output error"), fail}, false, false},
+		{"testify: the error on indented lines", []string{run, execErrorMarker + "    x_test.go:9: ", "        \tError:      \tReceived unexpected error:", "        \t            \tinput/output error", "        \tTest:       \tTestA" + errEndMarker, fail}, true, true},
+		{"testify data block, then an unindented line naming the error", []string{run, execErrorMarker + "    x_test.go:9: ", "        \tError:      \tNot equal:" + errEndMarker, guestEIO, fail}, false, false},
+		// no block
+		{"no error block, output naming the error", []string{run, guestEIO, fail}, false, false},
+		{"no error block at all", []string{run, fail}, false, false},
+		{"no error block, a === line only", []string{run, v("=== PAUSE TestA"), fail}, false, false},
+		// iterations (-test.count > 1): every one is read, none bounds the
+		// others, and each failed one needs a block naming the error
+		{"count=2: the injected error, then a data block in the next iteration", []string{run, e(eioLine), fail, run, e(mismatch), fail}, false, false},
+		{"count=2: a data block, then the injected error in the next iteration", []string{run, e(mismatch), fail, run, e(eioLine), fail}, false, false},
+		{"count=2: the injected error in both iterations", []string{run, e(eioLine), fail, run, e("    x_test.go:14: read /tmp/f: input/output error"), fail}, true, true},
+		{"count=3: a data block in the middle iteration only", []string{run, e(eioLine), fail, run, e(mismatch), fail, run, e(eioLine), fail}, false, false},
+		{"count=2: the injected error, then an iteration that failed with no block", []string{run, e(eioLine), fail, run, fail}, false, false},
+		{"count=2: an iteration that failed with no block, then the injected error", []string{run, fail, run, e(eioLine), fail}, false, false},
+		{"count=2: a passing iteration, then the injected error", []string{run, pass, run, e(eioLine), fail}, true, true},
+		{"count=2: the injected error, then a passing iteration", []string{run, e(eioLine), fail, run, pass}, true, true},
+		{"count=2: the injected error, then a data block cut short by the run's end", []string{run, e(eioLine), fail, run, e(mismatch)}, false, false},
+		{"count=2: the injected error, then an injected error cut short by the run's end", []string{run, e(eioLine), fail, run, e("    x_test.go:14: read /tmp/f: input/output error")}, false, false},
+		// an iteration the run ended inside (no own verdict frame) failed
+		// with no block: untagged, whatever the earlier blocks named (r5)
+		{"count=2: the injected error, then an iteration log.Fatal ended (no block, no frame)", []string{run, e(eioLine), fail, run, logFatal}, false, false},
+		{"count=2: the injected error, then an iteration os.Exit ended (nothing printed)", []string{run, e(eioLine), fail, run}, false, false},
+		{"count=1: the injected error, then log.Fatal (no frame)", []string{run, e(eioLine), logFatal}, false, false},
+		{"count=1: the injected error, then os.Exit(1) (no frame)", []string{run, e(eioLine)}, false, false},
+		{"count=2: the injected error, then a skipped iteration", []string{run, e(eioLine), fail, run, skip}, true, true},
+		{"the own === RUN again before its verdict", []string{run, e(eioLine), run, e("    x_test.go:14: read /tmp/f: input/output error"), fail}, false, false},
+		{"the own === RUN again before its verdict, then a whole iteration", []string{run, e(eioLine), run, e("    x_test.go:14: read /tmp/f: input/output error"), fail, run, e(eioLine), fail}, false, false},
+		{"guest text joined to the own === RUN, the injected error, then os.Exit", []string{"init done" + run, e(eioLine)}, false, false},
+		{"guest text joined to the own === RUN, the injected error, its verdict", []string{"init done" + run, e(eioLine), fail}, true, true},
+		{"count=2: the injected error, then an indented own --- PASS (no verdict)", []string{run, e(eioLine), fail, run, v("    --- PASS: TestA (0.00s)")}, false, false},
+		{"the injected error, then an own --- FAIL with no time (no verdict)", []string{run, e(eioLine), v("--- FAIL: TestA")}, false, false},
+		{"a subtest's injected error and verdict, then log.Fatal in the test", []string{run, sub("sub"), e(eioLine), subFail("sub"), logFatal}, false, false},
+		{"another test's verdict does not close the test's iteration", []string{run, e(eioLine), v("--- FAIL: TestAB (0.00s)")}, false, false},
+		{"no frame at all (TestMain exits before the test runs), output naming the error", []string{guestEIO}, false, false},
+		{"the injected error, its verdict, then a data block after the verdict", []string{run, e(eioLine), fail, e(mismatch)}, false, false},
+		{"the injected error, its verdict, then a ^O opened after the verdict and never closed", []string{run, e(eioLine), fail, execErrorMarker + "    guest bytes"}, false, true},
+		{"count=2: a subtest's injected error, then a data block in the next iteration's subtest", []string{run, sub("sub"), e(eioLine), subFail("sub"), fail, run, sub("sub"), e(mismatch), subFail("sub"), fail}, false, false},
+		// subtests
+		{"a mismatch in one subtest, the error in another", []string{run, sub("sub1"), e(mismatch), subFail("sub1"), sub("sub2"), e(eioLine), subFail("sub2"), fail}, false, false},
+		{"the error in one subtest, a mismatch in another", []string{run, sub("sub1"), e(eioLine), subFail("sub1"), sub("sub2"), e(mismatch), subFail("sub2"), fail}, false, false},
+		{"the error in both subtests", []string{run, sub("sub1"), e(eioLine), subFail("sub1"), sub("sub2"), e("        x_test.go:14: read /tmp/f: input/output error"), v("    --- FAIL: TestA/sub2 (0.00s)"), fail}, true, true},
+		{"a subtest's testify block (indent 8, lines at 12)", []string{run, sub("sub"), execErrorMarker + "        x_test.go:9: ", "            \tError:      \tinput/output error" + errEndMarker, v("    --- FAIL: TestA/sub (0.00s)"), fail}, true, true},
+		{"a subtest's data block with a 8-space guest line", []string{run, sub("sub"), e("        x_test.go:9: contents differ"), "        " + guestEIO, v("    --- FAIL: TestA/sub (0.00s)"), fail}, false, false},
+		{"a mismatch in subtest TestA/sub, the error in the test", []string{run, e(eioLine), sub("sub"), e(mismatch), subFail("sub"), fail}, false, false},
+		{"a joined header in a subtest (8 spaces), then an 8-space guest line naming the error", []string{run, sub("sub"), "progress" + e("        x_test.go:10: contents differ"), "        " + guestEIO, v("    --- FAIL: TestA/sub (0.00s)"), fail}, false, false},
+		// headers and bounds the finder must not misread
+		{"an unindented file.go:N: line (log.Lshortfile) naming the error, then a silent t.Fail", []string{run, "wal.go:88: sync: input/output error", fail}, false, false},
+		{"a tab, then a 4-space file.go:N: line naming the error", []string{run, "\t    x_test.go:12: close: input/output error", fail}, false, false},
+		{"an unindented data header, a 4-space line naming the error", []string{run, "x_test.go:10: contents differ", "    " + guestEIO, fail}, false, false},
+		{"a deep === line naming the error is no continuation", []string{run, e(mismatch), "        === NOTE input/output error", fail}, false, false},
+		{"a deep --- line naming the error is no continuation", []string{run, e(mismatch), "        --- FAIL: TestA/s/t (input/output error)", fail}, false, false},
+		{"a tab after the spaces, then a --- line naming the error", []string{run, e(mismatch), "        \t--- FAIL: TestA/s (input/output error)", fail}, false, false},
+		// a guest log line is never an error block (round 3, N1-N3)
+		{"a std log line naming the error, then a gomega failure (no testing header)", []string{run, logEIO, "    Expected", "        <string>: a", "    to equal", "        <string>: b", fail}, false, false},
+		{"a std log line naming the error, then log.Fatal's exit (no --- FAIL)", []string{run, logEIO}, false, false},
+		{"a std log line naming the error, then a silent t.Fail", []string{run, logEIO, fail}, false, false},
+		{"a 1-space file.go:N: line naming the error, then a silent t.Fail", []string{run, " wal.go:88: sync: input/output error", fail}, false, false},
+		{"a std log line (LstdFlags only) naming the error, then a silent t.Fail", []string{run, "2026/12/05 10:00:00 sync: input/output error", fail}, false, false},
+		// the plain rule's known limit: a guest line indented like testing
+		{"data header, then an 8-space guest line naming the error", []string{run, e(mismatch), "        " + guestEIO, fail}, false, true},
+		{"the injected error, then an 8-space guest line before a joined data header", []string{run, e(eioLine), "        progress" + e("    x_test.go:10: contents differ"), fail}, false, true},
+		// marks that do not pair tag nothing (ruleUnread)
+		{"a ^O with no ^N (output cut mid-message)", []string{run, execErrorMarker + eioLine}, false, false},
+		{"a ^O inside an open span", []string{run, execErrorMarker + mismatch, "        " + execErrorMarker + "    x_test.go:12: close: input/output error" + errEndMarker, fail}, false, false},
+		{"the own --- FAIL frame inside an open span", []string{run, e(eioLine), execErrorMarker + mismatch, "        " + fail}, false, false},
+		{"the own --- FAIL frame inside a span that closes after it", []string{run, e(eioLine), execErrorMarker + "    x_test.go:14: read /tmp/f: input/output error", "        " + fail, "        more" + errEndMarker}, false, false},
+		{"the injected error, then a message cut before its ^N", []string{run, e(eioLine), execErrorMarker + mismatch}, false, false},
+		{"a ^N with no span open", []string{run, e(eioLine), "done" + errEndMarker, fail}, false, true},
+		{"a ^O without testing's four spaces", []string{run, e("x_test.go:12: close: input/output error"), fail}, false, false},
+		{"a ^O with three spaces (one short of testing's four)", []string{run, e("   x_test.go:12: close: input/output error"), fail}, false, false},
+		{"a span line with seven spaces (one short of testing's eight)", []string{run, execErrorMarker + eioLine, "       " + guestEIO + errEndMarker, fail}, false, true},
+		{"a span line without eight spaces (guest output inside a message)", []string{run, execErrorMarker + mismatch, "    " + guestEIO, "        more" + errEndMarker, fail}, false, false},
+		{"a message holding an escaped ^N (the test's own byte)", []string{run, e(eioLine + "\x1b" + errEndMarker), fail}, true, true},
+		{"an ESC that may hide a mark", []string{run, e(eioLine), "x\x1b" + execErrorMarker, fail}, false, true},
+		{"a ^O..^N before the first frame is the guest's", []string{e(mismatch), run, e(eioLine), fail}, true, false},
+		// a panic always untags
+		{"the injected error, then a panic", []string{run, e(eioLine), "panic: boom", fail}, false, false},
+	} {
+		for _, r := range []struct {
+			rule  string
+			marks errMarks
+			raw   []string
+			want  bool
+		}{
+			{"ruleMarks", withErrMarks, c.raw, c.marks},
+			{"rulePlain", noErrMarks, unmarked(c.raw), c.plain},
+		} {
+			judgeSurfaced(t, c.name+", "+r.rule, r.marks, "TestA", r.raw, r.want)
+		}
+	}
+}
+
+// judgeSurfaced runs one failing run's raw output (exit 1, one EIO
+// injected) through classify -> attribute -> rollTest -> execExit and
+// checks it is a fault-fail tagged iff want, exiting 0 under
+// MANGOSIM_FAULT_SURFACED_OK only when tagged, and 1 without it.
+func judgeSurfaced(t *testing.T, name string, marks errMarks, test string, raw []string, want bool) {
+	t.Helper()
+	eio := []host.FaultEvent{{Kind: host.FDiskEIO}}
+	lines := []string{}
+	for _, l := range raw {
+		lines = append(lines, "| "+l)
+	}
+	oc := classify(marks, test, capTrace(nil, append(lines, "exit 1")...), nil, "60s", "0s")
+	if oc.Class != clsFail {
+		t.Fatalf("%s: class %s (%s), want fail", name, oc.Class, oc.Reason)
+	}
+	rec := execRecord{Test: test, Seed: 1, Class: oc.Class, FaultKinds: "1 disk-eio"}
+	attribute(&rec, test, oc.Out.plain(), oc.Errs, eio, outcome{Class: clsPass})
+	if got := rec.Tag == tagFaultSurfaced; rec.Class != clsFaultFail || got != want {
+		t.Errorf("%s: %s tagged %v, want tagged %v", name, rec.Class, got, want)
+	}
+	rep := &execReport{Package: "p", Tests: []execTest{rollTest(test, []execRecord{rec})}}
+	wantExit := 1
+	if want {
+		wantExit = 0
+	}
+	if got := execExit(rep, &execOpts{excused: exc(tagFaultSurfaced)}); got != wantExit {
+		t.Errorf("%s: exit %d with the excuse, want %d", name, got, wantExit)
+	}
+	// The excuse never reaches a fault-fail by itself: without it every
+	// shape exits 1.
+	if got := execExit(rep, &execOpts{}); got != 1 {
+		t.Errorf("%s: exit %d without the excuse, want 1", name, got)
+	}
+}
+
+// TestExitFaultSurfacedCountReal: a real go1.27.3 test binary's output
+// under -test.v=test2json -test.count=2 (review 4168, job r4rv-2, its RAW
+// lines verbatim): the first iteration reports the injected EIO, the second
+// fails on the data the first left. It is untagged and exits 1 with the
+// excuse, under both rules; the first iteration alone is tagged.
+func TestExitFaultSurfacedCountReal(t *testing.T) {
+	raw := []string{
+		"\x16=== RUN   TestCount",
+		"\x0f    g_test.go:14: close: write /tmp/f: input/output error\x0e",
+		"\x16--- FAIL: TestCount (0.00s)",
+		"\x16=== RUN   TestCount",
+		"\x0f    g_test.go:16: contents differ: got a want b\x0e",
+		"\x16--- FAIL: TestCount (0.00s)",
+	}
+	judgeSurfaced(t, "count=2, ruleMarks", withErrMarks, "TestCount", raw, false)
+	judgeSurfaced(t, "count=2, rulePlain", noErrMarks, "TestCount", unmarked(raw), false)
+	judgeSurfaced(t, "iteration 1 only, ruleMarks", withErrMarks, "TestCount", raw[:3], true)
+	judgeSurfaced(t, "iteration 1 only, rulePlain", noErrMarks, "TestCount", unmarked(raw[:3]), true)
+}
+
+// TestExitFaultSurfacedCutReal: real go1.27.3 test binaries' output under
+// -test.v=test2json (review 4176, job r5rv-p, its RAW lines verbatim) for
+// a run that ends inside an iteration: TestCountFatal (-test.count=2)
+// reports the injected EIO in iteration 1, and iteration 2 log.Fatals on
+// the data it left; TestFatalAfter (-test.count=1) reports the EIO with
+// t.Error, then log.Fatals. Neither prints a verdict frame for the last
+// iteration, so neither is tagged, under both rules.
+func TestExitFaultSurfacedCutReal(t *testing.T) {
+	countFatal := []string{
+		"\x16=== RUN   TestCountFatal",
+		"\x0f    g_test.go:14: close: write /tmp/f: input/output error\x0e",
+		"\x16--- FAIL: TestCountFatal (0.00s)",
+		"\x16=== NAME  ",
+		"\x16=== RUN   TestCountFatal",
+		"2026/12/05 11:13:14 contents differ: got a want b",
+	}
+	fatalAfter := []string{
+		"\x16=== RUN   TestFatalAfter",
+		"\x0f    g_test.go:20: close: write /tmp/f: input/output error\x0e",
+		"2026/12/05 11:13:14 contents differ: got a want b",
+	}
+	judgeSurfaced(t, "TestCountFatal, ruleMarks", withErrMarks, "TestCountFatal", countFatal, false)
+	judgeSurfaced(t, "TestCountFatal, rulePlain", noErrMarks, "TestCountFatal", unmarked(countFatal), false)
+	judgeSurfaced(t, "TestCountFatal iteration 1 only, ruleMarks", withErrMarks, "TestCountFatal", countFatal[:3], true)
+	judgeSurfaced(t, "TestCountFatal iteration 1 only, rulePlain", noErrMarks, "TestCountFatal", unmarked(countFatal[:3]), true)
+	judgeSurfaced(t, "TestFatalAfter, ruleMarks", withErrMarks, "TestFatalAfter", fatalAfter, false)
+	judgeSurfaced(t, "TestFatalAfter, rulePlain", noErrMarks, "TestFatalAfter", unmarked(fatalAfter), false)
+}
+
+// TestExitFaultSurfacedWhole: under MANGOSIM_WHOLE (test "") every
+// top-level test's frames are the run's own (iterFrames): a test the run
+// ended inside, or a failed test with no block, untags the run; a subtest's
+// frames are never own.
+func TestExitFaultSurfacedWhole(t *testing.T) {
+	v := func(l string) string { return execVerdictMarker + l }
+	e := func(l string) string { return execErrorMarker + l + errEndMarker }
+	eio := e("    x_test.go:12: close: write /tmp/f: input/output error")
+	runA, failA := v("=== RUN   TestA"), v("--- FAIL: TestA (0.00s)")
+	runB := v("=== RUN   TestB")
+	for _, c := range []struct {
+		name string
+		raw  []string
+		want bool
+	}{
+		{"TestA reports the error, TestB passes", []string{runA, eio, failA, runB, v("--- PASS: TestB (0.00s)")}, true},
+		{"TestA reports the error, the run ends inside TestB (log.Fatal)", []string{runA, eio, failA, runB, "2026/12/05 11:13:14 contents differ"}, false},
+		{"TestA reports the error, TestB fails with no block", []string{runA, eio, failA, runB, v("--- FAIL: TestB (0.00s)")}, false},
+		{"TestA's subtest reports the error, then TestA fails", []string{runA, v("=== RUN   TestA/sub"), eio, v("--- FAIL: TestA/sub (0.00s)"), failA}, true},
+	} {
+		judgeSurfaced(t, c.name+", ruleMarks", withErrMarks, "", c.raw, c.want)
+		judgeSurfaced(t, c.name+", rulePlain", noErrMarks, "", unmarked(c.raw), c.want)
+	}
+}
+
+// unmarked is raw with every ^V, ^O and ^N removed: the lines a guest
+// without error marks prints under -test.v=true.
+func unmarked(raw []string) []string {
+	var out []string
+	for _, l := range raw {
+		out = append(out, strings.NewReplacer(execVerdictMarker, "", execErrorMarker, "", errEndMarker, "").Replace(l))
+	}
+	return out
 }
 
 // withProfile registers a test-only MANGOSIM_FAULTS profile.

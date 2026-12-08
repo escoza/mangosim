@@ -33,7 +33,7 @@ func quietNet() NetConfig { return NetConfig{MinLat: time.Millisecond, MaxLat: 1
 // ns) through latencyOp and returns its latency in virtual ns.
 func segLat(s *Sim, now int64, from, to int, what string) int64 {
 	s.now = now
-	at, _ := s.latencyOp(from, to, what, -1)
+	at, _, _ := s.latencyOp(from, to, what, -1)
 	return at - now
 }
 

@@ -60,6 +60,13 @@ The runner draws from no stream itself; the draws are the scenario's
 `scripts/targethash.sh check pebble` (the rows recorded under the driver)
 and the testdata traces, which must not move on a change here.
 
+The dump phase's timing is the guest's own, not a target flag: `-dump` 18 s
+and a 1.2 s window (`adapters/pebble/timing.go`, sized to cover one
+supervisor restart during the dump's reopen, so the outcome is in the trace
+before the default 20 s stop). A change there moves every recorded row after
+the dump's start: `scripts/targethash/pebble.txt` is re-recorded with it and
+the diff named in the PR.
+
 ## Non-goals
 
 - No command surface beyond `Target.Flags`.

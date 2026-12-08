@@ -58,7 +58,8 @@ without it, and must say why a package still fails (`Explain`).
    v1.3.12/v1.4.0, pebble v1 and v2.1.4 and prometheus entries),
    `TestReachFixCEntries` (each Pin, Replace and Retag of the etcd client/pkg
    v3.5 (three releases), bbolt v1.3.10, pb, mmap-go, goleveldb and
-   moby/sys/user entries).
+   moby/sys/user entries), `TestReachFixDEntries` (goleveldb at seaweedfs's
+   version).
 2. **Strict `Resolve`, lenient `Prepare`.** An unsupported version of a known
    module is an error from `Resolve`/`Write`, and a `Skipped` entry (with
    `Supported`, `Target`, `Main`, `Note`) from `Prepare*`. `Prepare` never

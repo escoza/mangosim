@@ -1,6 +1,6 @@
 # nutsdb adapter (E campaign, target 1)
 
-Harness for [nutsdb](https://github.com/nutsdb/nutsdb) at `a74d70d521f7` (v1.1.1 pre-release), unpatched.
+Harness for [nutsdb](https://github.com/nutsdb/nutsdb) at `f1e1fe7adff8` (v1.2.0, master of 2026-12-06), unpatched.
 Nothing here is an upstream claim.
 
 ## Shape
@@ -23,7 +23,7 @@ Nothing here is an upstream claim.
 | Promise | Source | Check |
 |---|---|---|
 | `SyncEnable: true` means persistent | `options.go`: "if SyncEnable is true, slower but persistent." | acked put survives power loss: ack-has-effect |
-| `SyncEnable: false` may lose data | `options.go`: "if SyncEnable is false, high write performance but potential data loss likely." | canary: `-bug nosync` is caught (ack-without-effect) |
+| `SyncEnable: false` may lose data | `options.go`: "if SyncEnable is false, high write performance but potential data loss likely." | canaries: `-bug nosync` is caught as ack-without-effect (`TestNosyncCanary`) and as kv linearizability (`TestNosyncCanaryKVLinearizability`) |
 | a committed tx is visible to later reads | transaction API | kv linearizability on gets and puts, incl. the two final reads |
 | a reopen recovers committed data | recovery code | journal entries after the reopen, `restart failure` on exit status |
 
@@ -58,6 +58,22 @@ All commands need `-servers 1` (one nutsdb node plus the client node).
 
 The plan's bar "under 10% bad at the chosen mix" is met only by arm E and arm K. Arm S is 60% bad, so it is a
 strict-model arm, not a sweep default.
+
+Re-measured on `f1e1fe7adff8` (2026-12-07, guest `ca2cc1131333`, dispatch job `nutsrepin-scan-1207`): the same
+arms over seeds 1:200 at `-j 4`, the strict model spelled `-fs posix -fsyncerr posix` because `-fs` now defaults to
+ext4+linux, and D the sweep target's default args on that default.
+
+| Arm | bad | classes |
+|---|---|---|
+| fault-free (`-faults 0`, 50 seeds) | 0/50 | none |
+| K, kill-only | 0/200 | none |
+| S, posix, power loss | 2/200 | 2 ack-without-effect (seeds 107, 149) |
+| E, S plus `-ext4` | 2/200 | 2 ack-without-effect (seeds 107, 149) |
+| D, the target's default args (ext4+linux) | 3/200 | 3 ack-without-effect (seeds 74, 104, 126) |
+
+Seeds 107 and 149 are the two bad seeds of both S and E. Read under E's options (`TestDumpNeverRunsIsOneNamedViolation`): the reopen
+after the faults fails on an injected EIO, so the dump never runs, and the kit's one `ack-without-effect` is the harness `dump-failed`
+ack; no acked put is shown lost. The three seeds of D (74, 104, 126) are not read. Not classified here.
 
 Liveness window: not measured.
 

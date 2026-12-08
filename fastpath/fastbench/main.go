@@ -102,6 +102,7 @@ func main() {
 			} else {
 				res, err := host.Run(wasm[i], host.Config{
 					RunSpec: host.RunSpec{
+						Crash:  host.CrashOff,
 						Seed:   1,
 						Nodes:  1,
 						StopAt: 1000 * time.Second,

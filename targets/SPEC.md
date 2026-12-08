@@ -14,9 +14,11 @@ lists, looks up and names the entries.
 
 ## Interface
 
-- `All`: the registry table literal, one `sim.Target` per target package, in
-  package-path order (memberlist, nsq, pebble, raft). A new target is one line here
-  plus its package.
+- `All`: the registry table literal, in name order: one `sim.Target` per
+  target package (memberlist, nsq, pebble, raft) and the raft runner's family
+  entries (`targets/raft.Families`: badger, rosedb), kit guests that package
+  runs under their own names. A new target is one line here plus its package;
+  a new family, one line here plus its line in `Families`.
 - `Lookup(name)`: resolves a name (the `-target` value) to its entry; the
   empty name and unknown names are errors whose message lists `Names()`.
 - `Names()`: the entry names in table order, for the usage text.
@@ -26,8 +28,13 @@ lists, looks up and names the entries.
 ## Invariants
 
 - The table is a literal (no `init()`, A3); `TestTargetsRegistered` fails on
-  a `targets/<name>` package missing from it, a duplicate, an unsorted or
-  half-filled entry, or an entry with no `knownbug.Targets` row.
+  a `targets/<name>` package missing from it, an entry that is neither such a
+  package nor a raft family, a family missing from it, a duplicate, an
+  unsorted or half-filled entry, or an entry with no `knownbug.Targets` row
+  of its own (a family's row names its runner's judge file). An entry's
+  `Family` names a registered entry, the target whose scenario runs it, and
+  `mangosim targets -json` prints it (`family`; omitted when empty) so the
+  sweep scripts read a family's records as its runner's.
 - Nothing draws from `All`, so its order is not a trace contract; it is kept
   stable because `Names()` prints it into the `-target` flag's usage text
   (`cmd/mangosim/target.go:24`), which the sweep help golden pins
@@ -39,7 +46,8 @@ lists, looks up and names the entries.
   entry's `Name` (`TestArtifactsTargetHeader`), the one string `Lookup`
   accepts, so `mangosim replay` dispatches on the registry name (an empty
   `Target` is a trace from before this held and means the default, raft)
-  and never judges one target's trace with another target's checker.
+  and never judges one target's trace with another target's checker. A raft
+  family's traces replay through the raft scenario, which wrote them.
 
 ## Determinism and trace obligations
 

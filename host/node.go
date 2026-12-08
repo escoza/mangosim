@@ -8,6 +8,7 @@ import (
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/sys"
 
+	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/trace"
 )
 
@@ -88,6 +89,11 @@ func (n *node) exited(mod api.Module, code uint32) {
 	}
 	n.flushOut()
 	s.tracef(n.name, trace.FmtExit, code)
+	if !n.hostKill {
+		// A host kill closed its scope already (kill, procTerminate), or
+		// is the end of the run, where nothing arms again.
+		s.crashCloseOwner(n, "exit")
+	}
 	if n.memCapHit {
 		s.mem.memCapHit = append(s.mem.memCapHit, n.name)
 	}
@@ -131,9 +137,16 @@ func (s *Sim) terminate(n *node) {
 // window takes the dead path below; a fault after the spawn meets the new
 // incarnation, alive. A plain kill of a dead node is a no-op (there is no
 // process), but a power loss is a machine fault: the machine's page cache
-// is lost whether or not the process runs, so the disk crashes anyway.
+// is lost whether or not the process runs, so the disk crashes anyway, and
+// the kernel's retransmit queue dies with it on either path: the node's
+// pending dropped-segment retransmits are cancelled (dropPendingRetransmits).
 func (s *Sim) kill(id int, powerLoss bool) {
 	n := s.nodes[id]
+	if powerLoss {
+		s.crashClose(id, "power loss")
+	} else {
+		s.crashClose(id, "kill")
+	}
 	if n.state == stDead {
 		if !powerLoss {
 			return // no process to kill
@@ -141,12 +154,14 @@ func (s *Sim) kill(id int, powerLoss bool) {
 		// No killKids, releaseFDs or terminate: there is no process. The
 		// same disk crash the live path runs, in the same trace order.
 		s.tracef(n.name, trace.FmtKillPowerLossDown)
+		s.dropPendingRetransmits(id)
 		s.crashDisk(id)
 		return
 	}
 	if powerLoss {
 		defer func() { s.crashDisk(id) }()
 		s.tracef(n.name, trace.FmtKillPowerLoss)
+		s.dropPendingRetransmits(id)
 	} else if tag, ok := n.inHostWait(); ok && tag == subDisk {
 		// SIGKILL does not interrupt an fsync on Linux: the process stays
 		// in D until the fsync completes, then dies (dieKilled, from
@@ -181,13 +196,23 @@ func (s *Sim) kill(id int, powerLoss bool) {
 // are its durable bytes) and adds no row of its own. One helper, so a tap
 // cannot be taken on one path only.
 func (s *Sim) crashDisk(id int) {
+	s.crashReport(id, s.disks[id], func() { s.closeRemountedWindows(id) })
+}
+
+// crashReport crashes d, node id's disk or a crash scope's image of it
+// (crashEnd), runs after (nil = nothing) and traces the cross-file line and
+// the "disk crash:" line, then takes the disk tap's power-loss capture of d.
+// One function for both, so a line or the tap cannot be missing on one path.
+func (s *Sim) crashReport(id int, d *disk.FS, after func()) {
+	rep := d.Crash()
+	if after != nil {
+		after()
+	}
 	n := s.nodes[id]
-	rep := s.disks[id].Crash()
-	s.closeRemountedWindows(id)
 	s.traceCrossFile(n.name, rep.CrossFile)
 	s.tracef(n.name, trace.FmtDiskCrash, rep)
 	if t := s.cfg.DiskTap; t != nil {
-		t.PowerLoss(id, n.name, s.now, s.disks[id])
+		t.PowerLoss(id, n.name, s.now, d)
 	}
 }
 

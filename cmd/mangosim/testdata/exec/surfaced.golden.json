@@ -1,0 +1,131 @@
+{
+  "package": "go.escoza.com/mangosim/cmd/mangosim/testdata/exec/surfaced",
+  "dir": "",
+  "guest_sha256": "",
+  "mount_sha256": "",
+  "host": "",
+  "seeds": "1:4",
+  "faults": "disk",
+  "timeout": "1m0s",
+  "net": "in-guest fake, no faults",
+  "std_sets": "none",
+  "sched": "none",
+  "compat": "none",
+  "counts": [
+    [
+      "fault-fail",
+      1
+    ],
+    [
+      "stable-pass",
+      1
+    ]
+  ],
+  "tests": [
+    {
+      "name": "TestSurfacedWrite",
+      "rollup": "fault-fail",
+      "reason": "4 of 4 seeds fail only under faults: fails under faults (1 disk-eio injected), passes with faults off at this seed",
+      "tag": "fault-surfaced",
+      "failing_seeds": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "seeds": [
+        {
+          "test": "TestSurfacedWrite",
+          "seed": 1,
+          "class": "fault-fail",
+          "reason": "fails under faults (1 disk-eio injected), passes with faults off at this seed",
+          "virtual_ns": 0,
+          "wall_ns": 0,
+          "faults_injected": 1,
+          "net": "in-guest fake, no faults",
+          "fault_kinds": "1 disk-eio",
+          "baseline": "pass",
+          "tag": "fault-surfaced"
+        },
+        {
+          "test": "TestSurfacedWrite",
+          "seed": 2,
+          "class": "fault-fail",
+          "reason": "fails under faults (1 disk-eio injected), passes with faults off at this seed",
+          "virtual_ns": 0,
+          "wall_ns": 0,
+          "faults_injected": 1,
+          "net": "in-guest fake, no faults",
+          "fault_kinds": "1 disk-eio",
+          "baseline": "pass",
+          "tag": "fault-surfaced"
+        },
+        {
+          "test": "TestSurfacedWrite",
+          "seed": 3,
+          "class": "fault-fail",
+          "reason": "fails under faults (1 disk-eio injected), passes with faults off at this seed",
+          "virtual_ns": 0,
+          "wall_ns": 0,
+          "faults_injected": 1,
+          "net": "in-guest fake, no faults",
+          "fault_kinds": "1 disk-eio",
+          "baseline": "pass",
+          "tag": "fault-surfaced"
+        },
+        {
+          "test": "TestSurfacedWrite",
+          "seed": 4,
+          "class": "fault-fail",
+          "reason": "fails under faults (1 disk-enospc injected), passes with faults off at this seed",
+          "virtual_ns": 0,
+          "wall_ns": 0,
+          "faults_injected": 1,
+          "net": "in-guest fake, no faults",
+          "fault_kinds": "1 disk-enospc",
+          "baseline": "pass",
+          "tag": "fault-surfaced"
+        }
+      ]
+    },
+    {
+      "name": "TestSurfacedNoIO",
+      "rollup": "stable-pass",
+      "seeds": [
+        {
+          "test": "TestSurfacedNoIO",
+          "seed": 1,
+          "class": "pass",
+          "virtual_ns": 0,
+          "wall_ns": 0,
+          "net": "in-guest fake, no faults"
+        },
+        {
+          "test": "TestSurfacedNoIO",
+          "seed": 2,
+          "class": "pass",
+          "virtual_ns": 0,
+          "wall_ns": 0,
+          "net": "in-guest fake, no faults"
+        },
+        {
+          "test": "TestSurfacedNoIO",
+          "seed": 3,
+          "class": "pass",
+          "virtual_ns": 0,
+          "wall_ns": 0,
+          "net": "in-guest fake, no faults"
+        },
+        {
+          "test": "TestSurfacedNoIO",
+          "seed": 4,
+          "class": "pass",
+          "virtual_ns": 0,
+          "wall_ns": 0,
+          "net": "in-guest fake, no faults"
+        }
+      ]
+    }
+  ],
+  "exit": 1
+}

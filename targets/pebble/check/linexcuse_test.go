@@ -362,7 +362,9 @@ func TestReadBeforeSyncGetBound(t *testing.T) {
 // walk every anchor pair around the put's invoke, the kill and the restart, on
 // the put's key and another's. The excuse holds exactly on the put's key, with
 // the return at or after the put's invoke and the invoke at or before the kill
-// line (review r1 item 1); every other cell keeps the violation.
+// line (review r1 item 1), and the return before the restart's listen line
+// (anchor 3 is after it: the next incarnation may have served the get,
+// inWindow's next, 2026-12-05 item 4); every other cell keeps the violation.
 func TestReadBeforeSyncGetWindow(t *testing.T) {
 	for _, del := range []bool{false, true} {
 		for _, key := range []string{"k9", "k0"} {
@@ -370,7 +372,7 @@ func TestReadBeforeSyncGetWindow(t *testing.T) {
 				for okPos := invPos; okPos <= 3; okPos++ {
 					r := check(t, linGetTrOf(del, key, invPos, okPos))
 					what := fmt.Sprintf("get of %s (delete %v), invoke at anchor %d, return at anchor %d", key, del, invPos, okPos)
-					if key == "k9" && okPos >= 1 && invPos <= 1 {
+					if key == "k9" && okPos >= 1 && okPos <= 2 && invPos <= 1 {
 						wantExcused(t, what, r)
 					} else {
 						wantNotExcused(t, what, r)
@@ -484,7 +486,7 @@ func TestReadBeforeSyncTwoGetWindow(t *testing.T) {
 				for okPos := invPos; okPos <= 3; okPos++ {
 					r := check(t, linTwoGetTrOf(del, key, invPos, okPos))
 					what := fmt.Sprintf("second get of %s (delete %v), invoke at anchor %d, return at anchor %d", key, del, invPos, okPos)
-					if key == "k9" && okPos >= 1 && invPos <= 1 {
+					if key == "k9" && okPos >= 1 && okPos <= 2 && invPos <= 1 { // anchor 3: after the next listen (item 4)
 						wantExcused(t, what, r)
 					} else {
 						wantNotExcused(t, what, r)
@@ -801,9 +803,18 @@ func TestReadBeforeSyncRevertedBranches(t *testing.T) {
 		"h invoked at g's kv.ok instant": {tr: base().inv("g1", "k9").ok("g1", "c9-1").after(0).read("h", "k9", "c8-1").kill().done()},
 		"h invoked 1 ns before g's kv.ok": {tr: base().inv("g1", "k9").inv("h", "k9").after(ns).ok("g1", "c9-1").ok("h", "c8-1").kill().done(),
 			excused: true},
-		// h invoked at the kill line's instant is in the pre-kill history
-		// (a tie refuses); 1 ns past it, h read after the cut.
-		"h invoked at the kill line's instant": {tr: base().read("g1", "k9", "c9-1").kill().after(0).inv("h", "k9").restart().ok("h", "c8-1").done()},
+		// Verdict change (review #1906 r1 B1): h, invoked at the kill line's
+		// instant and returning after n0.1 listened, was answered by n0.1
+		// (answeredBefore; MinLat, host/tcp.go:81), which lost the unsynced
+		// c9-1: c8-1 is right, excused as at 1 ns past the kill line.
+		"h invoked at the kill line's instant": {tr: base().read("g1", "k9", "c9-1").kill().after(0).inv("h", "k9").restart().ok("h", "c8-1").done(),
+			excused: true},
+		// The tie itself: answered before the restart, h invoked at the kill
+		// line's instant is in the pre-kill history (a tie refuses).
+		"h invoked at the kill line's instant, answered before the restart": {tr: base().read("g1", "k9", "c9-1").kill().after(0).inv("h", "k9").
+			ok("h", "c8-1").restart().done()},
+		"h invoked 1 ns after the kill line, answered before the restart": {tr: base().read("g1", "k9", "c9-1").kill().after(ns).inv("h", "k9").
+			ok("h", "c8-1").restart().done(), excused: true},
 		"h invoked 1 ns after the kill line": {tr: base().read("g1", "k9", "c9-1").kill().after(ns).inv("h", "k9").restart().ok("h", "c8-1").done(),
 			excused: true},
 		// Two observers: only the second returned before h (a walk over the
@@ -823,11 +834,12 @@ func TestReadBeforeSyncRevertedBranches(t *testing.T) {
 		// observes: only a completed get observes (mutants O1, O3). A pending
 		// delete d5 whose window holds only a kv.info get, or only an acked
 		// put, is not read and stays in the history, so the counts name c9-1
-		// and g1 alone.
-		"an info get does not observe a delete": {tr: base().read("g1", "k9", "c9-1").ack("c5-1", "k5", false).put("d5", "k5", true).
-			inv("gx", "k5").end("gx", "info").kill().done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
-		"an acked put does not observe a delete": {tr: base().read("g1", "k9", "c9-1").ack("c5-1", "k5", false).put("d5", "k5", true).
-			ack("c5-2", "k5", false).kill().done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
+		// and g1 alone. g1 reads c9-1 last: a write acked after it would
+		// have synced c9-1 (syncedAfterRead, 2026-12-05 item 1).
+		"an info get does not observe a delete": {tr: base().ack("c5-1", "k5", false).put("d5", "k5", true).
+			inv("gx", "k5").end("gx", "info").read("g1", "k9", "c9-1").kill().done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
+		"an acked put does not observe a delete": {tr: base().ack("c5-1", "k5", false).put("d5", "k5", true).
+			ack("c5-2", "k5", false).read("g1", "k9", "c9-1").kill().done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
 		// Two writes of h's value: only the second may follow W, then only the
 		// first (a pending delete, then a failed one).
 		// (The acked c8-2, read by the final get, makes the kit flag the lost
@@ -924,9 +936,19 @@ func TestReadBeforeSyncTies(t *testing.T) {
 		kill().after(0).inv("gb", "k9").after(time.Millisecond).put("d9", "k9", true).after(time.Millisecond).restart().
 		read("h", "k9", "c8-1").ok("gb", "")
 	anomaly.last["k9"] = ""
+	// Verdict change (review #1906 r1 B1): in e1, gb returns after n0.1
+	// listened and after a9's acked delete, so n0.1 answered it
+	// (answeredBefore) and absent is right there; c9-1 and d2 were lost
+	// unsynced. gb is in no window, so d2 is not excused and c9-1 alone is
+	// counted. e1b keeps E1's subject: gb answered before the restart is in
+	// the history before the cut, where only an excused d2 could explain it.
+	e1b := newRV().ack("c8-1", "k9", false).put("c9-1", "k9", false).read("g1", "k9", "c9-1").put("d2", "k9", true).
+		kill().after(0).inv("gb", "k9").after(time.Millisecond).ok("gb", "").restart().read("h", "k9", "c8-1").ack("a9", "k9", true)
 	runRV(t, map[string]rvRow{
-		"a write read only at the kill instant is not excused":                      {tr: r.done(), only: true},
-		"a lost delete read only at the kill instant, the read explained after it":  {tr: e1.done(), only: true},
+		"a write read only at the kill instant is not excused": {tr: r.done(), only: true},
+		"a lost delete read only at the kill instant, the read explained after it": {tr: e1.done(), excused: true,
+			counts: "1 pending put(s) and the 1 get(s)"},
+		"a lost delete read only at the kill instant, answered before the restart":  {tr: e1b.done(), only: true},
 		"a lost delete read only at the kill instant, no served delete explains it": {tr: anomaly.done(), only: true},
 	})
 }

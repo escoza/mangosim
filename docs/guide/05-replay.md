@@ -3,7 +3,7 @@
 
 By the end of this chapter you can run a failing seed again and know whether it reproduced: the re-run produces the same trace byte for byte and fails the same way. You will also know which of the three entry points can be replayed, and what a replay cannot do yet.
 
-The example is seed 2 of the buggy payment service from [reading the results](04-reading-results.md). The output is copied from one recorded run, with the checkout shown as `/home/you/mangosim`.
+The example is seed 6 of the buggy payment service from [reading the results](04-reading-results.md). The output is copied from one recorded run, with the checkout shown as `/home/you/mangosim`.
 
 ## Run the `replay:` line
 
@@ -11,16 +11,16 @@ Copy the `replay:` line printed under the seed, and run it:
 
 <!-- doccheck: not run: needs the trace that the quickstart sweep writes; output copied from a recorded run -->
 ```sh
-cd /home/you/mangosim && MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/2/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
+cd /home/you/mangosim && MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/6/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
 ```
 
 ```text
---- FAIL: TestIdempotencyDemoBug (0.70s)
-    httpretry_test.go:141: mangosim: replay of seed 2 reproduces /home/you/mangosim/mangosim-out/httpretry-buggy/fail/2/trace.txt exactly (trace sha256 ec368249db4395caa422c5733d59aaa0d2d0aabeef551b6e0e25414421f32e1d, 192 lines)
-    httpretry_test.go:141: mangosim: replay REPRODUCED the failure: seed 2 is byte-identical to the recording and violates, as it did then (the expected outcome of replaying a failing seed; go test reports it as FAIL):
-          at-most-once: effect "c1-pay-2" applied 4 times (n0.0@1.412216504s, n0.0@1.412882266s, n0.0@1.414110612s, n0.0@1.41778405s)
+--- FAIL: TestIdempotencyDemoBug (0.64s)
+    httpretry_test.go:141: mangosim: replay of seed 6 reproduces /home/you/mangosim/mangosim-out/httpretry-buggy/fail/6/trace.txt exactly (trace sha256 20a6b21c32ab5e3c3ab0a02fca7216fdf86bc451527771ac2ad32a5cc019d20e, 213 lines)
+    httpretry_test.go:141: mangosim: replay REPRODUCED the failure: seed 6 is byte-identical to the recording and violates, as it did then (the expected outcome of replaying a failing seed; go test reports it as FAIL):
+          at-most-once: effect "c1-pay-3" applied 4 times (n0.0@1.307025419s, n0.0@1.309824085s, n0.0@1.310142821s, n0.0@1.310425777s)
 FAIL
-FAIL	go.escoza.com/mangosim/examples/httpretry	0.706s
+FAIL	go.escoza.com/mangosim/examples/httpretry	0.640s
 FAIL
 ```
 
@@ -32,7 +32,7 @@ Exit code 1. A successful replay fails the test again; that is the point. Look f
 
 <!-- doccheck: not run: needs the trace that the quickstart sweep writes; output copied from a recorded run -->
 ```sh
-mangosim replay mangosim-out/httpretry-buggy/fail/2/trace.txt
+mangosim replay mangosim-out/httpretry-buggy/fail/6/trace.txt
 ```
 
 It prints the line it runs, then the same test output, and ends with `mangosim replay: identical-violating (exit 1)`. If the recorded line cannot be run from where you are, it says the trace was written by a `sim.Run` scenario, whose replay is its `go test` command, and that it cannot be run from here. Run it from the checkout.
@@ -68,7 +68,7 @@ mangosim replay mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetc
 ```
 
 ```text
-mangosim replay: exec:TestFetch seed 91: identical trace 082ac3a89eca208368db1a5e71fe9ce17eed50c3b2dafb44c7b5d5d9dd65c57a; class fail
+mangosim replay: exec:TestFetch seed 91: identical trace 337e211766bd2d20fcf17e43a2fefa08b2ccf690791b555063c9eb3fea34e8af; class fail
 ```
 
 Exit code 1.
@@ -79,11 +79,11 @@ Exit code 1.
 
 <!-- doccheck: not run: refusal printed by a recorded run on the trace above -->
 ```sh
-mangosim replay -from mangosim-out/httpretry-buggy/fail/2/trace.txt -at 1s
+mangosim replay -from mangosim-out/httpretry-buggy/fail/6/trace.txt -at 1s
 ```
 
 ```text
-mangosim replay -from: mangosim-out/httpretry-buggy/fail/2/trace.txt is a sim:httpretry-buggy trace; -from resumes raft traces only (sim: and exec: traces are replayed by their own commands, and have no snapshot yet)
+mangosim replay -from: mangosim-out/httpretry-buggy/fail/6/trace.txt is a sim:httpretry-buggy trace; -from resumes raft traces only (sim: and exec: traces are replayed by their own commands, and have no snapshot yet)
 ```
 
 Next: [shrinking a failing seed](06-shrink.md).

@@ -471,8 +471,22 @@ func TestCountN0Kills(t *testing.T) {
 // costing 1 ms of virtual time moves the message timings, so 16303, 17085 and
 // 17686 are re-recorded at that cost (job f2b-nsq1): 16303 and 17085 keep no
 // loss and the fsync rule excuses none (17085 kept ten at layout 3), and
-// 17686 keeps the 369 losses of kept17686, the first acked at 4.941994691 s,
-// all after its power loss. 15629 and 16788 keep their rows: at the cost the
+// 17686 keeps the 366 losses of kept17686, all acked after its power loss.
+// Rule 1's in-flight form (nsq README rule 1) excused c0-117 of 17085 and
+// c1-64, c2-64 and c0-65 of 17686 until a power loss cancelled the dead
+// host's pending dropped-segment retransmits (#1878; job f4-ab). 17686's
+// three OKs were the retransmit of n0.1's reply dropped at 4.733 s, delivered
+// at 4.942 s after the power loss at 4.797 s; the client now gets them from
+// n0.2 at 5.16-5.25 s, so c1-64, c2-64 and c2-65 are kept (acked after pl)
+// and c0-65 is excused by rule 4 (c2-65 was before). In 17085's run n0.1's
+// reply dropped at 5.951 s dies with its power loss at 5.960 s, the client's
+// later puts shift, and the losses rule 1 excused at the 9.769 s power loss
+// (acked before it: c0-110 to c0-117, c1-117, c1-118, c2-113 to c2-115) are
+// acked by n0.3 after its restart at 10.85 s and kept; c0-117's OK, which
+// crossed that power loss on the wire (0.33 ms), now comes from n0.3. No row
+// shows the in-flight form now: targets/nsq/check's TestInFlightPowerLossExcuse
+// and TestCaveatsInFlightEdges cover it. The row checks each in-flight excuse
+// against the run's own trace (inFlightShape). 15629 and 16788 keep their rows: at the cost the
 // topic-to-channel pump takes virtual time, so the zero size read comes after
 // the channel's creation, and nsq rule 6, judged at the power loss with at
 // most K losses (#1737), excuses 59 and 226 losses there and keeps none.
@@ -496,13 +510,14 @@ func TestSeedFsyncEIOPlans(t *testing.T) {
 		kept  []string // the losses that stay violations
 		fsync bool     // the fsync rule excuses at least one loss
 		run   uint64   // the run's seed when not the plan's (0: the plan's)
+		fly   []string // the losses rule 1's in-flight form excuses, in the checker's order
 	}{
-		{15629, "7.833197920", nil, true, 0},
-		{16303, "11.640384051", nil, false, 0},
-		{16788, "10.812648554", nil, true, 0},
-		{17085, "5.959779209", kept17085, true, 731},
-		{16009, "9.265620303", nil, false, 1},
-		{17686, "4.796988673", kept17686, false, 0},
+		{15629, "7.833197920", nil, true, 0, nil},
+		{16303, "11.640384051", nil, false, 0, nil},
+		{16788, "10.812648554", nil, true, 0, nil},
+		{17085, "5.959779209", kept17085, true, 731, nil},
+		{16009, "9.265620303", nil, false, 1, nil},
+		{17686, "4.796988673", kept17686, false, 0, nil},
 	} {
 		t.Run(fmt.Sprint(c.seed), func(t *testing.T) {
 			seed, o := planOpts(t, fmt.Sprintf("seed%d.plan.json", c.seed), all)
@@ -553,6 +568,26 @@ func TestSeedFsyncEIOPlans(t *testing.T) {
 			if (n > 0) != c.fsync {
 				t.Errorf("%d losses excused by the fsync rule, want any: %v", n, c.fsync)
 			}
+			var fly []string
+			for _, e := range r.Excused {
+				if !strings.Contains(e, "the first server kill since the pub.inv") {
+					continue
+				}
+				id := lossID.FindStringSubmatch(e)
+				if id == nil {
+					t.Errorf("in-flight excuse with no loss id: %s", e)
+					continue
+				}
+				fly = append(fly, id[1])
+				inv, pl, ok, good := inFlightShape(tr, id[1])
+				t.Logf("in-flight %s: pub.inv %s, power loss %s, pub.ok %s, shape %v", id[1], inv, pl, ok, good)
+				if !good {
+					t.Errorf("%s excused in flight without the shape: pub.inv %s, first kill %s, pub.ok %s", id[1], inv, pl, ok)
+				}
+			}
+			if fmt.Sprint(fly) != fmt.Sprint(c.fly) {
+				t.Errorf("in-flight excused %v, want %v", fly, c.fly)
+			}
 			if s := r.Stats; !s.Done || !s.Drained || len(r.Warnings) != 0 {
 				t.Errorf("the run did not decide: %s %v", r.Summary(), r.Warnings)
 			}
@@ -560,50 +595,78 @@ func TestSeedFsyncEIOPlans(t *testing.T) {
 	}
 }
 
+// inFlightShape reads rule 1's in-flight shape for op id from a one-server
+// trace on its own, with no checker code: the id's first pub.inv, the first
+// n0 kill strictly after it, and the id's pub.ok; good when that kill is a
+// live power loss strictly before the pub.ok and no n0 process starts from
+// the power loss to the pub.ok, both included.
+func inFlightShape(tr []byte, id string) (inv, pl, ok string, good bool) {
+	q := regexp.QuoteMeta(id)
+	before := func(a, b string) bool { return len(a) < len(b) || len(a) == len(b) && a < b }
+	if m := regexp.MustCompile(`(?m)^(\d+\.\d{9}) n\d+\.\d+\s+\| EV pub\.inv id=` + q + `$`).FindSubmatch(tr); m != nil {
+		inv = string(m[1])
+	}
+	if m := regexp.MustCompile(`(?m)^(\d+\.\d{9}) n\d+\.\d+\s+\| EV pub\.ok id=` + q + `$`).FindSubmatch(tr); m != nil {
+		ok = string(m[1])
+	}
+	if inv == "" || ok == "" {
+		return inv, "", ok, false
+	}
+	power := false
+	for _, m := range regexp.MustCompile(`(?m)^(\d+\.\d{9}) n0\.\d+\s+KILL(.*)$`).FindAllSubmatch(tr, -1) {
+		if before(inv, string(m[1])) {
+			pl, power = string(m[1]), string(m[2]) == " (power loss)"
+			break
+		}
+	}
+	if !power || !before(pl, ok) {
+		return inv, pl, ok, false
+	}
+	for _, m := range regexp.MustCompile(`(?m)^(\d+\.\d{9}) n0\.\d+\s+spawn$`).FindAllSubmatch(tr, -1) {
+		if at := string(m[1]); !before(at, pl) && !before(ok, at) {
+			return inv, pl, ok, false
+		}
+	}
+	return inv, pl, ok, true
+}
+
 // kept17686 is seed 17686's plan's kept losses at the fsync cost, in the
 // checker's order (TestSeedFsyncEIOPlans).
 var kept17686 = strings.Fields(`
-c2-64 c0-65 c2-65 c0-66 c1-65 c2-66 c1-66 c0-67 c2-67 c1-67 c0-68 c2-68
-c0-69 c1-68 c2-69 c0-70 c1-69 c2-70 c0-71 c1-70 c0-72 c2-71 c1-71 c0-73
-c2-72 c1-72 c0-74 c2-73 c1-73 c0-75 c2-74 c1-74 c0-76 c2-75 c1-75 c0-77
-c2-76 c1-76 c0-78 c2-77 c1-77 c0-79 c2-78 c1-78 c0-80 c2-79 c1-79 c0-81
-c2-80 c1-80 c0-82 c2-81 c0-83 c1-81 c2-82 c0-84 c1-82 c2-83 c0-85 c1-83
-c2-84 c1-84 c0-86 c2-85 c1-85 c2-86 c0-87 c1-86 c2-87 c0-88 c1-87 c2-88
-c0-89 c1-88 c2-89 c0-90 c1-89 c2-90 c0-91 c1-90 c2-91 c0-92 c1-91 c2-92
-c0-93 c1-92 c0-94 c2-93 c1-93 c2-94 c1-94 c0-95 c2-95 c1-95 c0-96 c2-96
-c1-96 c0-97 c0-98 c2-97 c0-99 c2-98 c1-97 c0-100 c2-99 c1-98 c1-99
-c0-101 c2-100 c1-100 c0-102 c2-101 c1-101 c0-103 c2-102 c1-102 c0-104
-c2-103 c1-103 c0-105 c1-104 c0-106 c1-105 c2-104 c1-106 c0-107 c2-105
-c1-107 c1-108 c2-106 c0-108 c1-109 c2-107 c0-109 c1-110 c2-108 c0-110
-c1-111 c2-109 c1-112 c0-111 c2-110 c1-113 c0-112 c1-114 c2-111 c0-113
-c1-115 c2-112 c0-114 c1-116 c2-113 c0-115 c1-117 c2-114 c0-116 c1-118
-c2-115 c0-117 c2-116 c1-119 c0-118 c2-117 c1-120 c0-119 c2-118 c1-121
-c0-120 c2-119 c1-122 c0-121 c2-120 c1-123 c0-122 c1-124 c0-123 c2-121
-c1-125 c0-124 c2-122 c1-126 c0-125 c2-123 c1-127 c0-126 c1-128 c2-124
-c0-127 c1-129 c2-125 c0-128 c1-130 c2-126 c0-129 c1-131 c2-127 c0-130
-c1-132 c0-131 c1-133 c2-128 c0-132 c1-134 c2-129 c1-135 c2-130 c0-133
-c1-136 c0-134 c1-137 c2-131 c0-135 c2-132 c1-138 c0-136 c2-133 c1-139
-c0-137 c2-134 c1-140 c0-138 c1-141 c2-135 c0-139 c1-142 c2-136 c0-140
-c2-137 c0-141 c1-143 c2-138 c0-142 c1-144 c2-139 c0-143 c2-140 c0-144
-c1-145 c0-145 c2-141 c0-146 c2-142 c0-147 c1-146 c2-143 c0-148 c1-147
-c2-144 c0-149 c2-145 c1-148 c0-150 c2-146 c1-149 c0-151 c1-150 c0-152
-c2-147 c1-151 c0-153 c1-152 c2-148 c1-153 c0-154 c2-149 c1-154 c0-155
-c2-150 c1-155 c2-151 c0-156 c2-152 c1-156 c0-157 c1-157 c0-158 c1-158
-c2-153 c0-159 c1-159 c2-154 c0-160 c1-160 c2-155 c1-161 c2-156 c0-161
-c1-162 c0-162 c1-163 c2-157 c0-163 c0-164 c2-158 c1-164 c0-165 c2-159
-c1-165 c0-166 c0-167 c1-166 c2-160 c0-168 c1-167 c0-169 c2-161 c1-168
-c0-170 c2-162 c1-169 c0-171 c2-163 c1-170 c0-172 c2-164 c1-171 c0-173
-c2-165 c1-172 c0-174 c2-166 c1-173 c0-175 c2-167 c1-174 c0-176 c2-168
-c0-177 c2-169 c1-175 c0-178 c2-170 c2-171 c1-176 c0-179 c2-172 c1-177
-c0-180 c2-173 c1-178 c0-181 c2-174 c0-182 c1-179 c2-175 c0-183 c2-176
-c1-180 c0-184 c2-177 c0-185 c1-181 c2-178 c0-186 c1-182 c2-179 c0-187
-c1-183 c2-180 c0-188 c1-184 c2-181 c0-189 c1-185 c2-182 c1-186 c2-183
-c0-190 c1-187`)
+c2-64 c1-64 c0-66 c0-67 c1-65 c2-65 c0-68 c1-66 c2-66 c0-69 c1-67 c0-70 c1-68 c2-67 c0-71 c0-72
+c1-69 c2-68 c0-73 c1-70 c0-74 c2-69 c1-71 c0-75 c2-70 c1-72 c0-76 c2-71 c1-73 c0-77 c2-72 c1-74
+c0-78 c2-73 c1-75 c0-79 c2-74 c1-76 c0-80 c2-75 c1-77 c0-81 c2-76 c1-78 c0-82 c2-77 c1-79 c0-83
+c2-78 c1-80 c0-84 c1-81 c0-85 c2-79 c1-82 c0-86 c2-80 c1-83 c0-87 c2-81 c1-84 c2-82 c0-88 c1-85
+c0-89 c2-83 c0-90 c1-86 c2-84 c0-91 c1-87 c2-85 c0-92 c1-88 c2-86 c0-93 c2-87 c0-94 c1-89 c2-88
+c1-90 c2-89 c0-95 c1-91 c2-90 c1-92 c0-96 c2-91 c0-97 c2-92 c0-98 c1-93 c2-93 c0-99 c1-94 c2-94
+c0-100 c1-95 c0-101 c1-96 c2-95 c0-102 c1-97 c2-96 c0-103 c1-98 c2-97 c0-104 c1-99 c2-98 c0-105
+c2-99 c1-100 c0-106 c2-100 c1-101 c0-107 c1-102 c2-101 c1-103 c2-102 c0-108 c1-104 c2-103 c0-109
+c1-105 c2-104 c2-105 c0-110 c1-106 c2-106 c0-111 c1-107 c2-107 c0-112 c1-108 c2-108 c0-113 c1-109
+c2-109 c0-114 c1-110 c2-110 c1-111 c0-115 c2-111 c1-112 c0-116 c2-112 c1-113 c0-117 c2-113 c1-114
+c0-118 c2-114 c1-115 c0-119 c2-115 c1-116 c1-117 c0-120 c1-118 c2-116 c0-121 c2-117 c0-122 c1-119
+c2-118 c0-123 c1-120 c2-119 c0-124 c1-121 c0-125 c1-122 c2-120 c0-126 c2-121 c0-127 c1-123 c2-122
+c0-128 c1-124 c2-123 c1-125 c1-126 c2-124 c0-129 c1-127 c2-125 c1-128 c0-130 c2-126 c1-129 c0-131
+c2-127 c1-130 c2-128 c1-131 c2-129 c0-132 c1-132 c2-130 c0-133 c1-133 c2-131 c0-134 c2-132 c0-135
+c2-133 c1-134 c2-134 c0-136 c1-135 c0-137 c1-136 c2-135 c0-138 c1-137 c2-136 c1-138 c0-139 c2-137
+c1-139 c0-140 c2-138 c0-141 c2-139 c0-142 c1-140 c2-140 c1-141 c0-143 c2-141 c0-144 c2-142 c1-142
+c2-143 c0-145 c2-144 c0-146 c1-143 c2-145 c0-147 c1-144 c2-146 c0-148 c1-145 c0-149 c1-146 c2-147
+c0-150 c1-147 c2-148 c2-149 c1-148 c2-150 c0-151 c1-149 c0-152 c2-151 c1-150 c0-153 c2-152 c1-151
+c0-154 c2-153 c1-152 c0-155 c2-154 c0-156 c2-155 c1-153 c2-156 c1-154 c2-157 c0-157 c1-155 c2-158
+c0-158 c1-156 c2-159 c0-159 c1-157 c2-160 c0-160 c1-158 c0-161 c1-159 c2-161 c0-162 c2-162 c1-160
+c0-163 c2-163 c1-161 c0-164 c2-164 c2-165 c1-162 c0-165 c2-166 c1-163 c1-164 c2-167 c0-166 c1-165
+c2-168 c0-167 c1-166 c2-169 c0-168 c1-167 c2-170 c0-169 c1-168 c2-171 c0-170 c1-169 c2-172 c0-171
+c1-170 c0-172 c2-173 c1-171 c0-173 c1-172 c2-174 c0-174 c1-173 c2-175 c0-175 c2-176 c1-174 c0-176
+c2-177 c1-175 c0-177 c2-178 c1-176 c0-178 c2-179 c1-177 c0-179 c2-180 c0-180 c1-178 c2-181 c0-181
+c2-182 c1-179 c0-182 c2-183 c1-180 c0-183 c2-184 c1-181 c0-184 c2-185 c1-182 c0-185 c2-186 c1-183
+c0-186 c2-187 c1-184
+`)
 
 // kept17085 is seed 17085's plan's kept losses at the run seed 731 (job
 // nsqmix-scan3), in the checker's order (TestSeedFsyncEIOPlans).
 var kept17085 = strings.Fields(`
-c0-117 c0-118 c1-119 c2-116 c0-119 c1-120 c0-120 c2-117 c0-121 c2-118`)
+c0-110 c2-113 c1-117 c0-111 c1-118 c0-112 c2-114 c0-113 c2-115 c1-119 c0-114 c2-116 c1-120 c0-115
+c1-121 c0-116 c1-122 c2-117 c0-117
+`)
 
 // Seed 17387's recorded plan (testdata/seed17387.plan.json, sweep
 // sw-nsq-eio10x-1114 chunk 2): n0.0 fails the data dir's mkdir on an injected

@@ -54,7 +54,7 @@ Files, by responsibility:
 | `proc.go` | `os/exec` as child guests of the same node |
 | `xsys.go` | the calls of the `golang.org/x/sys/unix` overlay that are not otherwise implemented |
 | `sched.go`, `fastpath.go` | the host halves of the `sched` set and of the SHA-256 / CRC-32 fast paths |
-| `faults.go`, `mix.go`, `plan.go`, `faultkinds.go`, `arm.go` | random fault drawing and weights (`FaultMix`, `ParseMix`); explicit fault plans; the fault-kind table `faultKinds` (one row per kind the seeded draw picks, in genFaults' append-only draw order: kind, -mix name, weight field, disk flag, gen, apply, validate, describe — `TestFaultKindsTable`); arming of per-op faults until a window opens |
+| `faults.go`, `mix.go`, `plan.go`, `faultkinds.go`, `opkinds.go`, `arm.go`, `probe.go` | random fault drawing and weights (`FaultMix`, `ParseMix`); explicit fault plans (`GeneratePlan`, the timed draw alone; `LiftPlan`, the same plus the legacy draws as events, `Plan.Lifted`); the fault-kind table `faultKinds` (one row per kind the seeded draw picks, in genFaults' append-only draw order: kind, -mix name, weight field, disk flag, gen, apply, validate, describe — `TestFaultKindsTable`); the op-kind table `opKinds` (one row per op fault kind: kind, arm stream (0 disk, 1 TCP data, 2 UDP, 3 SYN, 4 FIN, 5 accept, -1 for none: `crash-point`, which `armInit` does not key), the noun `String` prints, first plan version, an optional own `Validate` rule (`crash-point`: one node, `Op >= 1`); read by `IsOpFault`, `armInit`, `Validate`, `String` and `Config.checkArm` — `TestOpKindsTable`, `TestOpKindConsts`); arming of per-op faults until a window opens; the silent-prober network fault (`Arm.ProbeProb`, `FNetProbe`, `probe.go`) |
 | `swarm.go` | per-seed swarm configuration (Q6): fault rates, mix weights |
 | `liveness.go` | the liveness phase (K5, `Config.Liveness`, `Plan.Liveness`): at `At` heal a quorum core (drawn from its own stream `livenessStream`, or pinned) and make every non-core fault permanent; trace lines `LIVENESS core=.. client=.. at .. bound ..` and, only when a core-to-core direction has a partition-imposed arrival floor after `At` (a held segment, or a `-partdrop` resend due), `LIVENESS clear at T (core links clear)` (`LivenessClearLine`, read by the checker as the window start) — never from a FIN hold, a gone endpoint (reset, RST sent, `-partdrop` give-up) or a gone peer (dead, powered off, or its socket left the owner's fd table — a queued unaccepted end counts as live, an accepted one only while its fd is open); off, no event, draw or trace line |
 | `supervisor.go` | the supervisor restart (`Config.Supervisor`, `Plan.Supervisor`, scenario `-restart-on-exit`): a server whose main guest exits by itself with a code other than 0 and 137 restarts `Delay` later, at most `Max` times per server — over the run while `Interval` is 0, else inside one fixed window of `Interval` virtual time opened by the first counted exit, a later exit strictly after `begin+Interval` opening a new one (only the boundary is systemd's, `ratelimit_below`'s — an exit exactly at `begin+Interval` is still inside the old window; the rest deviates from `StartLimitIntervalSec`/`StartLimitBurst`: the first window opens at the first counted exit, not the unit's first start, and `Max` counts restarts, while `StartLimitBurst` counts starts including the first; counted on the `Sim`, copied by a snapshot), only if the incarnation that exited is still the node's latest and dead when the restart fires (`event.supInc`); not a host kill or power loss, a forked child, the client, or a non-core server once a liveness phase started; trace line `SUPERVISOR restart n<id> inc=<inc> after <delay> exit=<code>` (the restart is scheduled, not necessarily spawned: a plan restart inside the delay makes the event a no-op, and the line still counts against `Max`); off, no event, draw or trace line |
@@ -63,13 +63,13 @@ Files, by responsibility:
 | `netsched.go` | the message-order search (`Config.NetSched`, `SPEC-netsched.md`): per-node-pair latency priorities with d-1 change points; off, no stream, draw or trace line |
 | `streams.go` | the random-stream registry |
 | `clockcharge.go` | validation of `Config.ClockCharge` |
-| `clockphase.go` | `Config.ClockPhase`: the realtime phase, drawn once at init from its own PCG (Seed, `clockPhaseStream`), and `realBase`, the one reader of `epoch` (`TestEpochOnlyInRealBase`); off, no draw and realtime starts at `epoch` |
+| `clockphase.go` | `Config.ClockPhase`: the realtime phase, drawn once at init from its own PCG (Seed, `clockPhaseStream`); `Config.Epoch`: the realtime start, the constant `epoch` unless set, whole seconds in [`EpochMin`, `EpochMax`) (`checkEpoch`); `initClockPhase` sets `clk.realEpoch` and the phase once, and `realBase` is the one reader of both (`TestEpochOnlyInRealBase`); both off, no draw and realtime starts at `epoch`; `DefaultEpoch` and `ClockPhaseMax` expose the default start and the phase bound |
 | `spinyield.go` | `Config.SpinYield`: a spin wait after every 1024 host calls without a real block; the host-wait check that defers a branch point (`hostWaiting`, `deferBranch`, `HostWaitError`); off, no wait, draw or trace line |
 | `snapshot.go` | snapshot and fork of a whole simulation (`Config.Fast`) |
 | `compiler.go`, `wasmrw.go` | the compiled-module cache; the rewriter for the fast instantiation path |
 | `warm.go` | `Warm(wasm, fast, comp)`: the one-step run that caches the compiled guest before a sweep's workers start (`SPEC-compile.md`) |
 | `header.go` | the trace header and its diff |
-| `prof.go`, `guestprof.go`, `wakes.go`, `cputime_*.go` | wall-time accounting, the guest wasm sampling profiler, wake statistics, process CPU time (all opt-in through `Config`) |
+| `prof.go`, `guestprof.go`, `wakes.go`, `cputime_*.go` | wall-time accounting, the guest wasm sampling profiler, wake statistics, process CPU time (all opt-in through `Config`); `prof.go` also holds `wrapProf`, the one wrapper every host import passes and where `Config.SpinYield` counts and `Config.WallLimitCalls` is checked |
 
 ## Invariants
 
@@ -101,7 +101,7 @@ Files, by responsibility:
    two of its own: `faultPlanStream` (12) for the timed plan
    (`planRandom`, `GeneratePlan`; a plan run draws nothing from it) and
    `legacyPlanStream` (13) for the kv harness's random partitions and kills
-   (`planFaults`). Each PCG is
+   (`planFaults`; a lifted plan's run draws nothing from it either). Each PCG is
    `rand.NewPCG(key, stream)` with the stream from `streams.go`. Two consumers
    on one (key, stream) pair would draw the same numbers and change traces
    silently, so the registry is checked: `TestStreamsDisjoint`,
@@ -141,6 +141,14 @@ Files, by responsibility:
    compared (`diskDiff`, `:209`): the old trace's args name its model, and
    the replay re-derives it from them. The field is part of the header line
    only; the trace body and its sha256 do not change (R15: no baseline bump).
+   A fork's `fork` object (`ForkInfo`) is keyed by `base`, `at` (the time
+   asked for) and `seed`, and every fork `NewForkHeader` writes also carries
+   `point` (`ForkInfo.Point`), the scheduler point the fork was taken at:
+   `at`'s first one, or a later one a host wait moved the branch point to
+   (invariant 4). Informational and additive: a reader ignores an unknown
+   key, a header without it (a fork written before the move) reads with no
+   point, and `(base, at, seed)` stays the identity. The field is part of
+   the header line only (R15).
    Tests: `TestHeaderMismatch`, `TestHeaderSched`, `TestHeaderUDPMark`,
    `TestForkHeaderRoundTrip`, `TestHeaderAbsentModelIsStrict`,
    `TestHeaderDiskRoundTrip`, `TestHeaderBadDiskRefused`,
@@ -348,6 +356,34 @@ Files, by responsibility:
   spinning (never-yielding) guest is not bounded by it — only `Config.Ctx`
   or the watchdog is (`TestWallLimitStopsYieldingGuest` pins the yielding
   case on both engines).
+- `Config.WallLimitCalls` (false = off, the default) is `Config.WallLimit`
+  read again at the entry of every host import, in `wrapProf` (`prof.go`,
+  `wallStop`), the one wrapper every host function the package defines is
+  exported through (`TestEveryImportIsWrapped`). **A host-call wall check
+  never changes the trace of a run that finishes**: it reads the wall clock
+  only (R12), draws nothing, writes no trace line and moves no virtual time,
+  and costs one bool test per host call while off. A run that finishes has
+  the same trace under it as with `WallLimit` alone or unbounded
+  (`TestWallLimitCallsTraceIdentity`, with `Ctx` as the control for what the
+  compiled checks keep; hashcheck). Past the limit a guest that loops on
+  non-blocking host calls, which never reaches the step boundary `WallLimit`
+  checks at, is unwound at its next call the way a killed node is
+  (`flushOut`, exit 137), and the loop's own `wallEnd` test ends the run
+  with `WallLimit`'s error: `ErrStopped` and `ErrWallLimit`, no `Result`
+  (`TestWallLimitCallsStopsMidStep`, one row per `wrapProf` site a direct
+  import reaches: wasi, sockets, fastpath, mmap, proc); the sched and yield
+  sites export `sched_seed` and `yield_seed`, which the host exports to
+  every guest module and so any guest may loop on, are covered per export
+  name: the closure `wrapProf` builds for each name the source scan finds
+  stops a call past the limit with the same unwind
+  (`TestWallLimitCallsEverySite`). Without
+  it `WallLimit` still stops at step boundaries only
+  (`TestWallLimitAloneAtStepBoundary`). The
+  stopped runtime does not go back to the pool, and the next run on the
+  compiler has the trace a fresh one gives (`TestWallLimitCallsPoolReuse`).
+  It needs `WallLimit > 0` and no cancellable `Ctx`: `checkWallLimitCalls`
+  runs in `checkForkAdjust`, so `Run`, `TakeSnapshot` and a fork's adjust
+  all refuse either before any side effect (`TestWallLimitCallsCheck`).
 - `Config.DiskTap` (`disktap.go`) nil (the default) is off and changes
   nothing: one nil check per power loss and per output line, no call. A tap
   is shown the disk at three points and nowhere else: `Sim.crashDisk`, the
@@ -373,7 +409,29 @@ Files, by responsibility:
   `*diskkeep.Sink`, whose `Tree` is `disk.Tree`) to the tap for the replays
   whose captures are the power-loss and end points.
 - `NetConfig.PowerLoss` `PowerLossReset` (the default) adds no event, draw or
-  trace line (hashcheck; Silent without a power loss: `TestSilentOffUnchanged`). `PowerLossSilent` draws
+  trace line (hashcheck; Silent without a power loss: `TestSilentOffUnchanged`).
+  A power loss, in either mode, cancels the dropped-segment retransmits its
+  node has pending (`dropPendingRetransmits`, from `kill`, on the live path
+  and on the process-down path): a segment `latencyOp` dropped (`drop
+  seg|SYN|FIN n<a>->n<b> (retransmit after ...)`, by `DropProb` or a net-drop,
+  syn-drop or fin-drop arm fault) is queued as its retransmit's arrival one
+  RTO later (`event.dropped`), and so is each later segment of the same
+  endpoint that waits behind it (`lastAt` FIFO). The kernel's queue dies with
+  the machine, so none of them is delivered after the power loss, and no line
+  says so: the `KILL (power loss)` line is the record. The events left keep
+  their `at` and `seq`; nothing is drawn. Not a plain kill: the kernel's queue
+  outlives the process and the retransmit is delivered
+  (`TestPowerLossCancelsRetransmit`: the data drop, the SYN drop with the data
+  and FIN behind it, a plain kill, no fault, and a power loss while the
+  process is down; a power loss with nothing pending changes no line,
+  `TestPowerLossNoDropUnchanged`; the queue rule per event,
+  `TestDropPendingRetransmitsQueue`). Left alone: an RST (the Reset mode's
+  own, `releaseFDs`), the D11 SYN chain (`retrySYN` clears the mark: it stops
+  with its own line) and a `PartitionDrops` resend that is not behind such a
+  drop (`retxPurged`). Model limits: a retransmit due within one latency of
+  the power loss is cancelled too (the model has no instant a resend leaves
+  its host), and the Reset mode's RST still waits for the cancelled
+  retransmit's due time (`lastAt`, the limit below). `PowerLossSilent` draws
   nothing new: its timers are `now` plus constants of `nettime.go`, stopped
   by endpoint state, never removed from the queue, and a fork carries them
   (`TestSilentForkEqualsStraight`). `NetConfig.KeepAlive` is refused unless
@@ -397,6 +455,31 @@ Files, by responsibility:
   a trace changes only where a SYN or a refusal meets a cut return path.
 - `Config.Disk` with Torn off and a torn profile other than posix is refused by `Run` and `TakeSnapshot` before any side effect (`Config.check` calls `disk.Mode.Check`, which returns `disk.ErrTornProfileNeedsTorn`; `TestRunChecksDiskMode`). Torn off therefore always means no torn crashes; before this rule a non-posix profile silently turned them back on.
 - The seeded random faults pick their targets from `Servers` (0 = all nodes, default `Nodes`): `planFaults` draws each random partition on node `IntN(Servers)` and each random kill on node `1 + IntN(Servers-1)` (so nodes at or above `Servers`, e.g. a client node, are never faulted by them), and the `RandFaults` mix (`genFaults`) draws node `IntN(Servers)`. Rate-based disk and net faults (`Disk.EIOProb` and friends, `Net.DropProb` and friends) and explicit `Net.Partitions`, `Kills` and plan entries still hit any node. `Servers` outside `0..Nodes` is refused by `Run` and `GeneratePlan` before any side effect (`Config.check` and `GeneratePlan` call `checkFaults`; the draws would index nodes that do not exist, or panic on `IntN` of a negative; `TestCheckFaultsServersRange`), and `RandKills > 0` with no follower to kill (`Nodes < 2`, or `Servers < 2`) is refused the same way, before the kill draw could panic on `IntN(0)` (both checks run before the `Plan` early return because `planFaults` draws the legacy kills under a plan too; `TestRandKillsOneNodeIsAnErrorNotAPanic`, `TestCheckFaultsRandKillsServers`).
+- A lifted plan (`Plan.Lifted`, `LiftPlan`) is `GeneratePlan`'s plan plus the
+  legacy draws as events: each random partition (`Net.RandPartitions`) as a
+  `partition` on its side for its window, each random kill (`RandKills`) as a
+  `kill` whose `Dur` is its restart delay, with IDs below the timed draw's,
+  so a run applies every fault in the order the seed run does. Its run, read
+  back from its JSON file and with the Config's counts as they were, is the
+  seed's run byte for byte: `planFaults` returns after the copy of the
+  explicit partitions when `Config.Plan.Lifted` is set, so nothing is drawn
+  from `legacyPlanStream` and the counts change nothing, and the rows' `apply`
+  (`faultkinds.go`) writes the list entries and the trace lines the draw
+  wrote. The skip is the host's, so no caller needs to zero the counts: a
+  lifted plan run twice-faulted is reachable from no entry point. An unlifted
+  plan (`GeneratePlan`, every plan file written before) draws the legacy
+  faults under a config that counts them, as before; `GeneratePlan` and
+  `Validate` are unchanged. The explicit `Net.Partitions` and `Kills` stay
+  the Config's. `LiftPlan` refuses a Config with a Plan, and what
+  `GeneratePlan` refuses, before any draw (`planFaults` would panic where
+  `checkFaults` refuses). `Run` keeps refusing `RandKills > 0` with fewer
+  than two servers under a lifted plan too, though nothing is then drawn:
+  harmless, and fail-closed. Tests: `TestLiftPlanIsTheSeedRun` (84 rows over
+  the count shapes `liftShapes` lists in `plan_test.go`: both legacy counts
+  at 0, 1 and 3, both explicit counts at 0, 1 and 2, asymmetric pairs
+  included; each with a remove-one control), `TestLiftPlanWithServers`,
+  `TestUnliftedPlanStillDrawsLegacy`, `TestLiftedPlanSkipsLegacyDraw` (the
+  same shapes), `TestLiftPlanRefuses`.
 - `NetConfig.PartitionDrops` off (the default) adds no event, draw or trace
   line (hashcheck). On, a dropped data segment (at send, or in flight at
   arrival) is resent at drop+RTO, with `RTO` 0 read as Linux's floor
@@ -485,6 +568,158 @@ Files, by responsibility:
   (`killfsync_test.go`), and one per trace reader (`../shard`,
   `../viewer`, `../targets/nsq/check`).
 
+- **Crash scope** (`crashscope.go`, `Config.Crash`). A guest opens a scope on a directory with
+  `mangosim.crash_arm(dir)`, keeps running, and closes it with
+  `mangosim.crash_end()`; `mangosim.crash_mark()` reads the candidate count.
+  The zero `CrashMode`, `CrashUnset`, refuses a guest that imports
+  `crash_arm` before anything is set up (`checkCrashImport`), and changes
+  nothing for any other guest; every caller outside `host` sets the field
+  (`internal/codecheck` `TestCrashModeEveryConfig`). Under `CrashOff` the
+  three calls do nothing (0, 0, -1) and trace nothing. Under `CrashSeeded`
+  and `CrashPlan`:
+  - a candidate is a disk call of the arming node, or of a child process on
+    its disk, that changes the model and returned 0 (`crashCalls`, one row
+    per call; `TestCrashCandidateOps`). Candidates are numbered from 1 over
+    the whole run; scopes do not overlap (EBUSY) and run on in sequence;
+  - `CrashSeeded` keeps, by reservoir sampling, a clone of the disk taken
+    right after a candidate chosen uniformly over the scope's candidates
+    (`TestCrashScopeUniform`); the draws come from `crashPickStream`, and
+    the image taken after candidate k draws from a stream of its own,
+    `crashImageAt(k)`, never from the live disk's stream
+    (`TestCrashScopeStreams`); none of these streams exists in a run that
+    opens no scope (H1). `CrashPlan` clones only at the plan's
+    `crash-point` (`Config.Arm.Ops`, matched by op and node) and never
+    when the plan has none (`TestCrashScopePlan`);
+  - the stores of the node tree's writable mappings go into the image
+    only (`pullInto`: the live pull's result, `TestPullIntoEqualsLivePull`),
+    never into the live page cache or another mapping, so a candidate the
+    run takes no image at changes nothing the guest sees
+    (`TestCrashScopeNoLiveEffect`); the image of candidate k is the same
+    under `CrashSeeded` and under a plan that names k when the live disk
+    at k is the same in both runs (`TestCrashScopePlanImageEqualsSeeded`).
+    The image is the whole disk and its crash draws over all of the disk's
+    unsynced sectors, including those another scope's crash or graft left
+    outside this scope, so whether an earlier scope crashed can change
+    this scope's image and outcome (that test's guest removes the first
+    scope's directory durably before the second scope opens);
+  - `crash_end` crashes the image (`disk.FS.Crash`), traces
+    `crash scope: power loss after disk op <k> of <N>` and the power-loss
+    lines a node's crash prints (`crashReport`, shared with `crashDisk`,
+    disk tap included), counts it in `Result.DiskCrashes`, records a
+    `crash-point` with `Op: k` in `Result.OpFaults`, and replaces the
+    directory on the live disk with the image's: the live entries are
+    removed and the image's re-created through the model's own calls,
+    each file and then the directory fsynced, with no injected fault
+    (`quietly`), so the grafted tree is durable (`TestCrashScopeGraftDurable`)
+    and nothing outside the directory changes
+    (`TestCrashScopeOtherFilesUntouched`). It returns k (from 1), 0 when
+    the run is `CrashPlan` and the plan has no `crash-point` for a scope
+    that had candidates, -1 for no crash otherwise, or `-(errno+1)` when
+    the graft failed;
+  - `crash_arm` refuses the root, a path that is not an absolute
+    directory, a directory not strictly below the node's TMPDIR (EACCES:
+    the last `TMPDIR` of its environment as the guest gets it, a child's
+    own included, else `/tmp`; a relative one admits nothing;
+    `nodeEnv` is the one parse of both, `TestCrashScopeChildTmpdir`), and a disk with disk picks (ENOTSUP: the scope's own disk
+    calls would move a pick's op number), and makes the directory's entry
+    durable with one quiet directory fsync (`TestCrashScopeRefusals`,
+    `TestCrashArmRootDurable`);
+  - the image is `disk.FS.CrashImage`: its clock stops at the clone, so its
+    crash is judged at the time of the power loss it stands for, and a
+    pending cross-file pick stays the live disk's (disk
+    `TestCloneThenCrash`, `TestCrashScopeCrossPick`). Its crash is torn
+    under disk `Mode.imageTornProfile`: a live disk whose own crash tears
+    hands it its effective torn profile, so the image crashes as the live
+    disk would; a live disk with `Torn` off has no torn rule of its own,
+    and the image tears under `TornOrdered` as ext4 data=ordered does
+    (disk `FS.ext4Image`). So under `mangosim exec`, whose disk has
+    `Torn` off, the scope's power loss tears the unsynced tail instead of
+    dropping it whole: a seeded prefix of the unsynced names survives,
+    with every name logged before the last successful file fsync (jbd2
+    commits it with the file); a file that grew comes back with a kept
+    in-order prefix of the appended 4 KiB pages, its size at a page end
+    or at its length (never inside a page below that, never its new size
+    over a lost page); a growing truncate keeps its size whole, old or
+    new; a truncate that shrinks a file comes back at the new length, or
+    at the old length with the old bytes (the range it cut is never
+    written before the shrink commits); every truncate, growing,
+    shrinking or to 0, comes back at its new length once a later fsync
+    of any file or directory committed the journal it was logged in;
+    and a 4 KiB page overwritten below the durable size comes back
+    whole, old or new, as on a 4 KiB-atomic device, except in the
+    page that holds the old end of a file that grew, when the old
+    length is not a multiple of 4 KiB. There `tearSplit` splits the
+    page at one 512-byte sector boundary, the start of the sector
+    holding the old end (past a committed base's low, `Inode.baseLow`,
+    the end of the sector holding it): the sectors from the boundary
+    up tear with the append, apart from the page, so a write across
+    it can come back cut there, part new and part old. The live disk's
+    own crash stays the plain one (`TestCrashScopeTornImageUntornDisk`,
+    disk `TestCrashImageTearsUntornDisk`, `TestCrashImageAppendPrefix`,
+    `TestCrashImageTruncateUp`, `TestCrashImageFsyncCommitsName`,
+    `TestCrashImageGrowthCommitted`, `TestCrashImageShrinkKeepsOld`,
+    `TestCrashImageSizeCommitted`);
+  - the scope is its disk's. One scope is open per run at a time: another
+    node's `crash_arm` gets EBUSY, its `crash_end` is refused (-1, the scope
+    stays open), its disk calls are not candidates, and a crash-point is
+    matched by node (`TestCrashScopeOwner`). A kill or a power loss of the
+    owning node closes the scope with no crash, so the next incarnation
+    arms afresh (`TestCrashScopeKillCloses`); so does the end of the
+    process that armed it, by its own exit without `crash_end` (traced
+    `exit`, restarted or not, any exit code: `TestCrashScopeOwnerExit`),
+    and for a child by its own exit (`TestCrashScopeChildOwnerExit`) or a
+    signal (`kill`); another process's end, a child's on the same
+    disk included, and the end of the run leave it as it is
+    (`TestCrashScopeChildEnds`);
+  - the reservoir and the image never draw from the live disk's stream;
+    the scope's own calls (the arm's fsync, the graft) are live-disk ops
+    and draw as any op does under a profile that draws on writes
+    (`TestCrashScopeStreams`, `TestCrashScopeTorn`);
+  - a run that opened a scope refuses a snapshot (`crashSnapshotErr`).
+  The guest is never interrupted: descriptors it holds into the directory
+  point at unlinked inodes after the graft. Tests: `crashscope_test.go`
+  (`TestCrashScopeLosesUnsynced` is the acceptance test).
+
+- **Silent prober** (`probe.go`, `Arm.ProbeProb`, `FNetProbe`). `Arm.ProbeProb`
+  in `[0, 1]` (0 = off, default; refused outside `[0, 1]` or without `Arm.On`
+  by `Config.checkArm`) draws nothing, counts nothing visible and writes no
+  trace line while off (`TestProbeOffIsByteIdentical`, hashcheck). Armed, each
+  guest (non-prober) `sockAccept` inside the window increments `armState.accepts`
+  (arm stream 5) and draws one coin from `netProbeStream` (22) when
+  `ProbeProb > 0`; accepting a prober does not advance `accepts`, draw from
+  `netProbeStream`, or spawn a new prober, so removing an earlier `net-probe`
+  event from a plan never shifts later `Op` indices
+  (`TestProbeAcceptDoesNotShiftOpStream`). With
+  `Arm.Ops` set (plan version >= `ctlPlanVersion`, 3), the coin still draws
+  and the plan decides whether to open; without a plan, a hit opens a prober
+  only when the listener has no live prober and fewer than 4 probers have
+  opened in the run (`probeRunCap`). A prober is a same-node loopback TCP
+  connection with no client fd (`endpoint.prober`), whose SYN and FIN arrive
+  at `+MinLat` with no `netRng` or coin draw and no arm stream 1, 3 or 4
+  count. A prober's SYN is bound to the triggering listener incarnation
+  (`synArrive` skips `s.lis[addr]` rebinding and `synLost` for probers):
+  unlike a real client's SYN, which connects to a restarted process that
+  re-listened on the port, a prober never connects to a restarted incarnation
+  (preserving the rule that a prober is never a listener's first connection
+  and keeping `c.owner` on the triggering incarnation). Closing the window
+  (`Off`) before a prober's SYN arrives (`endpoint.synWait`) marks the prober
+  closed without pushing `evFIN`, and `synArrive` drops the cancelled SYN
+  without queuing or refusing it (`TestProbeSynInFlightWindowOff`). Server
+  writes are discarded on delivery (`FmtConnProbeDiscard` once,
+  then silent, so `rbuf` stays empty and close is always FIN); a write in
+  flight across `PowerLossSilent` does not arm `timerRetrans` on an inactive
+  sender (`armRetrans` skips closed, reset, or dead-owner endpoints,
+  `TestPowerLossSilentWriteInFlightNoRetransTimer`); server FIN
+  receives a FIN reply only while the prober's owner is alive
+  (`c.owner.state != stDead`; after a `CloseLinux` kill or exit `probeClose`
+  traces `server FIN` without pushing a reply FIN to the dead owner,
+  `TestProbeCloseLinuxKillNoReplyFIN`); server RST ends the prober; closing
+  the window (`Off`) sends FIN on every live prober whose SYN has arrived;
+  process exit/kill closes the server end as
+  today. New trace lines appear only in probed runs (`FmtConnProbeOpen`,
+  `FmtConnProbeDiscard`, `FmtConnProbeClose`). Tests: `probe_test.go`,
+  `probe_readers_test.go`.
+
 ## Non-goals
 
 - No parallel execution of guest code inside one run.
@@ -492,7 +727,8 @@ Files, by responsibility:
   stopped only by `Config.Ctx` (`TestCtxStopsSpinningGuest`), or earlier by
   `Config.Watchdog` through a child of it (`TestWatchdogTripsSpin`);
   `Config.WallLimit` cannot see it either (it is checked at step
-  boundaries). wazero v1.12 has no fuel or epoch interruption.
+  boundaries), nor `Config.WallLimitCalls` (a pure spin makes no host
+  call). wazero v1.12 has no fuel or epoch interruption.
 - No in-guest scheduling from a spin wait: `Config.SpinYield` lets the other
   nodes run, not the spinner's own goroutines (Go on wasip1 has no sysmon,
   and `findRunnable` takes the run queues before `netpoll(0)`), so a sibling
@@ -514,9 +750,12 @@ Files, by responsibility:
   `ReplayHostIdentical`, `ReplayHostDiffers`
 - `TraceUse`, `TraceForRerun`, `TraceForView`
 - `PlanNote`, `PlanNoteV1`, `RecordVersion`
+- `GeneratePlan`, `LiftPlan`, `ParsePlan`
 - `FaultMix`, `ParseMix`
 - `LivenessSpec`, `ResolveLiveness`
 - `PowerLossMode`, `PowerLossReset`, `PowerLossSilent`, `ParsePowerLoss`
-- `ClockPhaseMode`, `ClockPhaseNone`, `ClockPhaseSeed`, `ParseClockPhase`
+- `ClockPhaseMode`, `ClockPhaseNone`, `ClockPhaseSeed`, `ParseClockPhase`, `ClockPhaseMax`, `DefaultEpoch`, `EpochMin`, `EpochMax`
 - `DiskPick`, `ParsePick`, `PickFlag`, `PickFlagUsage`, `PickArgs`, `FDiskPick`, `InjectedFault`, `DiskFaultLines`
 - `DiskTap`, `DiskSink`, `TapFor`
+- `CrashMode`, `CrashUnset`, `CrashOff`, `CrashSeeded`, `CrashPlan`, `ParseCrashMode`, `FCrashPoint`
+- `FNetProbe`

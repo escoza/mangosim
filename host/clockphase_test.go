@@ -14,7 +14,8 @@ import (
 )
 
 // Config.ClockPhase: a per-seed
-// realtime phase. exectest's clockphase mode prints wall0, a file's mtime,
+// realtime phase; Config.Epoch: the realtime start, the constant epoch unless
+// set (TestEpoch*). exectest's clockphase mode prints wall0, a file's mtime,
 // wall1 (after a 10ms sleep) and mono (the raw monotonic clock at wall1) in
 // Unix ns.
 
@@ -141,7 +142,7 @@ func TestClockPhaseConsistent(t *testing.T) {
 		t.Fatalf("mtime second %d != time.Now second %d of the write", pm/1e9, p0/1e9)
 	}
 	// abstimeDeadline: "realtime now + 4ms" read under the phase is 4ms after s.now
-	s := &Sim{cfg: Config{RunSpec: RunSpec{Seed: 7}}, now: 7e6, clk: simClock{realPhase: ph, monoOff: []int64{0}, realOff: []int64{2e6}, compSkew: []int64{3e6}}}
+	s := &Sim{cfg: Config{RunSpec: RunSpec{Seed: 7}}, now: 7e6, clk: simClock{realEpoch: epoch, realPhase: ph, monoOff: []int64{0}, realOff: []int64{2e6}, compSkew: []int64{3e6}}}
 	read := s.now + s.clk.realOff[0] + s.clk.compSkew[0] + epoch + ph
 	if got, want := s.abstimeDeadline(0, 0, read+4e6), s.now+4e6; got != want {
 		t.Fatalf("realtime deadline %d, want %d", got, want)
@@ -241,59 +242,227 @@ func TestClockPhaseSurvivesSnapshot(t *testing.T) {
 	}
 }
 
-// TestEpochOnlyInRealBase: in the package's non-test code the identifier
-// epoch appears only in its own declaration and inside realBase, so every
-// sim-to-wall conversion goes through the phase. Allowlist: any other use,
-// in any file or func, fails.
+// TestEpochOnlyInRealBase: in the package's non-test code the constant epoch
+// is read only inside initClockPhase (which maps an unset Config.Epoch to it)
+// and DefaultEpoch (which exposes it as time.Time), and clk.realEpoch is
+// written only in initClockPhase and read only inside realBase, so every
+// sim-to-wall conversion goes through the one base. The declarations themselves
+// (the const in wasi.go, the field in state.go) are allowed. Allowlist: any
+// other use, in any file or func, fails.
 func TestEpochOnlyInRealBase(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
-	inBase := 0
+	uses := map[string]int{} // "<identifier>.<func>": the uses the scan found
 	for _, fn := range files {
 		if strings.HasSuffix(fn, "_test.go") {
 			continue
 		}
-		af, err := parser.ParseFile(fset, fn, nil, 0)
+		af, err := parser.ParseFile(fset, fn, nil, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
 		}
+		declared := map[token.Pos]bool{} // where a guarded identifier is declared, not used
+		for _, d := range af.Decls {
+			gd, ok := d.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				switch s := spec.(type) {
+				case *ast.ValueSpec:
+					for _, n := range s.Names {
+						declared[n.Pos()] = true
+					}
+				case *ast.TypeSpec:
+					if st, ok := s.Type.(*ast.StructType); ok && st.Fields != nil {
+						for _, f := range st.Fields.List {
+							for _, n := range f.Names {
+								declared[n.Pos()] = true
+							}
+						}
+					}
+				}
+			}
+		}
 		for _, d := range af.Decls {
 			fd, isFunc := d.(*ast.FuncDecl)
-			ok := isFunc && fd.Name.Name == "realBase" && fd.Recv != nil
+			in := func(name string) bool { return isFunc && fd.Name.Name == name && fd.Recv != nil }
 			ast.Inspect(d, func(n ast.Node) bool {
 				id, isID := n.(*ast.Ident)
-				if !isID || id.Name != "epoch" {
+				if !isID || declared[id.Pos()] {
 					return true
 				}
-				switch {
-				case ok:
-					inBase++
-				case !isFunc && fn == "wasi.go" && id.Obj != nil && id.Obj.Decl != nil && declNames(id.Obj.Decl, id):
+				var ok bool
+				switch id.Name {
+				case "epoch":
+					ok = in("initClockPhase") || (isFunc && fd.Recv == nil && fd.Name.Name == "DefaultEpoch")
+				case "realEpoch":
+					ok = in("initClockPhase") || in("realBase")
 				default:
-					t.Errorf("%s: epoch used outside realBase", fset.Position(id.Pos()))
+					return true
 				}
+				if !ok {
+					t.Errorf("%s: %s used outside initClockPhase/realBase", fset.Position(id.Pos()), id.Name)
+					return true
+				}
+				uses[id.Name+"."+fd.Name.Name]++
 				return true
 			})
 		}
 	}
-	if inBase != 1 {
-		t.Fatalf("realBase reads epoch %d times, want 1: the scan is not matching", inBase)
+	for _, w := range []struct {
+		name string // the identifier and the one method that may use it
+		want int    // the uses the method makes
+	}{{"epoch.initClockPhase", 1}, {"epoch.DefaultEpoch", 1}, {"realEpoch.initClockPhase", 2}, {"realEpoch.realBase", 1}} {
+		if uses[w.name] != w.want {
+			t.Errorf("%s: %d uses, want %d: the scan is not matching", w.name, uses[w.name], w.want)
+		}
 	}
 }
 
-// declNames reports whether id is the name in its own const declaration.
-func declNames(decl any, id *ast.Ident) bool {
-	vs, ok := decl.(*ast.ValueSpec)
-	if !ok {
-		return false
+// TestEpochConfig: Config.Epoch moves the realtime base; unset (the zero
+// time) keeps the constant, since time.Time{}.UnixNano() is not 0; with
+// ClockPhaseSeed the phase adds on top; the zone of the value does not matter,
+// only the instant. Config.check refuses a fractional or out-of-window Epoch
+// before any side effect (R22), and Run with it.
+func TestEpochConfig(t *testing.T) {
+	e := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	newSim := func(spec RunSpec) *Sim {
+		s := &Sim{cfg: Config{RunSpec: spec}, pcg: map[*rand.Rand]*rand.PCG{}}
+		s.initClockPhase()
+		return s
 	}
-	for _, n := range vs.Names {
-		if n == id {
-			return true
+	s := newSim(RunSpec{Seed: 7})
+	if s.clk.realEpoch != epoch || s.realBase() != epoch {
+		t.Fatalf("unset Epoch: realEpoch %d, realBase %d, want the constant %d", s.clk.realEpoch, s.realBase(), epoch)
+	}
+	if DefaultEpoch().UnixNano() != epoch || DefaultEpoch().Location() != time.UTC {
+		t.Fatalf("DefaultEpoch() = %v, want %v UTC", DefaultEpoch(), time.Unix(0, epoch).UTC())
+	}
+	if ClockPhaseMax != clockPhaseMaxSec*time.Second {
+		t.Fatalf("ClockPhaseMax = %v, want %v", ClockPhaseMax, clockPhaseMaxSec*time.Second)
+	}
+	for _, v := range []time.Time{e, time.Date(2026, 12, 1, 2, 0, 0, 0, time.FixedZone("x", 7200))} { // the same instant, another zone
+		s := newSim(RunSpec{Seed: 7, Epoch: v})
+		if want := e.UnixNano(); s.clk.realEpoch != want || s.realBase() != want || s.clk.realPhase != 0 || len(s.pcg) != 0 {
+			t.Fatalf("Epoch %s: realEpoch %d, realPhase %d, realBase %d, %d streams; want %d, 0, %d, 0 streams", v, s.clk.realEpoch, s.clk.realPhase, s.realBase(), len(s.pcg), want, want)
 		}
 	}
-	return false
+	s = newSim(RunSpec{Seed: 7, Epoch: e, ClockPhase: ClockPhaseSeed})
+	if want := e.UnixNano() + drawClockPhase(7); s.realBase() != want {
+		t.Fatalf("Epoch + phase: realBase %d, want %d", s.realBase(), want)
+	}
+	for _, c := range []struct {
+		name string
+		ep   time.Time
+		want string // what the refusal says
+	}{
+		{"fractional", e.Add(500 * time.Millisecond), "whole seconds"},
+		{"one ns", e.Add(time.Nanosecond), "whole seconds"},
+		{"before the window", time.Date(1999, 12, 31, 23, 59, 59, 0, time.UTC), "want a time in"},
+		{"the window's end", EpochMax, "want a time in"},
+		{"far past", time.Unix(-1e12, 0), "want a time in"},
+	} {
+		cfg := procCfg(7, "clockphase")
+		cfg.Epoch = c.ep
+		if err := cfg.check(); err == nil || !strings.Contains(err.Error(), "Config.Epoch") || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: check %v, want a Config.Epoch error saying %q", c.name, err, c.want)
+		}
+		if _, err := Run(nil, cfg); err == nil || !strings.Contains(err.Error(), "Config.Epoch") {
+			t.Errorf("%s: Run %v, want a Config.Epoch refusal", c.name, err)
+		}
+	}
+	// the window's edges and the default are accepted, alone and under the phase
+	for _, ep := range []time.Time{{}, EpochMin, EpochMax.Add(-time.Second), e} {
+		for _, ph := range []ClockPhaseMode{ClockPhaseNone, ClockPhaseSeed} {
+			cfg := procCfg(7, "clockphase")
+			cfg.Epoch, cfg.ClockPhase = ep, ph
+			if err := cfg.check(); err != nil {
+				t.Errorf("Epoch %s phase %v: check %v, want accepted", ep, ph, err)
+			}
+		}
+	}
+	if EpochMin.Format(time.RFC3339) != "2000-01-01T00:00:00Z" || EpochMax.Format(time.RFC3339) != "2100-01-01T00:00:00Z" {
+		t.Fatalf("window [%s, %s), want [2000-01-01T00:00:00Z, 2100-01-01T00:00:00Z)", EpochMin, EpochMax)
+	}
+}
+
+// TestEpochConsistent: with Config.Epoch set, the realtime clock and the file
+// times move by exactly the epoch's delta against the same seed without it
+// (the guest reads no wall time into its control flow, so nothing else
+// moves), in both engines; a realtime poll_oneoff deadline inverts the same
+// base. A conversion that kept the constant (file times, say) moves by 0 and
+// fails here.
+func TestEpochConsistent(t *testing.T) {
+	base := procRun(t, procCfg(7, "clockphase"))
+	e := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	c := procCfg(7, "clockphase")
+	c.Epoch = e
+	moved := both(t, c)
+	b0, bmt, b1, bmo := phaseResult(t, base)
+	m0, mmt, m1, mmo := phaseResult(t, moved)
+	d := e.UnixNano() - epoch
+	if m0-b0 != d || mmt-bmt != d || m1-b1 != d {
+		t.Fatalf("epoch delta %d: wall0 moved %d, mtime %d, wall1 %d", d, m0-b0, mmt-bmt, m1-b1)
+	}
+	if mmo != bmo {
+		t.Fatalf("monotonic moved with the epoch: base %d, moved %d (delta %d)", bmo, mmo, mmo-bmo)
+	}
+	if m0 < e.UnixNano() || m0 >= e.UnixNano()+int64(time.Second) {
+		t.Fatalf("wall0 %d not in [epoch, epoch+1s)", m0)
+	}
+	if mmt/1e9 != m0/1e9 {
+		t.Fatalf("mtime second %d != time.Now second %d of the write", mmt/1e9, m0/1e9)
+	}
+	// abstimeDeadline: "realtime now + 4ms" read under the epoch is 4ms after s.now
+	s := &Sim{cfg: Config{RunSpec: RunSpec{Seed: 7}}, now: 7e6, clk: simClock{realEpoch: e.UnixNano(), monoOff: []int64{0}, realOff: []int64{2e6}, compSkew: []int64{3e6}}}
+	read := s.now + s.clk.realOff[0] + s.clk.compSkew[0] + e.UnixNano()
+	if got, want := s.abstimeDeadline(0, 0, read+4e6), s.now+4e6; got != want {
+		t.Fatalf("realtime deadline %d, want %d", got, want)
+	}
+}
+
+// TestEpochSurvivesSnapshot: a snapshot taken during the guest's sleep, then
+// a fork from it (the continue form, Keep: the same run; and a new seed at
+// the point), equals the direct run with the same config, keeps the run's
+// epoch (not the constant, not a re-init from the fork's seed) and realtime
+// advances by the sleep only: the scalar is copied with the clock state and
+// never re-initialised.
+func TestEpochSurvivesSnapshot(t *testing.T) {
+	e := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name string
+		br   Branch
+		seed uint64 // the seed the fork is given: ignored with Keep, 77 at a re-seed
+	}{{"continue", Branch{At: 5 * time.Millisecond, Keep: true}, 9}, {"fork", Branch{At: 5 * time.Millisecond, Seed: 77}, 77}} {
+		cfg := procCfg(9, "clockphase")
+		cfg.Fast = true
+		cfg.Epoch = e
+		cfg.Branch = &c.br
+		sn, err := TakeSnapshot(execWasm(t), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sn.sim.clk.realEpoch != e.UnixNano() {
+			t.Fatalf("%s: snapshot epoch %d, want %d", c.name, sn.sim.clk.realEpoch, e.UnixNano())
+		}
+		f, err := sn.Fork(c.seed, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		direct := procRun(t, cfg)
+		if string(f.Trace) != string(direct.Trace) {
+			t.Fatalf("%s: fork != direct run\nfork:\n%s\ndirect:\n%s", c.name, tail(f.Trace, 8), tail(direct.Trace, 8))
+		}
+		w0, _, w1, _ := phaseResult(t, f)
+		if d := w1 - w0; d < int64(10*time.Millisecond) || d >= int64(time.Second) {
+			t.Fatalf("%s: realtime moved %d across the 10ms sleep", c.name, d)
+		}
+		if w0 < e.UnixNano() || w0 >= e.UnixNano()+int64(time.Second) {
+			t.Fatalf("%s: wall0 %d not in [epoch, epoch+1s)", c.name, w0)
+		}
+	}
 }

@@ -118,6 +118,11 @@ func (x *execPlan) planGuest(testArgs []string, mount []host.File, getenv func(s
 		}
 	}
 	x.env = []string{"PWD=" + x.guestDir, "TMPDIR=/tmp"}
+	for _, k := range execGuestEnv {
+		if v := getenv(k); v != "" {
+			x.env = append(x.env, k+"="+v) // in the header's env too: a replay runs the same variant
+		}
+	}
 	if x.trimmed && x.zoneinfo != "" {
 		// runtime.GOROOT() is empty in a -trimpath binary, so
 		// time.LoadLocation cannot find <GOROOT>/lib/time/zoneinfo.zip.
@@ -178,11 +183,34 @@ func planUntakenErr(r *host.Result) error {
 }
 
 // runT runs the binary once at seed with guestArgs, the wall-clock bound
-// timeout and the faults (arm, plan) given.
-func (x *execPlan) runT(timeout time.Duration, seed uint64, guestArgs []string, arm *host.Arm, plan *host.Plan) (*host.Result, error) {
+// timeout and the faults (arm, plan) given. label names the run for the
+// supervisor's stderr line (a test's display name, or the listing run). In a
+// worker (x.sup) the run is unchecked and bounded by WallLimit read at every
+// host call, with a B record before it and an E after it (deferred, so every
+// return of host.RunModule ends the run for the supervisor); in any other
+// process it is bounded by the Ctx whose checks the guest was compiled with.
+func (x *execPlan) runT(label string, crash host.CrashMode, timeout time.Duration, seed uint64, guestArgs []string, arm *host.Arm, plan *host.Plan) (*host.Result, error) {
+	if sup := x.sup; sup != nil {
+		id := sup.begin(timeout, label)
+		defer sup.end(id)
+		return host.RunModule(x.mod, sup.config(x, crash, timeout, seed, guestArgs, arm, plan))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return host.RunModule(x.mod, x.hostConfig(ctx, seed, guestArgs, arm, plan))
+	return host.RunModule(x.mod, x.hostConfig(ctx, crash, seed, guestArgs, arm, plan))
+}
+
+// execCrashMode is the crash helper's mode (host.Config.Crash) of a
+// mangosim exec test run of o (docs/exec.md "Crash and recover"): under
+// MANGOSIM_PLAN the plan's crash-point and no other (CrashPlan), otherwise a
+// point the seed picks (CrashSeeded), whatever the fault profile: calling
+// the helper is the request. The faults-off baseline and the listing run
+// are CrashOff, set where they are made (runOne, listRun).
+func execCrashMode(o *execOpts) host.CrashMode {
+	if o.fullPlan != nil {
+		return host.CrashPlan
+	}
+	return host.CrashSeeded
 }
 
 // execHostSpec is the set of exec options that reach host.Config, read
@@ -214,24 +242,55 @@ type execHostSpec struct {
 	// clockPhase is MANGOSIM_CLOCK_PHASE or the header's clock_phase,
 	// host.ClockPhaseNone when unset.
 	clockPhase host.ClockPhaseMode
+	// epoch is MANGOSIM_CLOCK_EPOCH or the header's clock_epoch, the realtime
+	// clock's start; the zero time when unset (host.DefaultEpoch()).
+	epoch time.Time
 	// spinYield is MANGOSIM_SPIN_YIELD, 0 = off.
 	spinYield time.Duration
 	// watchdog is MANGOSIM_WATCHDOG or the header's watchdog exactly as parsed:
 	// 0 = off, and nothing between the option and the host may turn a 0 into
 	// a default window (R2).
 	watchdog time.Duration
+	// wallLimit is the run's wall bound read at every host call too
+	// (host.Config.WallLimit with WallLimitCalls), the worker's bound; 0 =
+	// the run is bounded by its Ctx instead. Exactly one of the two is set.
+	wallLimit time.Duration
+	// tap is replay -keep-disk's disk tap (host.Config.DiskTap), nil = none: a
+	// seed-range run never has one.
+	tap host.DiskTap
+	// crash is the run's crash helper mode (host.Config.Crash): execCrashMode
+	// for a test run, host.CrashOff for a faults-off baseline or the listing
+	// run, the recorded mode (or CrashPlan under a plan) for a re-run of a
+	// trace (execRun.crashMode). Never CrashUnset: execHostConfig refuses it
+	// (errNoCrashMode).
+	crash host.CrashMode
 }
 
-// execFastConfigs and execSlowConfigs count the host configs execHostConfig
-// builds, one per guest run, on the Fast and the non-Fast path, so a test
+// execFastConfigs, execSlowConfigs and execCheckedConfigs count the host
+// configs execHostConfig builds, one per guest run, on the Fast path, on the
+// non-Fast path, and with a Ctx (a checked run: every run of a process that
+// is not a worker; a worker's run carries the wall limit instead), so a test
 // can check that a run took the path it should.
-var execFastConfigs, execSlowConfigs atomic.Int64
+var execFastConfigs, execSlowConfigs, execCheckedConfigs atomic.Int64
+
+// errHostConfigBound is the panic value of execHostConfig given a run with
+// no bound (no Ctx and no wall limit: nothing would ever stop a spinning
+// guest) or with both (host refuses the pair, and the two would race to stop
+// the run): a programmer error at an API boundary (R21).
+var errHostConfigBound = errors.New("mangosim exec: execHostConfig needs exactly one bound: a Ctx, or a wall limit")
 
 // errNoCompiler is the panic value of execHostConfig given no Compiler: a
 // programmer error at an API boundary (R21), since the parameter is what
 // keeps a run off the process default (a nil host.Config.Compiler would mean
 // DefaultCompiler, and the run would compile in memory without a word).
 var errNoCompiler = errors.New("mangosim exec: execHostConfig needs the run's Compiler (nil would be the process default)")
+
+// errNoCrashMode is the panic value of execHostConfig given a spec whose
+// crash mode is host.CrashUnset: a programmer error at an API boundary
+// (R21). The host would refuse a helper guest under it and run any other
+// guest, so a run kind that forgot its mode must fail at once, not only
+// when its guest calls the helper.
+var errNoCrashMode = errors.New("mangosim exec: execHostConfig needs the run's crash mode (execHostSpec.crash is unset)")
 
 // execCompilerHook is a test-only hook: execHostConfig calls it with the
 // Compiler of each config it builds (nil in production), so the counting
@@ -247,10 +306,19 @@ var execCompilerHook func(*host.Compiler)
 // process's, from compilerForEnv), is a required parameter: nil is refused
 // (errNoCompiler), never read as the process default. MANGOSIM_WATCHDOG
 // arrives exactly as parsed (0 = off): nothing here may turn a 0 into a
-// default window (R2).
+// default window (R2). A run has exactly one bound, refused with
+// errHostConfigBound otherwise: the Ctx its guest's loop checks stop it
+// under, or spec.wallLimit read at every host call (WallLimitCalls, the
+// worker's run, which compiles no checks).
 func execHostConfig(ctx context.Context, comp *host.Compiler, fast bool, spec execHostSpec, seed uint64, env []string, argv0 string, files []host.File, guestArgs []string, arm *host.Arm, plan *host.Plan) host.Config {
 	if comp == nil {
 		panic(errNoCompiler)
+	}
+	if (ctx != nil) == (spec.wallLimit > 0) {
+		panic(errHostConfigBound)
+	}
+	if spec.crash == host.CrashUnset {
+		panic(errNoCrashMode)
 	}
 	if execCompilerHook != nil {
 		execCompilerHook(comp)
@@ -260,8 +328,12 @@ func execHostConfig(ctx context.Context, comp *host.Compiler, fast bool, spec ex
 	} else {
 		execSlowConfigs.Add(1)
 	}
+	if ctx != nil {
+		execCheckedConfigs.Add(1)
+	}
 	cfg := host.Config{
 		RunSpec: host.RunSpec{
+			Crash:             spec.crash,
 			Seed:              seed,
 			Nodes:             1,
 			Servers:           1,
@@ -276,9 +348,11 @@ func execHostConfig(ctx context.Context, comp *host.Compiler, fast bool, spec ex
 			Sched:             spec.sched,
 		},
 		Harness: host.Harness{
-			Fast:     fast,
-			Ctx:      ctx,
-			Compiler: comp,
+			Fast:           fast,
+			Ctx:            ctx,
+			Compiler:       comp,
+			WallLimit:      spec.wallLimit,
+			WallLimitCalls: spec.wallLimit > 0,
 		},
 	}
 	cfg.Net.Close = spec.closeMode
@@ -288,31 +362,47 @@ func execHostConfig(ctx context.Context, comp *host.Compiler, fast bool, spec ex
 	cfg.Disk.OpLat = spec.opLat
 	cfg.ClockCharge = spec.clockCharge
 	cfg.ClockPhase = spec.clockPhase
+	cfg.Epoch = spec.epoch
 	cfg.SpinYield = spec.spinYield
 	cfg.Watchdog = spec.watchdog
+	cfg.DiskTap = spec.tap
 	return cfg
 }
 
-// hostConfig is the config of one run of the binary at seed: execHostConfig,
-// the one builder, filled from this plan's options and prepared guest state.
-func (x *execPlan) hostConfig(ctx context.Context, seed uint64, guestArgs []string, arm *host.Arm, plan *host.Plan) host.Config {
+// spec is this plan's options as the host reads them (execHostSpec), with
+// the run's crash mode: what both of the plan's run configs, the checked
+// one (hostConfig) and the worker's (execWorkerPipe.config), are built from.
+func (x *execPlan) spec(crash host.CrashMode) execHostSpec {
 	o := x.o
-	return execHostConfig(ctx, x.comp, x.fast, execHostSpec{vlimit: o.vlimit, fs: execModel(o.profile).FS, sched: o.sched, closeMode: o.tune.Close,
-		clockCharge: o.clockCharge, clockPhase: o.clockPhase, readLat: o.readLat, writeLat: o.writeLat, opLat: o.opLat,
-		spinYield: o.spinYield, watchdog: o.watchdog}, seed, x.env, x.argv0, x.files, guestArgs, arm, plan)
+	return execHostSpec{vlimit: o.vlimit, fs: execModel(o.profile).FS, sched: o.sched, closeMode: o.tune.Close,
+		clockCharge: o.clockCharge, clockPhase: o.clockPhase, epoch: o.epoch, readLat: o.readLat, writeLat: o.writeLat, opLat: o.opLat,
+		spinYield: o.spinYield, watchdog: o.watchdog, crash: crash}
+}
+
+// hostConfig is the config of one checked run of the binary at seed:
+// execHostConfig, the one builder, filled from this plan's options and
+// prepared guest state, bounded by ctx.
+func (x *execPlan) hostConfig(ctx context.Context, crash host.CrashMode, seed uint64, guestArgs []string, arm *host.Arm, plan *host.Plan) host.Config {
+	return execHostConfig(ctx, x.comp, x.fast, x.spec(crash), seed, x.env, x.argv0, x.files, guestArgs, arm, plan)
 }
 
 // execCompileConfig is the host.Config of a process's first compile
 // (execFirstCompile: host.Precompile before any run). It is not a run's
 // config: it carries what decides the pool entry the runs then find (poolKey:
-// Fast, the Compiler, and a Ctx with a Done channel as every run's has) and
-// none of the knobs that reach no pool key (disk, net, clock). A knob that
-// ever entered poolKey would make the runs compile again, which
-// TestExecCompileCacheCounts sees (Compiles above 1).
-func execCompileConfig(fast bool, comp *host.Compiler) host.Config {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel() // only Done() != nil is read from it (poolKey's preempt); nothing runs under it
-	return host.Config{Harness: host.Harness{Fast: fast, Ctx: ctx, Compiler: comp}}
+// Fast, the Compiler, and whether a Ctx with a Done channel is set, as every
+// checked run's is and no worker run's is) and none of the knobs that reach
+// no pool key (disk, net, clock). checked says which runs the process makes,
+// so the first compile lands in their pool entry; a caller states it, and a
+// mismatch makes the runs compile again, which TestExecCompileCacheCounts
+// sees (Compiles above 1).
+func execCompileConfig(fast bool, comp *host.Compiler, checked bool) host.Config {
+	h := host.Harness{Fast: fast, Compiler: comp}
+	if checked {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel() // only Done() != nil is read from it (poolKey's preempt); nothing runs under it
+		h.Ctx = ctx
+	}
+	return host.Config{RunSpec: host.RunSpec{Crash: host.CrashOff}, Harness: h}
 }
 
 // execFirstCompile makes the process's first compile before any run
@@ -341,9 +431,10 @@ func execFirstCompile(m *host.Module, cfg host.Config, stderr io.Writer) (*host.
 }
 
 // firstCompile is execFirstCompile of the test binary for this plan's runs: x.comp
-// becomes the Compiler the runs go on with.
+// becomes the Compiler the runs go on with. A worker compiles without the loop
+// checks, as its runs do (x.sup decides: unchecked implies supervised).
 func (x *execPlan) firstCompile(stderr io.Writer) error {
-	comp, err := execFirstCompile(x.mod, execCompileConfig(x.fast, x.comp), stderr)
+	comp, err := execFirstCompile(x.mod, execCompileConfig(x.fast, x.comp, x.sup == nil), stderr)
 	x.comp = comp
 	return err
 }
@@ -352,7 +443,7 @@ func (x *execPlan) firstCompile(stderr io.Writer) error {
 // MANGOSIM_TIMEOUT (a per-test budget) does not apply; it has its own bound,
 // listTimeout.
 func (x *execPlan) listRun(guestArgs []string) (*host.Result, error) {
-	return x.runT(x.o.listTimeout(), x.o.lo, guestArgs, x.o.arm, x.o.plan)
+	return x.runT("listing", host.CrashOff, x.o.listTimeout(), x.o.lo, guestArgs, x.o.arm, x.o.plan)
 }
 
 // userList is the -test.list the user asked for: one plain run, its output
@@ -628,7 +719,7 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 		ga = append(ga, "-test.run="+x.userRun)
 	}
 	t0 := time.Now()
-	r, err := x.runT(o.timeout, seed, ga, o.arm, o.plan)
+	r, err := x.runT(displayName(test), execCrashMode(o), o.timeout, seed, ga, o.arm, o.plan)
 	if execRunHook != nil {
 		execRunHook(r)
 	}
@@ -637,18 +728,25 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 	}
 	oc := classify(x.marks, test, r, err, o.timeout.String(), o.watchdog.String())
 	rec := execRecord{Test: displayName(test), Seed: seed, Class: oc.Class, Reason: oc.Reason, Skipped: oc.Skipped, WallNS: int64(time.Since(t0)), out: oc.Out.plain(), rawOut: oc.Out, Net: x.rep.Net}
-	if r != nil && o.arm != nil {
+	// The faults a run injected: under a fault profile, and the crash
+	// helper's crash-point under any profile, none included. A run that
+	// injected none records the zero values (0, faultSummary(nil) = "", no
+	// crash note). A failure that injected one, or ran under MANGOSIM_PLAN,
+	// gets the faults-off baseline, which runs CrashOff. No gate on the
+	// profile: with o.arm nil, o.plan is nil too (planArm sets both), and a
+	// run with no fault and no plan changes nothing here.
+	var werr error
+	if r != nil {
 		rec.FaultsInjected, rec.FaultKinds = len(r.OpFaults), faultSummary(r.OpFaults)
+		rec.crash = crashNote(r)
+		rec.unreached = unreachedPoints(o, r)
 		if oc.Class == clsFail && (len(r.OpFaults) > 0 || o.plan != nil) {
-			br, berr := x.runT(o.timeout, seed, ga, nil, nil)
+			br, berr := x.runT(displayName(test)+" (faults-off baseline)", host.CrashOff, o.timeout, seed, ga, nil, nil)
 			if execRunHook != nil {
 				execRunHook(br)
 			}
-			attribute(&rec, test, rec.out, r.OpFaults, classify(x.marks, test, br, berr, o.timeout.String(), o.watchdog.String()))
+			attribute(&rec, test, rec.out, oc.Errs, r.OpFaults, classify(x.marks, test, br, berr, o.timeout.String(), o.watchdog.String()))
 		}
-	}
-	var werr error
-	if r != nil {
 		rec.VirtualNS, rec.TraceSHA256 = int64(r.VirtEnd), r.TraceHash
 		rec.Emulated = r.Emulated
 		if oc.Class != clsPass {

@@ -28,6 +28,12 @@ import (
 // forks reuse the in-memory snapshot. Everything here wires host.TakeSnapshot
 // and Snapshot.Fork; it adds no simulation state, so no trace changes.
 //
+// The branch point is the first scheduler point at or after -at with every
+// node booted and no node in a host wait (an fsync or a spin wait, which a
+// snapshot cannot hold). When a wait moves it, the command says so on stderr
+// (N1), refuses a move past branchWaitMax (R1, R2) and records the point it
+// took in the fork's header (host.ForkInfo.Point).
+//
 // Forks are not seeds. A fork's prefix is another seed's run, and the guest
 // runtime's RNG state (map iteration order, select, math/rand) is shared
 // across forks, so forks are less diverse than fresh seeds. A fork trace
@@ -42,7 +48,86 @@ type replayFromFlags struct {
 	sched  bool          // -sched: run the resume with the scheduler's run lines traced
 	stop   time.Duration // -stop: virtual time to stop a resume at; 0 = run to the end
 
+	// waitMax is the most virtual time the branch point may move for a node
+	// in a host wait (branchWaitMax, which replay.go's parser sets; not a
+	// flag). The move is counted from the first scheduler point the branch
+	// point waited at, not from -at. 0 refuses every move, so a caller or a
+	// parser that forgets it fails closed.
+	waitMax time.Duration
+
 	strictHost bool // -strict-host: refuse a different host or Go toolchain
+}
+
+// branchWaitMax is the most virtual time `replay -from -at D` lets the
+// branch point move for a node in a host wait (an fsync or a spin wait),
+// which a snapshot cannot hold: the point is the first scheduler point at
+// or after D with no node in one, and when it lies more than this past the
+// first point that waited, the command refuses and names the point to ask
+// for instead (R1), or says the wait lasted to the end of the run (R2). A
+// disk wait clears within the default model's 1 ms and a spin wait within
+// host.SpinYieldMax; a longer move needs a chain of waits or a restart
+// inside the window. A policy of this command only, never part of a run's
+// identity: a fork written under one bound replays under any other.
+const branchWaitMax = time.Second
+
+// branchVerdict is what branchVerdictOf decides about a snapshot call.
+type branchVerdict struct {
+	rc     int    // the exit code: 2 refused (refuse set), else 0
+	note   string // N1 on stderr: the point moved within the bound, and the command goes on; "" when it did not move
+	refuse string // R1 or R2 on stderr: the move, or the wait to the end of the run, passed the bound; "" when not refused
+	reason string // E1: what the "nothing left" line adds on stdout; "" when the run simply had nothing left
+}
+
+// branchVerdictOf is a pure function of D (at), the result of the snapshot
+// call and the bound (waitMax): the rows of the behaviour table for a branch
+// point that a host wait moved (docs/concepts.md, Resume). A point that moved
+// within the bound is N1; past it, R1, naming the point to ask for instead. A
+// run that ended with the point still waiting is E1's reason within the
+// bound, R2 past it. A wait that ended in the instant it was recorded moved
+// nothing, so nothing is reported; any other error is the caller's to print.
+func branchVerdictOf(at time.Duration, sn *host.Snapshot, err error, waitMax time.Duration) branchVerdict {
+	var w *host.HostWaitError
+	if errors.As(err, &w) && errors.Is(err, host.ErrNoBranchPoint) {
+		if w.End-w.From > waitMax {
+			return branchVerdict{rc: 2, refuse: fmt.Sprintf("mangosim replay: -at %v: %s, and a node is in a host wait from there to the end of the run (%v), more than %v: no branch point", at, w.Wait(), w.End, waitMax)}
+		}
+		return branchVerdict{reason: fmt.Sprintf(" (%s from %v to the end)", w.Wait(), w.From)}
+	}
+	if note := scenario.BranchWaitNote(sn); note != "" {
+		if sn.At-sn.Waited.From > waitMax {
+			return branchVerdict{rc: 2, refuse: fmt.Sprintf("mangosim replay: -at %v: %s, and no branch point with no node in a host wait comes within %v; the next one is at %v: rerun with -at %v", at, sn.Waited.Wait(), waitMax, sn.At, sn.At)}
+		}
+		return branchVerdict{note: fmt.Sprintf("mangosim replay: -at %v: %s", at, note)}
+	}
+	return branchVerdict{}
+}
+
+// branchSnapshot is the snapshot of `replay -from -at D` for replayFrom and
+// replayBranch: scenario.Snapshot under rf.waitMax, with the command's
+// report (N1, R1, R2, E1) printed from branchVerdictOf. verb is the "nothing
+// left" line's, resume or branch. It returns the snapshot, or nil and the
+// exit code when the command ends here: refused (2), nothing left (0) or the
+// snapshot's error (2).
+func branchSnapshot(rf replayFromFlags, verb string, wasm []byte, o sim.RaftOptions, stdout, stderr io.Writer) (*host.Snapshot, int) {
+	sn, err := scenario.Snapshot(wasm, o)
+	v := branchVerdictOf(rf.at, sn, err, rf.waitMax)
+	if v.refuse != "" {
+		fmt.Fprintln(stderr, v.refuse)
+		return nil, v.rc
+	}
+	switch {
+	case err == nil:
+	case errors.Is(err, host.ErrNoBranchPoint):
+		fmt.Fprintf(stdout, "nothing left to %s: the run of %s ends before a branch point at or after %v%s\n", verb, rf.from, rf.at, v.reason)
+		return nil, 0
+	default:
+		fmt.Fprintln(stderr, err)
+		return nil, 2
+	}
+	if v.note != "" {
+		fmt.Fprintln(stderr, v.note)
+	}
+	return sn, 0
 }
 
 // loadFrom reads the raft trace of -from and everything a resume needs.
@@ -111,14 +196,9 @@ func replayFrom(rf replayFromFlags, wasmPath, cacheDir string, stdout, stderr io
 		return 2
 	}
 	o.Branch, o.BaseSeed = &host.Branch{At: rf.at, Keep: true}, ho.seed
-	snap, err := scenario.Snapshot(wasm, *o)
-	if errors.Is(err, host.ErrNoBranchPoint) {
-		fmt.Fprintf(stdout, "nothing left to resume: the run of %s ends before a branch point at or after %v\n", rf.from, rf.at)
-		return 0
-	}
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 2
+	snap, rc := branchSnapshot(rf, "resume", wasm, *o, stdout, stderr)
+	if snap == nil {
+		return rc
 	}
 	var adjust func(*host.Config)
 	if rf.sched || rf.stop > 0 {
@@ -269,10 +349,6 @@ func replayBranch(rf replayFromFlags, wasmPath, cacheDir string, stdout, stderr 
 		fmt.Fprintln(stderr, "mangosim replay: -branch re-seeds the fault plan, so a trace made from a fault plan (-plan) cannot be forked")
 		return 2
 	}
-	if err := os.MkdirAll(rf.out, 0o755); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 2
-	}
 	o, base := ho.o, ho.seed
 	o.Branch, o.BaseSeed = &host.Branch{At: rf.at}, base
 	if rf.rate {
@@ -282,12 +358,13 @@ func replayBranch(rf replayFromFlags, wasmPath, cacheDir string, stdout, stderr 
 			return 2
 		}
 	}
-	snap, err := scenario.Snapshot(wasm, *o)
-	if errors.Is(err, host.ErrNoBranchPoint) {
-		fmt.Fprintf(stdout, "nothing left to branch: the run of %s ends before a branch point at or after %v\n", rf.from, rf.at)
-		return 0
+	// -out is created only once there is a snapshot to fork from: nothing is
+	// created when nothing is written (a refusal, a run with nothing left).
+	snap, rc := branchSnapshot(rf, "branch", wasm, *o, stdout, stderr)
+	if snap == nil {
+		return rc
 	}
-	if err != nil {
+	if err := os.MkdirAll(rf.out, 0o755); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
@@ -310,7 +387,7 @@ func replayBranch(rf replayFromFlags, wasmPath, cacheDir string, stdout, stderr 
 			return 2
 		}
 		args := append(append([]string{"-seed", fmt.Sprint(s)}, optArgs...), "-branch", rf.at.String(), "-base", fmt.Sprint(base))
-		h := host.NewForkHeader(wasm, base, rf.at, s, args, o.Model())
+		h := host.NewForkHeader(wasm, base, rf.at, snap.At, s, args, o.Model())
 		h.Target = ho.target
 		name := forkFileName(base, rf.at, s)
 		h.Replay = "mangosim replay " + shellQuotePath(filepath.Join(rf.out, name))
@@ -396,6 +473,13 @@ func replayForkTrace(file string, want host.Header, wantBody, wasm []byte, ho *h
 	snap, err := scenario.Snapshot(wasm, *o)
 	if err != nil {
 		return fail(err)
+	}
+	// No bound here: a fork written under one bound must replay under any
+	// later one. A recorded point this build does not take (another rule for
+	// the branch point) is said on stderr before the verdict; the verdict and
+	// the exit code stay the comparison's.
+	if f := want.Fork; f != nil && f.Point != "" && f.Point != snap.At.String() {
+		fmt.Fprintf(stderr, "mangosim replay: %s is a fork taken at %s (fork.point in its header); this build takes the branch point at %v, so the traces may differ\n", file, f.Point, snap.At)
 	}
 	out, err := scenario.RunFork(snap, seed, *o)
 	if err != nil {

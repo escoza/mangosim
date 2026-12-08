@@ -847,7 +847,9 @@ func TestPubInvAtIsAnchored(t *testing.T) {
 // unrelated violation next to an excused torn phantom stays in Violations
 // (seed 10808 with n0.0's kill exit edited to 3, a restart failure; and with
 // the effect of c1-130, acked after the last power loss, dropped, an
-// ack-without-effect that no caveat covers).
+// ack-without-effect that no caveat covers: c1-130's pub.ok follows the power
+// loss at 10.818 s, so the edit also starts a process between the two, the
+// start rule 1's in-flight form needs absent).
 func TestTornExcuseMovesOnlyThePhantom(t *testing.T) {
 	ls := load(t, "torn-phantom")
 	for _, c := range []struct {
@@ -856,7 +858,7 @@ func TestTornExcuseMovesOnlyThePhantom(t *testing.T) {
 		keep string
 	}{
 		{"a restart failure", replace(ls, "5.335873016 n0.0  exit 137", "5.335873016 n0.0  exit 3"), "restart failure: n0.0 exited with status 3"},
-		{"an unexcused ack-without-effect", dropLines(ls, "EV effect scope=nsq id=c1-130"), `ack-without-effect: "c1-130"`},
+		{"an unexcused ack-without-effect", after(dropLines(ls, "EV effect scope=nsq id=c1-130"), "10.817762136 n0.2  disk crash:", "10.818000000 n0.3  spawn"), `ack-without-effect: "c1-130"`},
 	} {
 		r := Check(join(c.ls), Config{Servers: 1, Net: host.DefaultNet()})
 		kept, excused := phantomCount(r)

@@ -8,7 +8,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -209,14 +208,14 @@ func TestMemCapFaultFail(t *testing.T) {
 	}
 	faults := []host.FaultEvent{{Kind: "EIO"}}
 	rec := execRecord{Test: test, Class: o.Class, Reason: o.Reason}
-	attribute(&rec, test, o.Out.plain(), faults, classify(withErrMarks, test, capTrace(nil, "| --- PASS: TestX (0.00s)", "| PASS", "exit 0"), nil, "60s", "0s"))
+	attribute(&rec, test, o.Out.plain(), o.Errs, faults, classify(withErrMarks, test, capTrace(nil, "| --- PASS: TestX (0.00s)", "| PASS", "exit 0"), nil, "60s", "0s"))
 	if rec.Class != clsFaultFail {
 		t.Errorf("baseline pass: %s (%s); want fault-fail", rec.Class, rec.Reason)
 	}
 	// a capped baseline (no verdict) does not attribute the failure, and
 	// does not hide it either: the record stays a fail
 	rec = execRecord{Test: test, Class: o.Class, Reason: o.Reason}
-	attribute(&rec, test, o.Out.plain(), faults, classify(withErrMarks, test, capTrace(n0, withLines(oomLines, "exit 2")...), nil, "60s", "0s"))
+	attribute(&rec, test, o.Out.plain(), o.Errs, faults, classify(withErrMarks, test, capTrace(n0, withLines(oomLines, "exit 2")...), nil, "60s", "0s"))
 	if rec.Class != clsFail || !strings.Contains(rec.Reason, "baseline was inconclusive (memory cap: n0.0") {
 		t.Errorf("capped baseline: %s (%s); want fail, baseline inconclusive", rec.Class, rec.Reason)
 	}
@@ -267,9 +266,9 @@ func TestMemCapRollup(t *testing.T) {
 			t.Errorf("%s: rollup %s (%s); want %s holding %q", c.name, tr.Rollup, tr.Reason, c.roll, c.reasonPart)
 		}
 		rep := &execReport{Tests: []execTest{tr}}
-		for i, o := range []*execOpts{{}, {flakyOK: true}, {incOK: true}, {flakyOK: true, incOK: true}} {
+		for i, o := range []*execOpts{{}, {excused: exc(rollFlaky)}, {excused: exc(rollInconclusive)}, {excused: exc(rollFlaky, rollInconclusive)}} {
 			if got := execExit(rep, o); got != c.exit[i] {
-				t.Errorf("%s: exit %d under %s; want %d", c.name, got, fmt.Sprintf("flakyOK=%v incOK=%v", o.flakyOK, o.incOK), c.exit[i])
+				t.Errorf("%s: exit %d under %s; want %d", c.name, got, okSet(*o), c.exit[i])
 			}
 		}
 	}
@@ -368,7 +367,7 @@ func TestExecMemCapReal(t *testing.T) {
 			if err != nil {
 				t.Fatalf("loadExecRun: %v", err)
 			}
-			if _, o := x.run(context.Background(), nil); o.Class != mode.logT {
+			if _, o := x.run(context.Background(), x.crash, nil); o.Class != mode.logT {
 				t.Errorf("TestLogThenCap replayed: %s (%s), want %s", o.Class, o.Reason, mode.logT)
 			}
 		})

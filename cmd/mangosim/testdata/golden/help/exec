@@ -82,15 +82,27 @@ options:
                                      OK, and each open file sees the error once
                             all-linux
                                      experimental: disk-linux and net
+                            probe    experimental: per accepted TCP connection
+                                     inside the test window (50% chance, at most
+                                     1 live per listener and 4 per run): opens
+                                     one silent client connection on loopback
+                                     that sends nothing, discards writes, and
+                                     closes with FIN when the server closes or
+                                     the test ends (needs simnet or the stdlib
+                                     net overlay; no disk or segment faults)
   MANGOSIM_PLAN=FILE        replay an exact fault plan (a faults.json mangosim exec
                           wrote, or one mangosim shrink -exec wrote): its seed (unless
                           MANGOSIM_SEEDS is set), its profile's draws, its faults only
-  MANGOSIM_TIMEOUT=DUR       wall-clock limit per (test, seed), enforced through the
-                          host Ctx; a guest that spins without yielding is stopped
-                          (default 60s). -test.timeout runs in virtual time and
-                          does not fire on busy loops. The run that lists the
-                          tests (and -test.list) is bounded by max(DUR, 5m)
-                          instead: it runs init and TestMain, no test.
+  MANGOSIM_TIMEOUT=DUR       wall-clock limit per (test, seed). On Linux a worker process
+                          makes the runs without the loop checks and stops one at
+                          its next host call past DUR; a guest that makes no host
+                          call is killed DUR's grace later (a quarter of DUR, 2s
+                          to 30s) and the package runs again with the checks
+                          compiled, so a guest that spins is stopped too (default
+                          60s). -test.timeout runs in virtual time and does not
+                          fire on busy loops. The run that lists the tests (and
+                          -test.list) is bounded by max(DUR, 5m) instead: it runs
+                          init and TestMain, no test.
   MANGOSIM_OUT=DIR           report root: each package writes <DIR>/<package import path>, so
                           one MANGOSIM_OUT serves go test ./... (default <module root>/mangosim-out/exec).
                           An absolute path outside the package directory (which is copied
@@ -101,10 +113,20 @@ options:
   MANGOSIM_FLAKY_OK=1        flaky tests do not fail the package (CI adoption)
   MANGOSIM_INCONCLUSIVE_OK=1 inconclusive tests (t.Skip, no verdict) do not fail it
   MANGOSIM_UNSUPPORTED_OK=1  unsupported tests (could not be evaluated) do not fail it
+  MANGOSIM_FAULT_SURFACED_OK=1 fault-surfaced tests (a fault-fail whose own check reported the injected error) do not fail it
   MANGOSIM_REPLAY=TRACE      replay one recorded (test, seed) instead (= mangosim replay TRACE)
 
 experimental options (may change or be removed in any 0.x release):
 
+  MANGOSIM_KEEP_DISK=DIR     with MANGOSIM_REPLAY: write the replayed seed's surviving files to
+                          DIR (must not exist, or be empty): one directory per power loss, one
+                          at the first t.Error or t.Fatal line (before the test's cleanup removes
+                          its files), one at the end of the run, and MANIFEST.json last. Needs a
+                          test binary built with Go 1.27 or newer; without MANGOSIM_REPLAY it is
+                          an error (a seed range is not captured). Run it on one package with
+                          go test -count=1 -exec 'mangosim exec'
+  MANGOSIM_KEEP_DISK_MAX_MB=N  with MANGOSIM_KEEP_DISK: the most MiB the tree may take (default
+                          1024); a tree over it is an error and has no MANIFEST.json
   MANGOSIM_SCHED=MODE        goroutine order of a test binary built with the sched set
                           (mangosim env -std ...,sched): random (default; a seeded
                           uniform pick at each dequeue), fifo (Go's order), or
@@ -116,7 +138,7 @@ experimental options (may change or be removed in any 0.x release):
                           mode is recorded in the trace header, which replays use.
                           An error for a binary without the set.
   MANGOSIM_FAULT_RATE=X     multiply every probability of the profile (EIO, ENOSPC, slow,
-                          drop, reset, loss) by X >= 0, each clamped to 1; latencies
+                          drop, reset, loss, probe) by X >= 0, each clamped to 1; latencies
                           stay. The profile's rates are low (a test with a few disk
                           ops rarely sees a fault): 10 or 20 makes faults common.
                           Default 1. Recorded in the trace header and the plan, which
@@ -150,7 +172,12 @@ experimental options (may change or be removed in any 0.x release):
                           unset it to turn the watchdog off, 0 = off). A guest
                           that blocks (or a box too starved for its thread to
                           run) never trips it; MANGOSIM_TIMEOUT stays the bound.
-                          Recorded in the trace header, which replays use.
+                          Recorded in the trace header, which replays use. An
+                          armed watchdog needs the compiled checks, so it turns
+                          the worker off too.
+  MANGOSIM_TIMEOUT_PREEMPT=1 enforce MANGOSIM_TIMEOUT through the compiled loop checks in one
+                          process, without the worker (slower on a loop-heavy
+                          test): the way to turn the worker off
   MANGOSIM_VIRTUAL_LIMIT=DUR virtual-time limit per run (default 1h)
   MANGOSIM_CLOCK_CHARGE=DUR  mean virtual time charged to the test per clock read, e.g. 1us:
                           guest time moves during compute (default 0 = off). Recorded in
@@ -158,6 +185,12 @@ experimental options (may change or be removed in any 0.x release):
   MANGOSIM_CLOCK_PHASE=MODE  realtime clock start: none (default, 2026-01-01T00:00:00Z in every
                           run) or seed (plus a per-seed phase in [0, 180 days); the monotonic
                           clock is unchanged). Recorded in the trace header, which replays use.
+  MANGOSIM_CLOCK_EPOCH=TIME  realtime clock start, RFC3339 with whole seconds, e.g.
+                          2026-12-01T00:00:00Z (default: 2026-01-01T00:00:00Z; any offset is
+                          read as that instant). For a test whose certificate or fixture is
+                          not yet valid on 2026-01-01 (x509: certificate ... is not yet valid).
+                          MANGOSIM_CLOCK_PHASE adds on top; the monotonic clock is unchanged.
+                          Recorded in the trace header, which replays use.
   MANGOSIM_READ_LAT=DUR      mean virtual time of one disk read, e.g. 2ms (default 0 = off). Recorded
                           in the trace header, which replays use.
   MANGOSIM_WRITE_LAT=DUR     mean virtual time of one disk write, e.g. 2ms (default 0 = off). Recorded
@@ -180,6 +213,10 @@ experimental options (may change or be removed in any 0.x release):
                           2147483648): at most once a day, entries older than 7 days go, then
                           the oldest until the rest fit; the newest entry always stays. A
                           byte count of 1 or more; 0 or anything else is an error.
+  MANGOSIM_DEMO_BUG=1        passed to the test binary when set (the guest's environment
+                          holds no other caller variable): the examples' switch to their
+                          planted bug. Recorded in the trace header's env, which replays
+                          use; a plan replay line repeats it.
 
 Classes per (test, seed): pass, fail, fault-fail, timeout, watchdog,
 inconclusive, unsupported(reason); per test: stable-pass, stable-fail, flaky,
@@ -194,11 +231,15 @@ faults off at the same seed. It is fault-fail when that baseline passes (the
 record has the seed, faults.json with every injected fault, and a replay
 command that reproduces it identically); a plain fail when the baseline fails
 too, or when the baseline did not pass or fail (it is then not attributed to
-the faults; never a pass). A fault-fail whose last t.Error/t.Fatal line names
-an injected error (I/O error, no space left on device, connection reset) and
-that did not panic is tagged fault-surfaced (the name may be on an indented
-continuation line of that message, as testify prints it): the test's own check reported an
-injected error. Untagged, it failed some other way under faults (wrong data, a
+the faults; never a pass). A fault-fail whose every t.Error/t.Fatal block
+(subtests and every -test.count iteration included) names an injected error
+(I/O error, no space left on
+device, connection reset), that did not panic and that did not end inside the
+test (log.Fatal, os.Exit: no verdict of its own) is tagged fault-surfaced (the
+name may be on an indented continuation line of that message, as testify
+prints it): the test's own check reported an injected error. The summary names
+such a test, when its other seeds all passed, in one fault-surfaced line, not
+one row each (report.json and report.md list them). Untagged, it failed some other way under faults (wrong data, a
 panic) or the injected error was only logged (a logger line, or a message
 that does not name it), so untagged does not by itself mean corrupted
 state. mangosim shrink -exec TRACE minimises a fault-fail plan.
@@ -241,7 +282,11 @@ MANGOSIM_FLAKY_OK=1 and MANGOSIM_INCONCLUSIVE_OK=1); 3 no failure but some seed
 inconclusive or unsupported (0 instead when MANGOSIM_INCONCLUSIVE_OK=1 /
 MANGOSIM_UNSUPPORTED_OK=1 excuse them; each excuses only seeds of its own
 class, and MANGOSIM_FLAKY_OK never a timeout, watchdog, inconclusive or
-unsupported seed of a flaky test).
+unsupported seed of a flaky test). A fault-fail test tagged fault-surfaced
+is exit 1 unless MANGOSIM_FAULT_SURFACED_OK=1 excuses it: that excuse covers
+the fault-fail seeds of such a test and nothing else, never an untagged
+fault-fail, a fail, a timeout or a watchdog seed, and it needs a
+MANGOSIM_FAULTS profile.
 With MANGOSIM_REPLAY the codes are mangosim replay's: 0 the seed now passes,
 1 identical trace and the failure reproduced, 2 refused (the build or the
 package directory differs) or an identical trace reproduced an internal

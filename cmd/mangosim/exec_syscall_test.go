@@ -40,6 +40,10 @@ func TestExecSyscallStub(t *testing.T) {
 		"TestFlock":      rollStablePass,
 		"TestStatfs":     rollUnsupported,
 		"TestUnixRights": rollUnsupported,
+		// syscall-cov2 PR 5: Rdev is compile-only; the two stubs reach the host.
+		"TestRdev":             rollStablePass,
+		"TestSetsockoptLinger": rollUnsupported,
+		"TestGetrusage":        rollUnsupported,
 	}
 	got := classes(rep)
 	for name, c := range want {
@@ -47,7 +51,7 @@ func TestExecSyscallStub(t *testing.T) {
 			t.Errorf("%s: %q, want %q\n%s", name, got[name], c, out)
 		}
 	}
-	for name, call := range map[string]string{"TestStatfs": "syscall: statfs", "TestUnixRights": "syscall: unixrights"} {
+	for name, call := range map[string]string{"TestStatfs": "syscall: statfs", "TestUnixRights": "syscall: unixrights", "TestSetsockoptLinger": "syscall: setsockopt_linger", "TestGetrusage": "syscall: getrusage"} {
 		if tt := testByName(rep, name); tt == nil || !strings.Contains(tt.Reason, call+" is not implemented") {
 			t.Errorf("%s: %+v, want a reason naming %q", name, tt, call)
 		}

@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/internal/diskkeep"
 	"go.escoza.com/mangosim/viewer"
 )
 
@@ -514,14 +515,21 @@ func (b *bundle) checkFile(f bundleFile, data []byte, i int) error {
 // package directory found by the exec lookup from the working directory. Exit
 // codes are mangosim replay's for an exec trace: 0 passes now, 1 reproduced, 2
 // refused, 3 differs or not a failure.
-func replayBundle(dir string, stdout, stderr io.Writer) int {
-	rc, _ := reproduceBundle(dir, stdout, stderr)
-	return rc
+func replayBundle(dir string, keep *diskkeep.Request, stdout, stderr io.Writer) int {
+	rc, _ := reproduceBundleKeep(dir, keep, stdout, stderr)
+	return keepGuard(keep, rc, stderr)
 }
 
 // reproduceBundle is replayBundle, also returning the run's outcome (the zero
 // outcome when it is refused before running): report's default bundle check.
 func reproduceBundle(dir string, stdout, stderr io.Writer) (int, outcome) {
+	return reproduceBundleKeep(dir, nil, stdout, stderr)
+}
+
+// reproduceBundleKeep is reproduceBundle with replay's disk capture (keep, nil
+// when off): the bundle's own trace is the recorded body, and the tree is
+// ended after the verdict (keepRun).
+func reproduceBundleKeep(dir string, keep *diskkeep.Request, stdout, stderr io.Writer) (int, outcome) {
 	b, err := loadBundle(dir, host.TraceForRerun) // replayBundle and report's bundle check rerun the trace
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim replay: %v\n", err)
@@ -546,24 +554,40 @@ func reproduceBundle(dir string, stdout, stderr io.Writer) (int, outcome) {
 	if machine != "" {
 		fmt.Fprintf(stdout, "mangosim replay: %s\n", machine)
 	}
-	return replayRun(x.h, b.body, machine, x.run, stdout)
+	kr := newKeepRun(keep)
+	run, err := kr.attach(x, x.h, b.body)
+	if err != nil {
+		fmt.Fprintf(stderr, "mangosim replay: %v\n", termSafeErr(err))
+		return 2, outcome{}
+	}
+	rc, oc := replayRun(x.h, b.body, machine, run, stdout)
+	return kr.finish(rc, stdout, stderr), oc
 }
 
-// runOnce is (*execRun).run: one run of the loaded exec test with a plan.
-// replayRun takes it as a value, so a test drives every verdict line through
-// a stub run (RR4).
-type runOnce func(context.Context, *host.Plan) (*host.Result, outcome)
+// runOnce is (*execRun).run: one run of the loaded exec test with a plan and
+// a crash helper mode. replayRun takes it as a value, so a test drives every
+// verdict line through a stub run (RR4).
+type runOnce func(context.Context, host.CrashMode, *host.Plan) (*host.Result, outcome)
 
-// replayRun runs h's exec test once with its recorded plan (run), compares
+// replayRun runs h's exec test once as it was recorded (run): its plan and
+// its crash helper mode, both from the header (headerCrashMode; the mode is
+// never inferred from the plan: a run under a fault profile recorded a plan
+// and ran CrashSeeded), compares
 // the trace with body and prints the result: the one verdict printer of both
 // replay forms (the bundle, and replayExec for a trace file), with their exit
 // codes (replayExecExit), returning the outcome too. A non-empty machine
 // (osNote) is appended to the "trace differs" line. The target and the
 // guest's reason are printed through termSafe.
 func replayRun(h host.Header, body []byte, machine string, run runOnce, stdout io.Writer) (int, outcome) {
-	r, oc := run(context.Background(), h.Plan)
-	want := sha256.Sum256(body)
 	target := termSafe(h.Target)
+	crash, err := headerCrashMode(h)
+	if err != nil {
+		// loadExecRun refuses such a header first; a stub run gets here.
+		fmt.Fprintf(stdout, "mangosim replay: %s seed %d: bad exec header: %v\n", target, h.Seed, err)
+		return 2, outcome{}
+	}
+	r, oc := run(context.Background(), crash, h.Plan)
+	want := sha256.Sum256(body)
 	if r == nil {
 		// Nothing was compared, so this is never "reproduced" (1), not even
 		// for a wall timeout: replay-confirmation tooling must not count it.

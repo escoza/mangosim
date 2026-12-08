@@ -147,12 +147,13 @@ func TestTornOrderedOverwriteTears(t *testing.T) {
 // Ordered: a rename over a durable name makes the source's data durable
 // when the rename commits ([Append, rename] -> Any op, C45; ext4
 // auto_da_alloc, C52), by a dir fsync or by the crash's journal prefix. A
-// rename to a new name does not (C51): its data still tears.
+// rename to a new name does not (C51): its data still tears. TornOrdered512
+// is an ordered rule and carries the same way (TornProfileMode.ordered).
 func TestTornOrderedRenameOverCarriesData(t *testing.T) {
 	content := string(pattern(1500, 7))
 	tornNew, tornOver, oldSeen, newSeen := 0, 0, 0, 0
 	for seed := uint64(1); seed <= 200; seed++ {
-		for _, prof := range []TornProfileMode{TornPosix, TornOrdered} {
+		for _, prof := range []TornProfileMode{TornPosix, TornOrdered, TornOrdered512} {
 			// Replacing rename committed by a dir fsync.
 			fs := newFS(Mode{Torn: true, TornProfile: prof}, seed)
 			durableFile(t, fs, "a", []byte("old"))
@@ -164,7 +165,7 @@ func TestTornOrderedRenameOverCarriesData(t *testing.T) {
 			fs.Sync(fs.Root())
 			fs.Crash()
 			if got := fs.Dump()["a"]; got != content {
-				if prof == TornOrdered {
+				if prof.ordered() {
 					t.Fatalf("seed %d: replacing rename lost data: len %d", seed, len(got))
 				}
 				tornOver++
@@ -178,7 +179,7 @@ func TestTornOrderedRenameOverCarriesData(t *testing.T) {
 			fs.WriteAt(tmp, []byte(content), 0)
 			fs.Rename(fs.Root(), "tmp", fs.Root(), "a")
 			fs.Crash()
-			if prof == TornOrdered {
+			if prof.ordered() {
 				switch got := fs.Dump()["a"]; got {
 				case "old":
 					oldSeen++
@@ -190,7 +191,7 @@ func TestTornOrderedRenameOverCarriesData(t *testing.T) {
 			}
 
 			// Rename to a new name: no carry.
-			if prof == TornOrdered {
+			if prof.ordered() {
 				fs = newFS(Mode{Torn: true, TornProfile: prof}, seed)
 				tmp = mustOpen(t, fs, "tmp", create)
 				fs.WriteAt(tmp, []byte(content), 0)

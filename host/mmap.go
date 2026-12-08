@@ -76,6 +76,8 @@ func (s *Sim) installMmap(g wazero.HostModuleBuilder) {
 	def("syscall_set", nil, func(ctx context.Context, m api.Module, st []uint64) { st[0] = 0 })
 	def("statfs", nil, s.nosys("syscall: ", "statfs"))
 	def("unixrights", nil, s.nosys("syscall: ", "unixrights"))
+	def("setsockopt_linger", nil, s.nosys("syscall: ", "setsockopt_linger"))
+	def("getrusage", nil, s.nosys("syscall: ", "getrusage"))
 	// The golang.org/x/sys/unix overlay's calls beyond X2 (xsys.go).
 	s.installXsys(def)
 }
@@ -150,10 +152,13 @@ func (s *Sim) mangosimMunmap(ctx context.Context, m api.Module, st []uint64) {
 		st[0] = errnoINVAL
 		return
 	}
-	in := n.maps[i].in
+	in, write := n.maps[i].in, n.maps[i].write
 	n.pull(in)
 	n.maps = append(n.maps[:i:i], n.maps[i+1:]...)
 	st[0] = 0
+	if write { // the mapping's stores reached the page cache: a candidate (crashCalls)
+		s.crashCandidate(n)
+	}
 }
 
 // mangosimMsync(ptr, len) is msync(MS_SYNC) of the mapping at ptr: the
@@ -168,6 +173,7 @@ func (s *Sim) mangosimMsync(ctx context.Context, m api.Module, st []uint64) {
 		return
 	}
 	st[0] = s.syncInode(n, n.maps[i].in, &n.maps[i].errCursor)
+	s.crashCandidateIf(n, st[0])
 }
 
 // mangosimFlock(fd, how) is flock(2) on the open file description at fd.
@@ -347,6 +353,74 @@ func (n *node) pull(in *disk.Inode) {
 			}
 			i = j
 		}
+	}
+}
+
+// pullInto stores into img, a crash image of n's disk (disk.FS.CrashImage,
+// cp its inode map), what a pull of n and of every live child process
+// under it would store into the live page cache now (the crash scope:
+// crashCandidate), and changes nothing else: no Poke on the live disk, no
+// push into guest memory, so a candidate the run takes no image at leaves
+// the guest and the live disk as they are (H1). Order and result are
+// pull's: per node, n first then each live child depth first, per file in
+// pullAll's order, the runs where a writable mapping differs from img's
+// page cache as that file's pass found it are collected, then poked in
+// reverse mapping order, so a first mapping's run wins over a later
+// one's where both changed bytes, as pull's push into the later mapping
+// makes it (TestPullIntoEqualsLivePull).
+func pullInto(img *disk.FS, cp func(*disk.Inode) *disk.Inode, n *node) {
+	if mem := n.memory(); len(n.maps) > 0 && mem != nil {
+		seen := map[*disk.Inode]bool{}
+		for _, mp := range n.maps {
+			if mp.write && !seen[mp.in] {
+				seen[mp.in] = true
+				pullFileInto(img, cp(mp.in), mem, n.maps, mp.in)
+			}
+		}
+	}
+	for _, k := range n.kids {
+		if !k.done {
+			pullInto(img, cp, k.n)
+		}
+	}
+}
+
+// pokeRun is one changed run pullFileInto stores: bytes b at file offset off.
+type pokeRun struct {
+	off int64  // file offset of b[0]
+	b   []byte // the mapping's bytes (aliases guest memory until poked)
+}
+
+// pullFileInto is pullInto for the writable mappings of live file in
+// (ii is its copy in img): pull's changed-run diff of each mapping against
+// img's page cache, all diffs first, pokes after, last mapping first.
+func pullFileInto(img *disk.FS, ii *disk.Inode, mem api.Memory, maps []*mapping, in *disk.Inode) {
+	data := img.Peek(ii)
+	var runs []pokeRun
+	for _, mp := range maps {
+		if !mp.write || mp.in != in {
+			continue
+		}
+		src, ok := mem.Read(mp.ptr, mp.len)
+		if !ok {
+			continue
+		}
+		end := min(int64(len(data))-mp.off, int64(len(src)))
+		for i := int64(0); i < end; {
+			if src[i] == data[mp.off+i] {
+				i++
+				continue
+			}
+			j := i + 1
+			for j < end && src[j] != data[mp.off+j] {
+				j++
+			}
+			runs = append(runs, pokeRun{mp.off + i, src[i:j]})
+			i = j
+		}
+	}
+	for i := len(runs) - 1; i >= 0; i-- {
+		img.Poke(ii, runs[i].b, runs[i].off)
 	}
 }
 

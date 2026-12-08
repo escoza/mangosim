@@ -3,7 +3,7 @@ module nutsdbadapter
 go 1.27.3
 
 require (
-	github.com/nutsdb/nutsdb v1.1.1-0.20261003025722-a74d70d521f7
+	github.com/nutsdb/nutsdb v1.2.0
 	go.escoza.com/mangosim v0.0.0
 )
 

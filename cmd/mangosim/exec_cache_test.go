@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"go.escoza.com/mangosim/host"
 )
 
 // cacheStamp is what a warm process must leave alone: the identity of a
@@ -146,7 +148,7 @@ func TestExecCacheConcurrentCold(t *testing.T) {
 	var outs []string
 	for i, r := range runs {
 		rc, out, counts := r.wait(t)
-		if rc != 0 || len(counts) != 6 || counts[2] != "rc=0" || counts[3] != "compiles=1" || counts[4] != "one=1" {
+		if rc != 0 || len(counts) != counterFields || counts[2] != "rc=0" || counts[3] != "compiles=1" || counts[4] != "one=1" {
 			t.Fatalf("process %d: exit %d, counters %q; want exit 0, Compiles 1, one Compiler\n%s", i, rc, counts, out)
 		}
 		if strings.Contains(out, "compile cache") {
@@ -184,7 +186,7 @@ func TestExecCacheDamagedEntry(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
 	env := []string{"MANGOSIM_J=1", "MANGOSIM_CACHE=" + cache, "HOME=" + home, "XDG_CACHE_HOME="}
 	rc, cleanOut, clean, _ := goTestCounted(t, dir, env...)
-	if rc != 0 || len(clean) != 6 || clean[3] != "compiles=1" {
+	if rc != 0 || len(clean) != counterFields || clean[3] != "compiles=1" {
 		t.Fatalf("clean: exit %d, counters %q\n%s", rc, clean, cleanOut)
 	}
 	for _, damage := range []struct {
@@ -219,7 +221,7 @@ func TestExecCacheDamagedEntry(t *testing.T) {
 			}
 			before = cacheEntries(t, cache)
 			rc, out, counts, _ := goTestCounted(t, dir, env...)
-			if rc != 0 || len(counts) != 6 || counts[2] != "rc=0" || counts[3] != "compiles=1" || counts[4] != "one=1" || counts[5] != "hashes=1" {
+			if rc != 0 || len(counts) != counterFields || counts[2] != "rc=0" || counts[3] != "compiles=1" || counts[4] != "one=1" || counts[5] != "hashes=1" {
 				t.Fatalf("exit %d, counters %q; want exit 0, Compiles 1 (the in-memory first compile) and hashes 1 (the retry takes the Module)\n%s", rc, counts, out)
 			}
 			if n := strings.Count(out, "failed on the first compile ("); n != 1 || !strings.Contains(out, "the compile cache "+cache+" ") || !strings.Contains(out, "compiling in memory for this process") {
@@ -544,10 +546,10 @@ func TestExecHostConfigNeedsCompiler(t *testing.T) {
 			execHostConfig(context.Background(), nil, false, execHostSpec{}, 1, nil, "", nil, nil, nil, nil)
 		},
 		"execPlan.hostConfig": func() {
-			_ = (&execPlan{o: &execOpts{}}).hostConfig(context.Background(), 1, nil, nil, nil)
+			_ = (&execPlan{o: &execOpts{}}).hostConfig(context.Background(), host.CrashSeeded, 1, nil, nil, nil)
 		},
 		"execRun.hostConfig": func() {
-			_ = (&execRun{}).hostConfig(context.Background(), nil, nil)
+			_ = (&execRun{}).hostConfig(context.Background(), host.CrashSeeded, nil, nil)
 		},
 	}
 	for name, call := range calls {

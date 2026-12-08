@@ -199,10 +199,12 @@ func (fs *FS) tearCoin(n, drop, land int) int {
 }
 
 // tear is a torn crash of file in (in flight, with unsynced data):
-// tearOrdered for a grown or truncated file under TornOrdered, else
-// tearPosix.
+// tearOrdered for a grown or truncated file under an ordered profile
+// (TornOrdered, TornOrdered512), else tearPosix.
 func (fs *FS) tear(in *Inode, rep *CrashReport, tags strictSet, now int64) {
-	if trunc := in.truncSeq != in.truncDur; fs.mode.TornProfile == TornOrdered && (trunc || len(in.data) > len(in.dur)) {
+	// A file with a committed base (applyBase) and no shrink below it tears
+	// ordered too: its writes past the base's low are fresh blocks.
+	if trunc := in.truncSeq != in.truncDur; fs.mode.TornProfile.ordered() && (trunc || len(in.data) > len(in.dur) || (fs.ext4Image && in.baseSet && len(in.data) == len(in.dur))) {
 		fs.tearOrdered(in, rep, trunc, now)
 	} else {
 		fs.tearPosix(in, rep, tags)

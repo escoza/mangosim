@@ -30,6 +30,19 @@ import (
 //	Statfs(path, buf), Statfs_t         stub: mangosim.statfs, returns ENOSYS
 //	ForkLock                            sync.RWMutex, compile-only
 //	O_DIRECT, MSG_PEEK, MSG_DONTWAIT    Linux values, compile-only
+//	SOL_SOCKET, SO_LINGER, RUSAGE_SELF  Linux values, compile-only
+//	Linger                              type, Linux layout, compile-only
+//	SetsockoptLinger(fd, lvl, opt, l)   stub: mangosim.setsockopt_linger,
+//	                                    returns ENOSYS
+//	Getrusage(who, rusage)              stub: mangosim.getrusage, returns
+//	                                    ENOSYS
+//	Stat_t.Rdev                         0 for every file on the simulated
+//	                                    disk (it holds no device nodes: no
+//	                                    Mknod), Linux's st_rdev for a file
+//	                                    that is not a device; 0x103 (1:3,
+//	                                    Linux's /dev/null) for the host's
+//	                                    character devices, the null device
+//	                                    and fds 0-2
 //	Errno.Error() text                  Linux's (the errors table of
 //	                                    syscall/zerrors_linux_amd64.go):
 //	                                    "no space left on device", not
@@ -71,12 +84,27 @@ import (
 // the overlay in GOFLAGS). runtime.go differs between go1.24.4 and go1.25.0
 // (it is the same from go1.25.0 to go1.27.3), so a whole-file replacement
 // would need one source per version; the replaced line is the same in all.
+//
+// Stat_t.Rdev: upstream's Stat_t is in syscall/fs_wasip1.go with Stat,
+// Lstat, Fstat and the rest of the file system calls, so the set does not
+// replace the file. Fix replaces only the type (syscallStatBlock) with the
+// snippet _overlay/syscall/syscall/fs_wasip1.go, which adds Rdev after Gid,
+// past the 64 bytes WASI's filestat writes, and adds lines to
+// setDefaultMode (called after every Stat, Lstat and Fstat) that set Rdev
+// from the filetype (syscallRdevLines). The file is the same from go1.24.4
+// to go1.26.10 and again from go1.27.0 to go1.27.3 (random_get changed); the replaced text is the same
+// in all.
 var Syscall = Set{
 	Name: "syscall",
 	Desc: syscallDesc,
 	Files: []File{
 		{Rel: "syscall/mangosim_wasip1.go"}, // added: no upstream file
 		{Rel: "syscall/tables_wasip1.go", Pins: []Pin{pin("0e629d50cec9bd60f08c846b691d1feafd9eaca00394d1cb90c01ecbe28ca8f8", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
+		// Stat_t gains Rdev (fixSyscall).
+		{Rel: "syscall/fs_wasip1.go", Pins: []Pin{
+			pin("1f4c945a481dbeb0926b8f065cf7fcb465bb80be932c2bb4dbeca1504ebec672", "go1.24.4", "go1.25.0", "go1.26.10"),
+			pin("5cf5a98b3361c2d839e084b183366849cd276c9585620f04cc3c75e35a371448", "go1.27.0", "go1.27.3"),
+		}},
 		{Rel: "runtime/runtime.go", Pins: []Pin{
 			pin("68920934b3a5135ee8e09d306ccf1b82c71eb3e652246de9ca18246abdb0207e", "go1.24.4"),
 			pin("fe478d164989b5cd5783c9820d99879623780ba353f836f499238e76efb24fd8", "go1.25.0", "go1.25.10", "go1.26.0", "go1.26.7", "go1.26.10", "go1.27.0", "go1.27.3"),
@@ -85,7 +113,7 @@ var Syscall = Set{
 	Deps: []File{
 		{Rel: "syscall/net_wasip1.go", Pins: []Pin{pin("9c9d74c7e16d6ce014c780740ea44cc47c718135723982df6a83051b3ac2691c", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
 	},
-	Imports: []string{"mangosim.flock", "mangosim.statfs", "mangosim.syscall_set", "mangosim.unixrights"},
+	Imports: []string{"mangosim.flock", "mangosim.getrusage", "mangosim.setsockopt_linger", "mangosim.statfs", "mangosim.syscall_set", "mangosim.unixrights"},
 	// mangosim.flock is also imported by mangosim/mmap and the compat overlays for
 	// bbolt, boltdb, goleveldb and etcd fileutil, and a program that calls
 	// only Flock imports neither of the others, so the set is identified by
@@ -101,38 +129,101 @@ const syscallDesc = "syscall overlay"
 // replaces.
 const syscallPagesizeLine = "func syscall_Getpagesize() int { return int(physPageSize) }\n"
 
-// fixSyscall returns upstream runtime/runtime.go with its one
-// syscallPagesizeLine replaced by src (the snippet); other files pass
-// through as src. It fails closed: the line missing or present more than
-// once, or a snippet that does not end in a newline, is an error naming the
-// set, never a guess.
+// syscallStatBlock is upstream's whole type Stat_t (syscall/fs_wasip1.go,
+// the same in every pinned version): the lines fixSyscall replaces with the
+// snippet that adds Rdev. A Go release that changes Stat_t changes the file's
+// hash (Check refuses it) and this text (fixSyscall refuses it).
+const syscallStatBlock = `type Stat_t struct {
+	Dev      uint64
+	Ino      uint64
+	Filetype uint8
+	Nlink    uint64
+	Size     uint64
+	Atime    uint64
+	Mtime    uint64
+	Ctime    uint64
+
+	Mode int
+
+	// Uid and Gid are always zero on wasip1 platforms
+	Uid uint32
+	Gid uint32
+}
+`
+
+// syscallDefaultModeLine opens setDefaultMode (syscall/fs_wasip1.go), which
+// Stat, Lstat and Fstat call after the host fills the struct;
+// syscallRdevLines are the lines fixSyscall adds after it, so Rdev is set
+// after every stat whatever the caller's struct held, as on Linux. The
+// host's only character devices are the null device (an opened /dev/null,
+// a child's stdio slot with no parent fd) and fds 0-2 (host/wasi.go
+// fdFilestatGet, host/proc.go pipeFiletype); they get Linux's /dev/null
+// number 1:3, encoded as Linux's st_rdev (0x103). The disk holds no device
+// nodes, so every other file gets 0, Linux's st_rdev for a non-device.
+const (
+	syscallDefaultModeLine = "func setDefaultMode(st *Stat_t) {\n"
+	syscallRdevLines       = "\tst.Rdev = 0 // mangosim syscall set: no device nodes on the simulated disk\n" +
+		"\tif st.Filetype == FILETYPE_CHARACTER_DEVICE {\n" +
+		"\t\tst.Rdev = 0x103 // the host's character devices are the null device and fds 0-2: Linux's /dev/null, 1:3\n" +
+		"\t}\n"
+)
+
+// fixSyscall adapts the two upstream files the set changes in place:
+// runtime/runtime.go with its one syscallPagesizeLine replaced by src (the
+// page size snippet), and syscall/fs_wasip1.go with its syscallStatBlock
+// replaced by src (Stat_t with Rdev) and syscallRdevLines added after its
+// syscallDefaultModeLine. Other files pass through as src. It fails closed:
+// a replaced text missing or present more than once, or a snippet that does
+// not end in a newline, is an error naming the set, never a guess.
 func fixSyscall(rel string, upstream, src []byte) ([]byte, error) {
-	if rel != "runtime/runtime.go" {
-		return src, nil
-	}
 	fail := func(format string, a ...any) error {
 		return fmt.Errorf("stdoverlay: %s: %s; build without the %s", rel, fmt.Sprintf(format, a...), syscallDesc)
 	}
-	// Whole lines, so that the text inside a longer line does not count.
-	at, n := -1, 0
-	for off := 0; off < len(upstream); {
-		line := upstream[off:]
-		if i := bytes.IndexByte(line, '\n'); i >= 0 {
-			line = line[:i+1]
-		}
-		if string(line) == syscallPagesizeLine {
-			at, n = off, n+1
-		}
-		off += len(line)
+	type edit struct {
+		old string // upstream text, whole lines, that must occur exactly once
+		new string // its replacement
 	}
-	if n != 1 {
-		return nil, fail("%d lines %q, want 1", n, strings.TrimSuffix(syscallPagesizeLine, "\n"))
+	var edits []edit
+	switch rel {
+	case "runtime/runtime.go":
+		edits = []edit{{syscallPagesizeLine, string(src)}}
+	case "syscall/fs_wasip1.go":
+		edits = []edit{{syscallStatBlock, string(src)}, {syscallDefaultModeLine, syscallDefaultModeLine + syscallRdevLines}}
+	default:
+		return src, nil
 	}
 	if len(src) == 0 || src[len(src)-1] != '\n' {
-		return nil, fail("page size snippet does not end in a newline")
+		return nil, fail("snippet does not end in a newline")
 	}
-	out := make([]byte, 0, len(upstream)+len(src))
-	out = append(out, upstream[:at]...)
-	out = append(out, src...)
-	return append(out, upstream[at+len(syscallPagesizeLine):]...), nil
+	out := upstream
+	for _, e := range edits {
+		at, n := wholeLines(out, e.old)
+		if n != 1 {
+			first, _, _ := strings.Cut(e.old, "\n")
+			return nil, fail("%d copies of %q, want 1", n, first)
+		}
+		next := make([]byte, 0, len(out)+len(e.new))
+		next = append(next, out[:at]...)
+		next = append(next, e.new...)
+		out = append(next, out[at+len(e.old):]...)
+	}
+	return out, nil
+}
+
+// wholeLines returns the offset of the last place text (whole lines, ending
+// in a newline) starts at a line start of b, and how many places there are,
+// so that text inside a longer line does not count.
+func wholeLines(b []byte, text string) (at, n int) {
+	at = -1
+	for off := 0; off < len(b); {
+		if bytes.HasPrefix(b[off:], []byte(text)) {
+			at, n = off, n+1
+		}
+		i := bytes.IndexByte(b[off:], '\n')
+		if i < 0 {
+			break
+		}
+		off += i + 1
+	}
+	return at, n
 }

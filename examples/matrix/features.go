@@ -24,7 +24,7 @@ import (
 // no row or exemption accounts for fails TestMatrixComplete.
 
 // cfgFeatures are the host.Config fields that are features.
-var cfgFeatures = []string{"Sched", "Yield", "ClockCharge", "ClockPhase", "SpinYield", "Liveness", "Supervisor", "Branch", "RandKills", "Arm"}
+var cfgFeatures = []string{"Sched", "Yield", "ClockCharge", "ClockPhase", "Epoch", "SpinYield", "Liveness", "Supervisor", "Branch", "RandKills", "Arm"}
 
 // cfgWiring are the host.Config fields that are not features, each with the
 // reason. Every Config field is in cfgFeatures or here, never both, and a new
@@ -63,10 +63,12 @@ var cfgWiring = map[string]string{
 	"Ctx":               "wall-time bound; never changes a finished trace",
 	"Watchdog":          "wall-time busy-loop bound under Ctx; never changes a finished trace",
 	"WallLimit":         "wall-time bound checked at scheduler steps; never changes a finished trace (TestWallLimitTraceUnchanged)",
+	"WallLimitCalls":    "the same wall-time bound read at host calls too; never changes a finished trace (TestWallLimitCallsTraceIdentity)",
 	"watchdogCPU":       "in-package test hook: the watchdog's per-thread CPU clock",
 	"Files":             "preloaded disk content",
 	"StrictUnsupported": "how an unsupported call ends a guest; not a fault",
 	"Argv0":             "guest argv[0]",
+	"Crash":             "the crash/recover helper's mode (host/crashscope.go): changes nothing for a guest that never opens a crash scope, and every caller sets CrashOff until mangosim exec turns it on (crash-helper PR 3, which moves it to cfgFeatures)",
 	"Compiler":          "compile cache; never changes a trace",
 	"DiskTap":           "observation only: a tap may only read the disk, and changes no trace",
 }
@@ -221,7 +223,7 @@ func execProfileKeys(path string) ([]string, error) {
 func Features() ([]string, error) {
 	ks := append(fieldKeys("disk", reflect.TypeOf(disk.Mode{})), fieldKeys("net", reflect.TypeOf(host.NetConfig{}))...)
 	ks = append(ks, fieldKeys("mix", reflect.TypeOf(host.FaultMix{}))...)
-	ct := reflect.TypeOf(host.Config{})
+	ct := reflect.TypeFor[host.Config]()
 	if err := classifyConfig(ct, cfgFeatures, cfgWiring); err != nil {
 		return nil, err
 	}

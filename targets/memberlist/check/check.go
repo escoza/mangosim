@@ -7,28 +7,43 @@
 //     server is live when its last process is running at the end and it
 //     never began its graceful leave);
 //   - no false death: a "Marking X as failed" decision by server D is a
-//     violation when X was reachable from D for the whole suspicion window
-//     before it, in the simulated network as the trace records it: X was
-//     running and not leaving, neither X nor D was paused or had its clock
-//     stepped, and no partition (symmetric or one-way, from the host's
-//     "plan" lines) cut X from D. Random loss and delay spikes do not excuse
-//     a death: they are what SWIM's suspicion and indirect probes are for.
-//     A death is also excused when every accuser line that could have fed
-//     its suspicion was born under a fault on the accuser's side
-//     (accuserExcuse), peer confirmations included: a push/pull relay books
-//     another node's suspicion against the receiver itself, so a
-//     confirmation is not independent evidence, and the refutation is
+//     violation when X was reachable from D for the suspicion window before
+//     it, in the simulated network as the trace records it: X had not begun
+//     its graceful leave before the decision, D had no clock step since its
+//     spawn through the decision (a forward monotonic step on X alone never
+//     excuses: X answers pings and refutes immediately with no timer), and
+//     in the half-open start window [max(0, f.at-w), f.at-minSusp) X was
+//     running, neither X nor D had an active pause, and no partition
+//     (symmetric or one-way, from the host's "plan" lines) cut X from D.
+//     Random loss and delay spikes do not excuse a death: they are what
+//     SWIM's suspicion and indirect probes are for. A death is also excused
+//     when k was not clamped (the decider existed by the initiator deadline
+//     and enough servers could still be in its nodeMap when the suspicion
+//     was created, counting a dead/left server for GossipToTheDeadTime on
+//     the decider's monotonic clock after the decider's own EVENT leave line),
+//     every
+//     accuser line in the window (ignoring lines logged at or after the
+//     accuser's own LEFT) was born under a pause, clock step or partition
+//     on the accuser's side (accuserFault), and at least one such line sits
+//     at or before the initiator deadline (f.at - maxSusp for c = 0, or
+//     f.at - confirmTimeout(c, k, min, max) for c > 0). Peer confirmations
+//     are not independent evidence: a push/pull relay books another node's
+//     suspicion against the receiver itself, and the refutation is
 //     best-effort gossip that need not reach the decider;
 //   - no resurrection: once an observer has seen a node that began its
-//     graceful leave go after the node's LEAVE start, the observer never
-//     lists or re-admits it again. The leaver never runs memberlist again,
-//     so any later sighting is stale state brought back. Seeing it go is an
-//     EVENT leave ... state=left, or a state=dead (a failure another node
-//     declared) at the leaver's final incarnation or later, the inc= of the
-//     leaver's own state=left line: memberlist then refuses every alive at
-//     that incarnation or older (state.go:1073), and the leaver sends no
-//     newer one. A state=dead at an older incarnation does not arm the rule:
-//     the leaver's refutation, sent before its leave, may re-admit it.
+//     graceful leave go, the observer never lists or re-admits it again
+//     (except a re-admission before LEAVE start after GossipToTheDeadTime
+//     on the observer's monotonic clock, when the node was still live and
+//     could be reaped). The leaver never
+//     runs memberlist again, so any later sighting is stale state brought
+//     back. Seeing it go is an EVENT leave ... state=left, or a state=dead
+//     (a failure another node declared) at the leaver's final incarnation or
+//     later — even before LEAVE start, because memberlist ignores the later
+//     leave once already DeadOrLeft (state.go:1268-1271), refuses every
+//     alive at that incarnation or older (state.go:1073), and the leaver
+//     sends no newer one. A state=dead at an older incarnation does not arm
+//     the rule: the leaver's refutation, sent before its leave, may re-admit
+//     it.
 //
 // An event line outside the guest's format (an EVENT leave without state=
 // or inc=, from an older guest) is a violation, malformed-event: such a
@@ -154,6 +169,25 @@ type window struct {
 
 func (w window) overlaps(o window) bool { return w.from <= o.to && o.from <= w.to }
 
+// overlapsHalfOpen reports whether the half-open intervals [w.from, w.to) and
+// [o.from, o.to) share any instant (matching host/tcp.go:40 and host/sim.go:588).
+func (w window) overlapsHalfOpen(o window) bool {
+	return w.from < w.to && o.from < o.to && w.from < o.to && o.from < w.to
+}
+
+// clockStep is a planned clock-step fault on a node.
+type clockStep struct {
+	at   time.Duration // virtual ns the step fires; 0 = run start
+	mono time.Duration // forward monotonic jump in virtual ns; 0 = wall-only
+}
+
+// plannedPause is a planned pause fault before resolution against process
+// lifetimes (host/faults.go:117-126 drops pauses fired while stDead).
+type plannedPause struct {
+	node int    // node id; 0 = node0
+	w    window // planned [at, at+dur] virtual ns interval; zero = empty at run start
+}
+
 // cut is a planned partition: side is cut off from the rest (both ways), or
 // with oneWay, only side's outgoing traffic is lost.
 type cut struct {
@@ -179,21 +213,22 @@ type proc struct {
 
 // trace is the parsed run.
 type trace struct {
-	servers int                     // memberlist servers, ids 0..servers-1
-	cfg     map[string]string       // the first CONFIG line's fields
-	procs   map[[2]int]*proc        // by node, incarnation
-	order   [][2]int                // procs in spawn order
-	cuts    []cut                   // partitions
-	stalls  map[int][]window        // per node: pauses
-	clocks  map[int][]time.Duration // per node: clock-step instants
-	downs   map[int][]window        // per node: planned kill and power-loss windows
-	heal    time.Duration           // the last fault's end
-	end     time.Duration           // the last trace time
-	unknown []string                // plan lines this package does not know
-	failed  []failDecision          // "Marking X as failed" decisions, in trace order
-	lines   []guestLine             // guest output, in trace order
-	errs    []string                // ERR or panic lines
-	exits   []string                // non-0, non-137 exits
+	servers       int                 // memberlist servers, ids 0..servers-1
+	cfg           map[string]string   // the first CONFIG line's fields
+	procs         map[[2]int]*proc    // by node, incarnation
+	order         [][2]int            // procs in spawn order
+	cuts          []cut               // partitions
+	stalls        map[[2]int][]window // per process (node, inc): active pauses, truncated to process exit; nil = none
+	plannedPauses []plannedPause      // planned pause lines, for Stats.Faults and lifetime resolution; nil = none
+	clocks        map[int][]clockStep // per node: planned clock-step instants and monotonic jumps; nil = none
+	downs         map[int][]window    // per node: planned kill and power-loss windows
+	heal          time.Duration       // the last fault's end
+	end           time.Duration       // the last trace time
+	unknown       []string            // plan lines this package does not know
+	failed        []failDecision      // "Marking X as failed" decisions, in trace order
+	lines         []guestLine         // guest output, in trace order
+	errs          []string            // ERR or panic lines
+	exits         []string            // non-0, non-137 exits
 }
 
 // failDecision is "D marked X as failed at t".
@@ -246,7 +281,7 @@ func leaveInc(f []string) (uint32, bool) {
 func dur(s string) (time.Duration, error) { return time.ParseDuration(s) }
 
 func parse(tr []byte, servers int) *trace {
-	t := &trace{servers: servers, procs: map[[2]int]*proc{}, stalls: map[int][]window{}, clocks: map[int][]time.Duration{}, downs: map[int][]window{}}
+	t := &trace{servers: servers, procs: map[[2]int]*proc{}, stalls: map[[2]int][]window{}, clocks: map[int][]clockStep{}, downs: map[int][]window{}}
 	bad := func(l string) { t.unknown = append(t.unknown, l) }
 	for i, raw := range strings.Split(string(tr), "\n") {
 		m := lineRE.FindStringSubmatch(raw)
@@ -292,10 +327,35 @@ func parse(tr []byte, servers int) *trace {
 			p.end = -1
 		}
 	}
+	t.resolvePauses()
 	for _, g := range t.lines {
 		t.guest(g)
 	}
 	return t
+}
+
+// resolvePauses maps each planned pause to the process of its node that was
+// alive when firePause ran (host/faults.go:117-126: stDead is a silent no-op).
+// host/node.go:17-27 spawns each new incarnation with paused=0, so an active
+// pause is truncated to the process's exit and never carries across a restart.
+func (t *trace) resolvePauses() {
+	for _, pp := range t.plannedPauses {
+		for _, k := range t.order {
+			p := t.procs[k]
+			if p.node != pp.node {
+				continue
+			}
+			if p.start <= pp.w.from && (p.end < 0 || pp.w.from < p.end) {
+				w := pp.w
+				if p.end >= 0 && w.to > p.end {
+					w.to = p.end
+				}
+				t.stalls[k] = append(t.stalls[k], w)
+				t.heal = max(t.heal, w.to)
+				break
+			}
+		}
+	}
 }
 
 // simLine reads a host "sim" line: the fault plan, and leader isolation.
@@ -351,14 +411,13 @@ func (t *trace) simLine(l string, bad func(string)) {
 		heal(a)
 	} else if m := pauseRE.FindStringSubmatch(l); m != nil {
 		n, _ := strconv.Atoi(m[1])
-		w := window{at(m[2]), at(m[2]) + at(m[3])}
-		t.stalls[n] = append(t.stalls[n], w)
-		heal(w.to)
+		a, d := at(m[2]), at(m[3])
+		t.plannedPauses = append(t.plannedPauses, plannedPause{node: n, w: window{a, a + d}})
 	} else if m := clockRE.FindStringSubmatch(l); m != nil {
 		n, _ := strconv.Atoi(m[1])
-		a := at(m[2])
-		t.clocks[n] = append(t.clocks[n], a)
-		heal(a + at(m[3]))
+		a, mono := at(m[2]), at(m[3])
+		t.clocks[n] = append(t.clocks[n], clockStep{at: a, mono: mono})
+		heal(a)
 	} else if diskRE.MatchString(l) {
 		// memberlist keeps nothing on disk but the leaver's marker.
 	} else {
@@ -405,17 +464,39 @@ func (t *trace) guest(g guestLine) {
 	}
 }
 
-// running reports whether node n had a running memberlist process, not
-// leaving, through all of w.
-func (t *trace) running(n int, w window) bool {
+// leftBy reports whether node n had already begun its graceful leave before
+// at (LEAVE start < at), or was staying out after a prior leave.
+func (t *trace) leftBy(n int, at time.Duration) bool {
+	for _, k := range t.order {
+		p := t.procs[k]
+		if p.node != n {
+			continue
+		}
+		if p.leave >= 0 && p.leave < at {
+			return true
+		}
+		if p.stayout && p.start < at {
+			return true
+		}
+	}
+	return false
+}
+
+// runningIn reports whether node n had a running memberlist process, not
+// leaving, covering all of the half-open interval [w.from, w.to).
+func (t *trace) runningIn(n int, w window) bool {
 	for _, d := range t.downs[n] {
-		if d.overlaps(w) {
+		if d.from == d.to {
+			if w.from <= d.from && d.from < w.to {
+				return false
+			}
+		} else if d.overlapsHalfOpen(w) {
 			return false
 		}
 	}
 	for _, k := range t.order {
 		p := t.procs[k]
-		if p.node != n {
+		if p.node != n || p.stayout {
 			continue
 		}
 		end := p.end
@@ -425,9 +506,6 @@ func (t *trace) running(n int, w window) bool {
 		if p.leave >= 0 {
 			end = min(end, p.leave)
 		}
-		if p.stayout {
-			continue
-		}
 		if p.start <= w.from && w.to <= end {
 			return true
 		}
@@ -435,35 +513,78 @@ func (t *trace) running(n int, w window) bool {
 	return false
 }
 
-// excuse names a fault that could make d's decision about x legitimate in
-// w, or "" when x was reachable from d all along.
-func (t *trace) excuse(d, x int, w window) string {
-	if !t.running(x, w) {
+// excuse names a fault that could make f (decider d marking victim x failed
+// at f.at) legitimate, or "" when x was reachable from d all along.
+//
+// A leaver that began Leave before f.at is no longer a live member. A clock
+// step on decider d anywhere in [max(p.start, f.at-w), f.at] can fire d's
+// probe or suspicion timer early (host/faults.go:128-150). A clock step on
+// victim x never excuses (net.go:565-596, state.go:1189-1192). Without a
+// clock step on d, every suspicion timer has a floor of minSusp
+// (suspicion.go:72-76, 93-95), so non-clock faults (kill, pause, partition)
+// only excuse when they overlap the half-open start window
+// [max(0, f.at-w), f.at-minSusp) (host/tcp.go:40, host/sim.go:588).
+func (t *trace) excuse(f failDecision, w, minSusp time.Duration) string {
+	d, x := f.by[0], f.whom
+	if t.leftBy(x, f.at) {
+		return fmt.Sprintf("node%d left gracefully", x)
+	}
+	lo := max(0, f.at-w)
+	clockFrom := lo
+	if p := t.procs[f.by]; p != nil {
+		clockFrom = max(clockFrom, p.start)
+	}
+	for _, c := range t.clocks[d] {
+		if clockFrom <= c.at && c.at <= f.at {
+			return fmt.Sprintf("n%d clock step at %v", d, c.at)
+		}
+	}
+	hi := f.at - minSusp
+	if hi <= lo {
+		return ""
+	}
+	startWin := window{lo, hi}
+	if !t.runningIn(x, startWin) {
 		return fmt.Sprintf("node%d not running (killed, restarting or leaving)", x)
 	}
-	for _, n := range []int{x, d} {
-		if why := t.stalled(n, w); why != "" {
-			return why
+	for _, s := range t.stalls[f.by] {
+		if s.overlapsHalfOpen(startWin) {
+			return fmt.Sprintf("n%d paused %v..%v", d, s.from, s.to)
+		}
+	}
+	for _, k := range t.order {
+		if k[0] != x {
+			continue
+		}
+		for _, s := range t.stalls[k] {
+			if s.overlapsHalfOpen(startWin) {
+				return fmt.Sprintf("n%d paused %v..%v", x, s.from, s.to)
+			}
 		}
 	}
 	for _, c := range t.cuts {
-		if c.w.overlaps(w) && c.separates(d, x) {
+		if c.w.overlapsHalfOpen(startWin) && c.separates(d, x) {
 			return fmt.Sprintf("partition %v..%v between n%d and n%d (one-way=%v)", c.w.from, c.w.to, d, x, c.oneWay)
 		}
 	}
 	return ""
 }
 
-// stalled names a pause or clock step of node n inside w, or "".
-func (t *trace) stalled(n int, w window) string {
-	for _, s := range t.stalls[n] {
+// stalledProc names an active pause of process who or a clock step of who's
+// node (since who spawned) inside the closed window w, or "".
+func (t *trace) stalledProc(who [2]int, w window) string {
+	for _, s := range t.stalls[who] {
 		if s.overlaps(w) {
-			return fmt.Sprintf("n%d paused %v..%v", n, s.from, s.to)
+			return fmt.Sprintf("n%d paused %v..%v", who[0], s.from, s.to)
 		}
 	}
-	for _, c := range t.clocks[n] {
-		if w.from <= c && c <= w.to {
-			return fmt.Sprintf("n%d clock step at %v", n, c)
+	from := w.from
+	if p := t.procs[who]; p != nil {
+		from = max(from, p.start)
+	}
+	for _, c := range t.clocks[who[0]] {
+		if from <= c.at && c.at <= w.to {
+			return fmt.Sprintf("n%d clock step at %v", who[0], c.at)
 		}
 	}
 	return ""
@@ -500,15 +621,24 @@ func (t *trace) stalled(n int, w window) string {
 // fires — so a healthy accuser's probe is an unexplained line in W and
 // keeps the death reported whatever the count says.
 //
-// A line at t_a is explained when the accuser a was paused, clock-stepped or
-// not running, or a cut separated a from x, in [t_a - probe_interval -
-// probe_timeout, t_a] (the failed probe started up to one round plus the ack
-// wait before its line). Without any accuser line nothing is excused: x's
-// refutation missing d is not explained by a fault. Nothing is excused
-// either when memberlist's expected confirmations, SuspicionMult-2, are
-// below 1, or when memberlist clamps them to 0 because the cluster is too
-// small to deliver them (the quote at the check below): the timer then
-// starts at the minimum, not the maximum, and W would be wrong.
+// A line at t_a is explained when the accuser a had an active pause or clock
+// step, or a cut separated a from x, in [t_a - probe_interval - probe_timeout,
+// t_a] (the failed probe started up to one round plus the ack wait before its
+// line). A prior kill of the accuser node never explains a probe by the
+// restarted process (fresh sockets and awareness 0, awareness.go:36), and
+// Leave() keeps probing until Shutdown (LEFT, memberlist.go:639-641,
+// state.go:254-260); a line logged at or after LEFT cannot be gossiped
+// (memberlist.go:744) and is ignored. With confirmations (c > 0), every line
+// in [in.from, f.at] must be explained and at least one must sit at or before
+// f.at - confirmTimeout(c, k, min, max) (suspicion.go:89-95) to explain how
+// the suspicion began. Without any initiating line nothing is excused: x's
+// refutation missing d is not explained by a fault. Nothing is excused either
+// when memberlist's expected confirmations, SuspicionMult-2, are below 1, or
+// when memberlist may have clamped them to 0 because the decider did not yet
+// exist by the initiator deadline or fewer than SuspicionMult servers could
+// still be in its nodeMap when the suspicion was created (state.go:565-585,
+// 1210-1218, util.go:107-126): the timer then starts at the minimum, not the
+// maximum, and W would be wrong.
 //
 // The knobs are the ones the guest prints from the memberlist.Config it
 // built (guest/main.go, CONFIG line), the same source as maxSuspicion.
@@ -521,10 +651,14 @@ func (t *trace) accuserExcuse(f failDecision) string {
 	if err != nil || mult-2 < 1 {
 		return ""
 	}
-	// The same refusal when the cluster is too small for the expected
-	// confirmations: memberlist then expects none, the timer starts at the
-	// minimum, and W would be wrong the same way. Verbatim, memberlist v0.7.0
-	// (adapters/memberlist/go.mod), state.go:1210-1218:
+	maxMult, err := strconv.Atoi(t.cfg["suspicion_max_mult"])
+	if err != nil || maxMult < 1 {
+		return ""
+	}
+	// Refuse when the cluster (CONFIG n= or live/unreaped servers visible to
+	// f.by) is too small for the expected confirmations: memberlist then
+	// clamps k to 0 and starts the timer at min instead of max. Verbatim,
+	// memberlist v0.7.0 (adapters/memberlist/go.mod), state.go:1210-1218:
 	//
 	//	k := m.config.SuspicionMult - 2
 	//
@@ -535,13 +669,8 @@ func (t *trace) accuserExcuse(f failDecision) string {
 	//	if n-2 < k {
 	//		k = 0
 	//	}
-	//
-	// estNumNodes is memberlist's live estimate, which the trace does not
-	// carry; the configured server count (CONFIG n=) bounds it from above, so
-	// a configured n with n-2 < SuspicionMult-2 means the clamp held for the
-	// whole run and nothing is excused (fail closed; a missing or unparsable
-	// n refuses the same way).
-	if n, err := strconv.Atoi(t.cfg["n"]); err != nil || n-2 < mult-2 {
+	n, err := strconv.Atoi(t.cfg["n"])
+	if err != nil || n-2 < mult-2 {
 		return ""
 	}
 	interval, err := t.cfgDur("probe_interval")
@@ -556,12 +685,20 @@ func (t *trace) accuserExcuse(f failDecision) string {
 	if err != nil {
 		return ""
 	}
+	minBase := suspicionTimeout(mult, 1, interval)
+	maxBase := time.Duration(maxMult) * minBase
 	start := f.at - susp
 	in := window{start - susp - 2*interval, start}
+	initTo := start
 	if c > 0 {
 		in.to = f.at
+		initTo = f.at - confirmTimeout(c, mult-2, minBase, maxBase)
+	}
+	if t.maxEstNodes(f.by, n, start, initTo) < mult {
+		return ""
 	}
 	var whys []string
+	hasInit := false
 	for _, g := range t.lines {
 		m := accuseRE.FindStringSubmatch(g.text)
 		if m == nil || g.who[0] >= t.servers || g.at < in.from || g.at > in.to {
@@ -570,27 +707,139 @@ func (t *trace) accuserExcuse(f failDecision) string {
 		if x, _ := strconv.Atoi(m[1]); x != f.whom {
 			continue
 		}
-		why := t.accuserFault(g.who[0], f.whom, g.at, interval+probeTimeout)
+		if ap := t.procs[g.who]; ap != nil && ap.left >= 0 && g.at >= ap.left {
+			continue // shut-down process cannot gossip a suspect message (memberlist.go:744)
+		}
+		why := t.accuserFault(g.who, f.whom, g.at, interval+probeTimeout)
 		if why == "" {
 			return ""
 		}
 		whys = append(whys, why)
+		if g.at <= initTo {
+			hasInit = true
+		}
 	}
-	if len(whys) == 0 {
+	if len(whys) == 0 || !hasInit {
 		return ""
 	}
 	sort.Strings(whys)
 	return fmt.Sprintf("%s (all %d accuser lines about node%d in %v..%v are explained; %d peer confirmations)", whys[0], len(whys), f.whom, in.from, in.to, c)
 }
 
-// accuserFault names the fault of accuser a that explains its failed probe
-// of x, reported at line, or "". The probe began up to lead before line.
-func (t *trace) accuserFault(a, x int, line, lead time.Duration) string {
-	probe := window{max(0, line-lead), line}
-	if !t.running(a, probe) {
-		return fmt.Sprintf("accuser node%d not running when it began probing node%d (suspect line at %v)", a, x, line)
+// monoElapsed is the monotonic duration elapsed on node between virtual
+// instants from and to: (to - from) plus every forward monotonic clock step
+// on node in (from, to] (host/faults.go:128-130).
+func (t *trace) monoElapsed(node int, from, to time.Duration) time.Duration {
+	d := to - from
+	for _, c := range t.clocks[node] {
+		if from < c.at && c.at <= to {
+			d += c.mono
+		}
 	}
-	if why := t.stalled(a, probe); why != "" {
+	return d
+}
+
+// maxEstNodes bounds memberlist's live m.estNumNodes() for process by during
+// the suspicion-creation window [from, to] (for c = 0, from == to == f.at -
+// maxSusp; for c > 0, from = f.at - maxSusp and to = initTo).
+//
+// In memberlist v0.7.0, suspectNode reads m.estNumNodes() when creating a
+// suspicion (state.go:1210-1218, 818-821). Only aliveNode adds an entry to
+// m.nodeMap and increments m.numNodes, and every addition emits NotifyJoin ->
+// "EVENT join nodeJ" (state.go:995-1035, 1133-1146, memberlist.go:465;
+// guest/main.go:202, 205). Only resetNodes decrements m.numNodes, after
+// moveDeadNodes finds a DeadOrLeft entry whose time.Since(StateChange) >
+// GossipToTheDeadTime (30 s on by's monotonic clock: state.go:565-585,
+// util.go:107-126 line 116, config.go:324). StateChange is set on the decider
+// itself in deadNode, which immediately invokes NotifyLeave -> "EVENT leave
+// nodeJ state=dead|left" (state.go:1296-1306; guest/main.go:199, 206).
+//
+// A server j in 0..n-1 is counted iff:
+//  1. j had a non-stayout process starting at or before to that either
+//     overlapped by's lifetime (end >= p.start) or was explicitly added to by
+//     via "EVENT join nodeJ" at or before to (a peer that has not yet marked j
+//     dead can still push-pull j as StateAlive to a newborn decider,
+//     state.go:1314-1323); and
+//  2. by did not log an "EVENT leave nodeJ state=dead|left" (with no later
+//     "EVENT join nodeJ" at or before to) more than gossipToTheDeadTime of
+//     by's monotonic time before evalFrom = max(p.start, from). If by never
+//     logged such a leave, j stays counted (moveDeadNodes skips non-DeadOrLeft
+//     entries, util.go:111, so dropping j without a decider dead-mark would
+//     undercount and cause a false positive).
+func (t *trace) maxEstNodes(by [2]int, n int, from, to time.Duration) int {
+	p := t.procs[by]
+	if p == nil || to < p.start {
+		return 0
+	}
+	evalFrom := max(p.start, from)
+	joined := map[int]bool{}
+	deadAt := map[int]time.Duration{}
+	for _, g := range t.lines {
+		if g.who != by || g.at > to {
+			continue
+		}
+		f := strings.Fields(g.text)
+		switch {
+		case len(f) == 3 && f[0] == "EVENT" && f[1] == "join":
+			if x, ok := nodeID(f[2]); ok && x < n {
+				joined[x] = true
+				delete(deadAt, x)
+			}
+		case len(f) >= 4 && f[0] == "EVENT" && f[1] == "leave" && (f[3] == "state=dead" || f[3] == "state=left"):
+			if _, ok := leaveInc(f); ok {
+				if x, ok := nodeID(f[2]); ok && x < n {
+					deadAt[x] = g.at
+				}
+			}
+		}
+	}
+	present := map[int]bool{}
+	for _, k := range t.order {
+		q := t.procs[k]
+		if q.node >= n || q.stayout {
+			continue
+		}
+		end := q.end
+		if end < 0 {
+			end = math.MaxInt64
+		}
+		if q.left >= 0 {
+			end = min(end, q.left)
+		}
+		if q.start > to || (end < p.start && !joined[q.node]) {
+			continue
+		}
+		if at, dead := deadAt[q.node]; dead && t.monoElapsed(by[0], at, evalFrom) > gossipToTheDeadTime {
+			continue
+		}
+		present[q.node] = true
+	}
+	return len(present)
+}
+
+// confirmTimeout matches memberlist v0.7.0 suspicion.go:89-95
+// (remainingSuspicionTime at elapsed=0): the minimum time a suspicion timer
+// with c confirmations and target k >= 1 must have run.
+func confirmTimeout(c, k int, minSusp, maxSusp time.Duration) time.Duration {
+	if c >= k {
+		return minSusp
+	}
+	frac := math.Log(float64(c)+1.0) / math.Log(float64(k)+1.0)
+	raw := maxSusp.Seconds() - frac*(maxSusp.Seconds()-minSusp.Seconds())
+	timeout := time.Duration(math.Floor(1000.0*raw)) * time.Millisecond
+	if timeout < minSusp {
+		return minSusp
+	}
+	return timeout
+}
+
+// accuserFault names the fault of accuser process who that explains its
+// failed probe of x, reported at line, or "". The probe began up to lead
+// before line.
+func (t *trace) accuserFault(who [2]int, x int, line, lead time.Duration) string {
+	a := who[0]
+	probe := window{max(0, line-lead), line}
+	if why := t.stalledProc(who, probe); why != "" {
 		return fmt.Sprintf("accuser %s before its suspect line about node%d at %v", why, x, line)
 	}
 	for _, c := range t.cuts {
@@ -599,6 +848,12 @@ func (t *trace) accuserFault(a, x int, line, lead time.Duration) string {
 		}
 	}
 	return ""
+}
+
+// suspicionTimeout matches memberlist v0.7.0 util.go:70-75.
+func suspicionTimeout(mult, n int, interval time.Duration) time.Duration {
+	scale := math.Max(1.0, math.Log10(math.Max(1.0, float64(n))))
+	return time.Duration(mult) * time.Duration(scale*1000) * interval / 1000
 }
 
 // suspicionWindow is how far back a fault can explain a death: the longest
@@ -615,6 +870,24 @@ func (t *trace) suspicionWindow() (time.Duration, error) {
 	return susp + 3*interval, err
 }
 
+// minSuspicion is the floor on memberlist's suspicion timer for any
+// estNumNodes() >= 1 (util.go:70-75, suspicion.go:72-76, 93-95).
+func (t *trace) minSuspicion() (time.Duration, error) {
+	interval, err := t.cfgDur("probe_interval")
+	if err != nil {
+		return 0, err
+	}
+	v, ok := t.cfg["suspicion_mult"]
+	if !ok {
+		return 0, fmt.Errorf("CONFIG has no suspicion_mult")
+	}
+	mult, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("CONFIG suspicion_mult=%q: %w", v, err)
+	}
+	return suspicionTimeout(mult, 1, interval), nil
+}
+
 // maxSuspicion is memberlist's longest suspicion timeout (no confirmations).
 func (t *trace) maxSuspicion(interval time.Duration) (time.Duration, error) {
 	var ints [2]int
@@ -628,8 +901,7 @@ func (t *trace) maxSuspicion(interval time.Duration) (time.Duration, error) {
 			return 0, fmt.Errorf("CONFIG %s=%q: %w", k, v, err)
 		}
 	}
-	scale := math.Max(1, math.Log10(float64(max(1, t.servers))))
-	return time.Duration(float64(ints[0]*ints[1]) * scale * float64(interval)), nil
+	return time.Duration(ints[1]) * suspicionTimeout(ints[0], max(1, t.servers), interval), nil
 }
 
 // cfgDur is the duration CONFIG field k.
@@ -651,6 +923,12 @@ func (t *trace) cfgDur(k string) (time.Duration, error) {
 // max-1 (awareness.go:44-76), so 8x is the most a degraded probe interval can
 // grow to.
 const awarenessMaxMultiplier = 8
+
+// gossipToTheDeadTime is memberlist's DefaultLANConfig GossipToTheDeadTime
+// (config.go:324), which the guest leaves at 30 s: resetNodes() reaps dead and
+// left entries once time.Since(StateChange) exceeds this (state.go:570-582,
+// util.go:107-126).
+const gossipToTheDeadTime = 30 * time.Second
 
 // DefaultEvery is the guest's -every flag default (guest/main.go), mirrored
 // here because the guest is a main package this checker cannot import;
@@ -744,15 +1022,12 @@ func Check(tr []byte, cfg Config) *Report {
 			s.Members++
 		}
 	}
-	s.Faults = len(t.cuts) + len(t.unknown)
+	s.Faults = len(t.cuts) + len(t.unknown) + len(t.plannedPauses)
 	for n := range t.clocks {
 		s.Faults += len(t.clocks[n]) // steps, not nodes: two steps on one node are two faults
 	}
 	for n := range t.downs {
 		s.Faults += len(t.downs[n])
-	}
-	for n := range t.stalls {
-		s.Faults += len(t.stalls[n])
 	}
 
 	for _, l := range t.unknown {
@@ -831,16 +1106,18 @@ func Check(tr []byte, cfg Config) *Report {
 
 	// No false death.
 	w, err := t.suspicionWindow()
+	minSusp, minErr := t.minSuspicion()
 	if err != nil {
 		warn("false-death: cannot size the suspicion window: %v", err)
+	} else if minErr != nil {
+		warn("false-death: cannot size the minimum suspicion window: %v", minErr)
 	} else {
 		for _, f := range t.failed {
 			if p := t.procs[f.by]; p != nil && p.left >= 0 && f.at >= p.left {
 				s.AfterLeave++
 				continue
 			}
-			win := window{max(0, f.at-w), f.at}
-			if why := t.excuse(f.by[0], f.whom, win); why != "" {
+			if why := t.excuse(f, w, minSusp); why != "" {
 				s.Excused++
 				continue
 			}
@@ -871,7 +1148,7 @@ func Check(tr []byte, cfg Config) *Report {
 			case isLeave:
 				x, ok := nodeID(f[2])
 				la, isLeaver := leftAt[x]
-				if !ok || !isLeaver || g.at < la {
+				if !ok || !isLeaver {
 					break
 				}
 				// Only the leaver's own dead message makes memberlist set
@@ -880,9 +1157,11 @@ func Check(tr []byte, cfg Config) *Report {
 				// at an older incarnation the leaver's refutation, sent
 				// before its leave, may legitimately undo it even after its
 				// LEAVE start (seed 2795); at the final incarnation or later
-				// it is as final as a left. Either way the observer then
-				// refuses every alive at that incarnation or older
-				// (state.go:1073), and the leaver never sends a newer one.
+				// it is as final as a left — even before LEAVE start, because
+				// memberlist ignores the later leave once already DeadOrLeft
+				// (state.go:1268-1271), refuses every alive at that
+				// incarnation or older (state.go:1073), and the leaver never
+				// sends a newer one.
 				fin, known := finalInc[x]
 				switch {
 				case f[3] == "state=left":
@@ -902,6 +1181,13 @@ func Check(tr []byte, cfg Config) *Report {
 			case len(f) == 3 && f[0] == "EVENT" && f[1] == "join":
 				if x, ok := nodeID(f[2]); ok {
 					if at, seen := gone[x]; seen {
+						// moveDeadNodes (util.go:116) keeps a dead entry while
+						// time.Since(StateChange) <= GossipToTheDeadTime (30 s,
+						// config.go:324) on the observer's monotonic clock.
+						if g.at < leftAt[x] && t.monoElapsed(p.node, at, g.at) > gossipToTheDeadTime {
+							delete(gone, x)
+							break
+						}
 						bad("resurrection: n%d.%d re-admitted node%d at %v (line %d), after it saw node%d leave at %v; node%d left gracefully at %v and never ran memberlist again",
 							p.node, p.inc, x, g.at, g.line, x, at, x, leftAt[x])
 						delete(gone, x)

@@ -16,6 +16,7 @@ import (
 
 	"go.escoza.com/mangosim/diag"
 	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/internal/diskkeep"
 	"go.escoza.com/mangosim/viewer"
 )
 
@@ -26,18 +27,13 @@ import (
 // prints the summary and the verdict line: the exit code.
 func (x *execPlan) report(tests []string, recs [][]execRecord, stdout io.Writer) (int, error) {
 	rep := x.rep
+	if rep.Hint == "" {
+		rep.Hint = execHint(x.imp, x.o, recs)
+	}
 	counts := map[string]int{}
 	for ti, test := range tests {
 		t := rollTest(test, recs[ti])
 		counts[t.Rollup]++
-		if rep.Hint == "" && !hasExecSet(x.imp) {
-			for _, r := range recs[ti] {
-				if r.Class != clsPass && looksLikeNoExec(r.out) {
-					rep.Hint = noExecHint
-					break
-				}
-			}
-		}
 		rep.Tests = append(rep.Tests, t)
 		if x.verbose || t.Rollup != rollStablePass {
 			if i := shownSeed(recs[ti]); i >= 0 {
@@ -161,20 +157,55 @@ func execExit(rep *execReport, o *execOpts) int { return exitOf(exitCounts(rep),
 
 // exitCounts is the input of exitOf for a run: one unsupported for a
 // package with no test run, and per test its roll-up plus seedExitClass of
-// each of its seeds. exitOf reads each count only through > 0, so a test
-// counted twice under one class changes nothing.
+// each of its seeds, each through exitClass with the test's tag. exitOf
+// reads each count only through > 0, so a test counted twice under one
+// class changes nothing.
 func exitCounts(rep *execReport) map[string]int {
 	counts := map[string]int{}
 	if rep.Unsupported != "" {
 		counts[rollUnsupported]++
 	}
 	for _, t := range rep.Tests {
-		counts[t.Rollup]++
+		counts[exitClass(t.Rollup, t.Tag)]++
 		for _, r := range t.Seeds {
-			counts[seedExitClass(r.Class)]++
+			counts[exitClass(seedExitClass(r.Class), t.Tag)]++
 		}
 	}
 	return counts
+}
+
+// exitClass is the class a test's roll-up, or the roll-up class of one of
+// its seeds (seedExitClass), adds to exitCounts when the test's roll-up tag
+// is tag: the fault-fail of a test tagged fault-surfaced (every failing
+// seed of it a fault-fail whose own check reported the injected error) is
+// counted as tagFaultSurfaced, the class MANGOSIM_FAULT_SURFACED_OK excuses,
+// and every other class as itself. A tag is set only on a fault-fail roll-up
+// with no fail and no untagged fault-fail seed, so the excuse never reaches
+// those; the test's other seeds keep their own classes and excuses.
+func exitClass(class, tag string) string {
+	if class == rollFaultFail && tag == tagFaultSurfaced {
+		return tagFaultSurfaced
+	}
+	return class
+}
+
+// surfacedOnly reports whether test t failed only on injected errors its
+// own check reported: it is tagged fault-surfaced and every seed of it
+// passed or is a fault-fail. Such a test is named in the summary's one
+// fault-surfaced line and in no row of its own. A tagged test with a
+// timeout, watchdog, inconclusive, unsupported or internal seed, or one of
+// an unknown class, is not: it did not fail only on an injected error, so
+// its row stays with the others.
+func surfacedOnly(t *execTest) bool {
+	if t.Tag != tagFaultSurfaced {
+		return false
+	}
+	for _, r := range t.Seeds {
+		if r.Class != clsPass && r.Class != clsFaultFail {
+			return false
+		}
+	}
+	return true
 }
 
 // seedExitClass is the class one seed adds to exitCounts beside its test's
@@ -203,26 +234,28 @@ func seedExitClass(class string) string {
 }
 
 // exitOf is the honest exit code over class counts: nothing but stable-pass
-// is ever 0, except that MANGOSIM_FLAKY_OK, MANGOSIM_INCONCLUSIVE_OK and
-// MANGOSIM_UNSUPPORTED_OK excuse their own class. Unsupported and
-// inconclusive could not be evaluated, so both are exit 3. A watchdog hung
-// in a busy loop, which no excuse covers either. An internal error (a
-// failure of mangosim, not of the test) is exit 2 ahead of everything,
-// since no excuse covers it.
+// is ever 0, except that each excuse of execExcuses (MANGOSIM_FLAKY_OK,
+// MANGOSIM_INCONCLUSIVE_OK, MANGOSIM_UNSUPPORTED_OK,
+// MANGOSIM_FAULT_SURFACED_OK) excuses its own class. Unsupported and
+// inconclusive could not be evaluated, so both are exit 3.
+// A watchdog hung in a busy loop, which no excuse covers either. An internal
+// error (a failure of mangosim, not of the test) is exit 2 ahead of
+// everything, since no excuse covers it. Of the unexcused classes the least
+// code wins, whatever the table's order: 1 before 3.
 func exitOf(counts map[string]int, o *execOpts) int {
 	if counts[rollInternal] > 0 {
 		return 2 // a failure of mangosim itself: no excuse applies
 	}
-	if counts[rollStableFail]+counts[rollFaultFail]+counts[rollTimeout]+counts[rollWatchdog] > 0 || (counts[rollFlaky] > 0 && !o.flakyOK) {
+	if counts[rollStableFail]+counts[rollFaultFail]+counts[rollTimeout]+counts[rollWatchdog] > 0 {
 		return 1
 	}
-	if counts[rollInconclusive] > 0 && !o.incOK {
-		return 3
+	code := 0
+	for _, e := range execExcuses {
+		if counts[e.cls] > 0 && !o.excused[e.cls] && (code == 0 || e.code < code) {
+			code = e.code
+		}
 	}
-	if counts[rollUnsupported] > 0 && !o.unsOK {
-		return 3
-	}
-	return 0
+	return code
 }
 
 // noVerdictLine is the verdict line of an exit-3 run: no test failed, and
@@ -239,7 +272,7 @@ func exitOf(counts map[string]int, o *execOpts) int {
 func noVerdictLine(rep *execReport, o *execOpts) string {
 	var uns, inc, skip int
 	first := ""
-	if rep.Unsupported != "" && !o.unsOK {
+	if rep.Unsupported != "" && !o.excused[rollUnsupported] {
 		uns, first = 1, "no test run: "+rep.Unsupported
 	}
 	// onlySkips: every test that is not a stable pass skipped, excused or
@@ -304,18 +337,18 @@ const termSkipped = "skipped"
 // unsupported one rolls up inconclusive, and the line must still name the
 // call rather than call the test a skip.
 func noVerdictKind(t execTest, o *execOpts) (kind, call string) {
-	if t.Rollup == rollUnsupported && !o.unsOK {
+	if t.Rollup == rollUnsupported && !o.excused[rollUnsupported] {
 		return rollUnsupported, t.Reason
 	}
 	inc := t.Rollup == rollInconclusive
 	for _, r := range t.Seeds {
-		if r.Class == clsUnsupported && !o.unsOK {
+		if r.Class == clsUnsupported && !o.excused[rollUnsupported] {
 			return rollUnsupported, r.Reason
 		}
 		inc = inc || seedExitClass(r.Class) == rollInconclusive
 	}
 	switch {
-	case !inc || o.incOK:
+	case !inc || o.excused[rollInconclusive]:
 		return "", ""
 	case skippedTest(t):
 		return termSkipped, ""
@@ -513,6 +546,15 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 	if o.arm != nil {
 		plan = opPlan(o, test, seed, r)
 	}
+	// The plan file: the header's plan, or under no fault profile the
+	// crash-points the helper injected (the run had no arm, so the header
+	// keeps no plan: a replay re-runs the seed without one, which adds no
+	// "faults armed" line, and meets the same point). Under MANGOSIM_PLAN it
+	// replays with that point and no other.
+	filePlan := plan
+	if filePlan == nil && len(r.OpFaults) > 0 {
+		filePlan = opPlan(o, test, seed, r)
+	}
 	h := host.Header{GuestSHA256: rep.GuestSHA256, Host: host.HostVersion(), Go: goVersion(), Seed: seed, Args: guestArgs, Streams: host.StreamLayout,
 		Target: "exec:" + displayName(test), Replay: "mangosim replay " + shellQuote(p), Env: env, Plan: plan,
 		Exec: map[string]string{"wasm": wasmCopy, "dir": rep.Dir, "mount_sha256": rep.MountSHA256, "zoneinfo_src": rep.zoneSrc, "zoneinfo_guest": rep.zoneGuest, "zoneinfo_sha256": rep.ZoneinfoSHA, "virtual_limit": o.vlimit.String(),
@@ -555,18 +597,24 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 	if o.clockPhase != host.ClockPhaseNone {
 		h.Exec["clock_phase"] = o.clockPhase.String() // only when on, so older headers stay as they were
 	}
+	if !o.epoch.IsZero() {
+		h.Exec["clock_epoch"] = o.epoch.Format(clockEpochForm) // only when set, so older headers stay as they were; the one form the header reader takes back
+	}
 	if o.spinYield > 0 {
 		h.Exec["spinyield"] = o.spinYield.String()
 	}
 	if o.sched != "" && o.sched != host.SchedRandom {
 		h.Exec["sched"] = o.sched // only when not the default, so older headers stay as they were
 	}
+	if m := execCrashMode(o); m != host.CrashSeeded {
+		h.Exec["crash"] = m.String() // only when not the default (headerCrashMode), so older headers stay as they were
+	}
 	if err := os.WriteFile(p, h.Marshal(r.Trace), 0o644); err != nil {
 		return err
 	}
 	rec.Trace, rec.Replay = p, h.Replay
-	if plan != nil {
-		f, err := writePlanFile(d, plan)
+	if filePlan != nil {
+		f, err := writePlanFile(d, filePlan)
 		if err != nil {
 			return err
 		}
@@ -611,6 +659,7 @@ var execReplayKnobs = []struct {
 	{"watchdog", "MANGOSIM_WATCHDOG"},
 	{"clock_charge", "MANGOSIM_CLOCK_CHARGE"},
 	{"clock_phase", "MANGOSIM_CLOCK_PHASE"},
+	{"clock_epoch", "MANGOSIM_CLOCK_EPOCH"},
 	{"read_lat", "MANGOSIM_READ_LAT"},
 	{"write_lat", "MANGOSIM_WRITE_LAT"},
 	{"op_lat", "MANGOSIM_OP_LAT"},
@@ -641,6 +690,11 @@ func replayEnvPrefix(h host.Header) string {
 	for _, k := range execReplayKnobs {
 		if v := h.Exec[k.key]; v != "" {
 			b.WriteString(" " + k.env + "=" + shellQuote(strings.ReplaceAll(v, "µs", "us")))
+		}
+	}
+	for _, kv := range h.Env {
+		if k, v, _ := strings.Cut(kv, "="); slices.Contains(execGuestEnv, k) {
+			b.WriteString(" " + k + "=" + shellQuote(v))
 		}
 	}
 	return b.String()
@@ -680,13 +734,13 @@ func goVersion() string { return runtime.Version() }
 // differs, there is no trace to compare (the replay hit the wall timeout), or
 // an identical trace reproduces an unsupported or inconclusive run (not a
 // failure; see replayExecExit).
-func replayExec(file string, h host.Header, body []byte, wasmPath string, stdout, stderr io.Writer) int {
-	return replayExecWith(h, body, func() (runOnce, error) {
+func replayExec(file string, h host.Header, body []byte, wasmPath string, keep *diskkeep.Request, stdout, stderr io.Writer) int {
+	return replayExecKept(h, body, keep, func(kr *keepRun) (runOnce, error) {
 		x, err := loadExecRun(file, h, wasmPath, stderr)
 		if err != nil {
 			return nil, err
 		}
-		return x.run, nil
+		return kr.attach(x, h, body)
 	}, stdout, stderr)
 }
 
@@ -792,12 +846,20 @@ func writeExecReport(out string, rep *execReport) error {
 		fmt.Fprintf(&md, "unsupported(%s): no test run\n", rep.Unsupported)
 	}
 	fmt.Fprintf(&md, "| test | class | failing seeds | reason | replay |\n|---|---|---|---|---|\n")
+	var surfaced []execTest
 	for _, t := range rep.Tests {
+		if surfacedOnly(&t) {
+			surfaced = append(surfaced, t)
+			continue
+		}
 		cls := t.Rollup
 		if t.Tag != "" {
 			cls += " (" + t.Tag + ")"
 		}
 		fmt.Fprintf(&md, "| %s | %s | %s | %s | %s |\n", t.Name, cls, seedList(t.Failing), strings.ReplaceAll(t.Reason, "|", "\\|"), t.Replay)
+	}
+	if len(surfaced) > 0 {
+		fmt.Fprintf(&md, "\n%s: %s\n", surfacedHead(len(surfaced), surfacedKinds(surfaced)), surfacedNames(surfaced))
 	}
 	if err := os.WriteFile(filepath.Join(out, "report.md"), []byte(md.String()), 0o644); err != nil {
 		return fmt.Errorf("report: %w", err)
@@ -822,11 +884,21 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 	for _, c := range rep.Counts {
 		cs = append(cs, fmt.Sprintf("%v %v", c[1], c[0]))
 	}
-	fmt.Fprintf(w, "mangosim exec: %s: %d tests x seeds %s (faults %s): %s\n", rep.Package, len(rep.Tests), rep.Seeds, rep.Faults, strings.Join(cs, ", "))
+	crashed := false
+	for _, t := range rep.Tests {
+		for _, r := range t.Seeds {
+			crashed = crashed || r.crash != ""
+		}
+	}
+	faults := rep.Faults
+	if crashed {
+		faults += " + crash helper"
+	}
+	fmt.Fprintf(w, "mangosim exec: %s: %d tests x seeds %s (faults %s): %s\n", rep.Package, len(rep.Tests), rep.Seeds, faults, strings.Join(cs, ", "))
 	if rep.Hint != "" {
 		fmt.Fprintf(w, "mangosim exec: hint: %s\n", rep.Hint)
 	}
-	if o.arm != nil {
+	if o.arm != nil || crashed {
 		none := 0
 		for _, t := range rep.Tests {
 			n := 0
@@ -839,9 +911,16 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 		}
 		fmt.Fprintf(w, "mangosim exec: faults: %d of %d tests had no fault injected at any seed (their passes say nothing about faults)\n", none, len(rep.Tests))
 	}
+	var surfaced []execTest
 	for _, t := range rep.Tests {
 		// A stable pass that read an emulated table gets a row too: only
-		// under a row can its note be printed.
+		// under a row can its note be printed. A test that failed only on
+		// an injected error its own check reported gets no row: one line
+		// names all of them, after the rows (printSurfaced).
+		if surfacedOnly(&t) {
+			surfaced = append(surfaced, t)
+			continue
+		}
 		if t.Rollup == rollStablePass && len(t.Emulated) == 0 {
 			continue
 		}
@@ -865,13 +944,24 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 		}
 		for _, r := range t.Seeds {
 			if r.Class == clsFaultFail {
-				fmt.Fprintf(w, "mangosim exec:     seed %d fault plan %s (%s)\n", r.Seed, r.FaultPlan, r.FaultKinds)
+				kinds := r.FaultKinds
+				if r.crash != "" {
+					kinds += "; " + host.FCrashPoint + ": " + r.crash
+				}
+				fmt.Fprintf(w, "mangosim exec:     seed %d fault plan %s (%s)\n", r.Seed, shellQuote(r.FaultPlan), kinds)
 				fmt.Fprintf(w, "mangosim exec:     plan replay: %s\n", r.PlanReplay)
-				fmt.Fprintf(w, "mangosim exec:     shrink: mangosim shrink -exec %s\n", shellQuote(r.Trace))
+				if o.arm != nil || r.FaultsInjected > 1 {
+					// Without a profile the trace holds no plan (writeExecTrace);
+					// a one-point plan is already shrunk, while a multi-point
+					// plan (e.g. several CrashRecover scopes) can be shrunk.
+					fmt.Fprintf(w, "mangosim exec:     shrink: mangosim shrink -exec %s\n", shellQuote(r.Trace))
+				}
 				break
 			}
 		}
 	}
+	printUnreached(w, rep)
+	printSurfaced(w, surfaced, filepath.Join(o.out, "report.md"))
 	var uns []string
 	for _, t := range rep.Tests {
 		if t.Rollup == rollUnsupported {
@@ -879,7 +969,89 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 		}
 	}
 	printUnsupported(w, uns)
-	fmt.Fprintf(w, "mangosim exec: report %s\n", filepath.Join(o.out, "report.md"))
+	fmt.Fprintf(w, "mangosim exec: report %s\n", shellQuote(filepath.Join(o.out, "report.md")))
+}
+
+// printUnreached prints, for each run under MANGOSIM_PLAN that never reached
+// a crash-point of its plan (unreachedPoints), one line per event after the
+// rows, whether or not the test has a row: a run that passed only because
+// its crash never happened is stable-pass and has none. The line changes no
+// verdict; the test's class is the run's.
+func printUnreached(w io.Writer, rep *execReport) {
+	for _, t := range rep.Tests {
+		for _, r := range t.Seeds {
+			for _, u := range r.unreached {
+				fmt.Fprintf(w, "mangosim exec:   %s seed %d: %s not reached: the plan no longer matches this test\n", t.Name, r.Seed, u)
+			}
+		}
+	}
+}
+
+// surfacedHead is what the summary says of n tests that failed only on an
+// injected error their own check reported (surfacedOnly), then the kinds
+// injected across their failing seeds: the head of report.md's line and of
+// the terminal's.
+func surfacedHead(n int, kinds []string) string {
+	s := fmt.Sprintf("%s: %d tests failed only on an injected error their own check reported", tagFaultSurfaced, n)
+	if len(kinds) > 0 {
+		s += " (" + strings.Join(kinds, ", ") + ")"
+	}
+	return s
+}
+
+// surfacedKinds is the kinds of fault injected across the failing seeds of
+// the surfaced tests, each once and sorted.
+func surfacedKinds(tests []execTest) []string {
+	var kinds []string
+	for _, t := range tests {
+		for _, r := range t.Seeds {
+			if r.Class == clsFaultFail {
+				for _, k := range faultKindNames(r.FaultKinds) {
+					if !slices.Contains(kinds, k) {
+						kinds = append(kinds, k)
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(kinds)
+	return kinds
+}
+
+// faultKindNames are the kinds of faultSummary's "<count> <kind>, ..." list,
+// in its order.
+func faultKindNames(summary string) []string {
+	if summary == "" {
+		return nil
+	}
+	var kinds []string
+	for _, entry := range strings.Split(summary, ", ") {
+		_, kind, _ := strings.Cut(entry, " ")
+		kinds = append(kinds, kind)
+	}
+	return kinds
+}
+
+// surfacedNames is report.md's list of the surfaced tests: each with its
+// failing seeds in the summary rows' bracket form.
+func surfacedNames(tests []execTest) string {
+	var names []string
+	for _, t := range tests {
+		names = append(names, fmt.Sprintf("%s [%s]", t.Name, seedList(t.Failing)))
+	}
+	return strings.Join(names, ", ")
+}
+
+// printSurfaced prints the one line that replaces the rows of the tests
+// that failed only on an injected error their own check reported
+// (surfacedOnly): how many, the kinds injected, and the report that lists
+// them, quoted as one shell word like every path a summary hint prints
+// (shellQuote). Nothing when there are none.
+func printSurfaced(w io.Writer, tests []execTest, report string) {
+	if len(tests) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "mangosim exec:   %s; list: %s\n", surfacedHead(len(tests), surfacedKinds(tests)), shellQuote(report))
 }
 
 // printUnsupported always prints the count of unsupported tests and their

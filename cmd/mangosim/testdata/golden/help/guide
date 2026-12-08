@@ -109,11 +109,11 @@ Usage of guide:
   -synreturn
     	handshakes need the return path: a SYN whose SYN-ACK (or a closed port's RST) would cross a cut is lost and retried on Linux's SYN schedule, so a one-way cut delays the connect to the first retransmit after the heal (off by default: only the SYN's own direction is checked)
   -target string
-    	target to run: memberlist, nsq, pebble, raft (default "raft")
+    	target to run: badger, memberlist, nsq, pebble, raft, rosedb (default "raft")
   -torn
     	torn writes on power loss (default true)
   -tornprofile value
-    	torn-crash rule (needs -torn): posix (every dirty sector and the size on their own coins; lost sectors read as zeros), ordered (ext4 data=ordered, XFS, btrfs: appends persist as an in-order prefix, a replacing rename carries its data), writeback (ext4 data=writeback: posix, lost appended sectors hold garbage) (default posix)
+    	torn-crash rule (needs -torn): posix (every dirty sector and the size on their own coins; lost sectors read as zeros), ordered (ext4 data=ordered, XFS, btrfs: appends persist as an in-order prefix, a replacing rename carries its data, an overwrite tears per 4 KiB page under -fs ext4 and -fs xfs, per sector under -fs posix), writeback (ext4 data=writeback: posix, lost appended sectors hold garbage), ordered512 (ordered on a disk whose 512-byte sectors are atomic but not its 4 KiB pages: an overwrite tears per sector) (default posix)
   -warmup int
     	fresh runs before the first mutant (0 = -batch)
   -wasm string

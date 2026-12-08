@@ -239,7 +239,7 @@ func TestExecReplayCrossCheckout(t *testing.T) {
 		t.Helper()
 		t.Chdir(cwd)
 		var so, se bytes.Buffer
-		code := replayExec(trace, h, body, "", &so, &se)
+		code := replayExec(trace, h, body, "", nil, &so, &se)
 		return code, so.String() + se.String()
 	}
 	t.Run("checkout B", func(t *testing.T) {
@@ -303,7 +303,7 @@ func TestExecReplayRecordedStillWorks(t *testing.T) {
 		t.Helper()
 		t.Chdir(cwd)
 		var so, se bytes.Buffer
-		code := replayExec(trace, hdr, body, "", &so, &se)
+		code := replayExec(trace, hdr, body, "", nil, &so, &se)
 		return code, so.String() + se.String()
 	}
 	t.Run("modified B, A intact", func(t *testing.T) {

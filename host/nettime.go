@@ -203,6 +203,10 @@ func (s *Sim) silentClose(ep *endpoint) {
 	if p == nil || p.closed || p.reset || p.owner.state == stDead {
 		return // the peer is gone too (power-loss-all): nobody to time out
 	}
+	if p.prober {
+		p.closed = true
+		return
+	}
 	if s.cfg.Net.KeepAlive < 0 {
 		return
 	}
@@ -242,13 +246,14 @@ func (s *Sim) silentDeliver(from, to *endpoint) bool {
 	return true
 }
 
-// armRetrans starts ep's retransmit chain unless one runs: the give-up
+// armRetrans starts ep's retransmit chain unless one runs or ep is already
+// inactive (timed out, closed, reset, or its owner is dead): the give-up
 // deadline (ep.pending) is tcpRetransTimeout after the first segment that
 // reached the dead host; later segments queue behind it and do not move it.
 // The sim has no ACKs and a powered-off host never answers, so nothing
 // clears pending: the chain ends in an RST (restart) or the give-up.
 func (s *Sim) armRetrans(ep *endpoint) {
-	if ep.pending != 0 || ep.timedOut {
+	if ep.pending != 0 || ep.timedOut || ep.closed || ep.reset || ep.owner.state == stDead {
 		return
 	}
 	ep.pending = s.now + int64(tcpRetransTimeout)
@@ -375,6 +380,10 @@ func (s *Sim) retrySYN(e *event) {
 	if e.idx+1 < synTries {
 		r := *e
 		r.idx++
+		// This chain stops by its own rule at the send (closed, reset or
+		// dead client, synLost): the retry is not the dropped send's
+		// retransmit, which a power loss cancels (dropPendingRetransmits).
+		r.dropped = false
 		s.push(at, &r)
 		return
 	}

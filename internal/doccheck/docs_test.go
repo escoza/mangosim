@@ -110,7 +110,7 @@ var docAllowList = []Rule{
 		"needs the tutorial module, which the page shows as file contents, not commands"},
 	{"docs/writing-tests.md", "mangosim test . -run 'TestReplicated$/fixed' -seeds 1:100     # only the fixed variant",
 		"needs the tutorial module, which the page shows as file contents, not commands"},
-	{"docs/writing-tests.md", `grep -n "c1-pay-2" mangosim-out/httpretry-buggy/fail/4/trace.txt`,
+	{"docs/writing-tests.md", `grep -n "c2-pay-1" mangosim-out/httpretry-buggy/fail/4/trace.txt`,
 		"reads the output of the quickstart's demo-bug run, which exits 1 by design and is not run"},
 }
 

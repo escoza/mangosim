@@ -1,7 +1,7 @@
 # accuser-seed8504-faults4.txt.gz verdict=clean
 ops=41 joins=7/98 events=34 members=492 failed=2 excused=2 afterleave=0 faults=4 leavers=1 live=4 heal=11.4878037s settle=38s end=1m0s: ok
 # accuser-seed9747-faults4.txt.gz verdict=clean
-ops=38 joins=6/105 events=32 members=487 failed=1 excused=1 afterleave=0 faults=4 leavers=1 live=4 heal=13.218552698s settle=38s end=1m0s: ok
+ops=38 joins=6/105 events=32 members=487 failed=1 excused=1 afterleave=0 faults=4 leavers=1 live=4 heal=12.502758175s settle=38s end=1m0s: ok
 # afterleave-seed28-faults4.txt.gz verdict=clean
 ops=44 joins=8/110 events=36 members=485 failed=1 excused=0 afterleave=1 faults=4 leavers=1 live=4 heal=10.472393556s settle=38s end=1m0s: ok
 # clean-seed1-faults0.txt.gz verdict=clean

@@ -122,6 +122,9 @@ type KitReport struct {
 	// the zero value and every trace with no dump-failed ack, keeps the
 	// dump-failed and no-acked-put violations.
 	serversDown bool
+	// unreadable: the "store unreadable" lines of the run (storeUnreadable),
+	// printed only right after the dump-failed ack-without-effect violation.
+	unreadable []Violation
 }
 
 var evRE = regexp.MustCompile(`^(\d+)\.(\d{9})\s+n(\d+)\.(\d+)\s+\| EV\s+(\S+)(.*)$`)
@@ -223,6 +226,7 @@ func CheckKit(trace []byte, cfg KitConfig) *KitReport {
 	r.lastInc = lastIncarnations(trace)
 	r.backed = restartBacked(trace)
 	r.serversDown = dumpExcuseBlocker(trace, evs) == ""
+	r.unreadable = storeUnreadable(trace, evs)
 	for _, rule := range kitRules {
 		v, w := rule.Check(evs, cfg, r)
 		r.Violations = append(r.Violations, v...)
@@ -284,7 +288,7 @@ func AtMostOnce(evs []KitEvent) (violations []Violation, warnings []string) {
 			for _, e := range es {
 				at = append(at, fmt.Sprintf("%s@%s", e.Who(), hms(e.At)))
 			}
-			violations = append(violations, Violationsf("at-most-once: effect %s applied %d times (%s)", k, len(es), strings.Join(at, ", ")))
+			violations = append(violations, violationAt(noTime, "at-most-once: effect %s applied %d times (%s)", k, len(es), strings.Join(at, ", ")))
 		}
 	}
 	return violations, warnings
@@ -308,12 +312,16 @@ func AtMostOnce(evs []KitEvent) (violations []Violation, warnings []string) {
 // was acked (dumpNeverRanUnacked) and every exit of a status other than 0 and
 // 137 is backed (unbackedExit): its "dump-failed" and "no-acked-put" are one
 // inconclusive warning. AckHasEffect has no trace to show the exits, so it
-// never gives that warning. CheckKit also
+// never gives that warning. CheckKit also prints, right after a "dump-failed"
+// ack-without-effect violation and only there, one "store unreadable"
+// violation per server whose state at the ack is a failed open of its store
+// with the store's own error (storeUnreadable; AckHasEffect has no trace and
+// never prints it). CheckKit also
 // requires the trace to back the restart-failed ack (restartBacked); an
 // unbacked one is an ordinary unmatched ack, a violation even next to a backed
 // ack of the same id (before or after it), and excuses nothing.
 func AckHasEffect(evs []KitEvent) (violations []Violation, warnings []string) {
-	return ackHasEffect(evs, nil, nil, false)
+	return ackHasEffect(evs, nil, nil, false, nil)
 }
 
 // ackHasEffect is AckHasEffect given the highest incarnation per node on any
@@ -321,8 +329,10 @@ func AckHasEffect(evs []KitEvent) (violations []Violation, warnings []string) {
 // (CheckKit passes both; nil means only the events tell and every restart-failed
 // ack is trusted), and whether the trace shows every server down when the
 // dump failed (serversDown: dumpExcuseBlocker is ""; false keeps the
-// dump-failed and no-acked-put violations).
-func ackHasEffect(evs []KitEvent, last map[int]int, backed map[string]string, serversDown bool) (violations []Violation, warnings []string) {
+// dump-failed and no-acked-put violations), and the run's "store unreadable"
+// lines (storeUnreadable), printed right after the dump-failed
+// ack-without-effect violation and only with it.
+func ackHasEffect(evs []KitEvent, last map[int]int, backed map[string]string, serversDown bool, unreadable []Violation) (violations []Violation, warnings []string) {
 	effect := map[reqKey]bool{}
 	for _, e := range evs {
 		if e.Kind == "effect" && e.Get("id") != "" {
@@ -361,8 +371,8 @@ func ackHasEffect(evs []KitEvent, last map[int]int, backed map[string]string, se
 	// run with any restart-failed ack (backed or not, last incarnation or not)
 	// keeps that rule's verdict, and so does a run whose trace does not show
 	// every server down (serversDown false: an exit it does not back, or a
-	// server whose last incarnation did not end backed or host-killed before
-	// the dump-failed ack): that server stopped or hung on its own, and its
+	// server not stopped backed or host-killed at the dump-failed ack's
+	// instant, serverNotDown): that server stopped or hung on its own, and its
 	// failed dump is the verdict.
 	dumpAt, unacked := dumpNeverRanUnacked(evs)
 	unacked = unacked && len(restartFailedAcks(evs)) == 0 && serversDown
@@ -395,7 +405,10 @@ func ackHasEffect(evs []KitEvent, last map[int]int, backed map[string]string, se
 		}
 		if k := idKey(e); !effect[k] && !violated[k] {
 			violated[k] = true
-			violations = append(violations, Violationsf("ack-without-effect: %s acknowledged by %s@%s but no effect was ever recorded", k, e.Who(), hms(e.At)))
+			violations = append(violations, violationAt(e.At, "ack-without-effect: %s acknowledged by %s@%s but no effect was ever recorded", k, e.Who(), hms(e.At)))
+			if e.Get("scope") == HarnessScope && e.Get("id") == dumpFailedID {
+				violations = append(violations, unreadable...)
+			}
 		}
 	}
 	return violations, warnings
@@ -496,7 +509,7 @@ func LeaseExclusivity(evs []KitEvent) (violations []Violation, warnings []string
 				}
 				reported[pair] = true
 				lo, hi := max(a.start, b.start), min(a.end, b.end)
-				violations = append(violations, Violationsf("lease exclusivity: lease %q held by %s (%s, from %s until %s) and by %s (%s, from %s until %s): overlap [%s, %s)",
+				violations = append(violations, violationAt(lo, "lease exclusivity: lease %q held by %s (%s, from %s until %s) and by %s (%s, from %s until %s): overlap [%s, %s)",
 					lease, a.holder, a.who, hms(a.start), until(a.end), b.holder, b.who, hms(b.start), until(b.end), hms(lo), until(hi)))
 			}
 		}
@@ -554,7 +567,7 @@ func Fencing(evs []KitEvent) (violations []Violation, warnings []string) {
 				holder = fmt.Sprintf("n%d", e.Node)
 			}
 			if p, ok := last[lease]; ok && (tok < p.token || (tok == p.token && holder != p.holder)) {
-				violations = append(violations, Violationsf("fencing: lease %q granted token %d to %s (%s@%s) after token %d to %s: tokens must increase across holders",
+				violations = append(violations, violationAt(noTime, "fencing: lease %q granted token %d to %s (%s@%s) after token %d to %s: tokens must increase across holders",
 					lease, tok, holder, e.Who(), hms(e.At), p.token, p.holder))
 			}
 			if p, ok := last[lease]; !ok || tok >= p.token {
@@ -575,7 +588,7 @@ func Fencing(evs []KitEvent) (violations []Violation, warnings []string) {
 				continue
 			}
 			if p, ok := top[res]; ok && tok < p.token {
-				violations = append(violations, Violationsf("fencing: resource %q accepted stale token %d (%s@%s) after token %d (%s@%s)",
+				violations = append(violations, violationAt(noTime, "fencing: resource %q accepted stale token %d (%s@%s) after token %d (%s@%s)",
 					res, tok, e.Who(), hms(e.At), p.token, p.who, hms(p.at)))
 			}
 			if p, ok := top[res]; !ok || tok > p.token {
@@ -640,11 +653,11 @@ func Convergence(evs []KitEvent, cfg ConvergeConfig) (violations []Violation, wa
 		}
 	}
 	if cfg.Replicas > 0 && len(replicas) < cfg.Replicas {
-		violations = append(violations, Violationsf("convergence: only %d of %d replicas reported state at or after %s", len(replicas), cfg.Replicas, hms(cfg.After)))
+		violations = append(violations, violationAt(noTime, "convergence: only %d of %d replicas reported state at or after %s", len(replicas), cfg.Replicas, hms(cfg.After)))
 	}
 	for _, r := range cfg.Only {
 		if !replicas[r] {
-			violations = append(violations, Violationsf("convergence: replica %s reported no state at or after %s", r, hms(cfg.After)))
+			violations = append(violations, violationAt(noTime, "convergence: replica %s reported no state at or after %s", r, hms(cfg.After)))
 		}
 	}
 	sorted := func(m map[string]bool) []string {
@@ -664,7 +677,7 @@ func Convergence(evs []KitEvent, cfg ConvergeConfig) (violations []Violation, wa
 			parts = append(parts, fmt.Sprintf("%s=%q", r, v))
 		}
 		if len(distinct) > 1 {
-			violations = append(violations, Violationsf("convergence: replicas disagree on %s after %s: %s", what, hms(cfg.After), strings.Join(parts, " ")))
+			violations = append(violations, violationAt(noTime, "convergence: replicas disagree on %s after %s: %s", what, hms(cfg.After), strings.Join(parts, " ")))
 		}
 	}
 	var drs, krs []string
@@ -704,7 +717,7 @@ func Progress(evs []KitEvent, cfg ProgressConfig) (violations []Violation, warni
 		}
 	}
 	if n < min {
-		violations = append(violations, Violationsf("liveness: no progress: %d %q events at or after %s, want at least %d", n, kind, hms(cfg.After), min))
+		violations = append(violations, violationAt(noTime, "liveness: no progress: %d %q events at or after %s, want at least %d", n, kind, hms(cfg.After), min))
 	}
 	return violations, nil
 }
@@ -812,7 +825,7 @@ func kvLinearizable(evs []KitEvent, timeout time.Duration) (violations []Violati
 		// The key list names the failing keys (sorted, first 5) so triage
 		// need not scan the history by hand; the form matches the Unknown
 		// warning below.
-		violations = append(violations, Violationsf("kv linearizability: history of %d ops is not linearizable on %d/%d keys (%s)",
+		violations = append(violations, violationAt(noTime, "kv linearizability: history of %d ops is not linearizable on %d/%d keys (%s)",
 			len(hist), len(lin.Illegal), lin.Keys, strings.Join(first(lin.Illegal, 5), " ")))
 	}
 	if len(lin.Unknown) > 0 {

@@ -10,6 +10,7 @@ var exempt = map[string]string{
 	"cfg.Arm":             "exempt until a row plants a bug only an armed fault window finds",
 	"cfg.ClockCharge":     "T-clockcharge: a realism knob, not a fault; no planted bug class",
 	"cfg.ClockPhase":      "T-clockphase: a realism knob, not a fault; no planted bug class",
+	"cfg.Epoch":           "T-clockepoch: a realism knob, not a fault; no planted bug class",
 	"cfg.SpinYield":       "T-spinyield: a realism knob, not a fault",
 	"disk.AtomicTruncate": "parameter of a torn crash (D-torn), not a feature",
 	"disk.FsyncLat":       "parameter of D-slowdisk, not a feature",

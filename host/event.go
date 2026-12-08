@@ -35,24 +35,25 @@ const (
 )
 
 type event struct {
-	at    int64     // virtual ns the event fires at (heap order with seq)
-	seq   uint64    // monotonic tie-break within one at, drawn by push (repush keeps the original)
-	cat   Cat       // CatEvFault or CatEvNet, set by push
-	kind  evKind    // what fire does
-	a, b  *endpoint // evSYN: client, server; evDeliver/evFIN/evRST: from, to (evRST a = nil: a local reset, no segment); evReset: both, local to each end
-	l     *listener // evSYN: the listener seen at dial time (may be nil)
-	buf   []byte    // segment payload (evDeliver) or framed datagram (evUDP); nil for the signals
-	h     uint32    // fnv of the payload (evUDP: without the 6-byte header in buf), for the trace lines
-	addr  string    // evSYN: the dial target, evUDP: the destination key; the listener/socket map key looked up on arrival
-	cid   int       // per kind: evSYN the connection id, evUDP the destination node, evTimer the tick (1 = the first)
-	idx   int       // node (kill, restart) or index into Config.Pauses / ClockSteps / Sim.parts; evSYN: the SYN send (D11, 0 = the first)
-	power bool      // evKill only: a power loss (kill), not just a process kill
-	held  uint8     // times heldAtArrival re-queued it across a cut; dropped at maxHeld
-	retx  bool      // evDeliver: PartitionDrops' resend of a dropped segment (partDrop); due at its sender's retxAt
+	at      int64     // virtual ns the event fires at (heap order with seq)
+	seq     uint64    // monotonic tie-break within one at, drawn by push (repush keeps the original)
+	cat     Cat       // CatEvFault or CatEvNet, set by push
+	kind    evKind    // what fire does
+	a, b    *endpoint // evSYN: client, server; evDeliver/evFIN/evRST: from, to (evRST a = nil: a local reset, no segment); evReset: both, local to each end
+	l       *listener // evSYN: the listener seen at dial time (may be nil)
+	buf     []byte    // segment payload (evDeliver) or framed datagram (evUDP); nil for the signals
+	h       uint32    // fnv of the payload (evUDP: without the 6-byte header in buf), for the trace lines
+	addr    string    // evSYN: the dial target, evUDP: the destination key; the listener/socket map key looked up on arrival
+	cid     int       // per kind: evSYN the connection id, evUDP the destination node, evTimer the tick (1 = the first)
+	idx     int       // node (kill, restart) or index into Config.Pauses / ClockSteps / Sim.parts; evSYN: the SYN send (D11, 0 = the first)
+	power   bool      // evKill only: a power loss (kill), not just a process kill
+	held    uint8     // times heldAtArrival re-queued it across a cut; dropped at maxHeld
+	retx    bool      // evDeliver: PartitionDrops' resend of a dropped segment (partDrop); due at its sender's retxAt
+	dropped bool      // evSYN/evDeliver/evFIN: latencyOp dropped it; at is its RTO retransmit's arrival, which its sender's power loss cancels (dropPendingRetransmits)
 	// supInc: evRestart pushed by superviseExit, the incarnation that exited
 	// + 1; it spawns only while that incarnation is still the node's and
 	// dead. 0 = a plan or liveness restart (any dead incarnation). int32
-	// fills the padding after retx, so event does not grow.
+	// fills the padding after dropped, so event does not grow.
 	supInc int32
 }
 type evHeap []*event
@@ -84,6 +85,57 @@ func (s *Sim) push(t int64, e *event) {
 func (s *Sim) repush(t int64, e *event) {
 	e.at = t
 	heap.Push(&s.evq, e)
+}
+
+// dropPendingRetransmits cancels the retransmits node id has pending in
+// s.evq: each segment it sent that latencyOp dropped (dropped: its event is
+// the retransmit's arrival, one RTO later) and each later segment of the same
+// endpoint queued at or behind it, which waits for that hole to fill
+// (lastAt FIFO; behindSYN). A power loss takes the kernel's retransmit queue
+// with it, so none of them is ever sent. It runs before releaseFDs, whose
+// RSTs are the power loss's own, and on a power loss only: a plain kill
+// leaves the queue to the kernel, which finishes the connection. A
+// PartitionDrops resend (retx) purges itself at its due time (retxPurged)
+// unless it is behind such a drop. Every event is judged against the queue
+// as it was (a follower of a cancelled drop is cancelled too), and the
+// events left keep their at and seq, so their order is unchanged.
+func (s *Sim) dropPendingRetransmits(id int) {
+	cancelled := make([]bool, len(s.evq))
+	any := false
+	for i, e := range s.evq {
+		if cancelled[i] = s.behindDropped(e, id); cancelled[i] {
+			any = true
+		}
+	}
+	if !any {
+		return
+	}
+	n := 0
+	for i, e := range s.evq {
+		if !cancelled[i] {
+			s.evq[n] = e
+			n++
+		}
+	}
+	clear(s.evq[n:])
+	s.evq = s.evq[:n]
+	heap.Init(&s.evq) // (at, seq) is a total order, so the pop order of the rest is unchanged
+}
+
+// behindDropped reports whether queued segment e (a SYN, data or FIN) of
+// node id is at or behind a queued dropped segment d of the same endpoint,
+// itself included: d was sent first and e waits for its retransmit. At
+// equal times the lower seq was sent first, so it is on the wire and stays.
+func (s *Sim) behindDropped(e *event, id int) bool {
+	if e.a == nil || e.a.owner.id != id || (e.kind != evSYN && e.kind != evDeliver && e.kind != evFIN) {
+		return false
+	}
+	for _, d := range s.evq {
+		if d.dropped && d.a == e.a && (d.at < e.at || (d.at == e.at && d.seq <= e.seq)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Sim) fire(e *event) {
@@ -127,6 +179,10 @@ func (s *Sim) fire(e *event) {
 			}
 			return
 		}
+		if p.prober {
+			s.probeDeliver(p, len(e.buf))
+			return
+		}
 		p.rbuf = append(p.rbuf, e.buf...)
 		s.tracef("net", trace.FmtConnDeliver, ep.conn, len(e.buf), e.h, p.owner.name)
 	case evUDP:
@@ -141,6 +197,9 @@ func (s *Sim) fire(e *event) {
 		}
 		e.b.eof = true
 		s.tracef("net", trace.FmtConnFIN, e.a.conn, e.b.owner.name)
+		if e.b.prober {
+			s.probeClose(e.b, "server FIN")
+		}
 	case evRST:
 		s.deliverRST(e.b)
 	case evPause:

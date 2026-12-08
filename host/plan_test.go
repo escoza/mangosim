@@ -2,8 +2,12 @@ package host
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"math/rand/v2"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +71,362 @@ func TestPlanEqualsSeed(t *testing.T) {
 	}
 	if len(kinds) < 7 {
 		t.Fatalf("seeds 1-4 drew only kinds %v", kinds)
+	}
+}
+
+// liftShape is one count shape of a lift: the legacy counts the kv harness
+// draws (Net.RandPartitions, RandKills) and the number of a Tune's explicit
+// partitions and kills, which belong to the Config and never to a plan.
+type liftShape struct {
+	name                 string
+	randParts, randKills int // Net.RandPartitions, RandKills
+	expParts, expKills   int // len(Net.Partitions), len(Kills)
+}
+
+// legacy is the number of legacy events the shape lifts.
+func (sh liftShape) legacy() int { return sh.randParts + sh.randKills }
+
+// liftBase is the shape the lift's first tests were written against: the kv
+// harness's 2 random partitions and 2 random kills, and a Tune's explicit
+// partition and kill.
+var liftBase = liftShape{name: "2 partitions and 2 kills, Tune 1 and 1", randParts: 2, randKills: 2, expParts: 1, expKills: 1}
+
+// liftShapes is the table every lift test runs over. One fixed count shape
+// left four mutants of one class alive (the review of #1820), so both legacy
+// counts take 0, 1 and 3 (all 9 pairs, the rows with one kind of random
+// fault alone among them: the skip must not need the other count) and up to
+// 6 legacy events (from 5 on, a constant ID shift of 4 collides), and both
+// explicit counts take 0, 1 and 2 (all 9 pairs: the no-Tune row, and
+// asymmetric pairs such as the examples/wal shape, one explicit kill and no
+// explicit partition), each explicit pair beside a legacy pair whose skip
+// or count a wrong lift would misread.
+var liftShapes = []liftShape{
+	{"no legacy faults, no Tune", 0, 0, 0, 0},
+	{"1 random partition only", 1, 0, 0, 0},
+	{"1 random kill only", 0, 1, 0, 0},
+	{"1 and 1, no Tune", 1, 1, 0, 0},
+	{"3 random partitions only", 3, 0, 0, 0},
+	{"3 random kills only, Tune 2 kills", 0, 3, 0, 2},
+	liftBase,
+	{"3 and 3, Tune 1 and 1 (6 legacy)", 3, 3, 1, 1},
+	{"3 partitions and 1 kill, Tune 1 and 2", 3, 1, 1, 2},
+	{"1 partition and 3 kills, Tune 2 and 1", 1, 3, 2, 1},
+	{"2 and 2, Tune 2 and 2", 2, 2, 2, 2},
+	{"2 and 2, Tune 2 partitions and no kill", 2, 2, 2, 0},
+	{"2 and 2, Tune no partition and 1 kill (examples/wal)", 2, 2, 0, 1},
+	{"2 and 2, Tune 1 partition and no kill", 2, 2, 1, 0},
+}
+
+// liftCfg is the kv guest's config as a sim.Run scenario with shape sh:
+// faults timed faults of planMix, the shape's random partitions and kills
+// for the kv harness's draw (planFaults), and the shape's explicit
+// partitions and kills (a Tune's), which belong to the Config and never to a
+// plan.
+func liftCfg(seed uint64, faults int, sh liftShape) Config {
+	c := streamPlanCfg(seed, faults)
+	c.Net.RandPartitions, c.RandKills = sh.randParts, sh.randKills
+	c.Net.Partitions, c.Kills = liftTune(sh.expParts, sh.expKills)
+	return c
+}
+
+// liftTune is a Tune's explicit partitions and kills: the first ep of two
+// partitions and the first ek of two kills. The partitions isolate a node
+// each, at different times, and each kill is on the node the partition of
+// its time does not isolate. Full-slice expressions: the draws planFaults
+// appends never write into the rows left out.
+func liftTune(ep, ek int) (parts []Partition, kills []Kill) {
+	parts = []Partition{
+		{From: 300 * time.Millisecond, To: 1300 * time.Millisecond, Side: []int{1}},
+		{From: 1500 * time.Millisecond, To: 2500 * time.Millisecond, Side: []int{2}},
+	}
+	kills = []Kill{
+		{Node: 2, At: 200 * time.Millisecond, RestartAt: 400 * time.Millisecond},
+		{Node: 1, At: 1600 * time.Millisecond, RestartAt: 1800 * time.Millisecond},
+	}
+	return parts[:ep:ep], kills[:ek:ek]
+}
+
+// TestLiftPlanIsTheSeedRun: a lifted plan's run is the seed's run byte for
+// byte, through the plan's JSON file, with the legacy counts left on the
+// Config (the host skips the draw under a lifted plan) and with them zeroed,
+// over every count shape of liftShapes (seeds 1 to 3 x RandFaults 0 and 3:
+// 84 rows, where the first round ran 40 rows of one shape). The plan says it
+// is lifted (Lifted, the file's key), validates, and is GeneratePlan's plan
+// with the legacy events before it: IDs 0 to n-1 in draw order, the
+// partitions then the kills, and the timed draw's n more. Positive control
+// per row: the plan without its first event runs another trace (the one
+// empty plan gets an event instead). With LiftPlan stubbed to GeneratePlan
+// every row fails on Lifted, and a row with legacy events loses them.
+func TestLiftPlanIsTheSeedRun(t *testing.T) {
+	for _, sh := range liftShapes {
+		for seed := uint64(1); seed <= 3; seed++ {
+			for _, faults := range []int{0, 3} {
+				liftRow(t, sh, seed, faults)
+			}
+		}
+	}
+}
+
+// liftRow is one row of TestLiftPlanIsTheSeedRun: the claims on the lifted
+// plan's shape, then its runs against the seed run, then the control.
+func liftRow(t *testing.T, sh liftShape, seed uint64, faults int) {
+	t.Helper()
+	c := liftCfg(seed, faults, sh)
+	row := fmt.Sprintf("%s, seed %d faults %d", sh.name, seed, faults)
+	n := sh.legacy()
+	p, err := LiftPlan(c)
+	if err != nil {
+		t.Fatalf("%s: LiftPlan: %v", row, err)
+	}
+	if verr := p.Validate(3); !p.Lifted || len(p.Faults) != n+faults || verr != nil {
+		t.Errorf("%s: LiftPlan gave Lifted=%v, %d faults (want %d), Validate %v", row, p.Lifted, len(p.Faults), n+faults, verr)
+		return
+	}
+	for i := 1; i < len(p.Faults); i++ {
+		if p.Faults[i].At < p.Faults[i-1].At {
+			t.Errorf("%s: LiftPlan's faults are not in time order: %v", row, p.Faults)
+			break
+		}
+	}
+	file := p.Marshal()
+	if !bytes.Contains(file, []byte(`"lifted": true`)) {
+		t.Errorf("%s: the plan file does not say it is lifted:\n%s", row, file)
+	}
+	q, _, err := ParsePlan(file)
+	if err != nil {
+		t.Fatalf("%s: ParsePlan: %v", row, err)
+	}
+	if !q.Lifted || !bytes.Equal(q.Marshal(), file) {
+		t.Errorf("%s: the lifted plan does not round-trip (Lifted %v):\n%s\n%s", row, q.Lifted, file, q.Marshal())
+	}
+	liftEventsMatch(t, row, c, sh, q, file)
+	want := run(t, c).Trace
+	c.Plan = q
+	if got := run(t, c); !bytes.Equal(got.Trace, want) {
+		t.Errorf("%s: the lifted plan's run differs from the seed run (%s vs %s)\n%s", row, got.TraceHash, traceHash(want), file)
+	}
+	c.Net.RandPartitions, c.RandKills = 0, 0
+	if got := run(t, c); !bytes.Equal(got.Trace, want) {
+		t.Errorf("%s: the lifted plan's run with the counts zeroed differs from the seed run (%s vs %s)", row, got.TraceHash, traceHash(want))
+	}
+	// Control: drop the event with the lowest ID (the file is in time order,
+	// so find it by id); the one empty plan gets a partition instead. Another
+	// run.
+	one := q.Clone()
+	for i, e := range one.Faults {
+		if e.ID == 0 {
+			one.Faults = append(one.Faults[:i:i], one.Faults[i+1:]...)
+			break
+		}
+	}
+	if len(q.Faults) == 0 {
+		one.Faults = []FaultEvent{{ID: 0, At: Dur(time.Second), Kind: FPartition, Nodes: []int{1}, Dur: Dur(500 * time.Millisecond)}}
+	}
+	c.Plan = one
+	if got := run(t, c); bytes.Equal(got.Trace, want) {
+		t.Errorf("%s: the plan without its first event gave the seed run: the control compares nothing", row)
+	}
+	t.Logf("%s: seed run == lifted plan run (counts on and zeroed), sha256 %s; control differs", row, traceHash(want))
+}
+
+// liftEventsMatch checks that the lifted plan q is GeneratePlan's plan of c
+// behind the shape's legacy events: in ID order, the shape's random
+// partitions, then its random kills, with IDs 0 to n-1, then the timed
+// faults with IDs n more.
+func liftEventsMatch(t *testing.T, row string, c Config, sh liftShape, q *Plan, file []byte) {
+	t.Helper()
+	g, err := GeneratePlan(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := sh.legacy()
+	ids, timed := byID(q.Faults), byID(g.Faults)
+	for i := 0; i < n && i < len(ids); i++ {
+		kind := FPartition
+		if i >= sh.randParts {
+			kind = FKill
+		}
+		if ids[i].Kind != kind || ids[i].ID != i {
+			t.Errorf("%s: fault %d in ID order is id %d %s, want id %d %s", row, i, ids[i].ID, ids[i].Kind, i, kind)
+		}
+	}
+	for i, e := range timed {
+		e.ID += n
+		if n+i >= len(ids) || !reflect.DeepEqual(e, ids[n+i]) {
+			t.Errorf("%s: fault %d is not GeneratePlan's %v with id %d more\n%s", row, n+i, e, n, file)
+		}
+	}
+}
+
+// traceHash is the sha256 Result carries as TraceHash, for a message.
+func traceHash(tr []byte) string {
+	sum := sha256.Sum256(tr)
+	return hex.EncodeToString(sum[:])
+}
+
+// TestLiftPlanWithServers: the claim holds with Servers set (2 of 3 nodes, a
+// client node beside the cluster): the legacy events target servers only,
+// the plan validates against Servers, and its run is the seed's run.
+func TestLiftPlanWithServers(t *testing.T) {
+	for seed := uint64(1); seed <= 5; seed++ {
+		c := liftCfg(seed, 3, liftBase)
+		c.Servers = 2
+		p, err := LiftPlan(c)
+		if err != nil || len(p.Faults) != 7 {
+			t.Fatalf("seed %d: LiftPlan gave %d faults, err %v", seed, len(p.Faults), err)
+		}
+		for _, e := range byID(p.Faults)[:4] {
+			for _, n := range e.Nodes {
+				if n >= 2 {
+					t.Errorf("seed %d: legacy event %v targets node %d, not a server", seed, e, n)
+				}
+			}
+		}
+		if err := p.Validate(2); err != nil {
+			t.Errorf("seed %d: Validate(2): %v", seed, err)
+		}
+		want := run(t, c).Trace
+		q, _, err := ParsePlan(p.Marshal())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Plan = q
+		if got := run(t, c); !bytes.Equal(got.Trace, want) {
+			t.Errorf("seed %d: Servers 2: the lifted plan's run differs from the seed run (%s vs %s)", seed, got.TraceHash, traceHash(want))
+		}
+	}
+}
+
+// TestUnliftedPlanStillDrawsLegacy pins main's behaviour for a GeneratePlan
+// plan on a config that counts legacy faults: the plan leaves them out
+// (Lifted unset, no key in its file) and its run draws them itself, so it is
+// the seed's run byte for byte; the same plan with the counts zeroed runs
+// without them, so the counts are what that run read.
+func TestUnliftedPlanStillDrawsLegacy(t *testing.T) {
+	for seed := uint64(1); seed <= 5; seed++ {
+		c := liftCfg(seed, 3, liftBase)
+		p, err := GeneratePlan(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Lifted || len(p.Faults) != 3 || bytes.Contains(p.Marshal(), []byte("lifted")) {
+			t.Errorf("seed %d: GeneratePlan gave Lifted=%v, %d faults, file %s", seed, p.Lifted, len(p.Faults), p.Marshal())
+		}
+		want := run(t, c).Trace
+		c.Plan = p
+		got := run(t, c)
+		if !bytes.Equal(got.Trace, want) {
+			t.Errorf("seed %d: the unlifted plan's run differs from the seed run (%s vs %s): it no longer draws the legacy faults", seed, got.TraceHash, traceHash(want))
+		}
+		if n := strings.Count(string(got.Trace), "sim   plan "); n != 7 {
+			t.Errorf("seed %d: %d plan lines under the unlifted plan, want 7 (3 drawn, 4 legacy)", seed, n)
+		}
+		c.Net.RandPartitions, c.RandKills = 0, 0
+		if got := run(t, c); bytes.Equal(got.Trace, want) {
+			t.Errorf("seed %d: the unlifted plan with the counts zeroed gave the seed run: the legacy faults are not the draw's", seed)
+		}
+	}
+}
+
+// TestLiftedPlanSkipsLegacyDraw: planFaults under a lifted plan copies the
+// explicit partitions and returns, whatever the counts say and whatever
+// their shape (liftShapes): no draw from legacyPlanStream, no kill, no trace
+// line, also when only one of the two counts is set, and when neither is.
+// Under no plan and under an unlifted plan the same config draws its random
+// partitions and kills (the positive control: those rows move the stream
+// and trace a plan line per legacy event). The shape with nothing to draw
+// moves nothing in any row, so the test also holds that some row drew: the
+// stream comparison is not of untouched streams.
+func TestLiftedPlanSkipsLegacyDraw(t *testing.T) {
+	drew := 0 // rows that drew: the stream comparison is not vacuous
+	for _, sh := range liftShapes {
+		base := liftCfg(3, 0, sh)
+		lifted, err := LiftPlan(base)
+		if err != nil {
+			t.Fatalf("%s: LiftPlan: %v", sh.name, err)
+		}
+		unlifted, err := GeneratePlan(base)
+		if err != nil {
+			t.Fatalf("%s: GeneratePlan: %v", sh.name, err)
+		}
+		for _, tc := range []struct {
+			name string
+			plan *Plan
+			draw bool // the row draws the legacy faults
+		}{
+			{"no plan", nil, true},
+			{"unlifted plan", unlifted, true},
+			{"lifted plan", lifted, false},
+		} {
+			row := sh.name + ", " + tc.name
+			c := base
+			c.Plan = tc.plan
+			s := planStreamsSim(c)
+			before := rngState(s, s.legacyPlanRng)
+			s.planFaults()
+			moved := rngState(s, s.legacyPlanRng) != before
+			if want := tc.draw && sh.legacy() > 0; moved != want {
+				t.Errorf("%s: legacyPlanRng moved=%v, want %v", row, moved, want)
+			}
+			if moved {
+				drew++
+			}
+			wantParts, wantKills, wantLines := sh.expParts, sh.expKills, 0
+			if tc.draw {
+				wantParts, wantKills, wantLines = sh.expParts+sh.randParts, sh.expKills+sh.randKills, sh.legacy()
+			}
+			if len(s.parts) != wantParts || len(s.cfg.Kills) != wantKills {
+				t.Errorf("%s: %d partitions and %d kills after planFaults, want %d and %d", row, len(s.parts), len(s.cfg.Kills), wantParts, wantKills)
+			}
+			copied := slices.EqualFunc(s.parts, c.Net.Partitions, func(a, b Partition) bool { return reflect.DeepEqual(a, b) })
+			if !tc.draw && !copied {
+				t.Errorf("%s: the explicit partitions were not copied: %v, want %v", row, s.parts, c.Net.Partitions)
+			}
+			if n := strings.Count(s.trace.String(), " plan "); n != wantLines {
+				t.Errorf("%s: %d plan lines traced, want %d:\n%s", row, n, wantLines, s.trace.String())
+			}
+		}
+	}
+	if drew == 0 {
+		t.Fatal("no row drew from legacyPlanRng: the comparison was of untouched streams")
+	}
+}
+
+// TestLiftPlanRefuses: LiftPlan refuses before any draw what a seed run
+// cannot be (the draw would panic on RandKills with one server), and a
+// Config with a Plan, lifted or not: a lift reads a seed run's draws.
+func TestLiftPlanRefuses(t *testing.T) {
+	noPanic := func(f func() error) (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("panic: %v", r)
+			}
+		}()
+		return f()
+	}
+	lifted, err := LiftPlan(liftCfg(1, 3, liftBase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := liftCfg(1, 3, liftBase)
+	one.Nodes, one.Servers = 1, 1
+	branch := liftCfg(1, 3, liftBase)
+	branch.Branch = &Branch{At: time.Second, Seed: 11}
+	for _, tc := range []struct {
+		name string
+		cfg  Config
+		want string
+	}{
+		{"RandKills on one node", one, "no follower to kill"},
+		{"negative RandKills", func() Config { c := liftCfg(1, 3, liftBase); c.RandKills = -1; return c }(), "negative kill count"},
+		{"branch re-seed", branch, "branch re-seed"},
+		{"a lifted plan", func() Config { c := liftCfg(1, 3, liftBase); c.Plan = lifted; return c }(), "Config.Plan is set"},
+		{"an unlifted plan", func() Config { c := liftCfg(1, 3, liftBase); c.Plan, _ = GeneratePlan(c); return c }(), "Config.Plan is set"},
+	} {
+		err := noPanic(func() error { _, err := LiftPlan(tc.cfg); return err })
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: LiftPlan err %v, want one saying %q", tc.name, err, tc.want)
+		}
 	}
 }
 
@@ -228,6 +588,7 @@ func populatedPlan(faults []FaultEvent) *Plan {
 		Seed:    44,
 		Args:    []string{"-faults", "4", "-eio", "0.0002", "-faultpick", "3:eio"},
 		Gen:     &PlanGen{Faults: 4, Servers: 3, From: Dur(time.Second), To: Dur(6 * time.Second), Mix: mix},
+		Lifted:  true,
 		Derived: true,
 		Note:    "shrunk",
 		Faults:  faults,

@@ -10,8 +10,12 @@ import (
 // Every fault-kind row (host.TimedKinds) is a timed fault guided search
 // edits, and nothing else is: the op faults, the disk pick and an unknown
 // kind fire at an op index (or never), so their times are not editable.
-// The next row a PR appends is covered without a guide edit, and a
-// hand-written kind list here that misses it fails this test.
+// The next timed row a PR appends is covered without a guide edit, and a
+// hand-written kind list here that misses it fails this test. The op kinds
+// are a literal list because host.OpKinds is gone (the dead-code rule B3
+// keeps non-test exports off test-only tables); host's own table tests
+// (TestOpKindGolden, TestOpKindsTable) pin that list, and a new op kind
+// lands here with its row.
 func TestMutableEveryTimedKind(t *testing.T) {
 	kinds := host.TimedKinds()
 	if len(kinds) < 14 {
@@ -22,8 +26,10 @@ func TestMutableEveryTimedKind(t *testing.T) {
 			t.Errorf("fault-kind row %q is not mutable", k)
 		}
 	}
-	for _, k := range []string{host.FDiskEIO, host.FDiskENOSPC, host.FNetDrop, host.FNetReset, host.FNetLoss,
-		host.FUDPLoss, host.FUDPReorder, host.FUDPDup, host.FSYNDrop, host.FFINDrop, host.FDiskPick, "", "no-such-kind", "slow-io2", "slow"} {
+	ops := []string{host.FDiskEIO, host.FDiskENOSPC, host.FNetDrop, host.FNetReset,
+		host.FNetLoss, host.FUDPLoss, host.FUDPReorder, host.FUDPDup,
+		host.FSYNDrop, host.FFINDrop, host.FNetProbe, host.FCrashPoint}
+	for _, k := range append(ops, host.FDiskPick, "", "no-such-kind", "slow-io2", "slow") {
 		if mutable(host.FaultEvent{Kind: k}) {
 			t.Errorf("%q is mutable, want only fault-kind rows", k)
 		}

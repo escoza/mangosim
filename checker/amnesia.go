@@ -2,6 +2,7 @@ package checker
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +55,11 @@ import (
 //     "disk: fsync ino=N LOST" (disk.TraceFsyncLost) of the node, then its
 //     next host "disk crash: ..." line showing loss (files 0, or fewer
 //     journal ops kept than there were), both before the empty boot. Each
-//     crash starts over: a lost fsync before an earlier crash does not count.
+//     crash starts over: a lost fsync before an earlier crash does not count,
+//     and the crash's cause is cleared once the node recovers (RECOVER, or a
+//     raftguest STORE with last>0), applies, or appends (including consuming
+//     it on index 1), so a later empty boot after a clean recovery and a plain
+//     kill (no disk crash) is not tagged.
 const amnesiaTag = "node-amnesia"
 
 // amnesiaEvent is one amnesiac boot.
@@ -169,22 +174,41 @@ func (a *amnesia) guestLine(node, inc int, who string, t int64, f []string) {
 	case "RECOVER":
 		a.recovered[node] = true
 		a.latest[node] = who + " recovered " + strings.Join(f[1:], " ")
+		a.cause[node] = ""
+	case "STORE":
+		// raftguest prints "STORE ... last=N" (raftguest/server.go:222);
+		// hashicorp/raft's HasExistingState returns true whenever
+		// LastIndex() > 0 (api.go:484-490), so the store recovered state
+		// and the earlier crash did not wipe it.
+		if last, ok := uparse(kv(f, "last")); ok && last > 0 {
+			a.cause[node] = ""
+		}
 	case "APPLY":
 		if len(f) > 1 {
 			a.latest[node] = who + " applied index " + f[1]
+			a.cause[node] = ""
 		}
 	case "APPEND":
-		if len(f) < 2 || f[1] != "1" || a.recovered[node] || a.judged[node] {
+		if len(f) < 2 {
+			return
+		}
+		if f[1] != "1" {
+			a.cause[node] = ""
+			return
+		}
+		if a.recovered[node] || a.judged[node] {
 			return
 		}
 		a.judged[node] = true
-		if a.before[node] == "" || a.cause[node] == "" {
+		cause := a.cause[node]
+		a.cause[node] = ""
+		if a.before[node] == "" || cause == "" {
 			return
 		}
 		when := time.Duration(t).Round(time.Millisecond)
 		a.boots = append(a.boots, amnesiaEvent{node, t, fmt.Sprintf("%s at %v", who, when)})
 		a.events = append(a.events, fmt.Sprintf("%s booted empty at %v after %s (persisted state lost; injected fault %s)",
-			who, when, a.before[node], a.cause[node]))
+			who, when, a.before[node], cause))
 	}
 }
 
@@ -200,6 +224,63 @@ func (a *amnesia) tagFor(refs ...ref) string {
 				hit = append(hit, b.short)
 				break
 			}
+		}
+	}
+	if len(hit) == 0 {
+		return ""
+	}
+	return " [" + amnesiaTag + ": " + strings.Join(hit, "; ") + "]"
+}
+
+// peerAmnesiaPanics are the panic texts (the line's text after "panic: ")
+// that another node's amnesia can raise in a peer's first incarnation, one row
+// per guest library panic site. On incarnation 0 the guest's raft log lives in
+// memory (etcdraft's raft.MemoryStorage) and no restart has read anything back
+// from the store, so a store bug cannot shorten it; these invariant panics need
+// a peer that breaks raft's protocol: a leader whose log conflicts with an
+// entry this node already committed, or two leaders in one term (one acked
+// entries a second one then truncated, and its commit index runs past this
+// node's last index). Raft rules both out unless a node forgot its log or vote
+// (amnesia), or raft itself has a bug.
+//
+// Only these texts, matched in full, are tagged. Every other panic stays
+// untagged, a possible target bug (fail closed): etcd/raft's "need non-empty
+// snapshot" (raft.go maybeSendSnapshot) is a leader whose storage has neither
+// the entries nor a snapshot, which on incarnation 0 is a guest bug (seed
+// 83807 printed it on n2.1, a restart storeRules judges); hashicorp/raft
+// (raftguest) has no such site: a follower deletes a conflicting suffix
+// without a committed-index check, and its panics (GetLog in processLogs,
+// "failed to save current term") are its own store failing.
+var peerAmnesiaPanics = []*regexp.Regexp{
+	// etcdraft: go.etcd.io/raft/v3 log.go raftLog.maybeAppend (v3.6.0, v3.7.0).
+	regexp.MustCompile(`^entry \d+ conflict with committed entry \[committed\(\d+\)\]$`),
+	// etcdraft: go.etcd.io/raft/v3 log.go raftLog.commitTo (v3.6.0, v3.7.0).
+	regexp.MustCompile(`^tocommit\(\d+\) is out of range \[lastIndex\(\d+\)\]\. Was the raft log corrupted, truncated, or lost\?$`),
+}
+
+// peerAmnesiaPanic reports whether text (a panic line's text after "panic: ",
+// fields joined by one blank) is one of peerAmnesiaPanics.
+func peerAmnesiaPanic(text string) bool {
+	for _, re := range peerAmnesiaPanics {
+		if re.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
+
+// tagAnyAfter is the suffix of a violation at virtual ns t preceded by any
+// server's amnesiac boot (t >= b.t): "" when no amnesiac boot preceded t, else
+// " [node-amnesia: n0.1 at 9.731s; ...]" listing every boot before t. Used
+// only for a peer's first-incarnation panic whose text is one of
+// peerAmnesiaPanics: the trace does not show which node a message came from,
+// so the panic's evidence cannot name the amnesiac node and the panic text
+// stands in for it.
+func (a *amnesia) tagAnyAfter(t int64) string {
+	var hit []string
+	for _, b := range a.boots {
+		if t >= b.t {
+			hit = append(hit, b.short)
 		}
 	}
 	if len(hit) == 0 {

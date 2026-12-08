@@ -38,10 +38,14 @@ func kitSourceClasses(t *testing.T, file string) map[string]bool {
 	return out
 }
 
-// KitClasses equals the set of classes the literals of kit.go print, both
-// ways: a new literal needs a row, and a row needs a literal.
+// KitClasses equals the set of classes the literals of kit.go and
+// storeunreadable.go (the kit's "store unreadable" lines) print, both ways: a
+// new literal needs a row, and a row needs a literal.
 func TestKitClassesComplete(t *testing.T) {
 	src := kitSourceClasses(t, "kit.go")
+	for c := range kitSourceClasses(t, "storeunreadable.go") {
+		src[c] = true
+	}
 	if len(src) < 6 {
 		t.Fatalf("found only %d classes in kit.go, the scan is broken: %v", len(src), src)
 	}

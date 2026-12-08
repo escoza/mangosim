@@ -496,12 +496,13 @@ func CheckWith(trace []byte, servers int, kit KitConfig) *Report {
 	rep.Dumps = len(p.dumps)
 	checked := p.checked()
 	hist, pendingRet := p.buildHistory()
-	p.checkAckedWrites(buildLoggedTerm(p, checked), checked)
+	loggedTerm := buildLoggedTerm(p, checked)
+	p.checkAckedWrites(loggedTerm, checked)
 	p.checkLinearizable(hist, pendingRet)
 	latest, nodes := p.latestDumps()
 	p.checkLatestDumps(latest, nodes)
 	p.checkCommittedLost(checked)
-	p.checkAckedEverywhere(latest, nodes, servers)
+	p.checkAckedEverywhere(latest, nodes, servers, loggedTerm)
 	p.checkLeaderCompleteness()
 	k := CheckKit(trace, kit)
 	if k.Events > 0 || len(k.Violations) > 0 {
@@ -536,10 +537,12 @@ func CheckWith(trace []byte, servers int, kit KitConfig) *Report {
 		rep.Warnings = append(rep.Warnings, k.Warnings...)
 	}
 	rep.Amnesia = p.am.events
-	// The store, guest-fatal and liveness rules judge the store and the core
-	// themselves (liveness has its own damage tag): no amnesia tag.
+	// The store and liveness rules judge the store and the core themselves
+	// (liveness has its own damage tag): no amnesia tag. guestFatalRulesWith
+	// tags an incarnation-0 panic preceded by any node's amnesiac boot, since
+	// another node's amnesia can trigger raft invariant panics on a peer.
 	rep.Violations = append(rep.Violations, storeRules(trace, servers)...)
-	rep.Violations = append(rep.Violations, guestFatalRules(trace, servers)...)
+	rep.Violations = append(rep.Violations, guestFatalRulesWith(trace, servers, p.am)...)
 	var lv []Violation
 	rep.Liveness, lv = checkLiveness(trace, servers, p.t)
 	rep.Violations = append(rep.Violations, lv...)
@@ -685,10 +688,10 @@ func (p *parsed) checkAckedWrites(loggedTerm map[uint64]map[string]uint64, check
 			// called from apply after its APPLY line. So an acked write with
 			// no APPLY at its index anywhere was acked before it was applied
 			// (review 301 on #198).
-			p.viol(nil, "acked write never applied: %s=%s acknowledged at index %d, but no node applied index %d", o.Key, o.Val, o.Index, o.Index)
+			p.viol(noTime, nil, "acked write never applied: %s=%s acknowledged at index %d, but no node applied index %d", o.Key, o.Val, o.Index, o.Index)
 		case a.hash != want:
 			// Evidence: the conflicting APPLY and the ack.
-			p.viol([]ref{whoRef(a.who, a.t), nodeRef(o.Node, o.Ret)}, "acked write lost: %s=%s acknowledged at index %d, but %s applied %s there", o.Key, o.Val, o.Index, a.who, a.hash)
+			p.viol(noTime, []ref{whoRef(a.who, a.t), nodeRef(o.Node, o.Ret)}, "acked write lost: %s=%s acknowledged at index %d, but %s applied %s there", o.Key, o.Val, o.Index, a.who, a.hash)
 		}
 		p.checkAckedDumps(o, want, loggedTerm, checked)
 	}
@@ -730,13 +733,7 @@ func (p *parsed) checkAckedWrites(loggedTerm map[uint64]map[string]uint64, check
 // commit case compares two parsed facts (the ack and a fully parsed dump)
 // and stays a violation.
 func (p *parsed) checkAckedDumps(o *Op, want string, loggedTerm map[uint64]map[string]uint64, checked []*Dump) {
-	var ackTerm uint64
-	a, haveTerm := p.applies[o.Index]
-	if haveTerm = haveTerm && a.hash == want; haveTerm {
-		ackTerm = a.term
-	} else {
-		ackTerm, haveTerm = loggedTerm[o.Index][want]
-	}
+	ackTerm, haveTerm := p.ackTerm(o, want, loggedTerm)
 	undecided, told := why(p.t.applies, p.t.logged), false
 	for _, d := range checked {
 		e, ok := d.Log[o.Index]
@@ -746,18 +743,45 @@ func (p *parsed) checkAckedDumps(o *Op, want string, loggedTerm map[uint64]map[s
 		refs := []ref{{d.Node, d.T}, nodeRef(o.Node, o.Ret)} // the dump and the ack
 		switch {
 		case o.Index <= d.Commit:
-			p.viol(refs, "acked write lost: %s=%s at index %d, final log of n%d has (t%d,%s)", o.Key, o.Val, o.Index, d.Node, e.term, e.hash)
+			p.viol(noTime, refs, "acked write lost: %s=%s at index %d, final log of n%d has (t%d,%s)", o.Key, o.Val, o.Index, d.Node, e.term, e.hash)
 		case undecided != "":
 			if !told {
 				told = true
 				p.rep.Unreadable = append(p.rep.Unreadable, fmt.Sprintf("acked write at index %d not decided: n%d holds (t%d,%s) past its commit, and %s", o.Index, d.Node, e.term, e.hash, undecided))
 			}
-		case haveTerm && e.term >= ackTerm:
-			p.viol(refs, "acked write lost: %s=%s at index %d, final log of n%d has (t%d,%s)", o.Key, o.Val, o.Index, d.Node, e.term, e.hash)
-		case !haveTerm:
-			p.viol(refs, "acked write lost: %s=%s at index %d was never logged, final log of n%d has (t%d,%s)", o.Key, o.Val, o.Index, d.Node, e.term, e.hash)
+		case staleExcused(d, o.Index, want, ackTerm, haveTerm):
+			// silent: a lagging node's stale entry of an older term
+		case haveTerm:
+			p.viol(noTime, refs, "acked write lost: %s=%s at index %d, final log of n%d has (t%d,%s)", o.Key, o.Val, o.Index, d.Node, e.term, e.hash)
+		default:
+			p.viol(noTime, refs, "acked write lost: %s=%s at index %d was never logged, final log of n%d has (t%d,%s)", o.Key, o.Val, o.Index, d.Node, e.term, e.hash)
 		}
 	}
+}
+
+// ackTerm is the term of the acked command o (hash want) at o.Index, by
+// checkAckedDumps's rule: the term of the APPLY there when that APPLY is
+// the acked command, else the highest term the command was seen at there
+// in an APPEND line or a dump's LOG (loggedTerm); false when neither.
+func (p *parsed) ackTerm(o *Op, want string, loggedTerm map[uint64]map[string]uint64) (uint64, bool) {
+	if a, ok := p.applies[o.Index]; ok && a.hash == want {
+		return a.term, true
+	}
+	t, ok := loggedTerm[o.Index][want]
+	return t, ok
+}
+
+// staleExcused reports whether d's entry at idx is the stale entry
+// checkAckedDumps leaves silent: another entry than the acked command
+// want, past d's commit, of a term below the ack's (ackTerm, known:
+// haveTerm). A lagging node legally keeps such an entry until a leader's
+// conflicting AppendEntries deletes it (hashicorp/raft raft.go:1541-1543
+// at 4c8f61a; etcd raft truncates an unstable suffix only on a conflict,
+// log_unstable.go:200 truncateAndAppend at v3.7.0), so it is no violation,
+// and it does not hold the write either (accounts).
+func staleExcused(d *Dump, idx uint64, want string, ackTerm uint64, haveTerm bool) bool {
+	e, ok := d.Log[idx]
+	return ok && e.hash != want && idx > d.Commit && haveTerm && e.term < ackTerm
 }
 
 // checkLinearizable runs porcupine on the history (A3 of SPEC.md
@@ -779,7 +803,7 @@ func (p *parsed) checkLinearizable(hist []porcupine.Operation, pendingRet int64)
 	case len(lin.Illegal) > 0:
 		// The checker cannot name the nodes of a non-linearizable history:
 		// never tagged (amnesia.go).
-		p.viol(nil, "linearizability: history of %d ops is not linearizable", len(hist))
+		p.viol(noTime, nil, "linearizability: history of %d ops is not linearizable", len(hist))
 	}
 	if len(lin.Unknown) > 0 {
 		rep.Warnings = append(rep.Warnings, linTimedOut(lin))
@@ -874,7 +898,7 @@ func (p *parsed) checkLatestDumps(latest map[int]*Dump, nodes []int) {
 				}
 				ea, eb := a.Log[idx], b.Log[idx]
 				if ea != eb {
-					p.viol([]ref{{a.Node, a.T}, {b.Node, b.T}}, "log matching: n%d and n%d agree at index %d (t%d) but differ at %d: (t%d,%s) vs (t%d,%s)",
+					p.viol(noTime, []ref{{a.Node, a.T}, {b.Node, b.T}}, "log matching: n%d and n%d agree at index %d (t%d) but differ at %d: (t%d,%s) vs (t%d,%s)",
 						a.Node, b.Node, top, a.Log[top].term, idx, ea.term, ea.hash, eb.term, eb.hash)
 					break
 				}
@@ -915,7 +939,7 @@ func (p *parsed) checkCommittedLost(checked []*Dump) {
 				}
 				seen[l] = true
 				ap := p.applies[l.idx]
-				p.viol([]ref{{d.Node, d.T}, whoRef(ap.who, ap.t)}, "committed entry lost: n%d log has (t%d,%s) at committed index %d, applied was (t%d,%s)", d.Node, l.e.term, l.e.hash, l.idx, ap.term, ap.hash)
+				p.viol(noTime, []ref{{d.Node, d.T}, whoRef(ap.who, ap.t)}, "committed entry lost: n%d log has (t%d,%s) at committed index %d, applied was (t%d,%s)", d.Node, l.e.term, l.e.hash, l.idx, ap.term, ap.hash)
 			}
 		}
 	}
@@ -930,8 +954,13 @@ type lostAt struct {
 }
 
 // lostIn is the judgment of one dump block (SPEC.md invariant 23): the
-// command entries at an index up to the block's own commit that differ
-// from the first APPLY there, in index order. It reads d and the apply
+// entries at an index up to the block's own commit that differ from the
+// first APPLY there, in index order. An APPLY is printed for a command
+// entry only (hashicorp/raft calls FSM.Apply for LogCommand alone,
+// fsm.go:104-107 at 4c8f61a; the etcdraft adapter prints it for a
+// non-empty EntryNormal, type 0), so an entry of another type (a noop, a
+// configuration) at an applied index differs from what was applied
+// whatever its term and hash (verify-raft 2026-12-05 item 2). It reads d and the apply
 // table only, so no value of another block (its commit, its entries) can
 // enter it (#513 review rounds 5 and 6 B3: the latest, the largest and the
 // oldest block's commit each hid or invented a loss).
@@ -945,7 +974,7 @@ func lostIn(d *Dump, applies map[uint64]apply) []lostAt {
 	for _, idx := range idxs {
 		e := d.Log[idx]
 		ap, ok := applies[idx]
-		if !ok || idx > d.Commit || e.typ != "0" || (e.term == ap.term && e.hash == ap.hash) {
+		if !ok || idx > d.Commit || (e.typ == "0" && e.term == ap.term && e.hash == ap.hash) {
 			continue
 		}
 		out = append(out, lostAt{idx, e})
@@ -1017,23 +1046,28 @@ func dumpCovers(d *Dump) bool {
 	return true
 }
 
-// accounts reports whether the dump block d accounts for log index idx: it
-// holds an entry there (what the entry is, is checkAckedDumps's job), or the
-// node's snapshot covers idx, by dumpCovers's cover rule: a snapshot the node
-// applied to (snap > 0 and snap <= applied) at or above idx. A trailing-log
-// truncation alone (first > idx with snap < idx) is no account. It reads d
-// and idx only, like lostIn.
-func accounts(d *Dump, idx uint64) bool {
-	if _, ok := d.Log[idx]; ok {
+// accounts reports whether the dump block d accounts for the acked command
+// want at log index idx: it holds an entry there that is not a stale entry
+// checkAckedDumps excuses (staleExcused: what any other entry is, is
+// checkAckedDumps's job, which flags it), or the node's snapshot covers idx,
+// by dumpCovers's cover rule: a snapshot the node applied to (snap > 0 and
+// snap <= applied) at or above idx. An excused stale entry is no account:
+// it is legal because it is not the write, so it cannot hold the write
+// (verify-raft 2026-12-05 item 1: a stale (5,t1) on the one node that kept
+// index 5 hid an acked write lost on every node). A trailing-log truncation
+// alone (first > idx with snap < idx) is no account. It reads d, idx and the
+// ack (want, ackTerm, haveTerm) only, like lostIn.
+func accounts(d *Dump, idx uint64, want string, ackTerm uint64, haveTerm bool) bool {
+	if _, ok := d.Log[idx]; ok && !staleExcused(d, idx, want, ackTerm, haveTerm) {
 		return true
 	}
 	return d.Snap > 0 && d.Snap <= d.Applied && idx <= d.Snap
 }
 
-// anyAccounts reports whether any of the dumps accounts for idx.
-func anyAccounts(ds []*Dump, idx uint64) bool {
+// anyAccounts reports whether any of the dumps accounts for the ack at idx.
+func anyAccounts(ds []*Dump, idx uint64, want string, ackTerm uint64, haveTerm bool) bool {
 	for _, d := range ds {
-		if accounts(d, idx) {
+		if accounts(d, idx, want, ackTerm, haveTerm) {
 			return true
 		}
 	}
@@ -1088,13 +1122,13 @@ func dumpText(ds []*Dump) string {
 // loss on every node) was silent.
 //
 // Readable is finalDumps's: the node's latest block, finished, whole, and
-// later than the ack. An account is accounts's: the entry there, or a
-// snapshot that covers the index. The quorum is q = servers/2 + 1. Why a
+// later than the ack. An account is accounts's: an entry there that is not
+// a stale one checkAckedDumps excuses, or a snapshot that covers the index. The quorum is q = servers/2 + 1. Why a
 // quorum is enough: an ack means the entry was stored on a majority, any two
 // majorities share a node, and a correct node removes a committed entry only
 // by compaction up to its snapshot index, which then covers it. So in a
-// correct run every quorum of final dumps has a member that holds the index
-// or covers it (the guests have no membership change).
+// correct run every quorum of final dumps has a member that holds the acked entry
+// at the index or covers it (the guests have no membership change).
 //
 // Per op, the ops checkAckedWrites judges (an ok put with an index, past the
 // op, index and every-index gates, so a refused line on either side of the
@@ -1126,7 +1160,7 @@ func dumpText(ds []*Dump) string {
 //
 // Order: ops in p.order, dumps in nodes order; no map iteration (SPEC.md,
 // Determinism).
-func (p *parsed) checkAckedEverywhere(latest map[int]*Dump, nodes []int, servers int) {
+func (p *parsed) checkAckedEverywhere(latest map[int]*Dump, nodes []int, servers int, loggedTerm map[uint64]map[string]uint64) {
 	q := servers/2 + 1
 	undecided, told := why(p.t.logged), false
 	unjudged, fewest := 0, 0 // acked writes under a quorum of final logs, and the fewest readable dumps one of them had
@@ -1145,7 +1179,9 @@ func (p *parsed) checkAckedEverywhere(latest map[int]*Dump, nodes []int, servers
 			continue
 		}
 		readable, held := finalDumps(o, latest, nodes)
-		if held == 0 || anyAccounts(readable, o.Index) {
+		want := CmdHash(o.Key, o.Val)
+		ackTerm, haveTerm := p.ackTerm(o, want, loggedTerm)
+		if held == 0 || anyAccounts(readable, o.Index, want, ackTerm, haveTerm) {
 			continue
 		}
 		if len(readable) < q {
@@ -1174,7 +1210,7 @@ func (p *parsed) checkAckedEverywhere(latest map[int]*Dump, nodes []int, servers
 		if len(honest) >= q {
 			refs = honest
 		}
-		p.viol(refs, "acked write lost everywhere: %s=%s acknowledged at index %d, but none of %d final logs holds index %d and no snapshot covers it (%s)",
+		p.viol(noTime, refs, "acked write lost everywhere: %s=%s acknowledged at index %d, but none of %d final logs holds index %d and no snapshot covers it (%s)",
 			o.Key, o.Val, o.Index, len(readable), o.Index, dumpText(readable))
 	}
 	if unjudged > 0 {
@@ -1247,7 +1283,7 @@ func (p *parsed) checkLeaderCompleteness() {
 			}
 			continue
 		}
-		p.viol([]ref{whoRef(ap.who, ap.t), whoRef(a.who, a.t)}, "leader completeness: index %d applied as (t%d,%s) by %s, then stored as (t%d,%s) by %s",
+		p.viol(noTime, []ref{whoRef(ap.who, ap.t), whoRef(a.who, a.t)}, "leader completeness: index %d applied as (t%d,%s) by %s, then stored as (t%d,%s) by %s",
 			k[0], ap.term, ap.hash, ap.who, a.term, a.hash, a.who)
 	}
 }

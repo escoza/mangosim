@@ -58,16 +58,39 @@ The verdict of one seed, from the memberlist report (mlsim's `verdict`):
   ` known=<ids>` inserted before ` end=` on a known seed.
 - The generic `checker.Check` report is not read: the memberlist report
   alone decides, as the driver did.
+- The false-death excuse (`check.excuse`) exempts a victim that began its
+  graceful leave before `f.at` (`LEAVE start < f.at`), and excuses a decider
+  with a clock step from its spawn through `f.at` (never a clock step on the
+  victim alone). Without a decider clock step, non-clock faults (kill,
+  active pause, partition) must overlap the half-open start window
+  `[max(0, f.at - w), f.at - minSusp)`. A pause planned while its node is
+  dead (`stDead`) is a no-op and does not excuse or advance `LastHeal`, and a
+  clock step heals at its instant `A` (not `A + mono`).
 - The false-death excuse for accuser-origin suspicions
   (`check.accuserExcuse`) judges the accusing lines, never the confirmation
-  count: a "Marking X as failed" decision is excused only when every
-  "Suspect X has failed" line in its window was born under a fault on the
-  accuser's side. With 0 confirmations the window ends at the suspicion's
-  exact start (`f.at - maxSuspicion`); with 1 or more it ends at the
-  decision itself (`f.at`), because the firing confirmation — possibly a
-  push/pull relay of another node's suspicion that the receiver booked
-  against its own timer — arrives by then. A healthy accuser's line inside
-  the window keeps the death reported whatever the count says.
+  count: a "Marking X as failed" decision is excused only when `k` was not
+  clamped (the decider existed by the initiator deadline and at least
+  `SuspicionMult` servers could still be in its `nodeMap` when the suspicion
+  was created — over `[f.at - maxSusp, initTo]`, requiring each counted server
+  to have started by `initTo` and either overlapped the decider's lifetime or
+  joined it via `EVENT join`, and stopping its count only once more than
+  `GossipToTheDeadTime` of the decider's monotonic time has elapsed after the
+  decider's own last `EVENT leave <node> state=dead|left` with no later
+  `EVENT join` by `initTo`; a server the decider never marked dead/left stays
+  counted), every
+  "Suspect X has failed" line in its window (ignoring lines at or after the
+  accuser's own `LEFT`) was born under an active pause, clock step or
+  partition on the accuser's side (never a prior kill or `Leave()`), and at
+  least one such line sits at or before the initiator deadline: `f.at -
+  maxSusp` for 0 confirmations, or `f.at - confirmTimeout(c, k, min, max)`
+  for 1 or more. With 1 or more confirmations the window still extends to
+  `f.at`, so a healthy accuser's line anywhere in the window keeps the death
+  reported whatever the count says.
+- The no-resurrection rule arms on `EVENT leave <leaver> state=left` or
+  `state=dead` at `inc >= finalInc`, even when observed before `LEAVE start`
+  (cleared only if re-admitted before `LEAVE start` after
+  `GossipToTheDeadTime` on the observer's monotonic clock, when the leaver
+  was still live).
 - The seed bound is `sim.Bounds` (`-seed-timeout`, default 10 min), where
   mlsim used a 5 min timeout; a seed the bound stops is an error, as before,
   and no finished seed changes.

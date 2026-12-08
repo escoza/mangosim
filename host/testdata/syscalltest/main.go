@@ -9,6 +9,15 @@
 //	statfs      calls syscall.Statfs and prints the error
 //	unixrights  calls syscall.UnixRights and prints whether it is nil
 //	stubs       statfs, then unixrights
+//	linger      calls syscall.SetsockoptLinger and prints the error
+//	rusage      calls syscall.Getrusage and prints the error
+//	stubs2      the new constants (Linux values), linger, then rusage
+//	rdev        syscall.Stat_t.Rdev of a file and a directory through
+//	            os.Stat, os.Lstat and File.Stat, of a reused Stat_t whose
+//	            Rdev the caller set (Linux overwrites it), and of the
+//	            character devices: fd 1 (File.Stat and syscall.Fstat) and
+//	            an opened /dev/null; os.Symlink fails (the disk has no
+//	            symlinks)
 //	link        os.Link (path_link) cases, and a Pebble-style LinkOrCopy
 //	errno       Errno.Error() text and errors.Is of a few errnos, then a
 //	            write that the host fails with ENOSPC (run it with
@@ -26,6 +35,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 func main() {
@@ -43,6 +53,16 @@ func main() {
 	case "stubs":
 		statfs()
 		unixrights()
+	case "linger":
+		linger()
+	case "rusage":
+		rusage()
+	case "stubs2":
+		res("consts SOL_SOCKET=%d SO_LINGER=%d RUSAGE_SELF=%d sizeof(Linger)=%d", syscall.SOL_SOCKET, syscall.SO_LINGER, syscall.RUSAGE_SELF, unsafe.Sizeof(syscall.Linger{}))
+		linger()
+		rusage()
+	case "rdev":
+		rdev()
 	case "link":
 		link()
 	case "errno":
@@ -69,6 +89,60 @@ func statfs() {
 func unixrights() {
 	b := syscall.UnixRights(1, 2)
 	res("unixrights nil=%v", b == nil)
+}
+
+func linger() {
+	l := syscall.Linger{Onoff: 1, Linger: 0}
+	err := syscall.SetsockoptLinger(3, syscall.SOL_SOCKET, syscall.SO_LINGER, &l)
+	res("linger err=%v enosys=%v", err, errors.Is(err, syscall.ENOSYS))
+}
+
+func rusage() {
+	var ru syscall.Rusage
+	err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru)
+	res("rusage err=%v enosys=%v", err, errors.Is(err, syscall.ENOSYS))
+}
+
+func rdev() {
+	must(os.WriteFile("/f", []byte("x"), 0o644))
+	must(os.Mkdir("/d", 0o755))
+	// The simulated disk has no symlinks (path_symlink is a host stub), so
+	// /l is never one: Symlink fails with ENOSYS and Lstat finds nothing.
+	err := os.Symlink("/f", "/l")
+	res("rdev symlink err=%v enosys=%v", err, errors.Is(err, syscall.ENOSYS))
+	of := func(fi os.FileInfo, err error) string {
+		if err != nil {
+			return err.Error()
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return fmt.Sprintf("sys %T", fi.Sys())
+		}
+		return fmt.Sprintf("%#x", st.Rdev)
+	}
+	for _, p := range []string{"/f", "/d", "/l"} {
+		res("rdev %s stat=%s lstat=%s", p, of(os.Stat(p)), of(os.Lstat(p)))
+	}
+	f, err := os.Open("/d")
+	must(err)
+	res("rdev fstat=%s", of(f.Stat()))
+	f.Close()
+	st := syscall.Stat_t{Rdev: 0x801}
+	err = syscall.Stat("/f", &st)
+	res("rdev reused err=%v rdev=%#x", err, st.Rdev)
+	// Character devices: fd 1 and an opened /dev/null (the host's null
+	// device) report Linux's /dev/null number, 1:3.
+	fi, err := os.Stdout.Stat()
+	res("rdev stdout chardev=%v rdev=%s", err == nil && fi.Mode()&os.ModeCharDevice != 0, of(fi, err))
+	st = syscall.Stat_t{Rdev: 0x801}
+	err = syscall.Fstat(1, &st)
+	res("rdev fstat1 err=%v rdev=%#x", err, st.Rdev)
+	n, err := os.Open("/dev/null")
+	must(err)
+	fi, err = n.Stat()
+	res("rdev devnull chardev=%v rdev=%s", err == nil && fi.Mode()&os.ModeCharDevice != 0, of(fi, err))
+	n.Close()
+	res("rdev devnull path stat=%s", of(os.Stat("/dev/null")))
 }
 
 func flock() {

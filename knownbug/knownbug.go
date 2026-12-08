@@ -75,12 +75,14 @@ type TargetInfo struct {
 // Targets is the table of valid Bug.Target values (the sweep target families a
 // signature is valid for) and the judge of each. A new family is one line here.
 var Targets = []TargetInfo{
+	{"badger", "badger adapter sweeps (TARGET=badger: mangosim sweep's raft target judges the guest)", "targets/raft/target.go"},
 	{"memberlist", "memberlist target sweeps (mangosim sweep -target memberlist)", "targets/memberlist/target.go"},
 	{"nats", "nats-server adapter sweeps (SWEEP_TARGETS nats-*)", "adapters/nats/cmd/natsim/main.go"},
 	{"nsq", "nsq target sweeps (mangosim sweep -target nsq)", "targets/nsq/target.go"},
 	{"paxi", "paxi adapter sweeps (TARGET=paxi, paxisim)", "driver/driver.go"}, // paxisim sets Target.Known; driver judges for it
 	{"pebble", "pebble sweeps (mangosim sweep -target pebble)", "targets/pebble/target.go"},
 	{"raft", "raft and raft-main sweeps (mangosim sweep)", "targets/raft/target.go"},
+	{"rosedb", "rosedb adapter sweeps (TARGET=rosedb: mangosim sweep's raft target judges the guest)", "targets/raft/target.go"},
 }
 
 // IsTarget reports whether name is in Targets.

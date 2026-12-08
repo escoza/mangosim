@@ -67,6 +67,7 @@ func loadavg() string {
 func (b *benchOpts) kvConfig(seed uint64) host.Config {
 	return host.Config{
 		RunSpec: host.RunSpec{
+			Crash:    host.CrashOff,
 			Seed:     seed,
 			Nodes:    3,
 			StopAt:   b.kvStop,
@@ -180,7 +181,7 @@ func benchSweep(n, j int, one func(seed uint64) (hash string, bad bool, mem uint
 func (b *benchOpts) raftSweep(n, j int) (sweepResult, error) {
 	o := b.raftO()
 	// Compile (and create the pooled runtimes' module) before the clock starts.
-	if _, err := host.Run(b.raftWasm, host.Config{RunSpec: host.RunSpec{Nodes: 1, StopAt: 1, MemPages: host.MiBToPages(b.memMiB)}, Harness: host.Harness{Fast: true, Compiler: b.comp, GuestProf: b.gp}}); err != nil {
+	if _, err := host.Run(b.raftWasm, host.Config{RunSpec: host.RunSpec{Crash: host.CrashOff, Nodes: 1, StopAt: 1, MemPages: host.MiBToPages(b.memMiB)}, Harness: host.Harness{Fast: true, Compiler: b.comp, GuestProf: b.gp}}); err != nil {
 		return sweepResult{}, err
 	}
 	return benchSweep(n, j, func(s uint64) (string, bool, uint64, error) {
@@ -193,7 +194,7 @@ func (b *benchOpts) raftSweep(n, j int) (sweepResult, error) {
 }
 
 func (b *benchOpts) kvSweep(n, j int) (sweepResult, error) {
-	if _, err := host.Run(b.kvWasm, host.Config{RunSpec: host.RunSpec{Nodes: 1, StopAt: 1, MemPages: host.MiBToPages(b.memMiB)}, Harness: host.Harness{Fast: true, Compiler: b.comp, GuestProf: b.gp}}); err != nil {
+	if _, err := host.Run(b.kvWasm, host.Config{RunSpec: host.RunSpec{Crash: host.CrashOff, Nodes: 1, StopAt: 1, MemPages: host.MiBToPages(b.memMiB)}, Harness: host.Harness{Fast: true, Compiler: b.comp, GuestProf: b.gp}}); err != nil {
 		return sweepResult{}, err
 	}
 	return benchSweep(n, j, func(s uint64) (string, bool, uint64, error) {
@@ -276,6 +277,7 @@ func (b *benchOpts) simCPU(reps int) (cpuTimes, string, error) {
 	for i := 0; i < reps; i++ {
 		cfg := host.Config{
 			RunSpec: host.RunSpec{
+				Crash:    host.CrashOff,
 				Seed:     1,
 				Nodes:    1,
 				StopAt:   1000 * time.Second,
@@ -357,6 +359,7 @@ func (b *benchOpts) simHTTP(n, reps int) (time.Duration, error) {
 	run := func(n int) (time.Duration, error) {
 		cfg := host.Config{
 			RunSpec: host.RunSpec{
+				Crash:    host.CrashOff,
 				Seed:     1,
 				Nodes:    3,
 				StopAt:   1000 * time.Second,
@@ -411,7 +414,13 @@ func goBuild(dir string, env []string, out string, extra ...string) error {
 	}
 	cmd := exec.Command(gocmd, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	// Strip mangosim env's GOOS, GOARCH and GOFLAGS (-overlay, -modfile,
+	// -trimpath) via hostTestEnv before applying env: native builds (env == nil)
+	// would otherwise build for wasip1 (exec format error) or inherit the
+	// wasip1 overlay/modfile, and wasm guest builds (env sets GOOS=wasip1
+	// GOARCH=wasm) would silently inherit mangosim env's -overlay (enabling
+	// fastpath even with -fastpath=false) or another module's -modfile.
+	cmd.Env = append(hostTestEnv(os.Environ()), env...)
 	if o, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go %s: %v\n%s", strings.Join(args, " "), err, o)
 	}

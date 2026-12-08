@@ -79,6 +79,17 @@ func probeReport(t *testing.T, name string, ls []string) *Report {
 // bound is rule 1's 29 plus the event's own K=170 = 199 in-file losses. At
 // n=29 the run sits exactly inside it (ok — the depth line's granularity is
 // the model's stated approximation), at n=60 thirty-one stay violations.
+//
+// Which 31, under passed's last-K bound: c0-94 and c1-87 (n0.1's, acked at
+// 7.1055009, the instant every synthetic id is invoked) have 176 n0.1 writes
+// into 000000 surely after them and acked before the event — the 60
+// synthetic ids and 116 real losses first invoked at or after 7.1055009 —
+// and 176 >= K=170, so the drop did not reach them: 2 violations by passed.
+// Each synthetic id has the 116 real later writes, under K; the other 59
+// synthetic ids are no order to it (each one's pub.inv is at the others'
+// pub.ok, so strictlyAfter holds neither way), and no write order could put
+// 59 of them after each one. The 199 others are candidates for the one
+// K=170 budget: 29 violations. 2 + 29 = 31, 170 by rule 5.
 func TestReviewProbeSlack(t *testing.T) {
 	ls := load(t, "read-eio-100617")
 	probeReport(t, "control", ls)
@@ -95,6 +106,14 @@ func TestReviewProbeSlack(t *testing.T) {
 	}
 	if got := violations(r, "ack-without-effect"); got != 31 {
 		t.Errorf("slack-over: want 31 violations (230 - 29 - 170); got %d", got)
+	}
+	if got := excusedWith(r, " data file (input/output error)"); got != 170 {
+		t.Errorf("slack-over: want 170 rule-5 excuses (the whole K); got %d", got)
+	}
+	for _, id := range []string{"c0-94", "c1-87"} {
+		if got := readVerdict(r, id); got != "viol" {
+			t.Errorf("slack-over: %s (176 surely-later writes >= K) %s, want viol", id, got)
+		}
 	}
 }
 

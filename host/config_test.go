@@ -17,13 +17,13 @@ var configFieldHome = map[string]string{
 	"SlowIOs": "RunSpec", "Disk": "RunSpec", "DiskPicks": "RunSpec", "Servers": "RunSpec",
 	"RandFaults": "RunSpec", "FaultFrom": "RunSpec", "FaultTo": "RunSpec", "FaultMix": "RunSpec",
 	"Plan": "RunSpec", "TraceSched": "RunSpec", "Sched": "RunSpec", "NetSched": "RunSpec",
-	"Yield": "RunSpec", "ClockCharge": "RunSpec", "ClockPhase": "RunSpec", "SpinYield": "RunSpec",
+	"Yield": "RunSpec", "ClockCharge": "RunSpec", "ClockPhase": "RunSpec", "Epoch": "RunSpec", "SpinYield": "RunSpec",
 	"Liveness": "RunSpec", "Supervisor": "RunSpec", "Branch": "RunSpec", "Env": "RunSpec",
 	"MemPages": "RunSpec", "Files": "RunSpec", "StrictUnsupported": "RunSpec", "Arm": "RunSpec",
-	"Argv0":         "RunSpec",
+	"Argv0": "RunSpec", "Crash": "RunSpec",
 	"WallClockLeak": "Harness", "Interpreter": "Harness", "Prof": "Harness",
 	"Fast": "Harness", "GuestProf": "Harness", "Wakes": "Harness",
-	"Ctx": "Harness", "WallLimit": "Harness", "Watchdog": "Harness",
+	"Ctx": "Harness", "WallLimit": "Harness", "WallLimitCalls": "Harness", "Watchdog": "Harness",
 	"watchdogCPU": "Harness", "Compiler": "Harness", "DiskTap": "Harness",
 }
 
@@ -71,7 +71,7 @@ func TestConfigSplit(t *testing.T) {
 				"classify it", name, got)
 		}
 	}
-	if len(homes) != 49 {
-		t.Errorf("RunSpec and Harness hold %d fields together, want 49", len(homes))
+	if len(homes) != 52 {
+		t.Errorf("RunSpec and Harness hold %d fields together, want 52", len(homes))
 	}
 }

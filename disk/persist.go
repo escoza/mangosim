@@ -102,6 +102,7 @@ func (fs *FS) Sync(in *Inode) (lost bool, e Errno) {
 		}
 		return true, OK
 	}
+	fs.syncs++ // a jbd2 commit on ext4 (Inode.logMark)
 	if in.Dir || fs.mode.FileSyncCommitsJournal {
 		fs.commitAll(fs.now()) // the same transaction a periodic commit closes (Mode.FS)
 		if !in.Dir && fs.prof().orderedPull {
@@ -143,6 +144,7 @@ func (fs *FS) persistFile(in *Inode) {
 	in.wbMap, in.wbSnap = false, nil
 	in.syncCommit = false
 	in.sizePending = false // the durable size is the live one now
+	in.clearImageMarks()
 }
 
 // flushed returns the durable content file in would have if its data were
@@ -174,6 +176,7 @@ func (fs *FS) applySnap(in *Inode, op jop) {
 		return // an fsync since the rename persisted newer data
 	}
 	in.dur = op.snap
+	in.clearImageMarks() // the snapshot holds the truncates before the rename
 	if op.snapTrunc > in.truncDur {
 		in.truncDur = op.snapTrunc
 	}

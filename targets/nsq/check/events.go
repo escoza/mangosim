@@ -170,6 +170,15 @@ type readErr struct {
 // read position the error line names.
 const readAhead = 4 + (1 << 20) + 26 + 4096
 
+// life is one incarnation's process life on a server node: from its spawn
+// line to its first kill line, or to the trace's end (incOf).
+type life struct {
+	node int   // server node id
+	inc  int   // incarnation (0: the node's first)
+	from int64 // virtual time of the spawn, ns
+	to   int64 // virtual time of the incarnation's first kill at or after the spawn, ns; math.MaxInt64 when none
+}
+
 // spawn is the host's start of a server process ("spawn").
 type spawn struct {
 	at   int64 // virtual time of the start, ns

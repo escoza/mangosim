@@ -57,6 +57,9 @@ type Model struct {
 	// line counts, sorted by name; the page draws one checkbox and one colour
 	// per entry. Empty = the trace has no EV line.
 	Kinds []EventKind `json:"kinds"`
+	// Run says what the run recorded about this trace (a faults.json beside
+	// it), so that the page names the source of its verdict.
+	Run RunRecord `json:"run"`
 }
 
 // Checks is the outcome of the checker run behind the hits.
@@ -159,6 +162,14 @@ type Hit struct {
 	Lines []int  `json:"lines"`           // 0-based trace lines involved; empty = none
 	Index uint64 `json:"index,omitempty"` // raft log index it is about; 0 = none
 	Term  uint64 `json:"term"`            // raft term it is about; 0 = none
+	// Src says who found the hit: "run" is a violation the run itself
+	// recorded (Recorded.Hits), "view" one that only the viewer's own
+	// checker.Check call, with default settings, reported.
+	Src string `json:"src"`
+	// Before are the 0-based trace lines of the last faults (marks of kind
+	// fault and the opening lines of bands) that began at or before the
+	// hit's time, oldest first, at most beforeFaults; empty = none.
+	Before []int `json:"before"`
 }
 
 // Group merges hits of one kind and term at consecutive indexes, such as
@@ -192,6 +203,15 @@ var (
 // time and the lane map with the regex reader's prefix semantics
 // (timedPrefix).
 func Parse(tr []byte, title string) *Model {
+	// The zero Recorded is always valid, so there is no error to see.
+	m, _ := ParseRecorded(tr, title, Recorded{})
+	return m
+}
+
+// parseLoc is the trace-only part of Parse: the model with checker.Check's
+// hits (Src "view") and the localizer that built them, before the hit lists
+// are finished (finishHits).
+func parseLoc(tr []byte, title string) (*Model, localizer) {
 	m := &Model{Title: title, Kinds: []EventKind{}}
 	text := strings.TrimRight(string(tr), "\n")
 	if text != "" {
@@ -476,6 +496,7 @@ func Parse(tr []byte, title string) *Model {
 		} else {
 			h.Line = -1
 		}
+		h.Src = "view"
 		m.Hits = append(m.Hits, h)
 	}
 	sum := rep.Summary()
@@ -495,24 +516,6 @@ func Parse(tr []byte, title string) *Model {
 		m.Checks.Verified = true
 		m.Checks.Inconclusive = len(rep.Kit.Warnings) > 0
 	}
-	hot := map[int]bool{}
-	for _, h := range m.Hits {
-		for _, l := range h.Lines {
-			hot[l] = true
-		}
-	}
-	for i := range m.Marks {
-		m.Marks[i].Hit = hot[m.Marks[i].Line]
-	}
-
-	m.Groups = group(m.Hits)
-	for gi := range m.Groups {
-		g := &m.Groups[gi]
-		if len(g.Lines) > 0 {
-			g.T0, g.T1 = m.lineTime(g.Lines[0]), m.lineTime(g.Lines[len(g.Lines)-1])
-		}
-	}
-
 	for l := 0; l <= maxLane; l++ {
 		m.Lanes = append(m.Lanes, Lane{Name: fmt.Sprintf("n%d", l), Client: clients[l]})
 	}
@@ -538,16 +541,10 @@ func Parse(tr []byte, title string) *Model {
 	if m.Ops == nil {
 		m.Ops = []Op{}
 	}
-	if m.Hits == nil {
-		m.Hits = []Hit{}
-	}
-	if m.Groups == nil {
-		m.Groups = []Group{}
-	}
 	if m.Checks.Warnings == nil {
 		m.Checks.Warnings = []string{}
 	}
-	return m
+	return m, loc
 }
 
 // timedPrefix reads the prefix every timed line shares, whatever trace.Parse
@@ -932,9 +929,15 @@ func dedup(a []int) []int {
 	return out
 }
 
-// Render writes the self-contained HTML page for trace to w.
-func Render(w io.Writer, trace []byte, title string) error {
-	data, err := json.Marshal(Parse(trace, title))
+// Render writes the self-contained HTML page for trace to w. rec is what the
+// run recorded about the trace (ParseRecorded); the zero Recorded says there
+// is none. It is required, so a caller cannot forget it.
+func Render(w io.Writer, trace []byte, title string, rec Recorded) error {
+	m, err := ParseRecorded(trace, title, rec)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}

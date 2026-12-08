@@ -32,16 +32,29 @@ type Harness struct {
 	// ErrStopped and Ctx.Err(), no Result, and the runtime is discarded
 	// instead of going back to the pool. Ctx never changes the trace of a
 	// run that finishes, only whether it finishes. The checks make the guest
-	// slower, so leave Ctx nil when nothing needs to be stopped.
+	// slower, so leave Ctx nil when nothing needs to be stopped; a guest
+	// that loops on host calls is bounded by WallLimit with WallLimitCalls,
+	// which compiles no checks.
 	Ctx context.Context
 	// WallLimit is the wall time after which the run is stopped at the
 	// next scheduler step boundary: Run then returns an error wrapping
 	// ErrStopped and ErrWallLimit, no Result. It compiles no termination
 	// checks (unlike Ctx), so it costs one clock read per step, and a guest
-	// that spins without yielding is not bounded by it (use Ctx, Watchdog).
+	// that spins without yielding is not bounded by it (use Ctx, Watchdog,
+	// or WallLimitCalls when the spin makes host calls).
 	// 0 (the default) is off and changes nothing; it never changes the
 	// trace of a run that finishes.
 	WallLimit time.Duration
+	// WallLimitCalls makes WallLimit be read at the entry of every host
+	// call as well (wrapProf, prof.go): past the limit a guest looping on
+	// non-blocking host calls, which never reaches a step boundary, is
+	// unwound at its next call the way a killed node is, and the run stops
+	// with WallLimit's error. It reads the wall clock only: no draw, no
+	// trace line, no virtual time, so it never changes the trace of a run
+	// that finishes. Needs WallLimit > 0 and no cancellable Ctx: Run,
+	// TakeSnapshot and a fork refuse the rest before any side effect.
+	// false (the default) is off and costs one bool test per host call.
+	WallLimitCalls bool
 	// Watchdog is the wall time one scheduler step (a guest running without
 	// yielding control back to the scheduler; a non-blocking host call does
 	// not end a step, a blocking one does) may take before the run is

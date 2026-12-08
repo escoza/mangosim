@@ -135,7 +135,7 @@ var (
 	// process is still up then.
 	killRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.(\d+)\s+KILL( \(power loss(?:, process down)?\)` + killAfterAlt() + `)?$`)
 	// The host's start of a process (host/sim.go spawn). Groups: time, node.
-	spawnRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.\d+\s+spawn$`)
+	spawnRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.(\d+)\s+spawn$`)
 	// One host line, of a node or of the network: time, source ("net" or
 	// "nN.N"), text. The guest's own output ("| ...") is not one.
 	hostLineRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) (net|sim|n\d+\.\d+)\s+([^|\s].*)$`)

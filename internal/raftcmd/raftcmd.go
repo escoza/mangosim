@@ -413,6 +413,12 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 			fmt.Fprintln(stderr, err)
 			return 2
 		}
+		// The branch point waits for a host wait to end (host.Branch); said
+		// once per sweep, with no bound: the sweep must equal the one without
+		// -fork, which cannot refuse mid-run.
+		if note := scenario.BranchWaitNote(snap); note != "" {
+			fmt.Fprintf(stderr, "raftsim: -branch %v: %s\n", o.Branch.At, note)
+		}
 		fmt.Fprintf(stdout, "snapshot at %v (base seed %d): %d MiB guest memory, %v\n", snap.At, o.BaseSeed, snap.Bytes>>20, snap.Take.Round(time.Millisecond))
 	}
 	var mu sync.Mutex

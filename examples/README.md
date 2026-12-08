@@ -18,10 +18,10 @@ count.
 
 | | Example | Class | Planted bug | Seed | Found by | Fixed build |
 |---|---|---|---|---|---|---|
-| (a) | [httpretry](httpretry) | HTTP service | the handler releases the idempotency lock before the charge; a retry charges again | 4 | 42 of 100 seeds, 9.6 s | clean on 200 seeds |
-| (b) | [grpcpool](grpcpool) | gRPC pool | calls use `context.Background()` plus `WaitForReady`, so a call to a dead server never returns | 1 | 31 of 40 seeds, 3.7 s | clean (`WithTimeout` per call, and no `WaitForReady`) |
+| (a) | [httpretry](httpretry) | HTTP service | the handler releases the idempotency lock before the charge; a retry charges again | 4 | 34 of 100 seeds, 2.1 s | clean on 200 seeds |
+| (b) | [grpcpool](grpcpool) | gRPC pool | calls use `context.Background()` plus `WaitForReady`, so a call to a dead server never returns | 1 | 33 of 40 seeds, 2.0 s | clean (`WithTimeout` per call, and no `WaitForReady`) |
 | (c) | [lockclient](lockclient) | coordination | the server accepts `/work` without checking the lease; a write whose SYN or data segment the net drops (TCP retransmits after its 200 ms RTO) or a partition holds in flight lands after the 150 ms lease lapsed or passed to another client — with no partition at all the retransmit alone is late (the off arm of [matrix](matrix/testdata/matrix.md)'s N-partition row) | 5 | 12 of 40 seeds, 1.1 s | clean on 200 seeds (fencing token, checked on the server) |
-| (d) | [controller](controller) | k8s-style controller | reconcile trusts a lagging watch cache and creates a fourth pod | 1 | 39 of 40 seeds, 3.2 s | clean (expectations) |
+| (d) | [controller](controller) | k8s-style controller | reconcile trusts a lagging watch cache and creates a fourth pod | 2 | 35 of 40 seeds, 1.8 s | clean (expectations) |
 | (e) | [cachemutex](cachemutex) | in-process concurrency | `GetOrLoad` unlocks between the miss and the load; two callers both load and the later store wins | 1 (`-yield 10`) | 109 of 200 seeds with `-yield 10`, 0 of 200 without, 1 s | clean on 200 seeds (lock held across the load) |
 | (f) | [wal](wal) | storage | recovery trusts the length prefix; a torn write loses acknowledged records | 1 | 33 of 40 seeds, 5.4 s | clean (checksum scan) |
 | (g) | [flaky](flaky) | flaky test | a timer races a 0-49 ms backend against a 48.5 ms deadline | 91 | 3 of 200 seeds under `mangosim exec` | `TestFetchFixed` passes |
@@ -49,7 +49,7 @@ MANGOSIM_DEMO_BUG=1 mangosim test ./examples/<name> -seeds 1:40  # the bug as a 
 
 Measured on httpretry (the build box): `go test ./examples/httpretry` exits 0,
 and `MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:50` exits 1
-with 25 violating seeds (`httpretry-buggy 50 seeds 1:50  25 violating  0
+with 22 violating seeds (`httpretry-buggy 50 seeds 1:50  22 violating  0
 inconclusive  0 errored`), each reported with a `replay:` line (the terminal lists the first few and then `... and N more`), while the fixed
 scenario in the same run is clean (`httpretry-fixed 50 seeds 1:50  0
 violating`). Every example in the table above has a planted bug; none is

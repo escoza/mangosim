@@ -105,6 +105,9 @@ func TestMain(m *testing.M) {
 	if nightlyCacheDir != "" {
 		os.RemoveAll(nightlyCacheDir)
 	}
+	if raftWasmDirPath != "" {
+		os.RemoveAll(raftWasmDirPath)
+	}
 	removeGuideGuest()
 	removeReportFixture()
 	for i, f := range modFiles {

@@ -139,35 +139,77 @@ func TestReadEIOIsBound(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		ls      []string
-		excused int // rule 5's own: 141 stands; 100 under the smaller cap (the K is the event's own, not shared with rule 1); 0 when the event drops
+		excused int // rule 5's own: 141 stands; 100 under the smaller cap (the K is the event's own, not shared with rule 1); 0 when the event drops (rule 1's in-flight form then takes inFlight100617 of the 141)
 		viol    int
 	}{
 		{"control: the recorded event", ls, 141, 0},
-		{"no host EIO read line", dropLines(ls, "disk: EIO read ino=4"), 0, 141},
-		{"the host EIO read on the node's previous incarnation", replace(ls, "disk: EIO read ino=4", strings.Replace(eioL, "n0.4", "n0.3", 1)), 0, 141},
-		{"no jump line", dropLines(ls, "jump to next file"), 0, 141},
-		{"no depth line (fail closed)", dropLines(ls, "positive depth at tail"), 0, 141},
-		{"the depth line before the read error", depthBefore, 0, 141},
-		{"the jump line before the read error", jumpBefore, 0, 141},
+		{"no host EIO read line", dropLines(ls, "disk: EIO read ino=4"), 0, 141 - inFlight100617},
+		{"the host EIO read on the node's previous incarnation", replace(ls, "disk: EIO read ino=4", strings.Replace(eioL, "n0.4", "n0.3", 1)), 0, 141 - inFlight100617},
+		{"no jump line", dropLines(ls, "jump to next file"), 0, 141 - inFlight100617},
+		{"no depth line (fail closed)", dropLines(ls, "positive depth at tail"), 0, 141 - inFlight100617},
+		{"the depth line before the read error", depthBefore, 0, 141 - inFlight100617},
+		{"the jump line before the read error", jumpBefore, 0, 141 - inFlight100617},
 		{"the tail depth below the losses: the excess stays", replace(ls, "positive depth at tail", strings.Replace(lineOf(ls, "positive depth at tail"), "(170)", "(100)", 1)), 100, 41},
-		{"the read error on the channel's queue", onChannelQueue(ls), 0, 141},
-		// The topic hands its backlog to the channel at the creation
-		// (12.022634284): an event on the topic's queue after that is on a
-		// queue that no longer held the losses, and holds fails closed even
-		// though the write-file timeline still places every ack in the file
-		// the error names.
-		{"the read error on the topic's queue after the channel's creation", reTimed("12.500000000", ls), 0, 141},
-		{"the file is not the queue's own data file", replace(ls, "reading at 8160 of", strings.ReplaceAll(lineOf(ls, "reading at 8160 of"), "/data/t.diskqueue.000000.dat", "/data/x.diskqueue.000000.dat")), 0, 141},
-		{"the read error at the earliest lost pub.ok (the window's left edge)", reTimed(leftEdge, ls), 0, 141},
-		{"the read error on the channel's queue at the decision line (the window's right edge)", reTimed(decided, onChannelQueue(ls)), 0, 141},
-		{"the read error on the channel's queue after the window, 19.95 s", reTimed("19.950000000", onChannelQueue(ls)), 0, 141},
+		{"the read error on the channel's queue", onChannelQueue(ls), 0, 141 - inFlight100617},
+		// The topic does not hand its backlog to the channel at the creation
+		// (12.022634284): t's reader moves it one record at a time, so an
+		// event of t's own reader after that still drops what was past it
+		// (readHolds; seed 31519 in readio_chan_test.go is the real run).
+		{"the read error on the topic's queue after the channel's creation", reTimed("12.500000000", ls), 141, 0},
+		{"the file is not the queue's own data file", replace(ls, "reading at 8160 of", strings.ReplaceAll(lineOf(ls, "reading at 8160 of"), "/data/t.diskqueue.000000.dat", "/data/x.diskqueue.000000.dat")), 0, 141 - inFlight100617},
+		{"the read error at the earliest lost pub.ok (the window's left edge)", reTimed(leftEdge, ls), 0, 141 - inFlight100617},
+		{"the read error on the channel's queue at the decision line (the window's right edge)", reTimed(decided, onChannelQueue(ls)), 0, 141 - inFlight100617},
+		{"the read error on the channel's queue after the window, 19.95 s", reTimed("19.950000000", onChannelQueue(ls)), 0, 141 - inFlight100617},
 	} {
 		r := Check(join(c.ls), Config{Servers: 1})
 		if got := excusedWith(r, " data file (input/output error)"); got != c.excused || violations(r, "ack-without-effect") != c.viol {
 			t.Errorf("%s: want %d read-excused and %d violations; got %d and %d (%s)", c.name, c.excused, c.viol, got, violations(r, "ack-without-effect"), r.Summary())
 		}
-		if n := len(r.Excused); n != 29+c.excused {
-			t.Errorf("%s: want 29 rule-1 and %d read excuses; got %d excused", c.name, c.excused, n)
+		if n := len(r.Excused); n != 29+141-c.viol {
+			t.Errorf("%s: want 29 rule-1 and %d other excuses; got %d excused", c.name, 141-c.viol, n)
 		}
 	}
+	// The class the old after-the-creation row pinned: a t event after the
+	// creation for a loss no longer in t. The last-acked read-excused loss
+	// delivered (an intact recv) shows t's reader past every write of its
+	// writer into its file surely before it (passed), so the earliest-acked
+	// such one is no longer in t: a violation, not rule 5's.
+	var excused []string
+	last, lastOK := "", int64(0)
+	for _, e := range Check(join(ls), Config{Servers: 1}).Excused {
+		if !strings.Contains(e, " data file (input/output error)") {
+			continue
+		}
+		id := lossIDRE.FindStringSubmatch(e)[1]
+		at := int64(-1)
+		for _, l := range ls {
+			if strings.HasSuffix(l, "| EV pub.ok id="+id) {
+				at = secs([]byte(strings.Fields(l)[0]))
+			}
+		}
+		if at < 0 {
+			t.Fatalf("no pub.ok for the excused loss %s", id)
+		}
+		excused = append(excused, id)
+		if last == "" || at > lastOK {
+			last, lastOK = id, at
+		}
+	}
+	pl := newCaveats(join(ls), 1)
+	li, lk := pl.incOf(0, last)
+	first, firstOK := "", int64(0)
+	for _, id := range excused {
+		if i, k := pl.incOf(0, id); k && lk && i == li && pl.writesAfter(id, last, pl.inv) && pl.spanFile(0, last) == pl.fileAt(0, topicQueue, pl.okAt[id]).id && (first == "" || pl.okAt[id] < firstOK) {
+			first, firstOK = id, pl.okAt[id]
+		}
+	}
+	if first == "" {
+		t.Fatalf("no read-excused loss of %s's writer and file surely before it", last)
+	}
+	passedLs := after(reTimed("12.500000000", ls), "CLIENT dump drained", "13.281810362 n1.0  | EV recv nid=ffff000000000000 id="+last, "13.281810362 n1.0  | EV effect scope=nsq id="+last)
+	r := Check(join(passedLs), Config{Servers: 1})
+	if got := readVerdict(r, first); got != "viol" {
+		t.Errorf("the read error on t after the creation, %s delivered: %s %s, want viol (%d read-excused, %s)", last, first, got, excusedWith(r, " data file (input/output error)"), r.Summary())
+	}
+	t.Logf("%s delivered: %d read-excused, %d violations", last, excusedWith(r, " data file (input/output error)"), violations(r, "ack-without-effect"))
 }

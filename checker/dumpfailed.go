@@ -91,43 +91,92 @@ func hostKill(text string) bool {
 	return text == "KILL" || text == "KILL (power loss)" || trace.IsKillAfter(text)
 }
 
+// serverUpLine is the ready-to-serve line prefix of the kit guests that
+// print one once their store is open and they listen: nutsdb's and rosedb's
+// "| SERVER up sync true seg 65536", badger's "| SERVER up sync true
+// memtable ...", pebble's and bbolt's "| SERVER up nosync false"
+// (adapters/*/guest/main.go). Not every guest prints it: nsq's prints
+// none, since its "| SERVER stopped ..." line comes only after nsqd.Main
+// returns, with the listeners closed, so an nsq trace has no ready line
+// (serverNotDown falls back for a node with none). Pebble's "| SERVER
+// errtext ...", "| SERVER open begin" and "| SERVER open done" come before
+// its ready line, while the store is still opening: not up.
+const serverUpLine = "| SERVER up "
+
 // serverNotDown is the first server ("n0.1", or "n0" for a server with no
-// trace line) whose last incarnation the trace does not show down when the
-// dump failed, or "" when it shows every one down then. dump is the
-// dump-failed ack. Its node is the raftguest scenario's one client, whose
-// node id is the number of servers (Check), so the servers are nodes 0 to
-// client-1 and, failing closed, every other node on a trace line
-// (lastIncarnations). Down is the last exit line of that incarnation: an
-// `exit 1`, which is backed because dumpExcuseBlocker runs unbackedExit
-// first (legs.backedAt at its instant: restartBacked's FATAL and injected
-// disk error), or an `exit 137` with a hostKill line of the same
-// incarnation at its instant. That exit has to come strictly before the
-// ack's instant (traceTime, compared as numbers). An exit at the ack's own
-// instant does not show the server down, and the violations stay: the
-// client had not seen that exit when its dump failed, so the exit cannot
-// be why it failed (fail closed). No exit line (a hang, a restarted server
-// that stays up), an exit after the ack (a server that hung through the
-// dump and stopped later), an `exit 0`, a 137 with no host kill and any
-// other status keep the server up.
+// incarnation that counts by then) that the trace does not show down at the
+// dump failure's instant, or "" when it shows every one down then. dump is
+// the dump-failed ack. Its node is the scenario's one client, whose node id
+// is the number of servers (Check), so the servers are nodes 0 to client-1
+// and, failing closed, every other node on a trace line (lastIncarnations).
+//
+// A server node with a serverUpLine on some line of the trace is judged at
+// the ack: its state is that of its latest incarnation that was up or had
+// exited by then (the shape of #1904's pebble rule), up from its
+// serverUpLine at or before the ack's instant, stopped from its last exit
+// line strictly before it. A later incarnation that was only spawned (no
+// ready line yet) does not replace an earlier one's exit, and nothing an
+// incarnation does after the ack (a restart, a stop, a ready line) counts.
+//
+// A server node with no serverUpLine on any line (a guest that prints none
+// while it serves, as nsq's) cannot be told spawned from up, so it fails
+// closed to the last-incarnation reading: its state is its highest
+// incarnation on any trace line, at any time, which is down only when that
+// incarnation's last exit line comes strictly before the ack. A restart
+// that serves, before or after the ack, keeps the violation.
+//
+// Ties keep the violation (fail closed): an exit at the ack's own instant is
+// not down, since the client had not seen it when its dump failed, and a
+// ready line at that instant is up. Down is an `exit 1`, which is backed
+// because dumpExcuseBlocker runs unbackedExit first (legs.backedAt at its
+// instant: restartBacked's FATAL and injected disk error), or an `exit 137`
+// with a hostKill line of the same incarnation at its instant. No state by
+// the ack (no line, a first incarnation still starting or hung in its
+// open), up at the ack (a hang), an `exit 0`, a 137 with no host kill and
+// any other status keep the server up.
 func serverNotDown(trace []byte, dump KitEvent) string {
 	client := dump.Node
 	last := lastIncarnations(trace)
-	type end struct {
-		at     string // the exit line's instant (trace time text)
-		status string // the text after "exit "
+	type state struct {
+		inc    int    // the incarnation whose line set this state
+		at     string // the exit line's instant (trace time text); "" when up
+		status string // the text after "exit "; "" when up
 	}
-	exit := map[string]end{}             // node.incarnation -> its last exit line
+	now := map[int]state{}               // node -> its state at the ack; absent = never up or exited by then
+	exit := map[string]state{}           // node.incarnation -> its last exit line, at any time
+	ready := map[int]bool{}              // nodes with a serverUpLine on any line
 	kill := map[string]map[string]bool{} // node.incarnation -> instants of a hostKill line
 	for _, m := range lineRE.FindAllStringSubmatch(string(trace), -1) {
 		who, at, text := "n"+m[2]+"."+m[3], m[1], m[4]
-		if status, ok := strings.CutPrefix(text, "exit "); ok {
-			exit[who] = end{at, status}
-		}
+		node, _ := strconv.Atoi(m[2])
 		if hostKill(text) {
 			if kill[who] == nil {
 				kill[who] = map[string]bool{}
 			}
 			kill[who][at] = true
+		}
+		up := strings.HasPrefix(text, serverUpLine)
+		if up {
+			ready[node] = true
+		}
+		status, exited := strings.CutPrefix(text, "exit ")
+		if exited {
+			exit[who] = state{at: at, status: status}
+		}
+		t, ok := traceTime(at)
+		var s state
+		switch {
+		case !ok: // past time.Duration's range: after every ack
+			continue
+		case exited && t < dump.At: // strictly: an exit at the ack's instant is not down
+			s = state{at: at, status: status}
+		case up && t <= dump.At: // a ready line at the ack's instant is up
+		default:
+			continue
+		}
+		s.inc, _ = strconv.Atoi(m[3])
+		if cur, seen := now[node]; !seen || s.inc >= cur.inc {
+			now[node] = s
 		}
 	}
 	servers := map[int]bool{}
@@ -140,18 +189,24 @@ func serverNotDown(trace []byte, dump KitEvent) string {
 		}
 	}
 	for _, n := range slices.Sorted(maps.Keys(servers)) {
-		inc, ok := last[n]
+		s, ok := now[n]
+		if !ready[n] { // no ready line: the last incarnation, down by an exit strictly before the ack
+			var inc int
+			inc, ok = last[n]
+			s = state{inc: inc}
+			e := exit["n"+strconv.Itoa(n)+"."+strconv.Itoa(inc)]
+			if t, in := traceTime(e.at); in && t < dump.At {
+				s.at, s.status = e.at, e.status
+			}
+		}
 		if !ok {
 			return "n" + strconv.Itoa(n)
 		}
-		who := "n" + strconv.Itoa(n) + "." + strconv.Itoa(inc)
-		e := exit[who]
-		at, ok := traceTime(e.at)
-		before := ok && at < dump.At // strictly: an exit at the ack's instant is not down
+		who := "n" + strconv.Itoa(n) + "." + strconv.Itoa(s.inc)
 		switch {
-		case before && e.status == "1": // backed: unbackedExit holds it to legs.backedAt
+		case s.status == "1": // backed: unbackedExit holds it to legs.backedAt
 			continue
-		case before && e.status == "137" && kill[who][e.at]:
+		case s.status == "137" && kill[who][s.at]:
 			continue
 		}
 		return who

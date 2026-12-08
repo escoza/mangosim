@@ -182,7 +182,7 @@ func TestExecStrictUnsupported(t *testing.T) {
 		if got := execExit(&execReport{Unsupported: "x"}, &execOpts{}); got != 3 {
 			t.Errorf("%s: execExit with an unsupported package = %d, want 3", c.test, got)
 		}
-		if got := execExit(&execReport{Unsupported: "x"}, &execOpts{unsOK: true}); got != 0 {
+		if got := execExit(&execReport{Unsupported: "x"}, &execOpts{excused: exc(rollUnsupported)}); got != 0 {
 			t.Errorf("%s: execExit with an unsupported package under MANGOSIM_UNSUPPORTED_OK = %d, want 0", c.test, got)
 		}
 	}
@@ -320,7 +320,7 @@ func TestExecReplayTimeout(t *testing.T) {
 	}
 	h.Exec["test"], h.Exec["timeout"] = "TestBusy", "1s"
 	var so, se bytes.Buffer
-	if rc := replayExec("trace.txt", h, body, "", &so, &se); rc != 3 || !strings.Contains(so.String(), "no trace to compare") {
+	if rc := replayExec("trace.txt", h, body, "", nil, &so, &se); rc != 3 || !strings.Contains(so.String(), "no trace to compare") {
 		t.Fatalf("replay of a wall timeout: exit %d, want 3 with no trace compared\n%s%s", rc, so.String(), se.String())
 	}
 }
@@ -342,7 +342,7 @@ func TestExecReplayUnsupported(t *testing.T) {
 		t.Fatal(err)
 	}
 	var so, se bytes.Buffer
-	if rc := replayExec("trace.txt", h, body, "", &so, &se); rc != 3 || !strings.Contains(so.String(), "unsupported reproduced (not a failure)") || !strings.Contains(so.String(), "identical trace") {
+	if rc := replayExec("trace.txt", h, body, "", nil, &so, &se); rc != 3 || !strings.Contains(so.String(), "unsupported reproduced (not a failure)") || !strings.Contains(so.String(), "identical trace") {
 		t.Fatalf("replay of an unsupported run: exit %d, want 3\n%s%s", rc, so.String(), se.String())
 	}
 }

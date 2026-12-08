@@ -294,11 +294,12 @@ func upThen(t *testing.T, later string) func(string) string {
 	}
 }
 
-// The dump-failed excuse needs every server shown down: the last incarnation
-// of each server node (0 to the client's id - 1, and any other node on a
-// trace line) ends in an exit 1 that legs.backedAt backs, or an exit 137 at
-// the instant of a host kill line of that incarnation, strictly before the
-// dump-failed ack's instant. Each row edits the real nutsdb-454042 fixture.
+// The dump-failed excuse needs every server shown down: at the dump-failed
+// ack's instant, each server node (0 to the client's id - 1, and any other
+// node on a trace line) is stopped by an exit 1 that legs.backedAt backs, or
+// an exit 137 at the instant of a host kill line of that incarnation,
+// strictly before that instant (serverNotDown; the restart shapes are in
+// TestDumpFailedStateAtTheAck). Each row edits the real nutsdb-454042 fixture.
 // Excused rows give the one warning and no violation; the others keep both
 // violations and give no warning (the review's probes P1, P2, P3 and P5,
 // and B2's moved exit, were excused before this rule; Q1 and Q2, an exit
@@ -310,6 +311,7 @@ func TestDumpFailedNeedsEveryServerDown(t *testing.T) {
 		return at + " " + who + "  " + line + "\n" + at + " " + who + "  exit 137\n"
 	}
 	backed1 := "5.000000000 n0.1  disk: EIO fsync ino=16\n5.000000000 n0.1  | FATAL open: input/output error\n5.000000000 n0.1  exit 1\n"
+	const up1 = "5.000000000 n0.1  | SERVER up sync true seg 65536\n" // n0.1 ready to serve
 	for _, c := range []struct {
 		name    string
 		edit    func(string) string
@@ -356,12 +358,16 @@ func TestDumpFailedNeedsEveryServerDown(t *testing.T) {
 		// down (fail closed: the client had not seen it when its dump failed).
 		{"Q1: n0 up, killed 50 ms after the dump failed", upThen(t, kill("n0.0", "19.950000000", "KILL")), false},
 		{"Q2: n0 up, backed exit 1 50 ms after the dump failed", upThen(t, strings.ReplaceAll(n0, "0.000000000 n0.0", "19.950000000 n0.0")), false},
-		{"killed at the dump-failed ack's instant", replace1(t, fxDump, kill("n0.1", "19.900000000", "KILL")+fxDump), false},
-		{"backed exit 1 at the dump-failed ack's instant", replace1(t, fxDump, strings.ReplaceAll(backed1, "5.000000000", "19.900000000")+fxDump), false},
-		{"killed 1 ns before the dump-failed ack", replace1(t, fxDump, kill("n0.1", "19.899999999", "KILL")+fxDump), true},
-		{"backed exit 1 1 ns before the dump-failed ack", replace1(t, fxDump, strings.ReplaceAll(backed1, "5.000000000", "19.899999999")+fxDump), true},
+		// n0.1 is up (its ready line at 5 s) before it stops, so the stop
+		// alone decides n0's state at the ack (an n0.1 never up leaves n0.0's
+		// backed exit as that state: TestDumpFailedStateAtTheAck)
+		{"killed at the dump-failed ack's instant", replace1(t, fxDump, up1+kill("n0.1", "19.900000000", "KILL")+fxDump), false},
+		{"backed exit 1 at the dump-failed ack's instant", replace1(t, fxDump, up1+strings.ReplaceAll(backed1, "5.000000000", "19.900000000")+fxDump), false},
+		{"killed 1 ns before the dump-failed ack", replace1(t, fxDump, up1+kill("n0.1", "19.899999999", "KILL")+fxDump), true},
+		{"backed exit 1 1 ns before the dump-failed ack", replace1(t, fxDump, up1+strings.ReplaceAll(backed1, "5.000000000", "19.899999999")+fxDump), true},
 		// a time past time.Duration's range is not before anything
-		{"killed at a time past the Duration range", replace1(t, fxDump, kill("n0.1", "9223372037.000000000", "KILL")+fxDump), false},
+		{"killed at a time past the Duration range", replace1(t, fxDump, up1+kill("n0.1", "9223372037.000000000", "KILL")+fxDump), false},
+		{"n0.0 killed at a time past the Duration range", replace1(t, n0, kill("n0.0", "9223372037.000000000", "KILL")), false},
 		// the bound is the client's dump-failed ack, not another node's ack
 		{"a second server killed, with a harness ack of its own at 0 s", func(s string) string {
 			return "0.000000000 n2.0  | EV ack scope=harness id=dump-undecided\n" + replace1(t, fxDump, kill("n2.0", "17.000000000", "KILL")+fxDump)(s)

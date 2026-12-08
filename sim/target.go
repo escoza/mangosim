@@ -38,6 +38,14 @@ type Target struct {
 	// Seed builds the per-seed runner: a shard.Target for sweep and nightly;
 	// never nil on a registered target.
 	Seed func(SeedSpec) shard.Target
+	// Family is the registry name of the target whose scenario, flags, checks
+	// and runner this entry shares under an own Name, WASM and Guest: the kit
+	// guests the raft runner sweeps under their own names name "raft". "" =
+	// the entry is no other target's family. A run is named by Name (the
+	// record, the trace header, the shard directory); a command that runs
+	// that scenario (mangosim replay) takes the family's traces as the
+	// family target's own.
+	Family string
 }
 
 // SeedSpec is what a per-seed runner needs that the flags do not hold.

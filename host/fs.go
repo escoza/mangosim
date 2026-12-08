@@ -195,11 +195,19 @@ func (s *Sim) pathOpen(ctx context.Context, m api.Module, st []uint64) {
 			return
 		}
 	}
+	created := false // the open makes the name: a crash-scope candidate (crashCalls)
+	if c := s.crash; c != nil && c.open && fl.Create {
+		_, le := n.fs.Lookup(dir, path)
+		created = le != disk.OK
+	}
 	s.callWait(n, n.fs.CallDelay(n.fs.Mode().OpLat, s.slowIOFactor(n.id))) // one draw per open (R11), then the op
 	in, de := n.fs.Open(dir, path, fl)
 	if de != disk.OK {
 		st[0] = n.derr("open "+guestStr(path), de)
 		return
+	}
+	if created || fl.Trunc {
+		s.crashCandidate(n)
 	}
 	if fl.Trunc && len(n.maps) > 0 {
 		n.push(in, 0, 1<<62)
@@ -232,6 +240,7 @@ func (s *Sim) pathCreateDirectory(ctx context.Context, m api.Module, st []uint64
 	p := readStr(m, st[1], st[2])
 	s.callWait(n, n.fs.CallDelay(n.fs.Mode().OpLat, s.slowIOFactor(n.id))) // one draw per mkdir (R11)
 	st[0] = n.derr("mkdir "+guestStr(p), n.fs.Mkdir(dir, p))
+	s.crashCandidateIf(n, st[0])
 }
 
 func (s *Sim) pathRemoveDirectory(ctx context.Context, m api.Module, st []uint64) {
@@ -243,6 +252,7 @@ func (s *Sim) pathRemoveDirectory(ctx context.Context, m api.Module, st []uint64
 	}
 	p := readStr(m, st[1], st[2])
 	st[0] = n.derr("rmdir "+guestStr(p), n.fs.Rmdir(dir, p))
+	s.crashCandidateIf(n, st[0])
 }
 
 func (s *Sim) pathUnlinkFile(ctx context.Context, m api.Module, st []uint64) {
@@ -255,6 +265,7 @@ func (s *Sim) pathUnlinkFile(ctx context.Context, m api.Module, st []uint64) {
 	p := readStr(m, st[1], st[2])
 	s.callWait(n, n.fs.CallDelay(n.fs.Mode().OpLat, s.slowIOFactor(n.id))) // one draw per unlink (R11)
 	st[0] = n.derr("unlink "+guestStr(p), n.fs.Unlink(dir, p))
+	s.crashCandidateIf(n, st[0])
 }
 
 func (s *Sim) pathRename(ctx context.Context, m api.Module, st []uint64) {
@@ -272,6 +283,7 @@ func (s *Sim) pathRename(ctx context.Context, m api.Module, st []uint64) {
 	op, np := readStr(m, st[1], st[2]), readStr(m, st[4], st[5])
 	s.callWait(n, n.fs.CallDelay(n.fs.Mode().OpLat, s.slowIOFactor(n.id))) // one draw per rename (R11)
 	st[0] = n.derr("rename "+guestStr(op)+" "+guestStr(np), n.fs.Rename(od, op, nd, np))
+	s.crashCandidateIf(n, st[0])
 }
 
 // pathLink is path_link(old_fd, old_flags, old_path, new_fd, new_path):
@@ -551,6 +563,7 @@ func (s *Sim) fileWrite(n *node, f *fileFD, bufs [][]byte, off int64, advance bo
 			return uint32(total), uint32(e)
 		}
 	}
+	s.crashCandidate(n)
 	return uint32(total), 0
 }
 
@@ -586,6 +599,7 @@ func (s *Sim) fdSync(ctx context.Context, m api.Module, st []uint64) {
 		return
 	}
 	st[0] = s.syncInode(n, f.in, &f.errCursor)
+	s.crashCandidateIf(n, st[0])
 }
 
 // syncInode is one fsync of in (fd_sync, fd_datasync, mangosim.msync, and every
@@ -722,6 +736,7 @@ func (s *Sim) fdAllocate(ctx context.Context, m api.Module, st []uint64) {
 	off, ln := int64(st[1]), int64(st[2])
 	old := n.fs.Size(f.in)
 	st[0] = n.derr(fmt.Sprintf("allocate ino=%d off=%d len=%d", f.in.Ino, off, ln), n.fs.Allocate(f.in, off, ln))
+	s.crashCandidateIf(n, st[0])
 	if size := n.fs.Size(f.in); len(n.maps) > 0 && size > old {
 		n.push(f.in, old, size)
 	}
@@ -742,6 +757,7 @@ func (s *Sim) fdFilestatSetSize(ctx context.Context, m api.Module, st []uint64) 
 	n.pull(f.in)
 	old, size := n.fs.Size(f.in), int64(st[1])
 	st[0] = n.derr(fmt.Sprintf("truncate ino=%d size=%d", f.in.Ino, size), n.fs.Truncate(f.in, size))
+	s.crashCandidateIf(n, st[0])
 	if len(n.maps) > 0 {
 		n.push(f.in, min(old, size), max(old, size))
 	}

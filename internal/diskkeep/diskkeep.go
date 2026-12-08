@@ -242,10 +242,75 @@ func readDirRoot(r *os.Root, base string) ([]fs.DirEntry, error) {
 	return f.ReadDir(-1)
 }
 
+// Origin is the setting's name as the user typed it (-keep-disk or
+// MANGOSIM_KEEP_DISK), for a caller's own messages. A nil request has none.
+func (r *Request) Origin() string {
+	if r == nil {
+		return ""
+	}
+	return r.origin
+}
+
+// Dir is the absolute directory the tree goes in. A nil request has none.
+func (r *Request) Dir() string {
+	if r == nil {
+		return ""
+	}
+	return r.dir
+}
+
 // Used reports whether Open succeeded on r once. A nil request is used: there
 // is nothing to apply, so a guard that checks it raises no error.
 func (r *Request) Used() bool {
 	return r == nil || r.used
+}
+
+// MaxMiB is the size bound in whole MiB (Parse keeps whole MiB), for a caller
+// that passes the setting on as MANGOSIM_KEEP_DISK_MAX_MB. A nil request has
+// none.
+func (r *Request) MaxMiB() int64 {
+	if r == nil {
+		return 0
+	}
+	return r.maxBytes >> 20
+}
+
+// Delegate marks r applied by a child process that opens the same setting
+// itself (a go test run of a sim.Run scenario: the replay runs there). The
+// caller has Checked r and gives the child DIR and the bound; it must not
+// Open r. Whether the child wrote a tree is for ReadSummary to say.
+func (r *Request) Delegate() {
+	if r != nil {
+		r.used = true
+	}
+}
+
+// ReadSummary reads the MANIFEST.json a delegated child wrote in DIR and
+// returns its counts (Charged is 0: the manifest does not record it). It
+// refuses a missing or malformed manifest, a format it does not know, and one
+// that names another target, seed or trace hash than the replay the caller
+// ran: a tree that is not this run's is no capture of it.
+func (r *Request) ReadSummary(run RunInfo, traceSHA256 string) (Summary, error) {
+	if r == nil {
+		return Summary{}, errors.New("diskkeep: ReadSummary on a nil request (the setting is off)")
+	}
+	b, err := os.ReadFile(filepath.Join(r.dir, manifestName))
+	if err != nil {
+		return Summary{}, fmt.Errorf("%s: %w", manifestName, err)
+	}
+	var m manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return Summary{}, fmt.Errorf("%s: %w", manifestName, err)
+	}
+	switch {
+	case m.Format != formatVersion:
+		return Summary{}, fmt.Errorf("%s: format %d, want %d", manifestName, m.Format, formatVersion)
+	case m.Target != run.Target || m.Seed != run.Seed:
+		return Summary{}, fmt.Errorf("%s is of %s seed %d, not %s seed %d", manifestName, m.Target, m.Seed, run.Target, run.Seed)
+	case m.TraceSHA256 != traceSHA256:
+		return Summary{}, fmt.Errorf("%s has trace sha256 %s, not %s", manifestName, m.TraceSHA256, traceSHA256)
+	}
+	return countCaptures(m.Captures), nil
 }
 
 // Tree is what a capture reads: every directory and regular file under a
@@ -516,16 +581,23 @@ func (s *Sink) Close(traceSHA256 string, reproduced bool) (Summary, error) {
 		s.setErr(fmt.Errorf("%s: %w", manifestName, err))
 		return Summary{}, s.err
 	}
-	var sum Summary
-	sum.Captures = len(s.caps)
-	for _, c := range s.caps {
+	sum := countCaptures(s.caps)
+	sum.Charged = s.charged
+	return sum, nil
+}
+
+// countCaptures is the Summary of caps without Charged: the captures, the
+// files and their bytes. Close and ReadSummary both count with it, so the
+// line a delegated replay prints matches the one of a replay in process.
+func countCaptures(caps []capEntry) Summary {
+	sum := Summary{Captures: len(caps)}
+	for _, c := range caps {
 		for _, f := range c.Files {
 			sum.Files++
 			sum.Bytes += f.Size
 		}
 	}
-	sum.Charged = s.charged
-	return sum, nil
+	return sum
 }
 
 // manifest is MANIFEST.json, format 1. Every value is deterministic: no

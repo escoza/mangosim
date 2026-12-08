@@ -61,7 +61,7 @@ func TestHeaderDiskRoundTrip(t *testing.T) {
 		if got, err := h.DiskModel(); err != nil || got != m {
 			t.Fatalf("round trip of %v gave %v, %v", m, got, err)
 		}
-		f := NewForkHeader([]byte("w"), 1, 0, 3, nil, m)
+		f := NewForkHeader([]byte("w"), 1, 0, 0, 3, nil, m)
 		if f.Disk != m.String() {
 			t.Fatalf("fork header disk %q, want %q", f.Disk, m)
 		}

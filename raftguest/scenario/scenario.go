@@ -287,6 +287,21 @@ func Snapshot(wasm []byte, o sim.RaftOptions) (*host.Snapshot, error) {
 	return host.TakeSnapshot(wasm, cfg)
 }
 
+// BranchWaitNote says that a host wait moved a branch point, as the commands
+// that take a snapshot (mangosim replay -from, raftsim's sweep -fork) print
+// it after their own lead ("-at D: " or "-branch D: "): "<wait>; using the
+// next branch point with no node in a host wait, <point> (<moved> later)",
+// moved counted from the first scheduler point the branch point waited at
+// (Snapshot.Waited.From). "" when nothing moved: no snapshot (the run ended
+// before the point), no host wait deferred the point, or the wait ended in
+// the instant it was recorded.
+func BranchWaitNote(sn *host.Snapshot) string {
+	if sn == nil || sn.Waited == nil || sn.At == sn.Waited.From {
+		return ""
+	}
+	return fmt.Sprintf("%s; using the next branch point with no node in a host wait, %v (%v later)", sn.Waited.Wait(), sn.At, sn.At-sn.Waited.From)
+}
+
 // RunFork forks seed from a snapshot taken with Snapshot(wasm, o).
 func RunFork(sn *host.Snapshot, seed uint64, o sim.RaftOptions) (*Outcome, error) {
 	return RunForkWith(sn, seed, o, nil)

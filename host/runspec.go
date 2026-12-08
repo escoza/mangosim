@@ -93,6 +93,17 @@ type RunSpec struct {
 	// (realOff) and ClockCharge add on top. A trace recorded with it must be
 	// replayed with it (mangosim exec records Header.Exec["clock_phase"]).
 	ClockPhase ClockPhaseMode
+	// Epoch moves the realtime clock's start (clockphase.go): time.Now's
+	// wall time, file times and realtime poll_oneoff deadlines begin at
+	// Epoch. It does not move the monotonic clock, timers, s.now, the
+	// scheduler or trace timestamps; ClockPhase and the clock-skew fault
+	// (realOff) add on top. The zero value (the default) keeps the
+	// constant epoch, 2026-01-01T00:00:00Z, so every trace is byte-identical
+	// to a run without the knob. Whole seconds in UTC in
+	// [2000-01-01T00:00:00Z, 2100-01-01T00:00:00Z), or refused (checkEpoch).
+	// A trace recorded with it must be replayed with it (mangosim exec
+	// records Header.Exec["clock_epoch"], only when set).
+	Epoch time.Time
 	// SpinYield bounds how long a node that spins on non-blocking host calls
 	// can freeze virtual time (spinyield.go; the plan document).
 	// 0 (the default) is off and changes nothing. Else after every
@@ -148,6 +159,12 @@ type RunSpec struct {
 	// window opens and makes each injected one a replayable plan event
 	// (arm.go). Nil (the default) changes nothing.
 	Arm *Arm
+	// Crash is what the host does when a guest opens a crash scope
+	// (mangosim.crash_arm, crashscope.go): CrashOff, CrashSeeded or
+	// CrashPlan. It changes nothing for a guest that never opens one (R2).
+	// The zero value, CrashUnset, refuses a guest that imports crash_arm, so
+	// every caller sets it (internal/codecheck TestCrashModeEveryConfig).
+	Crash CrashMode
 	// Argv0 is every node's argv[0] (default "guest"). mangosim exec sets
 	// SelfExe, so that exec.Command(os.Args[0], ...) spawns the test binary
 	// itself as a child process (proc.go).

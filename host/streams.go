@@ -12,7 +12,7 @@ package host
 // ranges, and the layout number); TestStreamsDisjoint checks every fixed
 // stream, whatever its name.
 // A stream argument at a call site must be a fixed-stream const declared
-// here, or a call of nodeStream, diskStream or childStream (streamFuncs in
+// here, or a call of nodeStream, diskStream, childStream or crashImageAt (streamFuncs in
 // streams_test.go) in which each argument is a parameter or local variable
 // of the enclosing func, or a field selector rooted in one (n.id). Anything
 // else fails TestStreamLiterals: as the stream, a range parameter, a
@@ -43,12 +43,18 @@ const (
 	udpLossStream     = 17 // Sim.udpLossRng: a datagram's drop and loss coins (udp.go); each draws only when its probability > 0
 	udpReorderStream  = 18 // Sim.udpReorderRng: a datagram's reorder coin; draws only when Net.UDPReorderProb > 0
 	udpDupStream      = 19 // Sim.udpDupRng: a datagram's dup coin and the dup's latency; draws only when Net.UDPDupProb > 0
+	crashPickStream   = 20 // simCrash.pick: the crash scope's reservoir draw, one per candidate under CrashSeeded; only once a guest opens a scope
+	crashImageStream  = 21 // reserved, never reused: every crash-scope image's one stream until each image got its own (crashImageAt); the base of crashImageTag
+	netProbeStream    = 22 // armState.probeRng: the silent-prober coin (armAccept); draws only when Arm.ProbeProb > 0
 
 	nodeStreamBase   = 1000 // node.rng of node id, incarnation inc: base + id*stride + inc
 	nodeStreamStride = 100  // node streams per node id: incarnations 0..99 stay in the node's slot
 	diskStreamBase   = 3000 // disk i's rng (disk.FS): base + i
 
 	childStreamTag = 1 << 48 // high bit of every child-process stream (childStream); above all others
+
+	crashImageTag  = crashImageStream << crashImageBits // high bits of every crash-image stream (crashImageAt): [21<<40, 22<<40), below childStreamTag
+	crashImageBits = 40                                 // bits of the candidate number in crashImageAt
 )
 
 // StreamLayout is the random-stream layout this host draws with: which
@@ -98,4 +104,16 @@ func diskStream(i int) uint64 {
 // 4096 restarts of one node).
 func childStream(id, inc, pid int) uint64 {
 	return childStreamTag | uint64(id&0xffff)<<32 | uint64(inc&0xfff)<<20 | uint64(pid)
+}
+
+// crashImageAt is the stream of the crash-scope image taken right after
+// candidate k (simCrash, crashCandidate): crashImageTag | k. The image's
+// Crash draws from it alone, so no other image's draws move it: a plan run
+// that crashes at k draws the seeded run's coins there whatever other
+// images either took (the outcome also depends on the disk the image
+// holds; host/SPEC.md "Crash scope"). Distinct for k < 1<<crashImageBits;
+// higher k wrap. k is the run's candidate count (simCrash.ops, an int), so
+// on a 32-bit host it stays below 1<<31 and never wraps.
+func crashImageAt(k uint64) uint64 {
+	return crashImageTag | k&(1<<crashImageBits-1)
 }

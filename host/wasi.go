@@ -35,8 +35,9 @@ const (
 	filetypeSOCKET = 6
 )
 
-// epoch for the realtime clock: 2026-01-01T00:00:00Z. Only realBase
-// (clockphase.go) reads it; TestEpochOnlyInRealBase checks that.
+// epoch for the realtime clock: 2026-01-01T00:00:00Z, the default start of
+// every run (Config.Epoch moves it). Only initClockPhase and DefaultEpoch
+// (clockphase.go) read it; TestEpochOnlyInRealBase checks that.
 const epoch = int64(1767225600) * 1e9
 
 // monotonic clock offset
@@ -84,6 +85,10 @@ func (s *Sim) installHost() error {
 	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("sock_name", s.sockName)), []api.ValueType{i32, i32}, []api.ValueType{i32}).Export("sock_name")
 	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("udp_bind", s.udpBind)), []api.ValueType{i32, i32, i32}, []api.ValueType{i32}).Export("udp_bind")
 	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("node_addrs", s.nodeAddrs)), []api.ValueType{i32, i32, i32}, []api.ValueType{i32}).Export("node_addrs")
+	// The crash scope (crashscope.go): the crash/recover test helper's three calls.
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("crash_arm", s.crashArm)), []api.ValueType{i32, i32}, []api.ValueType{i32}).Export("crash_arm")
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("crash_mark", s.crashMark)), nil, []api.ValueType{api.ValueTypeI64}).Export("crash_mark")
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("crash_end", s.crashEnd)), nil, []api.ValueType{api.ValueTypeI64}).Export("crash_end")
 	s.installMmap(g)
 	s.installFastpath(g)
 	s.installProc(g)
@@ -473,6 +478,9 @@ func (s *Sim) sockAccept(ctx context.Context, m api.Module, st []uint64) {
 	ep.accepted = true
 	fd := n.alloc(&fdEntry{ep: ep})
 	s.tracef(n.name, trace.FmtAcceptConn, ep.conn, fd)
+	if !ep.peer.prober {
+		s.armAccept(e.l)
+	}
 	m.Memory().WriteUint32Le(uint32(st[2]), uint32(fd))
 	st[0] = 0
 }

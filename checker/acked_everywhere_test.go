@@ -313,25 +313,36 @@ func TestAckedEverywhereWarnOnce(t *testing.T) {
 
 // accounts at its bounds: a snapshot covers an index when there is a snapshot (snap >= 1), the node
 // applied to it (applied >= snap) and the index is at or below it (idx <= snap); an entry held at the
-// index accounts whatever the snapshot says. Index 0 is never an acked put's (the parse refuses it).
+// index accounts whatever the snapshot says, unless it is a stale entry checkAckedDumps excuses:
+// another entry than the acked command, past the dump's commit (idx > commit), with the ack's term
+// known (haveTerm) and above the entry's (verify-raft 2026-12-05 item 1). Index 0 is never an acked
+// put's (the parse refuses it).
 func TestAccountsBounds(t *testing.T) {
 	for _, snap := range []uint64{0, 1, 64} {
 		for _, da := range []int{-1, 0, 1} {
 			for _, di := range []int{-1, 0, 1} {
-				for _, held := range []bool{false, true} {
-					applied, idx := snap, snap
-					if snap == 0 {
-						applied, idx = uint64(da+1), uint64(di+1)
-					} else {
-						applied, idx = uint64(int64(snap)+int64(da)), uint64(int64(snap)+int64(di))
-					}
-					d := &Dump{Snap: snap, Applied: applied, Log: map[uint64]logEnt{}}
-					if held {
-						d.Log[idx] = logEnt{2, "0", "aaaa"}
-					}
-					want := held || (snap >= 1 && applied >= snap && idx <= snap)
-					if got := accounts(d, idx); got != want {
-						t.Errorf("accounts(snap=%d applied=%d idx=%d held=%v) = %v, want %v", snap, applied, idx, held, got, want)
+				for _, held := range []string{"", "aaaa", "dddd"} { // none, the acked command, another entry (term 2)
+					for _, ack := range []struct {
+						term uint64
+						have bool
+					}{{0, false}, {3, false}, {1, true}, {2, true}, {3, true}} {
+						for _, dc := range []uint64{0, 1} { // commit = idx-1, idx
+							applied, idx := snap, snap
+							if snap == 0 {
+								applied, idx = uint64(da+1), uint64(di+1)
+							} else {
+								applied, idx = uint64(int64(snap)+int64(da)), uint64(int64(snap)+int64(di))
+							}
+							d := &Dump{Snap: snap, Applied: applied, Commit: idx - 1 + dc, Log: map[uint64]logEnt{}}
+							if held != "" {
+								d.Log[idx] = logEnt{2, "0", held}
+							}
+							stale := held == "dddd" && idx > d.Commit && ack.have && 2 < ack.term
+							want := (held != "" && !stale) || (snap >= 1 && applied >= snap && idx <= snap)
+							if got := accounts(d, idx, "aaaa", ack.term, ack.have); got != want {
+								t.Errorf("accounts(snap=%d applied=%d idx=%d commit=%d held=%q ack=%+v) = %v, want %v", snap, applied, idx, d.Commit, held, ack, got, want)
+							}
+						}
 					}
 				}
 			}

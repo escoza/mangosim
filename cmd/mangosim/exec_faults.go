@@ -22,9 +22,10 @@ import (
 // moment the test's window opens (host.Arm: the testing package's
 // "=== RUN " line) until its "--- " result line, not during process init.
 type execProfile struct {
-	Disk disk.Mode      // disk fault rates (probabilities, fsync latency); zero = no disk faults
-	Net  host.NetConfig // the net model and fault rates (host.NetConfig); zero = no net faults
-	Doc  string         // one-line description of the profile, shown to the user
+	Disk      disk.Mode      // disk fault rates (probabilities, fsync latency); zero = no disk faults
+	Net       host.NetConfig // the net model and fault rates (host.NetConfig); zero = no net faults
+	ProbeProb float64        // per-guest-accept chance of opening one silent prober in the window (0 to 1); 0 = off
+	Doc       string         // one-line description of the profile, shown to the user
 	// Stable: the name is in the 0.x promise (docs/compatibility.md,
 	// Settings; TestStableFaultProfiles); its rates never are. mangosim exec -h
 	// starts the Doc of every other profile with "experimental: ".
@@ -52,6 +53,9 @@ var execProfiles = map[string]execProfile{
 	"disk-linux": {Disk: execDiskRatesLinux, Doc: "disk, with Linux failed-fsync semantics (fsyncgate): " +
 		"a failed fsync drops the data it was writing, a retry returns OK, and each open file sees the error once"},
 	"all-linux": {Disk: execDiskRatesLinux, Net: execNetRates, Doc: "disk-linux and net"},
+	"probe": {ProbeProb: 0.5, Doc: "per accepted TCP connection inside the test window (50% chance, at most 1 live per listener and 4 per run): " +
+		"opens one silent client connection on loopback that sends nothing, discards writes, and closes with FIN when the server closes or the test ends " +
+		"(needs simnet or the stdlib net overlay; no disk or segment faults)"},
 }
 
 // execDiskRatesLinux is execDiskRates under disk.FsyncErrLinux.
@@ -93,7 +97,7 @@ func execReplayModel(h host.Header) (disk.Model, error) {
 // profileHelp documents the profiles for execHelp.
 func profileHelp() string {
 	var b strings.Builder
-	for _, k := range []string{"none", "disk", "net", "all", "default", "disk-linux", "all-linux"} {
+	for _, k := range []string{"none", "disk", "net", "all", "default", "disk-linux", "all-linux", "probe"} {
 		line := fmt.Sprintf("                            %-8s", k)
 		if len(k) > 8 {
 			b.WriteString(line + "\n")
@@ -163,6 +167,8 @@ func (p execProfile) scaled(rate float64) execProfile {
 	d, n := &p.Disk, &p.Net
 	d.EIOProb, d.ENOSPCProb, d.LostFsyncProb = scaleProb(d.EIOProb, rate), scaleProb(d.ENOSPCProb, rate), scaleProb(d.LostFsyncProb, rate)
 	n.SlowProb, n.DropProb, n.ResetProb, n.LossProb = scaleProb(n.SlowProb, rate), scaleProb(n.DropProb, rate), scaleProb(n.ResetProb, rate), scaleProb(n.LossProb, rate)
+	n.UDPReorderProb, n.UDPDupProb = scaleProb(n.UDPReorderProb, rate), scaleProb(n.UDPDupProb, rate)
+	p.ProbeProb = scaleProb(p.ProbeProb, rate)
 	return p
 }
 
@@ -191,9 +197,11 @@ func newArm(p execProfile, t faultTune, ops []host.FaultEvent) (*host.Arm, error
 		}
 	}
 	q := p.scaled(rate)
-	a := &host.Arm{On: execArmOn, Off: execArmOff, Disk: q.Disk, Net: q.Net, Ops: ops}
+	a := &host.Arm{On: execArmOn, Off: execArmOff, Disk: q.Disk, Net: q.Net, Ops: ops, ProbeProb: q.ProbeProb}
 	// The forced fault goes to a stream the profile (not the scaled rates)
 	// has: MANGOSIM_FAULT_RATE=0 MANGOSIM_FAULTS_MIN=1 is "exactly one fault".
+	// ProbeProb has deliberately no entry in MinDisk/MinNet: MANGOSIM_FAULTS_MIN
+	// is defined on disk ops and TCP segments, never on accepts or silent probers.
 	a.MinDisk = t.Min && (p.Disk.EIOProb > 0 || p.Disk.ENOSPCProb > 0)
 	a.MinNet = t.Min && (p.Net.DropProb > 0 || p.Net.ResetProb > 0 || p.Net.LossProb > 0)
 	return a, nil
@@ -358,11 +366,14 @@ func (o *execOpts) setFaults(faults, planFile string, seedsSet bool, rate, min, 
 	}
 	b, err := os.ReadFile(planFile)
 	if err != nil {
-		return fmt.Errorf("MANGOSIM_PLAN: %w (MANGOSIM_FAULTS is none|disk|net|all|default|disk-linux|all-linux)", err)
+		return fmt.Errorf("MANGOSIM_PLAN: %w (MANGOSIM_FAULTS is none|disk|net|all|default|disk-linux|all-linux|probe)", err)
 	}
 	p, note, err := host.ParsePlan(b)
 	if err != nil {
 		return fmt.Errorf("MANGOSIM_PLAN=%s: %w", planFile, err)
+	}
+	if sc, ok := strings.CutPrefix(p.Target, "sim:"); ok {
+		return fmt.Errorf("MANGOSIM_PLAN=%s: the plan of the sim.Run scenario %q, which mangosim exec does not run; run it with go test on the scenario's package", planFile, sc)
 	}
 	o.planNote = note // execPrepare prints it (this method has no writer)
 	if err := p.Validate(1); err != nil {
@@ -483,6 +494,9 @@ func opPlan(o *execOpts, test string, seed uint64, r *host.Result) *host.Plan {
 
 // injectedText is how an injected fault reads in a guest error message
 // (wasip1's syscall error strings, and the net package's).
+// FNetProbe has deliberately no entry: a silent prober sends nothing and
+// injects no syscall error, so a probed failure (such as a shutdown hang)
+// is never tagged fault-surfaced.
 var injectedText = map[string][]string{
 	host.FDiskEIO:    {"I/O error", "input/output error"},
 	host.FDiskENOSPC: {"No space left on device", "no space left on device"},
@@ -491,59 +505,153 @@ var injectedText = map[string][]string{
 }
 
 // faultSurfaced reports whether a failure is only the test's own error
-// check reporting an injected error: no panic, and the last t.Error/t.Fatal
-// line before the test's --- FAIL, or an indented continuation line of its
-// block (testify prints the error there), names an error the run injected. It is a
-// triage aid (the class stays fault-fail): an untagged fault-fail failed in
-// some other way under faults (wrong data, a panic, a hang), or the injected
-// error was only logged or not named by the test's message, so untagged is
-// not proof of corrupted state.
-func faultSurfaced(test string, out []string, faults []host.FaultEvent) bool {
+// check reporting an injected error: no panic, and every error block of the
+// test, subtests and every -test.count iteration included, names an error
+// the run injected, and every failed iteration has one, including one the
+// run ended inside (log.Fatal, os.Exit: no verdict frame), which has none,
+// so such a run is never tagged (iterFrames). eb says what a
+// block is: under ruleMarks a span testing marked as a t.Error or t.Fatal
+// message (readErrBlocks), under rulePlain a block errorBlocks finds in out,
+// the plain lines; under ruleUnread nothing is tagged. It is a triage aid
+// (the class stays fault-fail): an untagged fault-fail failed in some other
+// way under faults (wrong data, a panic, a hang), or the injected error was
+// only logged or not named by the test's message, so untagged is not proof
+// of corrupted state.
+func faultSurfaced(test string, out []string, eb errBlocks, faults []host.FaultEvent) bool {
 	kinds := map[string]bool{}
 	for _, f := range faults {
 		kinds[f.Kind] = true
 	}
-	end := len(out)
-	for i, l := range out {
+	for _, l := range out {
 		l = strings.TrimPrefix(strings.TrimLeft(l, " "), execVerdictMarker)
 		if strings.HasPrefix(l, "panic: ") || strings.HasPrefix(l, "fatal error: ") {
 			return false
 		}
-		if test != "" && strings.HasPrefix(l, "--- FAIL: "+test+" ") && end == len(out) {
-			end = i
+	}
+	var iters [][][]string
+	switch eb.rule {
+	case ruleMarks:
+		iters = eb.iters
+	case rulePlain:
+		iters = plainIters(test, out)
+	default:
+		return false
+	}
+	// Every iteration (-test.count > 1) is judged, not only the first: a
+	// later one can fail on the state an earlier one's injected error left.
+	// A failed iteration with no error block (t.FailNow with no message,
+	// or an iteration the run ended inside: iterFrames.done) surfaced
+	// nothing, and a run with no block at all (log.Fatal) neither:
+	// untagged.
+	for _, it := range iters {
+		if len(it) == 0 {
+			return false
+		}
+		for _, b := range it {
+			if !namesInjected(b, kinds) {
+				return false
+			}
 		}
 	}
-	for i := end - 1; i >= 0; i-- {
-		l := strings.TrimPrefix(out[i], execVerdictMarker)
-		if !testLogLine.MatchString(l) {
+	return len(iters) > 0
+}
+
+// plainIters is the plain rule's iterations of a run: out split at the
+// test's own --- FAIL lines, each part's errorBlocks (iterFrames).
+func plainIters(test string, out []string) [][][]string {
+	var iters [][][]string
+	from := 0
+	w := iterFrames{test: test}
+	for i, l := range out {
+		if w.frame(strings.TrimPrefix(l, execVerdictMarker)) {
+			iters = append(iters, errorBlocks(out[from:i]))
+			from = i + 1
+		}
+	}
+	return w.done(iters, errorBlocks(out[from:]))
+}
+
+// errorBlocks splits a test's own output (one iteration, plainIters), as a
+// guest without error marks prints it, into its error blocks, in print
+// order. A block is a header plus its continuation lines. testing indents
+// every line of a test's output by at least four spaces (go1.27.3
+// testing.go indent, writeLine), so a header is a testLogLine indented by
+// four spaces or more, or a joinedLogLine with four spaces or more before
+// the file name (a test's error after guest output printed without a
+// newline: the block starts at the file.go:N: part, so the guest text before
+// it is not the block's). A line with fewer (std log's "2026/12/05 10:00:00
+// wal.go:88: ..." under Lshortfile, an unindented file.go:N: line) is no
+// header. A continuation line is indented by at least the header's indent
+// plus 4 spaces, which is how testing indents the further lines of a
+// message (8 spaces under a top-level test, 4 more per subtest level) and
+// where testify puts "Error:" and the error. A line indented less (an
+// unindented guest line, a tab-indented one) ends the block and belongs to
+// no block; so does a === or --- line, and a line that is a header starts
+// the next block. A ^V in front of a line is skipped. The shape
+// cannot tell a guest line indented like testing from a test's (a known
+// limit of this rule; readErrBlocks has none).
+func errorBlocks(out []string) [][]string {
+	var blocks [][]string
+	for i := 0; i < len(out); i++ {
+		head, indent := blockHeader(out[i])
+		if head == "" {
 			continue
 		}
-		// The header line plus its continuation lines: testify's assert
-		// output prints the error on indented lines after the file.go:N:
-		// header ("Error:  Received unexpected error:" then the error).
-		// The block ends at the next header, the next === / --- line, or
-		// the test's --- FAIL (end), so another test's output is never read.
-		block := []string{l}
-		for _, c := range out[i+1 : end] {
-			c = strings.TrimPrefix(c, execVerdictMarker)
-			if !strings.HasPrefix(c, " ") && !strings.HasPrefix(c, "\t") {
-				break
-			}
-			if t := strings.TrimLeft(c, " \t"); testLogLine.MatchString(c) || strings.HasPrefix(t, "=== ") || strings.HasPrefix(t, "--- ") {
+		block := []string{head}
+		for i+1 < len(out) {
+			c := strings.TrimPrefix(out[i+1], execVerdictMarker)
+			t := strings.TrimLeft(c, " \t")
+			if spaces(c) < indent+4 || testLogLine.MatchString(c) || strings.HasPrefix(t, "=== ") || strings.HasPrefix(t, "--- ") {
 				break
 			}
 			block = append(block, c)
+			i++
 		}
-		for _, bl := range block {
-			for k := range kinds {
-				for _, t := range injectedText[k] {
-					if strings.Contains(bl, t) {
-						return true
-					}
+		blocks = append(blocks, block)
+	}
+	return blocks
+}
+
+// blockHeader returns the text of the error header a line starts or carries
+// ("" when it is none) and the header's indent in spaces: testing's indent,
+// four spaces or more (errorBlocks).
+func blockHeader(l string) (string, int) {
+	if testLogLine.MatchString(l) {
+		if spaces(l) < 4 {
+			return "", 0
+		}
+		return l, spaces(l)
+	}
+	if loc := joinedLogLine.FindStringIndex(l); loc != nil {
+		at := loc[0] + 1 // the file name; the spaces before it are testing's indent
+		k := at
+		for k > 0 && l[k-1] == ' ' {
+			k--
+		}
+		if at-k < 4 {
+			return "", 0
+		}
+		return l[at:], at - k
+	}
+	return "", 0
+}
+
+// spaces is the number of leading spaces of l.
+func spaces(l string) int {
+	return len(l) - len(strings.TrimLeft(l, " "))
+}
+
+// namesInjected reports whether any line of one error block names an error
+// of a kind the run injected.
+func namesInjected(block []string, kinds map[string]bool) bool {
+	for _, bl := range block {
+		for k := range kinds {
+			for _, t := range injectedText[k] {
+				if strings.Contains(bl, t) {
+					return true
 				}
 			}
 		}
-		return false
 	}
 	return false
 }
@@ -570,13 +678,13 @@ func faultSummary(fs []host.FaultEvent) string {
 // baseline: fault-fail when the baseline passes, a plain fail otherwise
 // (the failure is not the faults', or could not be checked). It never
 // turns a failure into a pass.
-func attribute(rec *execRecord, test string, out []string, faults []host.FaultEvent, base outcome) {
+func attribute(rec *execRecord, test string, out []string, eb errBlocks, faults []host.FaultEvent, base outcome) {
 	rec.Baseline = base.Class
 	switch base.Class {
 	case clsPass:
 		rec.Class = clsFaultFail
 		rec.Reason = fmt.Sprintf("fails under faults (%s injected), passes with faults off at this seed", faultSummary(faults))
-		if faultSurfaced(test, out, faults) {
+		if faultSurfaced(test, out, eb, faults) {
 			rec.Tag = tagFaultSurfaced
 		}
 	case clsFail:

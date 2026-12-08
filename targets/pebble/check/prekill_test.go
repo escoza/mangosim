@@ -56,20 +56,49 @@ func TestReadBeforeSyncPreKillProbes(t *testing.T) {
 		// (The history after the cut is linearizable: k9 was never acked.)
 		"a delete lost at the first power loss explains no revert at the second": {tr: fresh().put("d9", "k9", true).read("g0", "k9", "").
 			kill().restart().put("c9-2", "k9", false).read("g2", "k9", "c9-2").read("h", "k9", "").kill().done()},
-		// A get invoked before the kill line that returns after the restart
-		// must fit the state before the cut (a straddle refuses); invoked 1 ns
-		// after the kill line, it read after the cut.
-		"a straddling get reads the old value after g": {tr: base().read("g1", "k9", "c9-1").inv("h", "k9").kill().restart().ok("h", "c8-1").done()},
+		// A get invoked before the kill line that returns before n0.1's
+		// listen must fit the state before the cut (a straddle refuses).
+		// One that returns from that listen on was answered by n0.1
+		// (answeredBefore: net/http replays a GET on a fresh connection,
+		// and n0.0's responses arrive within 90 ms of its end, the restart
+		// at least 100 ms after it), so the history after the cut alone
+		// judges it: there c9-1 is lost and c8-1 is the right answer. Until
+		// review #1906 r1 B1 the after-listen row was pinned as refused;
+		// it is the same legal shape as TestReadBeforeSyncNextListenElig's
+		// first row. Its tie (h at the listen's instant) is n0.1's too.
+		"a straddling get reads the old value before n0.1's listen": {tr: base().read("g1", "k9", "c9-1").inv("h", "k9").kill().
+			after(500*time.Millisecond).ok("h", "c8-1").after(ns).restart().done(), only: true},
+		"a straddling get reads the old value at n0.1's listen instant: excused": {tr: base().read("g1", "k9", "c9-1").inv("h", "k9").kill().
+			after(500*time.Millisecond).restart().after(0).ok("h", "c8-1").done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
+		"a straddling get reads the old value after n0.1's listen: excused": {tr: base().read("g1", "k9", "c9-1").inv("h", "k9").kill().
+			restart().ok("h", "c8-1").done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
 		// The lost write completes at the kill line: a get invoked at that
-		// instant follows it, even when the only observer returns later.
-		"a get at the kill line's instant, the observer still open": {tr: base().inv("g", "k9").kill().after(0).inv("h", "k9").restart().
-			ok("h", "c8-1").ok("g", "c9-1").done()},
-		"a get 1 ns after the kill line, the observer still open": {tr: base().inv("g", "k9").kill().after(ns).inv("h", "k9").restart().
-			ok("h", "c8-1").ok("g", "c9-1").done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
+		// instant follows it, even when the only observer returns later. The
+		// observer g returns before the restart: one returning after the next
+		// incarnation's listen is no read before the cut (inWindow's next,
+		// 2026-12-05 item 4), and these rows pin h's tie, not g's return.
+		// Verdict change (review #1906 r1 B1): h, invoked at the kill line's
+		// instant, reached no server before n0.0's end (MinLat, host/tcp.go:81)
+		// and returned after n0.1 listened, so n0.1 answered it
+		// (answeredBefore). n0.1 lost the unsynced c9-1, so c8-1 is the
+		// right answer: excused, as at 1 ns after the kill line.
+		"a get at the kill line's instant, the observer still open": {tr: base().inv("g", "k9").kill().after(0).inv("h", "k9").
+			ok("g", "c9-1").restart().ok("h", "c8-1").done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
+		"a get 1 ns after the kill line, the observer still open": {tr: base().inv("g", "k9").kill().after(ns).inv("h", "k9").
+			ok("g", "c9-1").restart().ok("h", "c8-1").done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
+		// The call tie itself (preKillHistory keeps a get invoked at or
+		// before the kill line): h answered before n0.1's listen stays in
+		// the history before the cut at the instant, and not 1 ns after.
+		"a get at the kill line's instant answered before the restart": {tr: base().inv("g", "k9").kill().after(0).inv("h", "k9").
+			ok("g", "c9-1").ok("h", "c8-1").restart().done()},
+		"a get 1 ns after the kill line answered before the restart": {tr: base().inv("g", "k9").kill().after(ns).inv("h", "k9").
+			ok("g", "c9-1").ok("h", "c8-1").restart().done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
 		// Only the lost writes' keys are re-checked: another key's get that
 		// straddles the kill and reads a write acked after the restart is
-		// judged by the history after the cut alone.
-		"another key's straddling get": {tr: base().read("g1", "k9", "c9-1").ack("c5-1", "k5", false).inv("h5", "k5").kill().restart().
+		// judged by the history after the cut alone. c5-1 is acked before g1
+		// reads c9-1: acked after it, it would have synced c9-1
+		// (syncedAfterRead, 2026-12-05 item 1).
+		"another key's straddling get": {tr: base().ack("c5-1", "k5", false).read("g1", "k9", "c9-1").inv("h5", "k5").kill().restart().
 			ack("c5-2", "k5", false).ok("h5", "c5-2").done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
 		// A write that failed after the kill line did not happen, so it
 		// explains no read before the cut (PA2 control is the same shape with
@@ -79,10 +108,16 @@ func TestReadBeforeSyncPreKillProbes(t *testing.T) {
 		// too ("a delete lost at the first power loss" fails at the second).
 		"PA at the first power loss, a lost write read cleanly at the second": {tr: fresh().read("h", "k9", "").kill().restart().
 			put("c9-2", "k9", false).read("g2", "k9", "c9-2").kill().done()},
-		// A write invoked at the kill line's instant completes there, not
-		// before its own invoke.
+		// A write invoked at the kill line's instant is not n0.0's: it
+		// reached the server only after n0.0's end (every segment takes at
+		// least MinLat, host/tcp.go:81; a write is one POST, never replayed,
+		// adapters/pebble/guest main.go callWithin), and g returned after n0.1
+		// listened. If any incarnation served c9-1 and g, it was n0.1, which
+		// lost no power before the dump, so losing c9-1 after g read it is a
+		// real anomaly (2026-12-05 items 4 and 7: lostWrites' end and
+		// inWindow's next are open; until then this row was excused).
 		"a write invoked at the kill line's instant, read by a straddling get": {tr: newRV().ack("c8-1", "k9", false).inv("g", "k9").
-			kill().after(0).put("c9-1", "k9", false).restart().ok("g", "c9-1").done(), excused: true, counts: "1 pending put(s) and the 1 get(s)"},
+			kill().after(0).put("c9-1", "k9", false).restart().ok("g", "c9-1").done(), only: true},
 		// The ops an earlier power loss excused are left out of a later one's
 		// history: kept, c9-1 and g1 would come before h0's read of the
 		// reverted c8-1.
@@ -93,12 +128,14 @@ func TestReadBeforeSyncPreKillProbes(t *testing.T) {
 		// warns) refuses the excuse, as a violation does.
 		"an observer completed twice": {tr: base().read("g1", "k9", "c9-1").ok("g1", "c9-1").kill().done()},
 		// Review #901 r3 B2: PC with the last c9-1 read invoked before the
-		// kill line and returning after the restart. The observer is kept in
-		// the history before the cut whatever its return time.
+		// kill line and returning after it. The observer is kept in the
+		// history before the cut whatever its return time. It returns before
+		// the restart: one returning after the next incarnation's listen is
+		// no read before the cut (inWindow's next, 2026-12-05 item 4).
 		"PC, the last c9-1 read straddles the kill": {tr: base().read("g1", "k9", "c9-1").put("c9-2", "k9", false).read("g2", "k9", "c9-2").
-			inv("g3", "k9").kill().restart().ok("g3", "c9-1").done(), only: true},
+			inv("g3", "k9").kill().ok("g3", "c9-1").restart().done(), only: true},
 		"PC straddle control: the straddling read returns c9-2": {tr: base().read("g1", "k9", "c9-1").put("c9-2", "k9", false).read("g2", "k9", "c9-2").
-			inv("g3", "k9").kill().restart().ok("g3", "c9-2").done(), excused: true, counts: "2 pending put(s) and the 3 get(s)"},
+			inv("g3", "k9").kill().ok("g3", "c9-2").restart().done(), excused: true, counts: "2 pending put(s) and the 3 get(s)"},
 		// A write acked at the kill line's instant took effect before the
 		// cut: it is kept and explains g2's read before c9-1 (the kit flags
 		// the final read of a9 after g1 read c9-1).
@@ -159,7 +196,10 @@ func TestReadBeforeSyncLostAfterCut(t *testing.T) {
 	lostD9 := b3()
 	lostD9.last["k9"] = "" // the final read returns k9 absent: only the lost d9 explains it
 	x1 := func(late time.Duration) *rvB {
-		r := newRV().ack("c8-1", "k9", false).put("c9-1", "k9", false).read("h", "k9", "c9-1").put("d2", "k9", true).
+		// h returns after d2's invoke: d2 acked by n0.0 and invoked after a
+		// read of c9-1 returned would have synced c9-1 (syncedAfterRead,
+		// 2026-12-05 item 1), which no longer leaves X1's control excused.
+		r := newRV().ack("c8-1", "k9", false).put("c9-1", "k9", false).inv("h", "k9").put("d2", "k9", true).ok("h", "c9-1").
 			read("g2", "k9", "").put("c9-2", "k9", false).read("g4", "k9", "c9-2")
 		if late == 0 {
 			r.end("d2", "ok").after(0).kill()
@@ -168,9 +208,12 @@ func TestReadBeforeSyncLostAfterCut(t *testing.T) {
 		}
 		return r.restart().read("g3", "k9", "")
 	}
+	// g straddles the kill line and returns before the restart: one
+	// returning after the next incarnation's listen is no read before the
+	// cut (inWindow's next, 2026-12-05 item 4), which X4 is not about.
 	x4 := func() *rvB {
 		return newRV().ack("c8-1", "k9", false).put("c9-1", "k9", false).read("h", "k9", "c9-1").put("c9-2", "k9", false).
-			inv("g", "k9").kill().restart().read("g3", "k9", "c8-1").ok("g", "c9-2")
+			inv("g", "k9").kill().ok("g", "c9-2").restart().read("g3", "k9", "c8-1")
 	}
 	runRV(t, map[string]rvRow{
 		"seed 3661: a lost delete explains a final read after the restart": {tr: lostD9.done()},
@@ -287,10 +330,20 @@ func TestReadBeforeSyncUnservedWrite(t *testing.T) {
 //   - ctl-d8: ctl, plus a pending delete d8 of k8 (never written) invoked
 //     before the kill -9 and a get g8 of k8 invoked in the downtime that
 //     returns absent after the restart: legal, but g8 is outside d8's window,
-//     so d8 is not excused (lost, left out) and the warning counts w9 alone.
+//     so d8 is not excused (lost, left out) and the warning counts w9 alone;
+//   - straddle-ctl: gb and w9 invoked before the kill -9, gb returning in
+//     the downtime (legal: n0.0 served both, the response in flight);
+//   - straddle-readdown: gb invoked before the kill -9, w9 after it, gb
+//     returning w9's value in the downtime, then the power loss of the
+//     process down (review #1906 r1 B2: lostWrites matches a write by the
+//     incarnation's end, not by the later power loss's own line, so w9 is
+//     no incarnation's and gb's read of it is no read before WAL sync);
+//   - straddle-readpl: as straddle-readdown, gb returning after the power
+//     loss of the process down, before the restart.
 //
-// Every shape but ctl, ctl-d8 and deferred-ctl reads w9 after the incarnation that could
-// have served it ended, so no "read before WAL sync" explains it.
+// Every shape but ctl, ctl-d8, deferred-ctl and straddle-ctl reads w9 after
+// the incarnation that could have served it ended, so no "read before WAL
+// sync" explains it.
 func downTr(del bool, shape string) []byte {
 	tr := started(0)
 	tr.write("c8-1", "k9", false)
@@ -354,6 +407,27 @@ func downTr(del bool, shape string) []byte {
 		down()
 		up()
 		gok("gb")
+	case "straddle-ctl":
+		ginv("gb")
+		inv()
+		tr.killed("n0.0", "KILL")
+		gok("gb")
+		down()
+		up()
+	case "straddle-readdown":
+		ginv("gb")
+		tr.killed("n0.0", "KILL")
+		inv()
+		gok("gb")
+		down()
+		up()
+	case "straddle-readpl":
+		ginv("gb")
+		tr.killed("n0.0", "KILL")
+		inv()
+		down()
+		gok("gb")
+		up()
 	case "downget":
 		inv()
 		ginv("gb")
@@ -447,9 +521,9 @@ func TestReadBeforeSyncProcessDown(t *testing.T) {
 	rows := map[string]rvRow{}
 	for _, del := range []bool{false, true} {
 		for _, shape := range []string{"ctl", "down9", "down9-readdown", "downpl", "down9-straddle", "downget", "downexit", "ctl-d8",
-			"deferred-ctl", "deferred-window", "deferred-get", "kill-exit-apart"} {
+			"deferred-ctl", "deferred-window", "deferred-get", "kill-exit-apart", "straddle-ctl", "straddle-readdown", "straddle-readpl"} {
 			c := rvRow{tr: downTr(del, shape)}
-			if shape == "ctl" || shape == "ctl-d8" || shape == "deferred-ctl" {
+			if shape == "ctl" || shape == "ctl-d8" || shape == "deferred-ctl" || shape == "straddle-ctl" {
 				c = rvRow{tr: c.tr, excused: true, counts: "1 pending put(s) and the 1 get(s)"}
 			}
 			rows[fmt.Sprintf("del=%v %s", del, shape)] = c
@@ -763,7 +837,11 @@ func TestReadBeforeSyncPreKillProperty(t *testing.T) {
 		}
 	}
 	t.Logf("40000 histories: %d excused (%d across the cut), %d with no register placement and refused", excused, excusedCross, refusedBad)
-	if excused < 1000 || refusedBad < 10000 || excusedCross < 800 { // 1349, 14376 and 1087 at the fix (the seeds are fixed)
-		t.Fatalf("vacuous: %d excused, %d of them across the cut, %d refused with no placement; want at least 1000, 800 and 10000", excused, excusedCross, refusedBad)
+	// 1349, 14376 and 1087 at the fix (the seeds are fixed); 969, 14426 and
+	// 709 since the 2026-12-05 time bounds (items 1 and 4: a write acked
+	// after a read of a lost write, and a read returning after the next
+	// incarnation's listen, now refuse), so the floors moved with them.
+	if excused < 700 || refusedBad < 10000 || excusedCross < 500 {
+		t.Fatalf("vacuous: %d excused, %d of them across the cut, %d refused with no placement; want at least 700, 500 and 10000", excused, excusedCross, refusedBad)
 	}
 }

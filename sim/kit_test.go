@@ -76,7 +76,7 @@ func TestRunInconclusiveSeeds(t *testing.T) {
 	rec = &recorder{name: "TestEV/malformed"}
 	Run(rec, evScenario("malformed", nil))
 	if len(rec.errs) != 1 || !strings.Contains(rec.errs[0], "3 of 3 seeds INCONCLUSIVE") || !strings.Contains(rec.errs[0], "malformed event") ||
-		!strings.Contains(rec.errs[0], "replay: cd ") || strings.Contains(rec.errs[0], "violated a check") {
+		!strings.Contains(rec.errs[0], "replay: cd ") || strings.Contains(rec.errs[0], "violated a check") || strings.Contains(rec.errs[0], "shrink:") {
 		t.Fatalf("errs: %q", rec.errs)
 	}
 	if !strings.Contains(strings.Join(rec.logs, "\n"), "0 violating, 3 inconclusive, 0 errored") {
@@ -86,7 +86,7 @@ func TestRunInconclusiveSeeds(t *testing.T) {
 	if !strings.Contains(sj, `"bad_seeds": []`) || !strings.Contains(sj, `"inconclusive_seeds": [ 1, 2, 3 ]`) {
 		t.Fatalf("shard.json: %s", sj)
 	}
-	if b, err := os.ReadFile(filepath.Join(out, "ev-malformed", "fail", "1", "report.txt")); err != nil || !strings.Contains(string(b), "INCONCLUSIVE") {
+	if b, err := os.ReadFile(filepath.Join(out, "ev-malformed", "fail", "1", "report.txt")); err != nil || !strings.Contains(string(b), "INCONCLUSIVE") || strings.Contains(string(b), "shrink:") {
 		t.Fatalf("report.txt: %v %s", err, b)
 	}
 

@@ -106,11 +106,172 @@ var testLogLine = regexp.MustCompile(`^\s*[\w./-]+\.go:\d+: `)
 
 // outcome is the parsed result of one run.
 type outcome struct {
-	Class, Reason string   // Class: one of execClasses; Reason: why, "" for pass and for a plain --- FAIL
-	Out           guestOut // guest stdout+stderr lines as written; a sink chooses plain() or framed()
-	Exit          int      // -1 when the guest did not exit
-	Fault         bool     // a fault was injected before the verdict
-	Skipped       bool     // the test called t.Skip (Class is inconclusive); false for every other outcome
+	Class, Reason string    // Class: one of execClasses; Reason: why, "" for pass and for a plain --- FAIL
+	Out           guestOut  // guest stdout+stderr lines as written; a sink chooses plain() or framed()
+	Exit          int       // -1 when the guest did not exit
+	Fault         bool      // a fault was injected before the verdict
+	Skipped       bool      // the test called t.Skip (Class is inconclusive); false for every other outcome
+	Errs          errBlocks // the run's t.Error and t.Fatal blocks (readErrBlocks), for faultSurfaced; the zero value tags nothing
+}
+
+// errBlocks is the t.Error and t.Fatal blocks of one run's output and the
+// rule that read them (faultSurfaced).
+type errBlocks struct {
+	rule  errRule      // how the blocks were read; the zero value (ruleUnread) tags nothing
+	iters [][][]string // under ruleMarks, the blocks of each iteration (iterFrames.done), each block's lines, marks removed, in print order; nil = none; an iteration with no block failed without one, or was cut
+}
+
+// errRule is how faultSurfaced finds a run's error blocks.
+type errRule int
+
+const (
+	// ruleUnread: not read, or the marks do not pair (readErrBlocks). Nothing is tagged.
+	ruleUnread errRule = iota
+	// ruleMarks: the guest's testing marks every t.Error and t.Fatal line
+	// (errMarks), and errBlocks.iters holds the marked spans.
+	ruleMarks
+	// rulePlain: it does not (a Go 1.25 or 1.26 guest, run with
+	// -test.v=true), and errorBlocks reads the plain lines by their shape.
+	rulePlain
+)
+
+// readErrBlocks reads the error blocks of a run's output as written. A guest
+// whose testing marks errors (marks) starts every t.Error, t.Errorf, t.Fatal
+// and t.Fatalf message with ^O and ends it with ^N (go1.27.3 testing.go
+// writeLine), the same marks errLine reads, so a block is exactly a ^O..^N
+// span, and no guest output or t.Log line is one, whatever its shape. The
+// spans are read over the whole run and split into iterations at the test's
+// own --- FAIL frames (iterFrames): mangosim runs one test per process, so the
+// only testing output after such a frame is the next -test.count
+// iteration's, and an iteration the run ended inside (no verdict frame of
+// its own) counts as a failed one with no block. A guest without marks
+// gets rulePlain. Whatever cannot be read as testing writes it is
+// ruleUnread, which tags nothing: an ESC that may hide a mark (escHidesMark),
+// a ^O or a frame inside an open span, a ^N with no span open, a ^O not
+// followed by testing's four-space indent, a span line without the eight
+// spaces testing puts before a message's further lines (guest output
+// printed into the middle of a message), and a span still open at the end.
+// A ^O or ^N before the first frame is the guest's own byte (testing frames
+// before a test's first line) and is no mark.
+func readErrBlocks(marks errMarks, test string, raw []string) errBlocks {
+	if !marks {
+		return errBlocks{rule: rulePlain}
+	}
+	var iters [][][]string // the iterations an own --- FAIL frame closed
+	var blocks [][]string  // the current iteration's blocks
+	var cur []string       // the open span's lines; nil = no span open
+	framed := false
+	w := iterFrames{test: test}
+	for _, l := range raw {
+		if escHidesMark(l) || cur != nil && !strings.HasPrefix(l, "        ") {
+			return errBlocks{}
+		}
+		from := 0 // where the open span's text starts in l
+		for i := 0; i < len(l); i++ {
+			switch l[i] {
+			case execEscapeMarker:
+				i++ // the next byte is escaped
+			case execVerdictMarker[0]:
+				if cur != nil {
+					return errBlocks{}
+				}
+				framed = true
+				if w.frame(l[i+1:]) {
+					iters, blocks = append(iters, blocks), nil // an iteration's own verdict; with -test.count > 1 the next follows
+				}
+			case execErrorMarker[0]:
+				if !framed {
+					continue
+				}
+				if cur != nil || !strings.HasPrefix(l[i+1:], "    ") {
+					return errBlocks{}
+				}
+				cur, from = []string{}, i+1
+			case errEndMarker[0]:
+				if !framed {
+					continue
+				}
+				if cur == nil {
+					return errBlocks{}
+				}
+				blocks = append(blocks, append(cur, l[from:i]))
+				cur = nil
+			}
+		}
+		if cur != nil {
+			cur = append(cur, l[from:])
+		}
+	}
+	if cur != nil {
+		return errBlocks{}
+	}
+	return errBlocks{rule: ruleMarks, iters: w.done(iters, blocks)}
+}
+
+// iterFrames follows a run's own iterations through testing's frames
+// (readErrBlocks: each ^V frame's text; plainIters: each plain line). An own
+// "=== RUN   " line opens one (testing prints it as the test starts; guest
+// text printed without a newline may come before it), and the test's own
+// "--- PASS: ", "--- SKIP: " or "--- FAIL: " verdict, unindented, closes it.
+// Own is the test mangosim runs, or under MANGOSIM_WHOLE (test "") every
+// top-level test; a subtest's frames are never own. An iteration the run
+// ended inside (log.Fatal, os.Exit, a kill: no verdict of its own), and one
+// whose test's === RUN came again before its verdict, is cut.
+type iterFrames struct {
+	test string          // the test mangosim runs; "" = the whole binary
+	open map[string]bool // the own tests whose === RUN has no verdict yet
+	cut  bool            // an own === RUN came again before its verdict
+}
+
+// own reports whether name is one of the run's own tests (iterFrames).
+func (w *iterFrames) own(name string) bool {
+	if w.test == "" {
+		return !strings.Contains(name, "/")
+	}
+	return name == w.test
+}
+
+// frame reads one frame's text f and reports whether it is an own
+// --- FAIL verdict, which ends a failed iteration.
+func (w *iterFrames) frame(f string) bool {
+	if i := strings.LastIndex(f, "=== RUN   "); i >= 0 {
+		if name := f[i+len("=== RUN   "):]; w.own(name) {
+			w.cut = w.cut || w.open[name]
+			if w.open == nil {
+				w.open = map[string]bool{}
+			}
+			w.open[name] = true
+		}
+		return false
+	}
+	for _, v := range []string{"--- PASS: ", "--- SKIP: ", "--- FAIL: "} {
+		if rest, ok := strings.CutPrefix(f, v); ok {
+			name, _, timed := strings.Cut(rest, " ")
+			if !timed || !w.own(name) {
+				return false
+			}
+			delete(w.open, name)
+			return v == "--- FAIL: "
+		}
+	}
+	return false
+}
+
+// done is a run's iterations: iters, each closed by an own --- FAIL frame
+// and kept even with no block (a failure that printed none, which tags
+// nothing), then tail, the blocks after the last such frame (an iteration
+// that passed), kept when it has any, and then, when an iteration was cut,
+// one with no block: the run ended inside a failed iteration (log.Fatal,
+// os.Exit), so whatever its earlier blocks named, faultSurfaced tags
+// nothing.
+func (w *iterFrames) done(iters [][][]string, tail [][]string) [][][]string {
+	if len(tail) > 0 {
+		iters = append(iters, tail)
+	}
+	if w.cut || len(w.open) > 0 {
+		iters = append(iters, nil)
+	}
+	return iters
 }
 
 // guestOut is a guest's stdout+stderr lines as written: test2json-framed
@@ -253,7 +414,7 @@ func classify(marks errMarks, test string, r *host.Result, runErr error, timeout
 	}
 	g, exit, stopped, fault, hostErr := guestLines(r.Trace)
 	out := g.asWritten()
-	o := outcome{Out: g, Exit: exit, Fault: fault}
+	o := outcome{Out: g, Exit: exit, Fault: fault, Errs: readErrBlocks(marks, test, out)}
 	verdict, skipMsg, panicLine, failedEarly := scanVerdict(marks, test, out)
 	switch {
 	case goTimeoutPanic(out):
@@ -416,13 +577,14 @@ func scanVerdict(marks errMarks, test string, out []string) (verdict, skipMsg, p
 	framed := false    // a ^V frame was seen: -test.v=test2json mode
 	ambiguous := false // a line where an ESC may hide a mark (escHidesMark)
 	for i, l := range out {
-		ambiguous = ambiguous || escHidesMark(l)
 		if panicLine == "" && strings.HasPrefix(l, "panic: ") {
 			panicLine = l
 		}
 		j := lastMark(l, execVerdictMarker[0])
-		framed = framed || j >= 0
-		failedEarly = failedEarly || framed && lastMark(l, execErrorMarker[0]) >= 0 || failText(l, test)
+		var mark, hidden bool
+		framed, mark, hidden = errLine(framed, l)
+		ambiguous = ambiguous || hidden
+		failedEarly = failedEarly || mark || failText(l, test)
 		if j >= 0 {
 			l = l[j+1:]
 		} else {
@@ -448,6 +610,18 @@ func scanVerdict(marks errMarks, test string, out []string) (verdict, skipMsg, p
 	}
 	failedEarly = failedEarly || (!framed || !bool(marks) || ambiguous) && failureOutput(out) != ""
 	return
+}
+
+// errLine is scanVerdict's per-line mark test, shared with the keep-disk tap
+// (execKeepTap) so the two cannot read a line differently. framed is whether a
+// ^V frame was seen before l; nowFramed is that after l (a frame in l counts).
+// mark is a testing error mark (^O, unescaped) on a line of a framed run:
+// the line a t.Error or t.Fatal wrote. hidden is a line where an ESC may hide
+// a mark (escHidesMark): the mark may be there, so the plain rule applies.
+func errLine(framed bool, l string) (nowFramed, mark, hidden bool) {
+	nowFramed = framed || lastMark(l, execVerdictMarker[0]) >= 0
+	mark = nowFramed && lastMark(l, execErrorMarker[0]) >= 0
+	return nowFramed, mark, escHidesMark(l)
 }
 
 // escHidesMark reports whether l holds an unescaped ^[ (one lastMark reads

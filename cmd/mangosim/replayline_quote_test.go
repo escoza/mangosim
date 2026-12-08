@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,22 +24,49 @@ import (
 // double quote, a dollar, a backslash and a tab.
 var hostileNames = []string{"with space", "it's", `q"uote`, "d$ollar", `back\slash`, "tab\there"}
 
-// bashWords is the argv bash makes of line, a simple command mangosim
-// printed: line must pass `bash -n`, and its words are what `set --` gives.
-func bashWords(t *testing.T, line string) []string {
+// parseBashWords is the argv bash makes of line, a simple command mangosim
+// printed: line must pass `bash -n`, and its words are what `set --` gives
+// (with -u so unset variables fail closed and -f so globs stay literal
+// instead of expanding against the filesystem).
+func parseBashWords(t *testing.T, line string) ([]string, error) {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("no bash")
 	}
 	if out, err := exec.Command(bash, "-n", "-c", line).CombinedOutput(); err != nil {
-		t.Fatalf("bash -n rejects %q: %v %s", line, err, out)
+		return nil, fmt.Errorf("bash -n rejects %q: %v %s", line, err, out)
 	}
-	out, err := exec.Command(bash, "-c", "set -- "+line+"\nprintf '%s\\0' \"$@\"").Output()
+	out, err := exec.Command(bash, "-c", "set -fu\nset -- "+line+"\nprintf '%s\\0' \"$@\"").Output()
 	if err != nil {
-		t.Fatalf("bash on %q: %v", line, err)
+		return nil, fmt.Errorf("bash on %q: %v", line, err)
 	}
-	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
+}
+
+// bashWords is parseBashWords, failing the test on error.
+func bashWords(t *testing.T, line string) []string {
+	t.Helper()
+	words, err := parseBashWords(t, line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return words
+}
+
+// bashOneWord decodes raw, one shell-quoted word, through bash. It reports
+// whether raw passed bash -n, expanded to one word, and equals shellQuote's
+// exact form for that decoded word.
+func bashOneWord(t *testing.T, raw string) (string, bool) {
+	t.Helper()
+	words, err := parseBashWords(t, "cat "+raw)
+	if err != nil || len(words) != 2 || words[0] != "cat" {
+		return "", false
+	}
+	if shellQuote(words[1]) != raw {
+		return "", false
+	}
+	return words[1], true
 }
 
 // shellQuote round-trips every hostile path name and the empty word through bash
@@ -99,26 +127,77 @@ func TestExecReplayLineQuoted(t *testing.T) {
 	}
 }
 
-// The summary's shrink hint of a fault-fail seed names the trace as one word.
+// The summary's shrink hint, fault plan path, fault-surfaced list path and
+// closing report path each name their file as one shell word. The run holds
+// one test of each kind: TestIgnoresWriteErrors fails on its data (fault-fail,
+// not surfaced: it keeps its row, fault plan and shrink hint),
+// TestWriteFsyncRead on the error it checks (folded into the fault-surfaced
+// line).
 func TestExecShrinkHintQuoted(t *testing.T) {
-	wasm := buildTestWasm(t, filepath.Join(testWd, faultsDir))
+	wasm := faultsFixture(t)
 	out := filepath.Join(t.TempDir(), strings.Join(hostileNames, " "))
-	env := map[string]string{"MANGOSIM_FAULTS": "net", "MANGOSIM_SEEDS": "2:2", "MANGOSIM_OUT": out}
-	rc, so, rep := runExec(t, faultsDir, wasm, env, "-test.run=^TestTCPEcho$")
-	tt := testByName(rep, "TestTCPEcho")
-	if tt == nil || firstSeed(tt, clsFaultFail) == nil {
-		t.Fatalf("exec rc %d: no fault-fail seed of TestTCPEcho\n%s", rc, so)
+	env := map[string]string{"MANGOSIM_FAULTS": "disk", "MANGOSIM_SEEDS": "1:12", "MANGOSIM_J": "4", "MANGOSIM_OUT": out}
+	rc, so, rep := runExec(t, faultsDir, wasm, env, "-test.run=^Test(WriteFsyncRead|IgnoresWriteErrors)$")
+	tt := testByName(rep, "TestIgnoresWriteErrors")
+	if tt == nil || tt.Tag != "" || firstSeed(tt, clsFaultFail) == nil {
+		t.Fatalf("exec rc %d: no fault-fail seed of TestIgnoresWriteErrors outside the fold\n%s", rc, so)
 	}
 	rec := firstSeed(tt, clsFaultFail)
 	const p = "mangosim exec:     shrink: "
+	row := strings.Index(so, "TestIgnoresWriteErrors failing seeds [")
 	i := strings.Index(so, p)
-	if i < 0 {
-		t.Fatalf("no shrink hint\n%s", so)
+	if row < 0 || i < row || strings.Count(so, p) != 1 {
+		t.Fatalf("no one shrink hint under the TestIgnoresWriteErrors row\n%s", so)
 	}
 	line, _, _ := strings.Cut(so[i+len(p):], "\n")
 	if got := bashWords(t, line); !slices.Equal(got, []string{"mangosim", "shrink", "-exec", rec.Trace}) {
 		t.Errorf("shrink hint %s: bash reads %q, want the trace %q", line, got, rec.Trace)
 	}
+	wantReport := filepath.Join(execPkgOut(t, out, faultsDir), "report.md")
+	if wf := testByName(rep, "TestWriteFsyncRead"); wf == nil || wf.Tag != tagFaultSurfaced {
+		t.Fatalf("TestWriteFsyncRead: %+v, want fault-fail (fault-surfaced)\n%s", wf, so)
+	}
+	const l = "; list: "
+	j := strings.Index(so, l)
+	if j < 0 {
+		t.Fatalf("no fault-surfaced list line\n%s", so)
+	}
+	list, _, _ := strings.Cut(so[j+len(l):], "\n")
+	if got := bashWords(t, "cat "+list); !slices.Equal(got, []string{"cat", wantReport}) {
+		t.Errorf("fault-surfaced list path %s: bash reads %q, want the report %q", list, got, wantReport)
+	}
+	if md, err := os.ReadFile(wantReport); err != nil || !strings.Contains(string(md), "TestWriteFsyncRead [") {
+		t.Errorf("the listed report does not name the folded test (%v)\n%s", err, md)
+	}
+	t.Run("fault_plan", func(t *testing.T) {
+		fp := fmt.Sprintf("mangosim exec:     seed %d fault plan ", rec.Seed)
+		fi := strings.Index(so, fp)
+		if fi < row || strings.Count(so, fp) != 1 {
+			t.Fatalf("no one fault plan line under the TestIgnoresWriteErrors row\n%s", so)
+		}
+		fline, _, _ := strings.Cut(so[fi+len(fp):], "\n")
+		plan, ok := strings.CutSuffix(fline, " ("+rec.FaultKinds+")")
+		if !ok {
+			t.Fatalf("fault plan line %q does not end with (%s)", fline, rec.FaultKinds)
+		}
+		if got := bashWords(t, "cat "+plan); !slices.Equal(got, []string{"cat", rec.FaultPlan}) {
+			t.Errorf("fault plan path %s: bash reads %q, want %q", plan, got, rec.FaultPlan)
+		}
+		if _, err := os.Stat(rec.FaultPlan); err != nil {
+			t.Errorf("fault plan %q does not exist: %v", rec.FaultPlan, err)
+		}
+	})
+	t.Run("report", func(t *testing.T) {
+		const r = "\nmangosim exec: report "
+		k := strings.Index(so, r)
+		if k < 0 {
+			t.Fatalf("no report line\n%s", so)
+		}
+		report, _, _ := strings.Cut(so[k+len(r):], "\n")
+		if got := bashWords(t, "cat "+report); !slices.Equal(got, []string{"cat", wantReport}) {
+			t.Errorf("report path %s: bash reads %q, want %q", report, got, wantReport)
+		}
+	})
 }
 
 // R-2's sibling: a fork trace's header replay line, and the -from refusal

@@ -63,12 +63,16 @@ options:
 %s  MANGOSIM_PLAN=FILE        replay an exact fault plan (a faults.json mangosim exec
                           wrote, or one mangosim shrink -exec wrote): its seed (unless
                           MANGOSIM_SEEDS is set), its profile's draws, its faults only
-  MANGOSIM_TIMEOUT=DUR       wall-clock limit per (test, seed), enforced through the
-                          host Ctx; a guest that spins without yielding is stopped
-                          (default 60s). -test.timeout runs in virtual time and
-                          does not fire on busy loops. The run that lists the
-                          tests (and -test.list) is bounded by max(DUR, 5m)
-                          instead: it runs init and TestMain, no test.
+  MANGOSIM_TIMEOUT=DUR       wall-clock limit per (test, seed). On Linux a worker process
+                          makes the runs without the loop checks and stops one at
+                          its next host call past DUR; a guest that makes no host
+                          call is killed DUR's grace later (a quarter of DUR, 2s
+                          to 30s) and the package runs again with the checks
+                          compiled, so a guest that spins is stopped too (default
+                          60s). -test.timeout runs in virtual time and does not
+                          fire on busy loops. The run that lists the tests (and
+                          -test.list) is bounded by max(DUR, 5m) instead: it runs
+                          init and TestMain, no test.
   MANGOSIM_OUT=DIR           report root: each package writes <DIR>/<package import path>, so
                           one MANGOSIM_OUT serves go test ./... (default <module root>/mangosim-out/exec).
                           An absolute path outside the package directory (which is copied
@@ -76,13 +80,20 @@ options:
                           go test runs mangosim exec in the package directory, so a relative
                           path would resolve there, not where you ran go test. Refused otherwise.
   MANGOSIM_J=N               parallel runs (default 1)
-  MANGOSIM_FLAKY_OK=1        flaky tests do not fail the package (CI adoption)
-  MANGOSIM_INCONCLUSIVE_OK=1 inconclusive tests (t.Skip, no verdict) do not fail it
-  MANGOSIM_UNSUPPORTED_OK=1  unsupported tests (could not be evaluated) do not fail it
+%s
   MANGOSIM_REPLAY=TRACE      replay one recorded (test, seed) instead (= mangosim replay TRACE)
 
 experimental options (may change or be removed in any 0.x release):
 
+  MANGOSIM_KEEP_DISK=DIR     with MANGOSIM_REPLAY: write the replayed seed's surviving files to
+                          DIR (must not exist, or be empty): one directory per power loss, one
+                          at the first t.Error or t.Fatal line (before the test's cleanup removes
+                          its files), one at the end of the run, and MANIFEST.json last. Needs a
+                          test binary built with Go 1.27 or newer; without MANGOSIM_REPLAY it is
+                          an error (a seed range is not captured). Run it on one package with
+                          go test -count=1 -exec 'mangosim exec'
+  MANGOSIM_KEEP_DISK_MAX_MB=N  with MANGOSIM_KEEP_DISK: the most MiB the tree may take (default
+                          1024); a tree over it is an error and has no MANIFEST.json
   MANGOSIM_SCHED=MODE        goroutine order of a test binary built with the sched set
                           (mangosim env -std ...,sched): random (default; a seeded
                           uniform pick at each dequeue), fifo (Go's order), or
@@ -94,7 +105,7 @@ experimental options (may change or be removed in any 0.x release):
                           mode is recorded in the trace header, which replays use.
                           An error for a binary without the set.
   MANGOSIM_FAULT_RATE=X     multiply every probability of the profile (EIO, ENOSPC, slow,
-                          drop, reset, loss) by X >= 0, each clamped to 1; latencies
+                          drop, reset, loss, probe) by X >= 0, each clamped to 1; latencies
                           stay. The profile's rates are low (a test with a few disk
                           ops rarely sees a fault): 10 or 20 makes faults common.
                           Default 1. Recorded in the trace header and the plan, which
@@ -128,14 +139,25 @@ experimental options (may change or be removed in any 0.x release):
                           unset it to turn the watchdog off, 0 = off). A guest
                           that blocks (or a box too starved for its thread to
                           run) never trips it; MANGOSIM_TIMEOUT stays the bound.
-                          Recorded in the trace header, which replays use.
+                          Recorded in the trace header, which replays use. An
+                          armed watchdog needs the compiled checks, so it turns
+                          the worker off too.
+  MANGOSIM_TIMEOUT_PREEMPT=1 enforce MANGOSIM_TIMEOUT through the compiled loop checks in one
+                          process, without the worker (slower on a loop-heavy
+                          test): the way to turn the worker off
   MANGOSIM_VIRTUAL_LIMIT=DUR virtual-time limit per run (default 1h)
   MANGOSIM_CLOCK_CHARGE=DUR  mean virtual time charged to the test per clock read, e.g. 1us:
                           guest time moves during compute (default 0 = off). Recorded in
                           the trace header, which replays use.
-  MANGOSIM_CLOCK_PHASE=MODE  realtime clock start: none (default, 2026-01-01T00:00:00Z in every
-                          run) or seed (plus a per-seed phase in [0, 180 days); the monotonic
+  MANGOSIM_CLOCK_PHASE=MODE  realtime clock start: none (default, %s in every
+                          run) or seed (plus a per-seed phase in [0, %s); the monotonic
                           clock is unchanged). Recorded in the trace header, which replays use.
+  MANGOSIM_CLOCK_EPOCH=TIME  realtime clock start, RFC3339 with whole seconds, e.g.
+                          2026-12-01T00:00:00Z (default: %s; any offset is
+                          read as that instant). For a test whose certificate or fixture is
+                          not yet valid on %s (x509: certificate ... is not yet valid).
+                          MANGOSIM_CLOCK_PHASE adds on top; the monotonic clock is unchanged.
+                          Recorded in the trace header, which replays use.
   MANGOSIM_READ_LAT=DUR      mean virtual time of one disk read, e.g. 2ms (default 0 = off). Recorded
                           in the trace header, which replays use.
   MANGOSIM_WRITE_LAT=DUR     mean virtual time of one disk write, e.g. 2ms (default 0 = off). Recorded
@@ -158,6 +180,10 @@ experimental options (may change or be removed in any 0.x release):
                           2147483648): at most once a day, entries older than 7 days go, then
                           the oldest until the rest fit; the newest entry always stays. A
                           byte count of 1 or more; 0 or anything else is an error.
+  MANGOSIM_DEMO_BUG=1        passed to the test binary when set (the guest's environment
+                          holds no other caller variable): the examples' switch to their
+                          planted bug. Recorded in the trace header's env, which replays
+                          use; a plan replay line repeats it.
 
 Classes per (test, seed): pass, fail, fault-fail, timeout, watchdog,
 inconclusive, unsupported(reason); per test: stable-pass, stable-fail, flaky,
@@ -172,11 +198,15 @@ faults off at the same seed. It is fault-fail when that baseline passes (the
 record has the seed, faults.json with every injected fault, and a replay
 command that reproduces it identically); a plain fail when the baseline fails
 too, or when the baseline did not pass or fail (it is then not attributed to
-the faults; never a pass). A fault-fail whose last t.Error/t.Fatal line names
-an injected error (I/O error, no space left on device, connection reset) and
-that did not panic is tagged fault-surfaced (the name may be on an indented
-continuation line of that message, as testify prints it): the test's own check reported an
-injected error. Untagged, it failed some other way under faults (wrong data, a
+the faults; never a pass). A fault-fail whose every t.Error/t.Fatal block
+(subtests and every -test.count iteration included) names an injected error
+(I/O error, no space left on
+device, connection reset), that did not panic and that did not end inside the
+test (log.Fatal, os.Exit: no verdict of its own) is tagged fault-surfaced (the
+name may be on an indented continuation line of that message, as testify
+prints it): the test's own check reported an injected error. The summary names
+such a test, when its other seeds all passed, in one fault-surfaced line, not
+one row each (report.json and report.md list them). Untagged, it failed some other way under faults (wrong data, a
 panic) or the injected error was only logged (a logger line, or a message
 that does not name it), so untagged does not by itself mean corrupted
 state. mangosim shrink -exec TRACE minimises a fault-fail plan.
@@ -219,7 +249,11 @@ MANGOSIM_FLAKY_OK=1 and MANGOSIM_INCONCLUSIVE_OK=1); 3 no failure but some seed
 inconclusive or unsupported (0 instead when MANGOSIM_INCONCLUSIVE_OK=1 /
 MANGOSIM_UNSUPPORTED_OK=1 excuse them; each excuses only seeds of its own
 class, and MANGOSIM_FLAKY_OK never a timeout, watchdog, inconclusive or
-unsupported seed of a flaky test).
+unsupported seed of a flaky test). A fault-fail test tagged fault-surfaced
+is exit 1 unless MANGOSIM_FAULT_SURFACED_OK=1 excuses it: that excuse covers
+the fault-fail seeds of such a test and nothing else, never an untagged
+fault-fail, a fail, a timeout or a watchdog seed, and it needs a
+MANGOSIM_FAULTS profile.
 With MANGOSIM_REPLAY the codes are mangosim replay's: 0 the seed now passes,
 1 identical trace and the failure reproduced, 2 refused (the build or the
 package directory differs) or an identical trace reproduced an internal
@@ -229,33 +263,48 @@ unsupported or inconclusive run ("unsupported reproduced (not a failure)",
 "inconclusive reproduced (not a failure)").
 `
 
-func execHelp() string { return fmt.Sprintf(execHelpFmt, profileHelp()) }
+// clockPhaseBoundText formats host.ClockPhaseMax for CLI help ("180 days" when
+// an exact multiple of 24h, otherwise its Go duration string).
+func clockPhaseBoundText() string {
+	const day = 24 * time.Hour
+	if host.ClockPhaseMax%day == 0 {
+		return fmt.Sprintf("%d days", host.ClockPhaseMax/day)
+	}
+	return host.ClockPhaseMax.String()
+}
+
+func execHelp() string {
+	def := host.DefaultEpoch()
+	defRFC := def.Format(time.RFC3339)
+	return fmt.Sprintf(execHelpFmt, profileHelp(), excuseHelp(), defRFC, clockPhaseBoundText(), defRFC, def.Format(time.DateOnly))
+}
 
 // execOpts are mangosim exec's options, from the environment.
 type execOpts struct {
-	lo, hi                uint64              // the seed range per test, inclusive (MANGOSIM_SEEDS, default 1:5)
-	faults                string              // the profile name
-	profile               execProfile         // its rates
-	tune                  faultTune           // MANGOSIM_FAULT_RATE, MANGOSIM_FAULTS_MIN
-	arm                   *host.Arm           // nil: no faults
-	plan                  *host.Plan          // time-based D2 faults of MANGOSIM_PLAN (host.Config.Plan)
-	fullPlan              *host.Plan          // MANGOSIM_PLAN as read
-	planFile              string              // the MANGOSIM_PLAN file (or MANGOSIM_FAULTS, when its value is not a profile name), absolute; "" without a plan
-	planNote              host.PlanNote       // MANGOSIM_PLAN's note (host.ParsePlan): how a run of a plan older than this host writes differs; execPrepare prints it once the binary is accepted. "" = none
-	timeout               time.Duration       // MANGOSIM_TIMEOUT: wall-clock limit per (test, seed) (default 60s)
-	vlimit                time.Duration       // MANGOSIM_VIRTUAL_LIMIT: the run's virtual-time limit (default 1h)
-	watchdog              time.Duration       // MANGOSIM_WATCHDOG (the D4 watchdog), 0 = off; set into host.Config.Watchdog by hostConfig
-	clockCharge           time.Duration       // MANGOSIM_CLOCK_CHARGE, 0 = off
-	clockPhase            host.ClockPhaseMode // MANGOSIM_CLOCK_PHASE, host.ClockPhaseNone = off
-	readLat               time.Duration       // MANGOSIM_READ_LAT, 0 = off
-	writeLat              time.Duration       // MANGOSIM_WRITE_LAT, 0 = off
-	opLat                 time.Duration       // MANGOSIM_OP_LAT, 0 = off
-	spinYield             time.Duration       // MANGOSIM_SPIN_YIELD, 0 = off
-	out                   string              // MANGOSIM_OUT: the report root; "" = execOutDir's default
-	whole                 bool                // MANGOSIM_WHOLE=1: run the whole binary per seed, not each test
-	jobs                  int                 // MANGOSIM_J: parallel runs (default 1)
-	flakyOK, incOK, unsOK bool                // MANGOSIM_FLAKY_OK / MANGOSIM_INCONCLUSIVE_OK / MANGOSIM_UNSUPPORTED_OK: that class does not fail the package
-	sched                 string              // MANGOSIM_SCHED ("" = the default, random)
+	lo, hi      uint64              // the seed range per test, inclusive (MANGOSIM_SEEDS, default 1:5)
+	faults      string              // the profile name
+	profile     execProfile         // its rates
+	tune        faultTune           // MANGOSIM_FAULT_RATE, MANGOSIM_FAULTS_MIN
+	arm         *host.Arm           // nil: no faults
+	plan        *host.Plan          // time-based D2 faults of MANGOSIM_PLAN (host.Config.Plan)
+	fullPlan    *host.Plan          // MANGOSIM_PLAN as read
+	planFile    string              // the MANGOSIM_PLAN file (or MANGOSIM_FAULTS, when its value is not a profile name), absolute; "" without a plan
+	planNote    host.PlanNote       // MANGOSIM_PLAN's note (host.ParsePlan): how a run of a plan older than this host writes differs; execPrepare prints it once the binary is accepted. "" = none
+	timeout     time.Duration       // MANGOSIM_TIMEOUT: wall-clock limit per (test, seed) (default 60s)
+	vlimit      time.Duration       // MANGOSIM_VIRTUAL_LIMIT: the run's virtual-time limit (default 1h)
+	watchdog    time.Duration       // MANGOSIM_WATCHDOG (the D4 watchdog), 0 = off; set into host.Config.Watchdog by hostConfig
+	clockCharge time.Duration       // MANGOSIM_CLOCK_CHARGE, 0 = off
+	clockPhase  host.ClockPhaseMode // MANGOSIM_CLOCK_PHASE, host.ClockPhaseNone = off
+	epoch       time.Time           // MANGOSIM_CLOCK_EPOCH, the realtime start; zero time = unset (host.DefaultEpoch())
+	readLat     time.Duration       // MANGOSIM_READ_LAT, 0 = off
+	writeLat    time.Duration       // MANGOSIM_WRITE_LAT, 0 = off
+	opLat       time.Duration       // MANGOSIM_OP_LAT, 0 = off
+	spinYield   time.Duration       // MANGOSIM_SPIN_YIELD, 0 = off
+	out         string              // MANGOSIM_OUT: the report root; "" = execOutDir's default
+	whole       bool                // MANGOSIM_WHOLE=1: run the whole binary per seed, not each test
+	jobs        int                 // MANGOSIM_J: parallel runs (default 1)
+	excused     map[string]bool     // the MANGOSIM_*_OK excuses that are set (setExcuses), by the class each excuses (execExcuses); nil or an absent class = not excused, so the class fails the package
+	sched       string              // MANGOSIM_SCHED ("" = the default, random)
 }
 
 // execWatchdogDefault is MANGOSIM_WATCHDOG's default, the D4 watchdog: off. The
@@ -300,13 +349,11 @@ func execOptions(getenv func(string) string) (*execOpts, error) {
 			*d.v = v
 		}
 	}
-	if s := getenv("MANGOSIM_WATCHDOG"); s != "" {
-		v, err := time.ParseDuration(s)
-		if err != nil || v < 0 {
-			return nil, fmt.Errorf("MANGOSIM_WATCHDOG=%q: want a duration >= 0 (0 = off)", s)
-		}
-		o.watchdog = v
+	wd, err := execWatchdogOpt(getenv)
+	if err != nil {
+		return nil, err
 	}
+	o.watchdog = wd
 	if s := getenv("MANGOSIM_CLOCK_CHARGE"); s != "" {
 		v, err := time.ParseDuration(s)
 		if err != nil || v < 0 {
@@ -320,6 +367,13 @@ func execOptions(getenv func(string) string) (*execOpts, error) {
 			return nil, fmt.Errorf("MANGOSIM_CLOCK_PHASE=%q: %v", s, err)
 		}
 		o.clockPhase = v
+	}
+	if s := getenv("MANGOSIM_CLOCK_EPOCH"); s != "" {
+		v, err := parseClockEpoch(s)
+		if err != nil {
+			return nil, fmt.Errorf("MANGOSIM_CLOCK_EPOCH=%q: %v", s, err)
+		}
+		o.epoch = v
 	}
 	for _, d := range []struct {
 		env string         // the environment variable's name
@@ -345,9 +399,9 @@ func execOptions(getenv func(string) string) (*execOpts, error) {
 	}
 	o.out = getenv("MANGOSIM_OUT")
 	o.whole = getenv("MANGOSIM_WHOLE") == "1"
-	o.flakyOK = getenv("MANGOSIM_FLAKY_OK") == "1"
-	o.incOK = getenv("MANGOSIM_INCONCLUSIVE_OK") == "1"
-	o.unsOK = getenv("MANGOSIM_UNSUPPORTED_OK") == "1"
+	if err := o.setExcuses(getenv); err != nil {
+		return nil, err
+	}
 	if err := o.setSched(getenv("MANGOSIM_SCHED")); err != nil {
 		return nil, err
 	}
@@ -364,6 +418,22 @@ func execOptions(getenv func(string) string) (*execOpts, error) {
 // execMaxSeeds is the most seeds MANGOSIM_SEEDS may name per test.
 const execMaxSeeds = 1 << 31
 
+// execWatchdogOpt is MANGOSIM_WATCHDOG parsed once, for both readers at the
+// edge (R3): execOptions, and the supervisor's own decision, which needs the
+// knob before any option is built (newExecSup). Unset is 0, off; anything
+// but a duration >= 0 is refused.
+func execWatchdogOpt(getenv func(string) string) (time.Duration, error) {
+	s := getenv("MANGOSIM_WATCHDOG")
+	if s == "" {
+		return 0, nil
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("MANGOSIM_WATCHDOG=%q: want a duration >= 0 (0 = off)", s)
+	}
+	return v, nil
+}
+
 // parseExecSeeds parses MANGOSIM_SEEDS: exactly a:b, two decimal numbers with
 // a <= b and at most execMaxSeeds seeds. fmt.Sscanf("%d:%d") stopped at the
 // first non-digit, so "1:1e3" ran seed 1 alone; and a range ending at the
@@ -379,4 +449,37 @@ func parseExecSeeds(s string) (lo, hi uint64, err error) {
 		return 0, 0, fmt.Errorf("want at most %d seeds", uint64(execMaxSeeds))
 	}
 	return lo, hi, nil
+}
+
+// clockEpochForm is how a trace header records MANGOSIM_CLOCK_EPOCH
+// (writeExecTrace) and the only spelling headerClockEpoch reads back: one
+// instant has one form, so a replay compares like with like.
+const clockEpochForm = time.RFC3339
+
+// clockEpochExample is the value the parse error shows: RFC3339, UTC, whole
+// seconds, in the window.
+const clockEpochExample = "2026-12-01T00:00:00Z"
+
+// parseClockEpoch parses MANGOSIM_CLOCK_EPOCH and the trace header's
+// clock_epoch (Header.Exec["clock_epoch"]): RFC3339 with any offset, whole
+// seconds, within host's window [host.EpochMin, host.EpochMax), returned in
+// UTC whatever offset it was written with. execOptions and headerClockEpoch
+// share this one parse (R3), so what a test exercises is the parse both the
+// run and the replay really use. The caller names the variable: the error
+// says only what the value must be.
+func parseClockEpoch(s string) (time.Time, error) {
+	t, err := time.Parse(clockEpochForm, s)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("want RFC3339, e.g. %s", clockEpochExample)
+	}
+	// RFC3339 has no "." or "," elsewhere, and Go's parse takes a fraction after
+	// the seconds even when the layout has none (either separator), so a zero
+	// fraction (.000Z) would otherwise pass as a second spelling of the second.
+	if t.Nanosecond() != 0 || strings.ContainsAny(s, ".,") {
+		return time.Time{}, fmt.Errorf("want whole seconds, e.g. %s", clockEpochExample)
+	}
+	if t.Before(host.EpochMin) || !t.Before(host.EpochMax) {
+		return time.Time{}, fmt.Errorf("want a time in [%s, %s)", host.EpochMin.Format(clockEpochForm), host.EpochMax.Format(clockEpochForm))
+	}
+	return t.UTC(), nil
 }

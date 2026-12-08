@@ -230,6 +230,9 @@ func (s *Sim) snapshot() (*Snapshot, error) {
 	if err := s.procSnapshotErr(); err != nil {
 		return nil, err
 	}
+	if err := s.crashSnapshotErr(); err != nil {
+		return nil, err
+	}
 	for name, n := range s.byName {
 		switch n.state {
 		case stDead:

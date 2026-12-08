@@ -65,10 +65,10 @@ Replays a failing trace byte for byte, for a raft trace or a `sim.Run` trace, an
 Given a report bundle directory (written by `mangosim report`), it replays the bundle's own trace, test binary and time zone database. It refuses the bundle (exit 2) when a file is not a regular file (a link, a FIFO, a device or a directory), is over its cap (`run.json` 16 MiB, `trace.txt` and `test.wasm` 1 GiB, `zoneinfo` 256 MiB), or has a sha256 other than the one the trace header records (`trace_sha256` for the body of `trace.txt`, `guest_sha256` for `test.wasm`, `zoneinfo_sha256` for `zoneinfo`). A bundle or trace inside the package directory it replays from is refused (exit 2, `it is inside the package directory`): `mangosim exec` copies that directory onto the simulated disk, so the bundle's own files change the mount. Move it outside, or under a `mangosim-out` directory.
 
 ```text
-usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] <trace>
+usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>
        mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]
        mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]
-       mangosim replay <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
+       mangosim replay [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
 ```
 
 Flags:
@@ -77,8 +77,10 @@ Flags:
 - `-cache DIR`: persistent wazero compilation cache directory.
 - `-no-relax-check`: experimental: do not replay a violating raft trace with the realistic torn rule (`-tornprofile ordered` in place of `posix`) to tag it survives, strict-only or n/a.
 - `-strict-host`: refuse a trace written by a different host build or Go toolchain (exit 2), instead of replaying with a warning.
+- `-keep-disk DIR`: experimental: write the replayed seed's surviving files to `DIR` (it must not exist, or be empty): one directory per power loss and one at the end of the run, and `MANIFEST.json` last. It takes a raft trace, a `mangosim exec` trace, a report bundle or a `sim.Run` trace. A `sim.Run` trace replays in its `go test` run, which writes the tree (its `sim` package reads `MANGOSIM_KEEP_DISK`); when that run reports an identical replay but wrote no `MANIFEST.json` of this trace, as a module whose `sim` package predates the setting does, the replay exits 2. It refuses a fork trace, `-from` and `-branch` (a resumed or forked run is not the seed's own). Exit 2 when the tree could not be written, whatever the replay's code was.
+- `-keep-disk-max-mb N`: experimental: with `-keep-disk`: the most MiB the tree may take (default 1024). A tree over it is an error, exit 2, and has no `MANIFEST.json`.
 - `-from FILE`: experimental: resume the raft trace FILE from a mid-run state: run its seed to `-at`, snapshot, and check that the resumed run reproduces the rest of the trace.
-- `-at DURATION`: experimental: with `-from`, the branch point in virtual time.
+- `-at DURATION`: experimental: with `-from`, the branch point in virtual time: the first scheduler point at or after it with every node booted and none in an fsync or spin wait. A wait moves the point (noted once on stderr); a move of more than 1 s is refused (exit 2) naming the point to ask for instead.
 - `-sched`: experimental: with `-from`, trace scheduler steps in the resumed part only.
 - `-stop DURATION`: experimental: with `-from`, stop the resumed part at this virtual time.
 - `-branch A:B`: experimental: with `-from`, fork the seeds A to B from the branch point, each re-seeded, and write each as a fork trace in `-out`. Forks are not seeds.
@@ -96,6 +98,8 @@ usage: mangosim view [-o out.html] trace.txt
 Flags:
 
 - `-o FILE`: the output file (default: the trace path with `.html`).
+
+If a `faults.json` sits beside the trace (a sweep writes one for each failing seed), the page also shows the violations the run recorded, each as a hit marked `run` next to the viewer's own, and the faults before each hit. A `faults.json` that is not a run record, or whose seed differs from the trace header's, is an error (exit 1, no page). A fault plan under that name is shown as a plan and never as a verdict.
 
 ## mangosim build
 
@@ -169,6 +173,7 @@ Shrinks a failing raft seed, or a fault plan given with `-plan`, to a minimal fa
 usage: mangosim shrink [-seed N] [-class C] [-budget N] [-o shrunk.json] [raft options]
        mangosim shrink -plan faults.json [-class C] [-budget N] [-o shrunk.json] [raft options]
        mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q] [-merge]
+       mangosim shrink -sim <trace.txt> [-class C] [-budget N] [-o shrunk.json] [-q] [-merge]
 ```
 
 Flags:
@@ -220,9 +225,9 @@ Flags:
 - `-swarm`: draw this seed's configuration (fault rates, mix, fault count, servers, clients) from the seed; the drawn flags are written to the trace header and the plan, so a replay needs no -swarm
 - `-swarm-modes string`: with -swarm, also draw these opt-in modes: fsyncerr, tornprofile, persistent, sched (comma-separated)
 - `-synreturn`: handshakes need the return path: a SYN whose SYN-ACK (or a closed port's RST) would cross a cut is lost and retried on Linux's SYN schedule, so a one-way cut delays the connect to the first retransmit after the heal. Off by default: only the SYN's own direction is checked, and every earlier trace is kept.
-- `-target string`: target to run: memberlist, nsq, pebble, raft (default "raft")
+- `-target string`: target to run: badger, memberlist, nsq, pebble, raft, rosedb (default "raft")
 - `-torn`: torn writes on power loss (default true)
-- `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered` or `writeback` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix. `writeback` models ext4 data=writeback: lost appended sectors hold garbage.
+- `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered`, `writeback` or `ordered512` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix, and an overwrite tears per 4 KiB page under `-fs ext4` and `-fs xfs`, per 512-byte sector under `-fs posix`. `writeback` models ext4 data=writeback: lost appended sectors hold garbage. `ordered512` is `ordered` on a disk whose 512-byte sectors are atomic but not its 4 KiB pages: an overwrite tears per 512-byte sector.
 - `-unrandomise`: first reset each swarm knob that differs from the default (modes, rates, `-servers`, `-mix`, and `-faults` once no fault is left), keeping the resets that keep the failure class (default true).
 - `-wasm string`: guest module (default "raft.wasm")
 - `-writelat duration`: mean disk-write latency in virtual time, e.g. 2ms (fd_write, fd_pwrite; 0 = off)
@@ -232,6 +237,12 @@ With `-exec` the command shrinks the fault plan of a failing `mangosim exec` tra
 
 ```text
 usage: mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q] [-merge]
+```
+
+With `-sim` the command shrinks the fault plan of a failing `mangosim test` (`sim.Run`) trace the same way, through the test command in the trace header (`mangosim test` prints it as the `shrink:` line):
+
+```text
+usage: mangosim shrink -sim <trace.txt> [-class C] [-budget N] [-o shrunk.json] [-q] [-merge]
 ```
 
 Flags:
@@ -300,9 +311,9 @@ Flags:
 - `-swarm`: draw this seed's configuration (fault rates, mix, fault count, servers, clients) from the seed; the drawn flags are written to the trace header and the plan, so a replay needs no -swarm
 - `-swarm-modes string`: with -swarm, also draw these opt-in modes: fsyncerr, tornprofile, persistent, sched (comma-separated)
 - `-synreturn`: handshakes need the return path: a SYN whose SYN-ACK (or a closed port's RST) would cross a cut is lost and retried on Linux's SYN schedule, so a one-way cut delays the connect to the first retransmit after the heal. Off by default: only the SYN's own direction is checked, and every earlier trace is kept.
-- `-target string`: target to run: memberlist, nsq, pebble, raft (default "raft")
+- `-target string`: target to run: badger, memberlist, nsq, pebble, raft, rosedb (default "raft")
 - `-torn`: torn writes on power loss (default true)
-- `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered` or `writeback` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix. `writeback` models ext4 data=writeback: lost appended sectors hold garbage.
+- `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered`, `writeback` or `ordered512` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix, and an overwrite tears per 4 KiB page under `-fs ext4` and `-fs xfs`, per 512-byte sector under `-fs posix`. `writeback` models ext4 data=writeback: lost appended sectors hold garbage. `ordered512` is `ordered` on a disk whose 512-byte sectors are atomic but not its 4 KiB pages: an overwrite tears per 512-byte sector.
 - `-wasm string`: guest module (default "raft.wasm")
 - `-writelat duration`: mean disk-write latency in virtual time, e.g. 2ms (fd_write, fd_pwrite; 0 = off)
 - `-yield value`: experimental: percent chance, 0-100, that a guest built with the `yield` overlay set calls runtime.Gosched at each channel op, select, mutex lock or unlock and time.Now (0 = off).
@@ -379,7 +390,7 @@ Flags:
 - `-sweep string`: seed range a:b (inclusive)
 - `-synreturn`: handshakes need the return path: a SYN whose SYN-ACK (or a closed port's RST) would cross a cut is lost and retried on Linux's SYN schedule, so a one-way cut delays the connect to the first retransmit after the heal. Off by default: only the SYN's own direction is checked, and every earlier trace is kept.
 - `-torn`: torn writes on power loss (default true)
-- `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered` or `writeback` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix. `writeback` models ext4 data=writeback: lost appended sectors hold garbage.
+- `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered`, `writeback` or `ordered512` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix, and an overwrite tears per 4 KiB page under `-fs ext4` and `-fs xfs`, per 512-byte sector under `-fs posix`. `writeback` models ext4 data=writeback: lost appended sectors hold garbage. `ordered512` is `ordered` on a disk whose 512-byte sectors are atomic but not its 4 KiB pages: an overwrite tears per 512-byte sector.
 - `-trace string`: write the trace of a single run here
 - `-traces string`: sweep: write each seed's trace to DIR/`<seed>`.txt
 - `-wasm string`: guest module (default "raft.wasm")
@@ -471,9 +482,9 @@ Flags:
 - `-swarm`: draw this seed's configuration (fault rates, mix, fault count, servers, clients) from the seed; the drawn flags are written to the trace header and the plan, so a replay needs no -swarm
 - `-swarm-modes string`: with -swarm, also draw these opt-in modes: fsyncerr, tornprofile, persistent, sched (comma-separated)
 - `-synreturn`: handshakes need the return path: a SYN whose SYN-ACK (or a closed port's RST) would cross a cut is lost and retried on Linux's SYN schedule, so a one-way cut delays the connect to the first retransmit after the heal. Off by default: only the SYN's own direction is checked, and every earlier trace is kept.
-- `-target string`: target to run: memberlist, nsq, pebble, raft (default "raft")
+- `-target string`: target to run: badger, memberlist, nsq, pebble, raft, rosedb (default "raft")
 - `-torn`: torn writes on power loss (default true)
-- `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered` or `writeback` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix. `writeback` models ext4 data=writeback: lost appended sectors hold garbage.
+- `-tornprofile value`: torn-crash rule, needs `-torn`: `posix`, `ordered`, `writeback` or `ordered512` (default `posix`). `ordered` models ext4 data=ordered, XFS and btrfs: appends persist as an in-order prefix, and an overwrite tears per 4 KiB page under `-fs ext4` and `-fs xfs`, per 512-byte sector under `-fs posix`. `writeback` models ext4 data=writeback: lost appended sectors hold garbage. `ordered512` is `ordered` on a disk whose 512-byte sectors are atomic but not its 4 KiB pages: an overwrite tears per 512-byte sector.
 - `-warmup int`: fresh runs before the first mutant (0 = -batch)
 - `-wasm string`: guest module (default "raft.wasm")
 - `-writelat duration`: mean disk-write latency in virtual time, e.g. 2ms (fd_write, fd_pwrite; 0 = off)

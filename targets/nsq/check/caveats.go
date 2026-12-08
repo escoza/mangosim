@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -28,6 +29,8 @@ type caveats struct {
 	servers    int                      // number of server nodes the config names (wentIntoFile needs the one server)
 	steps      []clockStep              // server clock steps in trace order
 	spawns     []spawn                  // server process starts in trace order
+	lives      []life                   // server process lives in trace order (incOf)
+	recvd      map[string]bool          // publish op ids delivered intact at least once (intact), any time (passed)
 	loud       []int64                  // times of the host lines quietWindow does not allow (any node, the network), in trace order
 	bound      int64                    // netBound of the run's network, ns (tornExcuse sets it)
 	bounded    bool                     // the run's network has a finite bound (tornExcuse sets it)
@@ -38,7 +41,7 @@ type caveats struct {
 }
 
 func newCaveats(trace []byte, servers int) *caveats {
-	p := &caveats{okAt: map[string]int64{}, inv: pubInvAt(trace), syncUsed: map[int]int{}, writes: map[writeKey][]writeFile{}, jumps: map[writeKey][]writeMark{}, servers: servers}
+	p := &caveats{okAt: map[string]int64{}, inv: pubInvAt(trace), recvd: map[string]bool{}, syncUsed: map[int]int{}, writes: map[writeKey][]writeFile{}, jumps: map[writeKey][]writeMark{}, servers: servers}
 	depth := tailDepths(trace)
 	p.reads = readErrs(trace, servers, depth)
 	server := func(b []byte) (int, bool) { return serverNode(b, servers) }
@@ -73,8 +76,23 @@ func newCaveats(trace []byte, servers int) *caveats {
 	}
 	for _, m := range spawnRE.FindAllSubmatch(trace, -1) {
 		if node, ok := server(m[2]); ok {
-			p.spawns = append(p.spawns, spawn{secs(m[1]), node})
+			at := secs(m[1])
+			inc, _ := strconv.Atoi(string(m[3]))
+			p.spawns = append(p.spawns, spawn{at, node})
+			// The life ends at the incarnation's first kill line after
+			// the start (a later "process down" one finds it dead).
+			l := life{node, inc, at, math.MaxInt64}
+			for _, k := range p.kills {
+				if k.node == node && k.inc == inc && k.at >= at {
+					l.to = k.at
+					break
+				}
+			}
+			p.lives = append(p.lives, l)
 		}
+	}
+	for _, d := range intact(trace) {
+		p.recvd[d.body] = true
 	}
 	for _, m := range hostLineRE.FindAllSubmatch(trace, -1) {
 		quiet := quietNodeRE
@@ -147,6 +165,23 @@ func (p *caveats) holds(q string, at int64) bool {
 		return p.hasCreated && at > p.created
 	}
 	return false
+}
+
+// readHolds is holds for a read error of queue q's own reader at time at:
+// the channel's queue only after its creation (holds), and the topic's queue
+// at any time. Creating the channel does not empty t: t's reader hands its
+// records to the channel one at a time (nsq v1.3.0 topic.go messagePump, one
+// backend read per channel put, each a fsynced channel write under
+// sync-every 1), so a record past the reader's position is still in t, and
+// the read error is that reader itself (seed 31519: the channel created at
+// 12.105810815 s, t's reader failing at 12270 of its file 1.08 s later). The
+// trace does not show the reader's position, and K's slack (unacked records,
+// depth an earlier power loss cut) would excuse records the pump had already
+// handed on, so readLost adds passed: a record the trace shows the reader
+// past (a delivered later record of the same file and incarnation, or K
+// surely-later ones) is not excused.
+func (p *caveats) readHolds(q string, at int64) bool {
+	return q == topicQueue || p.holds(q, at)
 }
 
 // metaLost names the metadata read error that the loss of op id is under, or
@@ -235,9 +270,14 @@ func (p *caveats) fileID(node int, q, file string, at int64) int {
 
 // wentIntoFile reports whether the message of op id, acked (pub.ok) at ok,
 // went into data file file of node's queue q before the read error at time
-// at, as the trace's own write-file lines place it (writes): at ok for the
-// topic's queue (nsqd writes a put before its pub.ok, and the write's
-// writeOne() opened line is at or before it), and between max(ok, created)
+// at, as the trace's own write-file lines place it (writes): over id's whole
+// span, first pub.inv (or the timeline's first entry, when later) to
+// pub.ok, for the topic's queue (nsqd writes a put after the request
+// arrives and before its pub.ok, and the writeOne() opened line is logged
+// by the first write into a file, so a roll between id's write and its
+// pub.ok leaves id's record in the earlier file; a span across files
+// excuses nothing; an id with no pub.inv, which the harness logs before
+// every publish, is placed at ok), and between max(ok, created)
 // and the error for the channel's queue (the topic hands a message on only
 // once the channel exists, so one acked before that went into the channel's
 // file at the forwarding, at or after its pub.ok and the creation, and
@@ -252,20 +292,31 @@ func (p *caveats) wentIntoFile(id string, ok int64, node int, q, file string, at
 	if p.servers != 1 || node != 0 {
 		return false
 	}
-	lo, hi := ok, ok
-	if q == chanQueue {
+	w := 0
+	switch q {
+	case topicQueue:
+		lo, invoked := p.inv[id]
+		if !invoked {
+			lo = ok // the at-ok placement, for a trace with no pub.inv (rules_test.go's synthetic ones)
+		}
+		// Before the timeline's first entry the queue had no write file:
+		// the first write logs the first writeOne() opened line.
+		if ws := p.writes[writeKey{node, q}]; len(ws) > 0 && ws[0].at > lo {
+			lo = ws[0].at
+		}
+		w = p.writeFileAt(node, q, lo, ok).id
+	case chanQueue:
 		if !p.hasCreated {
 			return false
 		}
-		lo, hi = max(ok, p.created), at
+		w = p.writeFileAt(node, q, max(ok, p.created), at).id
 	}
-	w := p.writeFileAt(node, q, lo, hi)
-	return w.id != 0 && w.id == p.fileID(node, q, file, at)
+	return w != 0 && w == p.fileID(node, q, file, at)
 }
 
 // readLost names the data-file read error that the loss of op id is under,
 // or "": a server nsqd failed to read a record of the disk queue that held
-// the message (holds) on an injected EIO (readErrs bound the event), after
+// the message (readHolds) on an injected EIO (readErrs bound the event), after
 // the id's pub.ok and before the consume decision, and the message went into
 // the file the error abandoned (wentIntoFile: the trace's write-file lines
 // place it there; a message acked into a later file was never in the one
@@ -275,9 +326,10 @@ func (p *caveats) wentIntoFile(id string, ok int64, node int, q, file string, at
 // the drop from above, never exactly (it also counts records nsqd never
 // acked, and a restart resets it from stale metadata), and the trace carries
 // no per-message write offset, so the bound starts at the file's start, not
-// the error's read position. A loss outside the file, a spent budget, and
-// every loss when the event has no depth line of its own (k == 0), stay
-// (fail closed). A loss no read error covers gets syncLost's fsync form.
+// the error's read position. A loss outside the file, a spent budget, a loss
+// the trace shows t's reader past before the event (passed), and every loss
+// when the event has no depth line of its own (k == 0), stay (fail closed).
+// A loss no read error covers gets syncLost's fsync form.
 func (p *caveats) readLost(id string) string {
 	ok, found := p.okAt[id]
 	if !found {
@@ -285,13 +337,140 @@ func (p *caveats) readLost(id string) string {
 	}
 	for i := range p.reads {
 		e := &p.reads[i]
-		if e.k == 0 || e.used >= e.k || !p.inWindow(ok, e.at) || !p.holds(e.queue, e.at) || !p.wentIntoFile(id, ok, e.node, e.queue, e.file, e.at) {
+		if e.k == 0 || e.used >= e.k || !p.inWindow(ok, e.at) || !p.readHolds(e.queue, e.at) || !p.wentIntoFile(id, ok, e.node, e.queue, e.file, e.at) || p.passed(id, ok, e) {
 			continue
 		}
 		e.used++
 		return fmt.Sprintf("n%d could not read its disk queue %s data file (input/output error) at %ss, between the pub.ok and the consume decision; nsqd abandoned the file from byte %d on, and the loss is one of the file's last %d messages (nsqd's logged tail depth bounds the drop from above)", e.node, e.queue, e.when, e.pos, e.k)
 	}
 	return p.syncLost(id, ok)
+}
+
+// passed reports whether the trace shows the reader of e's topic queue past
+// the record of op id (acked at ok into the file e abandoned, wentIntoFile)
+// before e, so that e did not drop it. A disk queue is FIFO: a record is read
+// only after every record written before it into the same file, so a
+// delivered record written after id's into that file was read, and id's
+// before it. This bounds rule 5's t events, before the channel's creation and
+// after it (when the pump hands t's records on one by one, and K's slack —
+// unacked records, depth an earlier power loss cut — would otherwise excuse
+// records the channel lost; seed 31519's shapes in readio_passed_test.go).
+// True when:
+//
+//   - a delivered publish Q other than id, first invoked before e (one
+//     invoked at or after it went in after the jump abandoned the file), is
+//     not surely written before id (strictlyAfter(Q, id) false: Q later,
+//     or the order unknown, which counts as later: fail closed), its one writer
+//     is known (incOf) and is id's (or id's own writer is unknown: any
+//     writer may be id's, fail closed), and its whole span is in id's file
+//     identity (spanFile). For an event strictly after the channel's
+//     creation (the excuse this rule's readHolds adds) a Q whose writer or
+//     file is unknown also counts: the trace cannot show it is not a later
+//     record of id's file (fail closed). At or before the creation such a Q
+//     proves nothing, as rule 5 had it before passed: a kill and a restart
+//     inside its span may have written it twice, into another file, and the
+//     delivery may be of that copy (seed 3894, whose event is at the
+//     creation's own instant: c0-* and c2-* retries invoked before n0.1's
+//     power loss and acked by n0.2 into 000001; the positive control of
+//     TestReadEIO3894NoLaterFileExcuse);
+//   - e.k or more publishes are surely written after id (strictlyAfter) by
+//     id's known incarnation into id's file identity (spanFile), whenever
+//     their pub.ok came: the drop is the file's last records from the read
+//     position on, at most e.k of them, so id was not among them. Such a
+//     record was written before e, though its pub.ok may be at e's instant
+//     or after it (nsqd writes a put before its OK leaves, and the OK takes
+//     the latency floor up to the network's bound): a write after e's jump
+//     goes to another identity, the next file (handleReadError moves the
+//     writer on, and that write logs its writeOne() opened line) or the later
+//     file the writer was already on, and a restart's is another
+//     incarnation's.
+//
+// The incarnation matters: a restart writes from its metadata's write
+// position, so a later incarnation's record can sit where id's was. Order is
+// write order (strictlyAfter), never pub.ok times: two connections' pub.oks
+// need not arrive in write order. Other queues: false (t:ch's write order is
+// the pump's, which the trace does not show).
+func (p *caveats) passed(id string, ok int64, e *readErr) bool {
+	if e.queue != topicQueue {
+		return false
+	}
+	inc, known := p.incOf(e.node, id)
+	file := p.fileAt(e.node, topicQueue, ok).id
+	after := p.hasCreated && e.at > p.created
+	for q := range p.recvd {
+		if q == id || p.strictlyAfter(q, id) {
+			continue
+		}
+		if at, invoked := p.inv[q]; invoked && at >= e.at {
+			continue
+		}
+		// After the creation an unknown writer or file is not refuted: the
+		// delivery may be of id's file's copy (fail closed).
+		if qi, k := p.incOf(e.node, q); !k && !after || k && known && qi != inc {
+			continue
+		}
+		if f := p.spanFile(e.node, q); f == 0 && !after || f != 0 && f != file {
+			continue
+		}
+		return true
+	}
+	n := 0
+	for q := range p.okAt {
+		if !p.strictlyAfter(id, q) {
+			continue
+		}
+		if qi, k := p.incOf(e.node, q); known && k && qi == inc && p.spanFile(e.node, q) == file {
+			n++
+		}
+	}
+	return n >= e.k
+}
+
+// strictlyAfter is writesAfter made a strict order for passed: q is surely
+// written after id when writesAfter(id, q) holds and writesAfter(q, id) does
+// not. Both hold only for spans that contradict the network's latency floor
+// (each pub.inv at or after the other's pub.ok: two zero-width spans at one
+// instant, as addLostAt's synthetic publishes are), and then the trace shows
+// no order: neither is after the other. passed's delivered-later check then
+// counts such a Q as later (fail closed), and its last-K count does not count
+// it (a refusal there claims K records surely after id; a symmetric pair
+// would let each of 60 one-instant losses count the other 59, though no
+// write order puts 59 after each: TestReviewProbeSlack's slack-over).
+func (p *caveats) strictlyAfter(id, q string) bool {
+	return p.writesAfter(id, q, p.inv) && !p.writesAfter(q, id, p.inv)
+}
+
+// incOf is the incarnation of node that wrote publish id's record: the one
+// life of node (lives) that overlaps the open span from id's first pub.inv to
+// its last pub.ok — the record went in after the request left and before the
+// ok came back. ok false when id has no pub.inv or no pub.ok, or when no life
+// or more than one overlaps the span (a kill and a restart inside it: either
+// incarnation may have written it).
+func (p *caveats) incOf(node int, id string) (int, bool) {
+	lo, invoked := p.inv[id]
+	hi, acked := p.okAt[id]
+	if !invoked || !acked {
+		return 0, false
+	}
+	inc, n := 0, 0
+	for _, l := range p.lives {
+		if l.node == node && l.from < hi && l.to > lo {
+			inc, n = l.inc, n+1
+		}
+	}
+	return inc, n == 1
+}
+
+// spanFile is the file identity of the topic queue's writes on node over
+// publish id's whole span, first pub.inv to last pub.ok (writeFileAt), or 0
+// when the id has no pub.inv or pub.ok or the span crosses files.
+func (p *caveats) spanFile(node int, id string) int {
+	lo, invoked := p.inv[id]
+	hi, acked := p.okAt[id]
+	if !invoked || !acked {
+		return 0
+	}
+	return p.writeFileAt(node, topicQueue, lo, hi).id
 }
 
 // syncLost is readLost's fsync form (B1/B2 of the 10x-EIO sweep): a syncLoss
@@ -417,6 +596,45 @@ func (p *caveats) lost(id string) string {
 		}
 	}
 	return fmt.Sprintf("n%d was killed at %ss and the power loss at %ss, while its process was still down, dropped the page cache the kill had kept", ks[0].node, ks[0].when, ks[1].when)
+}
+
+// inFlightLost is rule 1's last form, which excuse tries after every other
+// rule so that a loss the file or metadata evidence covers keeps that reason
+// (and rule 5's budget its count): rule 1 with its window starting at the
+// message's first pub.inv instead of after its pub.ok. nsqd sends the OK once
+// go-diskqueue has written the record, before its fsync, and the OK can still
+// be on the wire when the node loses power (seed 102455: pub.inv 9.984 s,
+// power loss 10.152 s, the OK delivered and pub.ok 10.163 s, restart 10.666
+// s). The first server kill strictly after the pub.inv and before the
+// decision decides, as in lost (the pub.ok must be before the decision): it
+// must be a power loss of a live process, strictly before the pub.ok, with no
+// server process start in [power loss, pub.ok] (one server: every start is
+// that node's), so the OK came from the incarnation that lost power. A plain
+// kill first (even with a power loss after it, before the pub.ok), a restart
+// before the pub.ok, a power loss of a process already down, a power loss at
+// or before the pub.inv, or a run of more than one server excuse nothing.
+func (p *caveats) inFlightLost(id string) string {
+	ok, acked := p.okAt[id]
+	inv, invoked := p.inv[id]
+	if !acked || !invoked || p.servers != 1 || !p.inWindow(inv, ok) {
+		return ""
+	}
+	var first *kill
+	for i := range p.kills {
+		if k := &p.kills[i]; k.at > inv {
+			first = k
+			break
+		}
+	}
+	if first == nil || !first.power || first.dead || first.at >= ok {
+		return ""
+	}
+	for _, sp := range p.spawns {
+		if sp.at >= first.at && sp.at <= ok {
+			return ""
+		}
+	}
+	return fmt.Sprintf("power loss of n%d at %ss, the first server kill since the pub.inv, while the OK of the incarnation that lost power was on its way to the client", first.node, first.when)
 }
 
 // salvagedTail is lost's form 2 over its window kills ks in trace order, ks[0]

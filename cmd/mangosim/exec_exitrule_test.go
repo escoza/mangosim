@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,8 +23,9 @@ var exitRank = map[int]int{0: 0, 3: 1, 1: 2, 2: 3}
 // docs/compatibility.md "When the run fails" and independent of rollup and
 // exitCounts: an internal seed is 2; a fault-fail, timeout or watchdog seed,
 // or a failing seed with no passing one, is 1; a failing seed beside a
-// passing one (F) is 1 unless flakyOK; then an inconclusive or unknown-class
-// seed (I) is 3 unless incOK, and an unsupported seed (U) is 3 unless unsOK.
+// passing one (F) is 1 unless the flaky excuse is set; then an inconclusive
+// or unknown-class seed (I) is 3 unless the inconclusive excuse is set, and
+// an unsupported seed (U) is 3 unless the unsupported excuse is set.
 func seedClassOracle(set map[string]bool, o execOpts) int {
 	known := map[string]bool{}
 	for _, c := range execClasses {
@@ -37,26 +40,134 @@ func seedClassOracle(set map[string]bool, o execOpts) int {
 		return 2
 	case set[clsFaultFail] || set[clsTimeout] || set[clsWatchdog] || set[clsFail] && !set[clsPass]:
 		return 1
-	case set[clsFail] && !o.flakyOK:
+	case set[clsFail] && !o.excused[rollFlaky]:
 		return 1
-	case (set[clsInconclusive] || unknown) && !o.incOK, set[clsUnsupported] && !o.unsOK:
+	case (set[clsInconclusive] || unknown) && !o.excused[rollInconclusive], set[clsUnsupported] && !o.excused[rollUnsupported]:
 		return 3
 	}
 	return 0
 }
 
-// okSet names the three settings of o, for a message.
-func okSet(o execOpts) string {
-	return fmt.Sprintf("flakyOK %v, incOK %v, unsOK %v", o.flakyOK, o.incOK, o.unsOK)
+// exc is the excuse set of classes, for a test's execOpts literal.
+func exc(classes ...string) map[string]bool {
+	m := map[string]bool{}
+	for _, c := range classes {
+		m[c] = true
+	}
+	return m
 }
 
-// exitRuleOpts is every combination of the three MANGOSIM_*_OK settings.
+// okSet names the excuses o has set, by class and sorted, for a message.
+func okSet(o execOpts) string {
+	var on []string
+	for _, e := range execExcuses {
+		if o.excused[e.cls] {
+			on = append(on, e.cls)
+		}
+	}
+	return "excused " + strings.Join(on, ",")
+}
+
+// exitRuleOpts is every combination of the MANGOSIM_*_OK settings (one
+// execOpts per subset of execExcuses, generated from the table).
 func exitRuleOpts() []execOpts {
-	var all []execOpts
-	for m := 0; m < 8; m++ {
-		all = append(all, execOpts{flakyOK: m&1 != 0, incOK: m&2 != 0, unsOK: m&4 != 0})
+	all := make([]execOpts, 1<<len(execExcuses))
+	for m := range all {
+		set := map[string]bool{}
+		for i, e := range execExcuses {
+			if m&(1<<i) != 0 {
+				set[e.cls] = true
+			}
+		}
+		all[m] = execOpts{excused: set}
 	}
 	return all
+}
+
+// TestExecExcuses pins the excuse table (A3) and that each entry reaches the
+// three readers: a name is well formed, unique and an envSettings row, every
+// envSettings name of the MANGOSIM_*_OK family is an entry, the class is a
+// roll-up, exitOf gives the class its code alone and 0 under its own excuse
+// alone, and execOptions sets exactly the classes whose variables are 1.
+func TestExecExcuses(t *testing.T) {
+	known := readRollups(t)
+	seen := map[string]bool{}
+	for _, e := range execExcuses {
+		if !envRowNameRE.MatchString(e.env) {
+			t.Errorf("excuse name %q is not MANGOSIM_ and upper-case words", e.env)
+		}
+		if seen[e.env] {
+			t.Errorf("excuse %s listed twice", e.env)
+		}
+		seen[e.env] = true
+		if i := slices.IndexFunc(envSettings, func(s envSetting) bool { return s.name == e.env }); i < 0 {
+			t.Errorf("excuse %s is not an envSettings row", e.env)
+		}
+		if !slices.Contains(known, e.cls) && e.cls != tagFaultSurfaced {
+			t.Errorf("excuse %s: class %q is neither a roll-up nor the fault-surfaced tag", e.env, e.cls)
+		}
+		if e.code != 1 && e.code != 3 {
+			t.Errorf("excuse %s: code %d, want 1 (a failure) or 3 (no verdict)", e.env, e.code)
+		}
+		if strings.TrimSpace(e.doc) == "" || strings.Contains(e.doc, "\n") {
+			t.Errorf("excuse %s: doc must be one non-empty line", e.env)
+		}
+		if got := exitOf(map[string]int{e.cls: 1}, &execOpts{}); got != e.code {
+			t.Errorf("exitOf([%s]) with no excuse = %d, want %d", e.cls, got, e.code)
+		}
+		for _, o := range exitRuleOpts() {
+			want := e.code
+			if o.excused[e.cls] {
+				want = 0
+			}
+			if got := exitOf(map[string]int{e.cls: 1}, &o); got != want {
+				t.Errorf("exitOf([%s]) with %s = %d, want %d: an excuse reaches only its own class", e.cls, okSet(o), got, want)
+			}
+		}
+		// execOptions with the variable at 1 under a disk profile: exactly
+		// this class is excused; under no profile, an excuse that needs
+		// faults is refused and the others are set.
+		value := func(setting, profile string) func(string) string {
+			return func(k string) string {
+				switch k {
+				case e.env:
+					return setting
+				case "MANGOSIM_FAULTS":
+					return profile
+				}
+				return ""
+			}
+		}
+		o, err := execOptions(value("1", "disk"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(o.excused) != 1 || !o.excused[e.cls] {
+			t.Errorf("execOptions with %s=1 excuses %v, want %s alone", e.env, o.excused, e.cls)
+		}
+		o, err = execOptions(value("1", "none"))
+		if e.faults {
+			if err == nil || !strings.Contains(err.Error(), e.env+"=1 needs a MANGOSIM_FAULTS profile") {
+				t.Errorf("execOptions with %s=1 and MANGOSIM_FAULTS=none: %v, want the refusal", e.env, err)
+			}
+		} else if err != nil || !o.excused[e.cls] {
+			t.Errorf("execOptions with %s=1 and MANGOSIM_FAULTS=none: %v, %v; want it set", e.env, o.excused, err)
+		}
+		// Any other value: refused by a strict excuse, read as unset by the others.
+		o, err = execOptions(value("true", "disk"))
+		if e.strict {
+			if err == nil || !strings.Contains(err.Error(), e.env+`="true": want 1 (or 0/unset)`) {
+				t.Errorf("execOptions with %s=true: %v, want the refusal", e.env, err)
+			}
+		} else if err != nil || len(o.excused) != 0 {
+			t.Errorf("execOptions with %s=true: %v, %v; want it unset", e.env, o.excused, err)
+		}
+	}
+	for _, s := range envSettings {
+		if strings.HasPrefix(s.name, "MANGOSIM_") && strings.HasSuffix(s.name, "_OK") && !seen[s.name] {
+			t.Errorf("%s is a MANGOSIM_*_OK setting but not an execExcuses entry", s.name)
+		}
+	}
 }
 
 // judgeSeeds rolls one test of the given seed classes up with the real
@@ -67,6 +178,12 @@ func judgeSeeds(t *testing.T, classes []string, o execOpts) (int, string) {
 	for i, c := range classes {
 		recs = append(recs, execRecord{Test: "TestT", Seed: uint64(i + 1), Class: c, Reason: "reason of " + c})
 	}
+	return judgeRecs(t, recs, o)
+}
+
+// judgeRecs is judgeSeeds over records, a tag on a fault-fail record included.
+func judgeRecs(t *testing.T, recs []execRecord, o execOpts) (int, string) {
+	t.Helper()
 	rep := &execReport{Package: "p", Tests: []execTest{rollTest("TestT", recs)}}
 	rep.Exit = execExit(rep, &o)
 	var b bytes.Buffer
@@ -238,15 +355,15 @@ func TestExitSeedClassesMixed(t *testing.T) {
 		line  string
 	}{
 		{[]string{clsInconclusive, clsUnsupported}, execOpts{}, 3, pkgNV + "1 unsupported (TestT: reason of unsupported); see " + docsAnchor("unsupported-call")},
-		{[]string{clsInconclusive, clsUnsupported}, execOpts{incOK: true}, 3, pkgNV + "1 unsupported (TestT: reason of unsupported); see " + docsAnchor("unsupported-call")},
-		{[]string{clsInconclusive, clsUnsupported}, execOpts{unsOK: true}, 3, pkgNV + "1 inconclusive; see " + docsAnchor("inconclusive")},
-		{[]string{clsInconclusive, clsUnsupported}, execOpts{incOK: true, unsOK: true}, 0, "PASS"},
-		{[]string{clsFail, clsPass, clsTimeout}, execOpts{flakyOK: true}, 1, "FAIL"},
-		{[]string{clsFail, clsPass, clsWatchdog}, execOpts{flakyOK: true}, 1, "FAIL"},
-		{[]string{clsFail, clsPass, clsInconclusive}, execOpts{flakyOK: true}, 3, pkgNV + "1 inconclusive; see " + docsAnchor("inconclusive")},
-		{[]string{clsFail, clsPass, clsUnsupported}, execOpts{flakyOK: true}, 3, pkgNV + "1 unsupported (TestT: reason of unsupported); see " + docsAnchor("unsupported-call")},
-		{[]string{clsFail, clsPass, clsUnsupported}, execOpts{flakyOK: true, unsOK: true}, 0, "PASS"},
-		{[]string{clsPass, clsUnsupported, "bogus"}, execOpts{unsOK: true}, 3, pkgNV + "1 inconclusive; see " + docsAnchor("inconclusive")},
+		{[]string{clsInconclusive, clsUnsupported}, execOpts{excused: exc(rollInconclusive)}, 3, pkgNV + "1 unsupported (TestT: reason of unsupported); see " + docsAnchor("unsupported-call")},
+		{[]string{clsInconclusive, clsUnsupported}, execOpts{excused: exc(rollUnsupported)}, 3, pkgNV + "1 inconclusive; see " + docsAnchor("inconclusive")},
+		{[]string{clsInconclusive, clsUnsupported}, execOpts{excused: exc(rollInconclusive, rollUnsupported)}, 0, "PASS"},
+		{[]string{clsFail, clsPass, clsTimeout}, execOpts{excused: exc(rollFlaky)}, 1, "FAIL"},
+		{[]string{clsFail, clsPass, clsWatchdog}, execOpts{excused: exc(rollFlaky)}, 1, "FAIL"},
+		{[]string{clsFail, clsPass, clsInconclusive}, execOpts{excused: exc(rollFlaky)}, 3, pkgNV + "1 inconclusive; see " + docsAnchor("inconclusive")},
+		{[]string{clsFail, clsPass, clsUnsupported}, execOpts{excused: exc(rollFlaky)}, 3, pkgNV + "1 unsupported (TestT: reason of unsupported); see " + docsAnchor("unsupported-call")},
+		{[]string{clsFail, clsPass, clsUnsupported}, execOpts{excused: exc(rollFlaky, rollUnsupported)}, 0, "PASS"},
+		{[]string{clsPass, clsUnsupported, "bogus"}, execOpts{excused: exc(rollUnsupported)}, 3, pkgNV + "1 inconclusive; see " + docsAnchor("inconclusive")},
 	} {
 		for _, seeds := range seedOrders(c.seeds) {
 			if rc, line := judgeSeeds(t, seeds, c.o); rc != c.exit || line != c.line {
@@ -254,4 +371,158 @@ func TestExitSeedClassesMixed(t *testing.T) {
 			}
 		}
 	}
+}
+
+// surfacedExitOracle is the exit code of one test whose seeds are recs,
+// written from the per-seed truth table of docs/exec.md "Exit codes" and
+// independent of rollup, exitCounts and exitOf: an internal seed is 2; a
+// fail seed is 1, unless beside a passing seed only, under the flaky excuse;
+// a fault-fail seed is 1 unless the test is tagged fault-surfaced (no fail
+// and no untagged fault-fail seed) under the fault-surfaced excuse; a
+// timeout or watchdog seed is 1; then an inconclusive or unknown-class seed
+// (or no seed at all) is 3 unless the inconclusive excuse is set, and an
+// unsupported seed is 3 unless the unsupported excuse is set.
+func surfacedExitOracle(recs []execRecord, o execOpts) int {
+	tagged := true
+	var pass, fail, ff, timeout, watchdog, inc, uns, internal int
+	for _, r := range recs {
+		switch r.Class {
+		case clsPass:
+			pass++
+		case clsFail:
+			fail++
+			tagged = false
+		case clsFaultFail:
+			ff++
+			if r.Tag != tagFaultSurfaced {
+				tagged = false
+			}
+		case clsTimeout:
+			timeout++
+		case clsWatchdog:
+			watchdog++
+		case clsInconclusive:
+			inc++
+		case clsUnsupported:
+			uns++
+		case clsInternal:
+			internal++
+		default:
+			inc++
+		}
+	}
+	switch {
+	case internal > 0:
+		return 2
+	case fail > 0 && (ff > 0 || pass == 0 || !o.excused[rollFlaky]):
+		return 1
+	case ff > 0 && !(tagged && o.excused[tagFaultSurfaced]):
+		return 1
+	case timeout > 0 || watchdog > 0:
+		return 1
+	case (inc > 0 || len(recs) == 0) && !o.excused[rollInconclusive]:
+		return 3
+	case uns > 0 && !o.excused[rollUnsupported]:
+		return 3
+	}
+	return 0
+}
+
+// TestExitFaultSurfaced (T5): the state matrix
+// of the fault-surfaced excuse. One test's seed sets, each in every order
+// (seedOrders), under every combination of the excuses (exitRuleOpts,
+// generated from execExcuses): the exit is the oracle's (surfacedExitOracle)
+// and the verdict line is PASS, FAIL or a NO VERDICT line by it; and the
+// summary lists the test in a row, or folds it into its one fault-surfaced
+// line, as the row says: a tagged test whose every other seed passed or is a
+// (tagged) fault-fail is folded; a fail or an untagged fault-fail seed clears
+// the tag, and a timeout, watchdog, inconclusive, unsupported, internal or
+// unknown-class seed beside the surfaced one keeps the row (the test did not
+// fail only on an injected error). Every excuse has a row where it moves the
+// exit beside some combination of the others, so an excuse without a row fails.
+func TestExitFaultSurfaced(t *testing.T) {
+	rec := func(seed uint64, class string) execRecord {
+		return execRecord{Test: "TestT", Seed: seed, Class: class, Reason: "reason of " + class}
+	}
+	surfaced := func(seed uint64) execRecord {
+		r := rec(seed, clsFaultFail)
+		r.Tag, r.FaultKinds = tagFaultSurfaced, "1 disk-eio"
+		return r
+	}
+	const pkgNV = "mangosim exec: p: NO VERDICT (exit 3): 0 failed, "
+	rows := []struct {
+		name   string
+		recs   []execRecord
+		listed bool // the test has a row of its own; else it is in the fault-surfaced line
+	}{
+		{"surfaced", []execRecord{surfaced(1)}, false},
+		{"surfaced, pass", []execRecord{rec(1, clsPass), surfaced(2)}, false},
+		{"surfaced, untagged fault-fail", []execRecord{surfaced(1), rec(2, clsFaultFail)}, true},
+		{"surfaced, fail", []execRecord{surfaced(1), rec(2, clsFail)}, true},
+		{"surfaced, timeout", []execRecord{surfaced(1), rec(2, clsTimeout)}, true},
+		{"surfaced, watchdog", []execRecord{surfaced(1), rec(2, clsWatchdog)}, true},
+		{"surfaced, inconclusive", []execRecord{surfaced(1), rec(2, clsInconclusive)}, true},
+		{"surfaced, unsupported", []execRecord{surfaced(1), rec(2, clsUnsupported)}, true},
+		{"surfaced, internal", []execRecord{surfaced(1), rec(2, clsInternal)}, true},
+		{"surfaced, unknown class", []execRecord{surfaced(1), rec(2, "bogus")}, true},
+		{"flaky", []execRecord{rec(1, clsPass), rec(2, clsFail)}, true},
+		{"stable-fail", []execRecord{rec(1, clsFail)}, true},
+	}
+	moved := map[string]bool{}
+	for _, c := range rows {
+		for _, order := range seedOrders(c.recs) {
+			for _, o := range exitRuleOpts() {
+				rc, line := judgeRecs(t, order, o)
+				if want := surfacedExitOracle(order, o); rc != want {
+					t.Errorf("%s in order %v, %s: exit %d, want %d", c.name, seedsOf(order), okSet(o), rc, want)
+				}
+				switch {
+				case rc == 0 && line != "PASS", (rc == 1 || rc == 2) && line != "FAIL":
+					t.Errorf("%s in order %v, %s: exit %d, line %q", c.name, seedsOf(order), okSet(o), rc, line)
+				case rc == 3 && !strings.HasPrefix(line, pkgNV):
+					t.Errorf("%s in order %v, %s: exit 3, line %q names no class", c.name, seedsOf(order), okSet(o), line)
+				}
+				// The display twin: a row of its own, or the one line.
+				got := summaryRows(t, order)
+				wantLine := "mangosim exec:   fault-surfaced: 1 tests failed only on an injected error their own check reported (disk-eio); list: report.md\n"
+				if c.listed != summaryHasRow(got) || (!c.listed && got != wantLine) {
+					t.Errorf("%s in order %v: summary rows\n%s\nwant %v", c.name, seedsOf(order), got, !c.listed)
+				}
+				// Which excuses move the exit on this row, beside this combination.
+				for _, e := range execExcuses {
+					if o.excused[e.cls] {
+						continue
+					}
+					with := o
+					with.excused = exc(e.cls)
+					for cls := range o.excused {
+						with.excused[cls] = true
+					}
+					if surfacedExitOracle(order, o) != surfacedExitOracle(order, with) {
+						moved[e.env] = true
+					}
+				}
+			}
+		}
+	}
+	for _, e := range execExcuses {
+		if !moved[e.env] {
+			t.Errorf("%s moves the exit on no row of the matrix: add a seed set where it matters", e.env)
+		}
+	}
+}
+
+// seedsOf is the seeds of recs, for a message.
+func seedsOf(recs []execRecord) []uint64 {
+	var s []uint64
+	for _, r := range recs {
+		s = append(s, r.Seed)
+	}
+	return s
+}
+
+// summaryHasRow reports whether the summary rows got, of the one test "T"
+// (summaryRows), hold a row of its own for the test.
+func summaryHasRow(got string) bool {
+	return regexp.MustCompile(`(?m)^mangosim exec:   [a-z-]+( \([a-z-]+\))? +T( |:|$)`).MatchString(got)
 }

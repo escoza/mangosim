@@ -73,6 +73,7 @@ var simCloneShared = map[string]string{
 	"done":        "re-set by run (preempt) from Config.Ctx.Done(); nil when the run cannot be stopped",
 	"unsup":       "shared on purpose: immutable record of the source run's one unsupported call",
 	"arm":         "nil by construction: armInit refuses Config.Arm with a Branch",
+	"crash":       "nil by construction: crashSnapshotErr refuses a snapshot once the run opened a crash scope",
 	"live":        "nil by construction: checkLiveness refuses the liveness phase with a Branch",
 	"netSched":    "nil by construction: checkNetSched refuses Config.NetSched with a Branch",
 	"procs.procs": "empty by construction: procSnapshotErr refuses a snapshot with children or pipes",

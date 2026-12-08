@@ -168,7 +168,7 @@ func TestClassesExhaustive(t *testing.T) {
 			// all three set the exit must not move (review r1's mutant E let
 			// MANGOSIM_INCONCLUSIVE_OK excuse a watchdog).
 			if w.exit == 1 || w.exit == 2 {
-				if rc := execExit(one, &execOpts{flakyOK: true, incOK: true, unsOK: true}); rc != w.exit {
+				if rc := execExit(one, &execOpts{excused: exc(rollFlaky, rollInconclusive, rollUnsupported)}); rc != w.exit {
 					t.Errorf("execExit of %s with every MANGOSIM_*_OK excuse: %d, want %d (no excuse covers it)", roll, rc, w.exit)
 				}
 			}
@@ -300,7 +300,7 @@ func TestExecReplayHashesOnce(t *testing.T) {
 	}
 	n := host.ModuleHashes()
 	for i := 0; i < 3; i++ {
-		r, oc := x.run(context.Background(), nil)
+		r, oc := x.run(context.Background(), x.crash, nil)
 		if r == nil {
 			t.Fatalf("re-run %d: no result (%+v)", i, oc)
 		}

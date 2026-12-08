@@ -1,7 +1,7 @@
 <!-- doccheck: start=module -->
 # Reading the results
 
-By the end of this chapter you can look at what `mangosim` printed after a seed sweep, say which seeds failed and why, find the lines in the trace that show it, and know which command to run next. The example is the buggy payment service from the [quickstart](../quickstart.md): a sweep of 50 seeds, 13 of them failing.
+By the end of this chapter you can look at what `mangosim` printed after a seed sweep, say which seeds failed and why, find the lines in the trace that show it, and know which command to run next. The example is the buggy payment service from the [quickstart](../quickstart.md): a sweep of 50 seeds, 22 of them failing.
 
 The output is copied from one recorded run and trimmed with `...`. Your paths and timings differ.
 
@@ -11,11 +11,12 @@ When the sweep ends, `mangosim` prints one block per test. This block is the par
 
 ```text
 mangosim: results in mangosim-out
-  httpretry-buggy          50 seeds 1:50  13 violating  0 inconclusive  0 errored  3.4s
-    seeds where each fault hit during the workload (of 50): partition 38 (held traffic 38, dropped traffic 0), message lost 0, kill 50, power loss 0, disk error 0; ...
-    seed 2: at-most-once: effect "c1-pay-2" applied 4 times (n0.0@1.412216504s, ...)
-      replay: cd /home/you/mangosim && MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/2/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
-      view:   mangosim view mangosim-out/httpretry-buggy/fail/2/trace.txt
+  httpretry-buggy          50 seeds 1:50  22 violating  0 inconclusive  0 errored  2.5s
+    seeds where each fault hit during the workload (of 50): partition 43 (held traffic 43, dropped traffic 0), message lost 0, kill 50, power loss 0, disk error 0; ...
+    ...
+    seed 6: at-most-once: effect "c1-pay-3" applied 4 times (n0.0@1.307025419s, ...)
+      replay: cd /home/you/mangosim && MANGOSIM_REPLAY=/home/you/mangosim/mangosim-out/httpretry-buggy/fail/6/trace.txt go test ./examples/httpretry -run '^TestIdempotencyDemoBug$' -count=1
+      view:   mangosim view mangosim-out/httpretry-buggy/fail/6/trace.txt
     ...
 ```
 
@@ -35,35 +36,36 @@ Every failing seed prints a `replay:` command and a `view:` command. They are th
 
 ## Find the lines in the trace
 
-The violation names an effect, `c1-pay-2`. Search the trace for it:
+The violation names an effect, `c1-pay-3`. Search the trace for it:
 
 <!-- doccheck: not run: reads the trace that the quickstart sweep leaves in mangosim-out; output copied from a recorded run -->
 ```sh
-grep -n "c1-pay-2" mangosim-out/httpretry-buggy/fail/2/trace.txt
+grep -n "c1-pay-3" mangosim-out/httpretry-buggy/fail/6/trace.txt
 ```
 
 ```text
-137:1.412216504 n0.0  | EV effect id=c1-pay-2
-138:1.412882266 n0.0  | EV effect id=c1-pay-2
-139:1.414110612 n0.0  | EV effect id=c1-pay-2
-140:1.417784050 n0.0  | EV effect id=c1-pay-2
-153:2.019843780 n1.0  | EV ack id=c1-pay-2
+123:1.307025419 n0.0  | EV effect id=c1-pay-3
+124:1.309824085 n0.0  | EV effect id=c1-pay-3
+125:1.310142821 n0.0  | EV effect id=c1-pay-3
+126:1.310425777 n0.0  | EV effect id=c1-pay-3
+162:1.463720434 n1.0  | EV ack id=c1-pay-3
 ```
 
-The number on the left is virtual time in seconds, not wall-clock time. `n0.0` is node 0 in its first life; after a restart its lines read `n0.1`. `EV` lines are events the service emitted. The server charged the same key four times within 6 ms.
+The number on the left is virtual time in seconds, not wall-clock time. `n0.0` is node 0 in its first life; after a restart its lines read `n0.1`. `EV` lines are events the service emitted. The server charged the same key four times within 4 ms.
 
 ## Why: the lines above it
 
 Other line kinds give the cause. `sim` lines record what the simulator planned, and `net` lines record what the network did:
 
 ```text
-0.000000000 sim   plan partition [1] 285.701873ms..1.377948104s
-1.281739395 net   held FIN n1->n0 by partition until 1.377948104s
-1.382216504 net   conn=7 deliver 144B 008bef96 to n0.0
-1.382882266 net   conn=6 deliver 144B 008bef96 to n0.0
+0.000000000 sim   plan partition [0] 427.273608ms..1.272026121s
+0.436767957 net   held SYN n1->n0 by partition until 1.272026121s
+0.436767957 n1.0  dial n0:8080 conn=8 fd=7 syn@1.273737682s
+1.277025419 net   conn=9 deliver 144B af1487a2 to n0.0
+1.279824085 net   conn=8 deliver 144B af1487a2 to n0.0
 ```
 
-A partition cut node 1 off. Its client retried the same payment on several connections, and when the partition healed, four copies of one 144-byte request (the same hash, `008bef96`) arrived together. Read the trace from the violation backwards until you find the fault that started it.
+A partition cut node 0, the server, off. Client 1 retried the same payment on several connections, and when the partition healed, four copies of one 144-byte request (the same hash, `af1487a2`) arrived together. Read the trace from the violation backwards until you find the fault that started it.
 
 ## What a `mangosim exec` run prints instead
 

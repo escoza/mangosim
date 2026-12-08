@@ -23,8 +23,8 @@ func TestTargetsDefaultIsNames(t *testing.T) {
 	}
 }
 
-// -json is exactly json.MarshalIndent of one {"name": ...} object per
-// registry entry, so its names are targets.Names(), in order.
+// -json is exactly json.MarshalIndent of one {"name": ..., "family": ...}
+// object per registry entry, so its names are targets.Names(), in order.
 func TestTargetsJSONIsRegistry(t *testing.T) {
 	var so, se bytes.Buffer
 	if rc := targetsCmd([]string{"-json"}, &so, &se); rc != 0 || se.Len() != 0 {
@@ -32,7 +32,7 @@ func TestTargetsJSONIsRegistry(t *testing.T) {
 	}
 	reg := make([]targetJSON, len(targets.All))
 	for i, tg := range targets.All {
-		reg[i] = targetJSON{Name: tg.Name}
+		reg[i] = targetJSON{Name: tg.Name, Family: tg.Family}
 	}
 	want, err := json.MarshalIndent(reg, "", "  ")
 	if err != nil {
@@ -42,16 +42,67 @@ func TestTargetsJSONIsRegistry(t *testing.T) {
 		t.Fatalf("mangosim targets -json stdout:\n%s\nwant:\n%s", got, want)
 	}
 	// The document's start is also checked against a literal (not against
-	// a re-marshalled targetJSON), so the key PR-2's scripts parse is
-	// exactly "name" whatever the struct tag says: two-space indented
-	// objects in All order, comma-separated.
+	// a re-marshalled targetJSON), so the keys the scripts parse are
+	// exactly "name" and "family" whatever the struct tags say: two-space
+	// indented objects in All order, comma-separated, each field on its
+	// own line.
 	if len(targets.All) < 2 {
 		t.Fatalf("registry has %d targets, the literal check needs 2", len(targets.All))
 	}
-	lit := fmt.Sprintf("[\n  {\n    \"name\": %q\n  },\n  {\n    \"name\": %q\n  }",
-		targets.All[0].Name, targets.All[1].Name)
+	lit := "[\n" + jsonLines(targets.All[0], "  ") + ",\n" + jsonLines(targets.All[1], "  ")
 	if !strings.HasPrefix(so.String(), lit) {
 		t.Errorf("mangosim targets -json starts with:\n%q\nwant the literal:\n%q", so.String(), lit)
+	}
+}
+
+// jsonLines is the MarshalIndent text of tg's entry, without the closing
+// bracket: `{`, then one `"key": value` line per field the entry has.
+func jsonLines(tg sim.Target, indent string) string {
+	fields := []string{fmt.Sprintf("%q: %q", "name", tg.Name)}
+	if tg.Family != "" {
+		fields = append(fields, fmt.Sprintf("%q: %q", "family", tg.Family))
+	}
+	return indent + "{\n" + indent + "  " + strings.Join(fields, ",\n"+indent+"  ") + "\n" + indent + "}"
+}
+
+// Each entry's -json object carries the registry entry's own name and, when
+// the entry is a family, its runner's registry name under "family" (the
+// sweep scripts read a family's records under it); an entry that is not a
+// family has no "family" key at all. Read back as plain JSON, so a missing
+// or extra key cannot hide behind the struct's tag.
+func TestTargetsJSONFamily(t *testing.T) {
+	var so, se bytes.Buffer
+	if rc := targetsCmd([]string{"-json"}, &so, &se); rc != 0 || se.Len() != 0 {
+		t.Fatalf("mangosim targets -json: rc=%d stderr=%q, want rc=0 and no stderr", rc, se.String())
+	}
+	var got []map[string]json.RawMessage
+	if err := json.Unmarshal(so.Bytes(), &got); err != nil {
+		t.Fatalf("mangosim targets -json is not a JSON array of objects: %v\n%s", err, so.String())
+	}
+	if len(got) != len(targets.All) {
+		t.Fatalf("-json holds %d objects, want %d entries", len(got), len(targets.All))
+	}
+	families := 0
+	for i, tg := range targets.All {
+		var name string
+		if err := json.Unmarshal(got[i]["name"], &name); err != nil || name != tg.Name {
+			t.Errorf("-json entry %d: name %s, want %q (err %v)", i, got[i]["name"], tg.Name, err)
+		}
+		raw, has := got[i]["family"]
+		if tg.Family == "" {
+			if has {
+				t.Errorf("-json entry %q is not a family and has a family key: %s", tg.Name, raw)
+			}
+			continue
+		}
+		families++
+		var fam string
+		if err := json.Unmarshal(raw, &fam); err != nil || fam != tg.Family {
+			t.Errorf("-json entry %q (a family of %q): family %s, want %q (err %v)", tg.Name, tg.Family, raw, tg.Family, err)
+		}
+	}
+	if families == 0 {
+		t.Fatalf("no registry entry is a family: the family half of this test ran on nothing")
 	}
 }
 

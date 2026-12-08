@@ -47,15 +47,31 @@
 //     most rotateWindow before; it is checked before the Open case, since an
 //     Open replay's flush can raise it. Any other runtime panic inside
 //     pebble.Open, or after a FAILSTOP from the open path, is
-//     open-teardown-panic, never excused. If the open-teardown-panic is the
-//     last incarnation and the dump never ran, the missing read-back is a
-//     warning on top of that one violation, not harness-incomplete. An
-//     excused exit is counted (Stats.FailStops). If the store was read back
-//     later (the dump ran) the run is judged in full, and the kit's (#376)
-//     restart-failed warning that the dump closed is dropped; if the last
-//     server incarnation fail-stopped and the dump never ran, the run is
-//     inconclusive (a warning), and the kit's unmatched harness acks
-//     "dump-failed" and "restart-failed-<cause>" are moved to that warning.
+//     open-teardown-panic, never excused. Each server node's state at the dump
+//     cutoff (dumpCutoff: the earliest of "CLIENT dump FAILED", the
+//     HarnessScope "dump-failed" ack, and "CLIENT DONE") is built only from
+//     exit lines strictly before that instant and "SERVER up" lines at or
+//     before it (when bounded; the kit's tie, checker/dumpfailed.go
+//     serverNotDown: a ready line at the cutoff's own instant is up and an
+//     exit at it is not, so a tie fails closed): a restarted incarnation
+//     counts as up only once it prints "SERVER up" (after pebble.Open and
+//     Listen), not on spawn or open-path lines. If the dump never ran and a
+//     server's incarnation at dumpCutoff died in open-teardown-panic (with no
+//     later incarnation reaching "SERVER up" at or before dumpCutoff), the
+//     missing read-back is a warning on top of that one violation, not
+//     harness-incomplete. An excused exit is counted (Stats.FailStops). If the
+//     store was read back later (the dump ran) the run is judged in full, and
+//     the kit's (#376) restart-failed warning that the dump closed is dropped;
+//     if a server's incarnation at dumpCutoff fail-stopped (with no later
+//     incarnation reaching "SERVER up" at or before dumpCutoff) and the dump
+//     never ran, the run is inconclusive (a warning), and the kit's unmatched
+//     harness acks "dump-failed" and "restart-failed-<cause>" are moved to
+//     that warning. A "SERVER up" line after dumpCutoff, an exit at or after
+//     it, or a restart still inside pebble.Open at dumpCutoff does not change
+//     a node's state at the cutoff (an exit at or after dumpCutoff leaves the
+//     server up through the dump window, so harness-incomplete and
+//     dump-failed stand; a restart that has not reached "SERVER up" at or
+//     before dumpCutoff does not undo an earlier fail-stop or teardown).
 //     In a vacuous run a restart-failed ack is moved to its "vacuous run"
 //     violation. Either way a restart-failed ack is moved only when every
 //     incarnation that sent it ended in such a fail-stop (or the teardown
@@ -175,9 +191,11 @@ var (
 	walRecycled      = []byte(" | PEBBLE wal created recycled true")
 	failStopLine     = "FAILSTOP io="
 	walErrLine       = "PEBBLE walerr "
-	// nodeLineRE matches every node line: time, node, incarnation and, on an
-	// exit line, its code (nil on any other line).
-	nodeLineRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.(\d+) (?:[ \t]*exit (\d+)$)?`)
+	// exitRE matches a host exit line's text (lineRE's rest group).
+	exitRE = regexp.MustCompile(`^exit (\d+)$`)
+	// serverUpLine is the guest's ready-to-serve line prefix (guest/main.go,
+	// printed after pebble.Open and Listen).
+	serverUpLine = "| SERVER up nosync "
 )
 
 // ackedSeen counts the write op ids that have a kv.ok in the trace: the acks
@@ -767,44 +785,101 @@ func (in *incarnation) verdict(eioText, enospcText string) exitVerdict {
 type end int
 
 const (
-	endUp      end = iota // spawned and no exit line: up at the stop
+	endUp      end = iota // SERVER up and no exit line: up at the cutoff/stop
 	endExited             // exit 0 or 137 (a kill, a power loss, the host's stop)
 	endFailed             // a restart failure: its own violation
 	endStopped            // a fail-stop excused on an injected disk error
 	endTorn               // open-teardown-panic
 )
 
-// last is a server node's last incarnation and how it ended. It is replaced
-// whole on the node's first line of a later incarnation and on its exit, so
-// nothing of an earlier incarnation carries over.
+// last is a server node's latest observed state up to dumpCutoff (or the end
+// of the trace when unbounded). A later incarnation replaces it only on its
+// SERVER up line (ready to serve, after pebble.Open and Listen) or on its
+// exit, so a spawned incarnation still in Open does not clear an earlier
+// fail-stop or teardown, and nothing of an earlier incarnation carries over.
 type last struct {
 	inc int // the incarnation number, the <inc> of "n<node>.<inc>"
-	end end // how it ended; endUp = no exit line
+	end end // state of inc; endUp = SERVER up with no exit line
+}
+
+// dumpCutoff is the earliest virtual time (ns) at which the client gave up on
+// the dump or finished without one: the earliest of "CLIENT dump FAILED", a
+// HarnessScope "dump-failed" ack, and "CLIENT DONE". A server exit at or after
+// this instant cannot explain why the dump failed (matching
+// checker/dumpfailed.go's strict at < dump.At), and a "SERVER up" line at this
+// instant counts as up (its at <= dump.At). ok is false when none of those
+// lines appear (e.g. a run cut short before the dump phase).
+func dumpCutoff(trace []byte) (at int64, ok bool) {
+	update := func(t int64) {
+		if !ok || t < at {
+			at, ok = t, true
+		}
+	}
+	for _, line := range strings.Split(string(trace), "\n") {
+		m := lineRE.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		body, hasBody := strings.CutPrefix(m[4], "| ")
+		if !hasBody {
+			continue
+		}
+		if failRE.MatchString(body) || doneRE.MatchString(body) {
+			update(nsAt(m[1]))
+		}
+	}
+	evs, _ := checker.ParseEvents(trace)
+	for _, e := range evs {
+		if e.Kind == "ack" && e.Get("scope") == checker.HarnessScope && e.Get("id") == "dump-failed" {
+			update(int64(e.At))
+		}
+	}
+	return at, ok
 }
 
 // serverExits judges every exit line in trace order (excused fail-stops are
-// counted in r.Stats, the rest go to bad) and returns how the last server
-// incarnation ended: endTorn if one node's did, else endStopped if one node's
-// did, else endUp (its ending explains no missing dump). backed has
-// "n<node>.<inc>/<cause>" for every server exit that was an excused fail-stop
-// on an injected fault of that cause, or an open-teardown-panic after a
-// FAILSTOP that named one in time: the incarnations whose restart-failed ack
-// of that cause the trace backs.
+// counted in r.Stats, the rest go to bad) and computes each server node's
+// state at dumpCutoff (from SERVER up lines at or before dumpCutoff and exit
+// lines strictly before it when bounded, or all SERVER up and exit lines when
+// unbounded; the kit's tie, so a ready line at the cutoff's own instant is up):
+// endTorn if one node's incarnation at the cutoff ended in
+// open-teardown-panic, else endStopped if one node's fail-stopped, else endUp
+// (its state explains no missing dump).
+// backed has "n<node>.<inc>/<cause>" for every server exit that was an
+// excused fail-stop on an injected fault of that cause, or an
+// open-teardown-panic after a FAILSTOP that named one in time: the
+// incarnations whose restart-failed ack of that cause the trace backs.
 func (r *Report) serverExits(trace []byte, cfg Config, bad func(string, ...any)) (unread end, backed map[string]bool) {
 	stops := failStops(trace, cfg.Servers)
+	cutoff, bounded := dumpCutoff(trace)
 	backed = map[string]bool{}
-	lasts := map[int]last{} // per server node; absent = the node has no line
-	for _, m := range nodeLineRE.FindAllSubmatch(trace, -1) {
-		node, _ := strconv.Atoi(string(m[2]))
-		inc, _ := strconv.Atoi(string(m[3]))
+	lasts := map[int]last{} // per server node, from SERVER up lines at or before cutoff and exit lines strictly before it when bounded; absent = no such line
+	for _, line := range strings.Split(string(trace), "\n") {
+		m := lineRE.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		at, rest := m[1], m[4]
+		// An exit line counts only strictly before the cutoff (the kit's
+		// serverNotDown: an exit at the ack's instant is not down); a SERVER up
+		// line counts at the cutoff's own instant too (the kit's "a ready line
+		// at the ack's instant is up"), so a tie fails closed as in the kit.
+		before := !bounded || nsAt(at) < cutoff
+		byCutoff := !bounded || nsAt(at) <= cutoff
+		node, _ := strconv.Atoi(m[2])
+		inc, _ := strconv.Atoi(m[3])
 		l, seen := lasts[node]
-		if m[4] == nil { // not an exit line: the spawn of inc, if it is a later one
-			if node < cfg.Servers && (!seen || inc > l.inc) {
+		if strings.HasPrefix(rest, serverUpLine) {
+			if byCutoff && node < cfg.Servers && (!seen || inc > l.inc) {
 				lasts[node] = last{inc: inc, end: endUp}
 			}
 			continue
 		}
-		at, code, who := string(m[1]), string(m[4]), fmt.Sprintf("n%s.%s", m[2], m[3])
+		em := exitRE.FindStringSubmatch(rest)
+		if em == nil {
+			continue
+		}
+		code, who := em[1], "n"+m[2]+"."+m[3]
 		e := endExited
 		switch v := stops[who]; {
 		case code == "0" || code == "137":
@@ -827,7 +902,7 @@ func (r *Report) serverExits(trace []byte, cfg Config, bad func(string, ...any))
 			bad("restart failure: %s exited with status %s at %ss", who, code, at)
 			e = endFailed
 		}
-		if node < cfg.Servers && (!seen || inc >= l.inc) {
+		if before && node < cfg.Servers && (!seen || inc >= l.inc) {
 			lasts[node] = last{inc: inc, end: e}
 		}
 	}
@@ -862,15 +937,21 @@ func unbackedAcks(trace []byte, backed map[string]bool) map[string]bool {
 // (AckHasEffect: only a backed restart-failed ack is excused; an unbacked one
 // is an ordinary unmatched ack and excuses nothing), with pebble's backing,
 // which knows the errno and its exit-2 paths (serverExits' backed):
-//   - "dump-failed" when stopped: the last server incarnation fail-stopped or
-//     died in Open's teardown (the unread warning's condition);
+//   - "dump-failed" when stopped: a server node's state at dumpCutoff is
+//     fail-stopped or died in Open's teardown (strictly before the dump
+//     failed, with no later incarnation reaching SERVER up at or before it:
+//     the unread warning's condition);
 //   - "restart-failed-<cause>" when no incarnation sent it unbacked
 //     (unbackedAcks).
 //
-// excusedAckRE admits no other id; anything else is not explained.
+// excusedAckRE admits no other id; anything else is not explained. The kit's
+// "store unreadable" lines (checker SPEC.md invariant 25) follow the
+// "dump-failed" violation and go with it: explained exactly when it is.
 func harnessAckExplained(v string, unbacked map[string]bool, stopped bool) bool {
 	m := excusedAckRE.FindStringSubmatch(v)
 	switch {
+	case strings.HasPrefix(v, "store unreadable: "):
+		return stopped
 	case m == nil:
 		return false
 	case m[1] == "dump-failed":
@@ -933,8 +1014,8 @@ func Check(trace []byte, cfg Config) *Report {
 		vacuous = false
 	}
 	acked := max(r.Stats.Acked, r.Stats.AckedSeen)
-	// unreadWarn is the warning for a dump that never ran because of how the
-	// last server incarnation ended; "" = none (a missing dump is then
+	// unreadWarn is the warning for a dump that never ran because a server node
+	// was fail-stopped or torn at dumpCutoff; "" = none (a missing dump is then
 	// harness-incomplete).
 	unreadWarn := ""
 	if !r.Stats.Dumped && (r.Stats.Done || r.Stats.DumpFailed || r.Stats.AckedSeen > 0) {

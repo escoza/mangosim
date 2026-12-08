@@ -170,17 +170,29 @@ func (p *caveats) inTail(id string, inv map[string]int64, loss, tail int64) bool
 // pub.inv (inv) is at or after id's pub.ok (the network's latency floor, see
 // inTail). It is empty when id has no pub.ok. The order is unspecified.
 func (p *caveats) writtenAfter(id string, inv map[string]int64, t int64) []string {
-	ok, acked := p.okAt[id]
-	if !acked {
+	if _, acked := p.okAt[id]; !acked {
 		return nil
 	}
 	var qs []string
-	for q, at := range inv {
-		if qok, qacked := p.okAt[q]; q != id && qacked && qok < t && (at >= ok || laterOnConn(id, q)) {
+	for q := range inv {
+		if qok, qacked := p.okAt[q]; qacked && qok < t && p.writesAfter(id, q, inv) {
 			qs = append(qs, q)
 		}
 	}
 	return qs
+}
+
+// writesAfter reports whether publish q's record was surely written after
+// publish id's (inTail's order): q != id, id has a pub.ok, and q is a later
+// op of id's connection (laterOnConn) or its first pub.inv (inv) is at or
+// after id's pub.ok. False when either is unknown.
+func (p *caveats) writesAfter(id, q string, inv map[string]int64) bool {
+	ok, acked := p.okAt[id]
+	if q == id || !acked {
+		return false
+	}
+	at, invoked := inv[q]
+	return (invoked && at >= ok) || laterOnConn(id, q)
 }
 
 // laterOnConn reports whether publish q is a later op than id on id's own

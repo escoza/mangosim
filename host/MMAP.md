@@ -37,6 +37,7 @@ A mapped byte is a page-cache byte, so it has exactly the page cache's durabilit
 - A store reaches the page cache at the next pull, as a dirty sector. It becomes durable only through `fsync` of the file or `msync` of the mapping.
 - **Power loss** first pulls (on a real OS the stores are already in the page cache), then `disk.Crash` runs. In drop mode an unsynced store is lost. In torn mode it survives or not per sector, like any dirty sector.
 - **Kill -9** without power loss keeps the store, because the page cache survives.
+- **A crash scope's image** (SPEC.md "Crash scope") gets the stores of the node tree's writable mappings by `pullInto`: the bytes a pull would store, stored into the image's page cache only. The live page cache and the other mappings are left as they are, so a candidate the run takes no image at changes nothing the guest sees.
 - A **lost fsync** (`-lostfsync`) or an injected **EIO** on `msync` behaves as on `fd_sync`.
 - After a restart the new incarnation maps the post-crash page cache. Mappings and locks belong to the incarnation and die with it.
 
@@ -45,6 +46,20 @@ A mapped byte is a page-cache byte, so it has exactly the page cache's durabilit
 ## flock
 
 There is one lock table per node incarnation, keyed by inode. Holders are open file descriptions. The node's child processes (X5, `proc.go`) share that table, so a child that opens the locked file itself has a description of its own and conflicts with its parent's lock, as on Linux; a process's locks are released when it exits or is killed. (Before the Pebble spike's `TestLock` finding, each child process had a table of its own.) A child's stdio slot that names a parent file (`cmd.Stdin = f`) is the parent's open file description itself, as on Linux: one offset, and one lock, which a flock through either fd converts or releases, and which stays held until the description's last fd closes (`fileFD.shared`), so a child that exits or is killed does not release a lock its parent's fd still holds, and the parent's close does not release one an inheriting child still holds. `TestProcFlock` runs the same steps natively on Linux and requires the same results. Linux semantics apply (`flock_lock_inode`): a request in the mode already held succeeds; otherwise the description's existing lock is **removed before the conflict check**, so a conversion is not atomic and a failed SH->EX upgrade leaves no lock at all; `close` releases, and death releases everything. The probe test checks two cases against observed Linux behaviour: a failed upgrade lets another description's EX|NB succeed, and two SH holders that both ask for a blocking EX do not deadlock (one wins at once). A conflicting request returns `EAGAIN` **even without `LOCK_NB`**, because blocking in the host would block the whole guest, including the goroutine that holds the lock. The guest wrappers (`mmap.Flock`, the fileutil overlay's `flockLockFile`) retry every millisecond of virtual time, and bbolt's own loop retries every 50 ms. The waits are deterministic, because retry times are virtual. They are not woken by the release event: a wake-up would need a host subscription that `poll_oneoff` can wait on alongside the guest's other goroutines, which is not built. The cost is one host call per waiter per virtual millisecond. There are no cross-node locks: each node has its own disk.
+
+## stdlib `syscall` set (`stdoverlay`)
+
+`installMmap` also registers the imports of the stdoverlay `syscall` set (`stdoverlay/syscall.go`, `stdoverlay/SPEC.md`). Each stub has its own import, so the host fixes the name it reports; the guest passes no string.
+
+| import | class | meaning |
+|---|---|---|
+| `syscall_set() 0` | marker | no-op, no trace line; the set's init calls it so a built wasm shows the set |
+| `statfs() errno` | stub | `syscall.Statfs`: `nosys("syscall: ", "statfs")` |
+| `unixrights() errno` | stub | `syscall.UnixRights` (returns nil): `nosys("syscall: ", "unixrights")` |
+| `setsockopt_linger() errno` | stub | `syscall.SetsockoptLinger`: `nosys("syscall: ", "setsockopt_linger")`. The guest's `net` is the fake net, and a raw fd from `RawConn.Control` is not a simulated connection |
+| `getrusage() errno` | stub | `syscall.Getrusage`: `nosys("syscall: ", "getrusage")`. A real answer would invent CPU time |
+
+A stub traces `unsupported syscall: <name> returns ENOSYS` and returns ENOSYS, or under `StrictUnsupported` ends the guest with `Unsupported{Call: "syscall: <name>"}`. `syscall.Flock` uses `flock` above. `SOL_SOCKET`, `SO_LINGER`, `RUSAGE_SELF`, `Linger` and `Stat_t.Rdev` (0 for a file on the disk, which holds no device nodes; 0x103, Linux's `/dev/null`, for the null device and fds 0-2, set in the guest from the filetype the host reports) are compile-only and reach no import.
 
 ## Snapshots (fork)
 

@@ -11,4 +11,5 @@ compat overlay: none
 | test | class | failing seeds | reason | replay |
 |---|---|---|---|---|
 | TestNoIO | stable-pass |  |  |  |
-| TestTCPEcho | fault-fail (fault-surfaced) | 1 2 4 5 6 | 5 of 6 seeds fail only under faults: fails under faults (7 net-drop, 1 net-reset injected), passes with faults off at this seed | mangosim replay $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/trace.txt |
+
+fault-surfaced: 1 tests failed only on an injected error their own check reported (net-drop, net-loss, net-reset): TestTCPEcho [1 2 4 5 6]

@@ -125,7 +125,7 @@ usage: mangosim raftsim [-wasm raft.wasm] [-seed N] [-trace FILE] [-prof] [raft 
   -torn
     	torn writes on power loss (default true)
   -tornprofile value
-    	torn-crash rule (needs -torn): posix (every dirty sector and the size on their own coins; lost sectors read as zeros), ordered (ext4 data=ordered, XFS, btrfs: appends persist as an in-order prefix, a replacing rename carries its data), writeback (ext4 data=writeback: posix, lost appended sectors hold garbage) (default posix)
+    	torn-crash rule (needs -torn): posix (every dirty sector and the size on their own coins; lost sectors read as zeros), ordered (ext4 data=ordered, XFS, btrfs: appends persist as an in-order prefix, a replacing rename carries its data, an overwrite tears per 4 KiB page under -fs ext4 and -fs xfs, per sector under -fs posix), writeback (ext4 data=writeback: posix, lost appended sectors hold garbage), ordered512 (ordered on a disk whose 512-byte sectors are atomic but not its 4 KiB pages: an overwrite tears per sector) (default posix)
   -trace string
     	write the trace of a single run here
   -traces string

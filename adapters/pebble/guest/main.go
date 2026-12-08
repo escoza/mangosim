@@ -59,6 +59,8 @@ import (
 
 	"go.escoza.com/mangosim/mangosim"
 	"go.escoza.com/mangosim/simnet"
+
+	"pebbleadapter"
 )
 
 const (
@@ -72,8 +74,11 @@ const (
 	padLen = 1000
 	// dumpWindow bounds the dump phase: the client decides "dumped" or "failed"
 	// at most dumpWindow after -dump, so the outcome is in the trace before the
-	// run's stop (20 s by default, -dump 19 s).
-	dumpWindow = 900 * time.Millisecond
+	// run's stop. It is sized to cover one supervisor restart of the store
+	// during the dump's reopen (pebbleadapter.DumpWindow: the restart delay,
+	// the retry backoff, one retransmit and the reopen; -dump is
+	// pebbleadapter.DumpAt, so the window ends before the default stop).
+	dumpWindow = pebbleadapter.DumpWindow
 	// restartFailedPrefix starts the id of the harness ack that names a
 	// fail-stop on an injected disk error (checker.RestartFailedPrefix in PR
 	// #376; the guest cannot import the checker).
@@ -95,7 +100,7 @@ func main() {
 	bug := flag.String("bug", "", "planted bug: nosync (pebble.NoSync: ack before the WAL fsync)")
 	start := flag.Duration("client-start", 2*time.Second, "when the clients start")
 	stop := flag.Duration("client-stop", 16*time.Second, "when the clients stop issuing")
-	dump := flag.Duration("dump", 19*time.Second, "when the client asks the server to reopen and dump")
+	dump := flag.Duration("dump", pebbleadapter.DumpAt, "when the client asks the server to reopen and dump")
 	flag.Parse()
 	if *n != 1 || (*role == "client") != (*id == *n) || (*bug != "" && *bug != "nosync") {
 		// The sweep must be run with -servers 1; anything else is a usage error
@@ -555,7 +560,7 @@ func runClient(start, stop, dumpAt time.Duration) error {
 			break
 		}
 		fmt.Println("CLIENT dump retry", try, code, err)
-		time.Sleep(max(0, min(250*time.Millisecond, deadline-time.Since(t0))))
+		time.Sleep(max(0, min(pebbleadapter.RetryBackoff, deadline-time.Since(t0))))
 	}
 	rec.mu.Lock()
 	writes, acked, flushes := rec.writes, len(rec.acks), rec.flushes

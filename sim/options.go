@@ -112,6 +112,10 @@ type RaftOptions struct {
 	// Compiler is the compile cache and runtime pool the run uses
 	// (host.Config.Compiler); nil = host.DefaultCompiler(). Not a CLI flag.
 	Compiler *host.Compiler
+	// DiskTap is host.Config.DiskTap: the reader a replay shows the node
+	// disks to (mangosim replay -keep-disk). Observation only: a tap changes
+	// no trace, and no flag or header arg carries it. nil = none.
+	DiskTap host.DiskTap
 	// GOGC ("off", "400", ...) is the guest's GC target; "" leaves the guest
 	// environment empty. Any non-empty guest environ (even GOGC=100) can
 	// change raft traces versus an empty one. MemMiB caps each guest's

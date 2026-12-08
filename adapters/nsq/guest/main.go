@@ -112,7 +112,12 @@ func runServer(membuf bool) error {
 	if err := d.Main(); err != nil {
 		return fmt.Errorf("nsqd.Main: %w", err)
 	}
-	fmt.Println("SERVER up memqueue", opts.MemQueueSize, "syncevery", opts.SyncEvery)
+	// nsqd.Main returns nil only once the listeners are closed (nsqd.Exit),
+	// that is after the server stopped: this line reports a stop, never
+	// readiness, so the checker's ready line ("| SERVER up ",
+	// checker/dumpfailed.go serverUpLine) must not match it. runServer never
+	// calls nsqd.Exit, so no trace carries the line.
+	fmt.Println("SERVER stopped (nsqd.Main returned) memqueue", opts.MemQueueSize, "syncevery", opts.SyncEvery)
 	select {} // nsqd serves from its own goroutines; the host ends the process
 }
 

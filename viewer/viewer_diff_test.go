@@ -369,6 +369,8 @@ func parseFields(tr []byte, title string) *Model {
 	if m.Checks.Warnings == nil {
 		m.Checks.Warnings = []string{}
 	}
+	// the reference reader knows no run record: what Parse says for none
+	m.Run = RunRecord{State: "none", Inconclusive: []string{}}
 	return m
 }
 
@@ -463,6 +465,13 @@ func withoutGuestMarks(m *Model) *Model {
 		}
 	}
 	c.Kinds = []EventKind{}
+	// the frozen reader knows neither where a hit came from nor the fault
+	// lines before it; the run record has its own oracles (recorded_test.go)
+	c.Hits = make([]Hit, len(m.Hits))
+	for i, h := range m.Hits {
+		h.Src, h.Before = "", nil
+		c.Hits[i] = h
+	}
 	return &c
 }
 

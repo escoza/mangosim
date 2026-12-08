@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -136,21 +137,62 @@ func TestSyscallFlockTrace(t *testing.T) {
 	}
 }
 
-// TestSyscallStubsLenient: criterion 4, without StrictUnsupported Statfs and
-// UnixRights tell the host (one trace line each) and fail soft.
+// TestSyscallStubsLenient: criterion 4, without StrictUnsupported Statfs,
+// UnixRights, SetsockoptLinger and Getrusage tell the host (one trace line
+// each) and fail soft: ENOSYS (UnixRights: nil).
 func TestSyscallStubsLenient(t *testing.T) {
-	r := sysRun(t, sysCfg(1, "stubs"))
-	if got := results(r, "n0.0"); len(got) != 2 || got[0] != "statfs err=function not implemented enosys=true" || got[1] != "unixrights nil=true" {
-		t.Fatalf("results %q\n%s", got, tail(r.Trace, 20))
-	}
-	for _, name := range []string{"statfs", "unixrights"} {
-		want := "unsupported syscall: " + name + " returns ENOSYS"
-		if n := bytes.Count(r.Trace, []byte(want)); n != 1 {
-			t.Errorf("%d trace lines %q, want 1\n%s", n, want, tail(r.Trace, 20))
+	for _, c := range []struct {
+		mode    string
+		results []string
+		calls   []string
+	}{
+		{"stubs", []string{"statfs err=function not implemented enosys=true", "unixrights nil=true"}, []string{"statfs", "unixrights"}},
+		{"stubs2", []string{"consts SOL_SOCKET=1 SO_LINGER=13 RUSAGE_SELF=0 sizeof(Linger)=8", "linger err=function not implemented enosys=true", "rusage err=function not implemented enosys=true"}, []string{"setsockopt_linger", "getrusage"}},
+	} {
+		r := sysRun(t, sysCfg(1, c.mode))
+		if got := results(r, "n0.0"); !slices.Equal(got, c.results) {
+			t.Fatalf("%s: results %q, want %q\n%s", c.mode, got, c.results, tail(r.Trace, 20))
+		}
+		for _, name := range c.calls {
+			want := "unsupported syscall: " + name + " returns ENOSYS"
+			if n := bytes.Count(r.Trace, []byte(want)); n != 1 {
+				t.Errorf("%s: %d trace lines %q, want 1\n%s", c.mode, n, want, tail(r.Trace, 20))
+			}
+		}
+		if n := bytes.Count(r.Trace, []byte("unsupported ")); n != len(c.calls) {
+			t.Errorf("%s: %d unsupported lines, want %d\n%s", c.mode, n, len(c.calls), tail(r.Trace, 20))
+		}
+		if r.Unsupported != nil {
+			t.Errorf("%s: Unsupported %+v without StrictUnsupported", c.mode, r.Unsupported)
 		}
 	}
-	if r.Unsupported != nil {
-		t.Errorf("Unsupported %+v without StrictUnsupported", r.Unsupported)
+}
+
+// TestSyscallRdev: syscall.Stat_t has Rdev, and it is 0 for a file and a
+// directory through os.Stat, os.Lstat and File.Stat, and after a Stat into a
+// struct whose Rdev the caller set (as Linux, which always writes st_rdev).
+// The host's character devices, fd 1 (File.Stat, and syscall.Fstat into a
+// struct whose Rdev the caller set) and an opened /dev/null, report Linux's
+// /dev/null number 1:3 (0x103). The disk has no symlinks: Symlink fails with
+// ENOSYS (a traced host stub), so no symlink is stat'ed; /l does not exist.
+func TestSyscallRdev(t *testing.T) {
+	r := sysRun(t, sysCfg(1, "rdev"))
+	want := []string{
+		"rdev symlink err=symlink /f /l: function not implemented enosys=true",
+		"rdev /f stat=0x0 lstat=0x0",
+		"rdev /d stat=0x0 lstat=0x0",
+		"rdev /l stat=stat /l: no such file or directory lstat=lstat /l: no such file or directory",
+		"rdev fstat=0x0",
+		"rdev reused err=<nil> rdev=0x0",
+		"rdev stdout chardev=true rdev=0x103",
+		"rdev fstat1 err=<nil> rdev=0x103",
+		"rdev devnull chardev=true rdev=0x103",
+		// The disk holds no /dev/null: only path_open serves it (the null
+		// device), so a path stat finds nothing, as before the set.
+		"rdev devnull path stat=stat /dev/null: no such file or directory",
+	}
+	if got := results(r, "n0.0"); !slices.Equal(got, want) {
+		t.Fatalf("results\n%q\nwant\n%q\n%s", got, want, tail(r.Trace, 20))
 	}
 }
 
@@ -161,6 +203,8 @@ func TestSyscallStubsStrict(t *testing.T) {
 		{"statfs", "syscall: statfs"},
 		{"unixrights", "syscall: unixrights"},
 		{"stubs", "syscall: statfs"}, // the first call ends the guest
+		{"linger", "syscall: setsockopt_linger"},
+		{"rusage", "syscall: getrusage"},
 	} {
 		cfg := sysCfg(1, c.mode)
 		cfg.StrictUnsupported = true

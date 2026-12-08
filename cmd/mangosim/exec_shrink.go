@@ -32,6 +32,7 @@ type execRun struct {
 	h     host.Header  // the trace's exec header (Seed, Args, Exec[...])
 	wasm  []byte       // the run's test binary, read from the recorded path or -wasm
 	mod   *host.Module // wasm loaded once (host.Load): what the header check, the first compile and every re-run take; never hashed again
+	tap   host.DiskTap // observation only: replay -keep-disk reads the run's disks; nil elsewhere
 	marks errMarks     // guestErrMarks(wasm): classify's mark rule for every re-run; false = the plain rule (fail closed)
 	mount *execMount   // the package directory matched to the trace's mount sha256
 	// comp is the Compiler every re-run and the first compile use
@@ -51,6 +52,7 @@ type execRun struct {
 	tune        faultTune           // the header's fault knobs (fault_rate, faults_min, netclose)
 	clockCharge time.Duration       // Header.Exec["clock_charge"], 0 when absent
 	clockPhase  host.ClockPhaseMode // Header.Exec["clock_phase"], host.ClockPhaseNone when absent (an old trace replays as recorded)
+	epoch       time.Time           // Header.Exec["clock_epoch"], the zero time when absent (the constant epoch; an old trace replays as recorded)
 	readLat     time.Duration       // Header.Exec["read_lat"], 0 when absent
 	writeLat    time.Duration       // Header.Exec["write_lat"], 0 when absent
 	opLat       time.Duration       // Header.Exec["op_lat"], 0 when absent
@@ -61,6 +63,29 @@ type execRun struct {
 	argv0       string              // execSelf of the wasm: host.SelfExe for a binary built with the exec set
 	files       []host.File         // the mount, plus execSelf's marker
 	sched       string              // Exec["sched"]: MANGOSIM_SCHED when it was not the default
+	// crash is the run's recorded crash helper mode (headerCrashMode): what a
+	// replay of the recorded run carries (replayRun passes it to run, with the
+	// header's own plan); a shrink run of a candidate plan carries CrashPlan.
+	crash host.CrashMode
+}
+
+// headerCrashMode parses the trace header's crash helper mode
+// (Header.Exec["crash"], which writeExecTrace records only when it is not
+// the default): absent is host.CrashSeeded, the mode of every exec test run
+// without a plan, and a present value must be the name of a mode
+// (host.CrashMode.String: off, seeded or plan); anything else is refused
+// (fail closed), so a replay never draws a crash the recording did not.
+func headerCrashMode(h host.Header) (host.CrashMode, error) {
+	s, ok := h.Exec["crash"]
+	if !ok {
+		return host.CrashSeeded, nil
+	}
+	for _, m := range []host.CrashMode{host.CrashOff, host.CrashSeeded, host.CrashPlan} {
+		if s == m.String() {
+			return m, nil
+		}
+	}
+	return host.CrashUnset, fmt.Errorf("crash %q: want off, seeded or plan", s)
 }
 
 // headerWatchdog parses the trace header's watchdog (Header.Exec["watchdog"],
@@ -91,6 +116,27 @@ func headerWatchdog(h host.Header) (time.Duration, error) {
 // it.
 func headerNetClose(h host.Header) (host.CloseMode, error) {
 	return parseNetClose(h.Exec["net_close"])
+}
+
+// headerClockEpoch parses the trace header's clock epoch
+// (Header.Exec["clock_epoch"], MANGOSIM_CLOCK_EPOCH): absent is the zero time
+// (unset: a trace recorded before the knob existed, or without it, replays at
+// the constant epoch, as it was recorded), and a present value must be what
+// the writer records, the one UTC spelling of parseClockEpoch (writeExecTrace
+// writes clockEpochForm; fail closed: another spelling of the same instant, a
+// fractional second, a date outside the window, an empty value or garbage is
+// refused). loadExecRun and the env knob share this one parse, so what the
+// tests exercise is the parse the re-run side really uses, not a copy of it.
+func headerClockEpoch(h host.Header) (time.Time, error) {
+	s, ok := h.Exec["clock_epoch"]
+	if !ok {
+		return time.Time{}, nil
+	}
+	t, err := parseClockEpoch(s)
+	if err != nil || t.Format(clockEpochForm) != s {
+		return time.Time{}, fmt.Errorf("clock_epoch %q: want RFC3339 in UTC with whole seconds, e.g. %s", s, clockEpochExample)
+	}
+	return t, nil
 }
 
 // headerCallLat parses the trace header's disk-call latencies
@@ -198,6 +244,10 @@ func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string, get
 			return nil, fmt.Errorf("%s: bad exec header: clock_phase %q: want seed", file, s)
 		}
 	}
+	epoch, err := headerClockEpoch(h)
+	if err != nil {
+		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
+	}
 	var spinYield time.Duration
 	if s := h.Exec["spinyield"]; s != "" {
 		if spinYield, err = time.ParseDuration(s); err != nil || spinYield <= 0 || spinYield > host.SpinYieldMax {
@@ -212,15 +262,19 @@ func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string, get
 	if _, _, err := host.ParseSched(sched); err != nil {
 		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
 	}
+	crash, err := headerCrashMode(h)
+	if err != nil {
+		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
+	}
 	imp, _ := fastImportNames(wasm)
 	argv0, files := execSelf(imp, mount.files)
 	comp, err := compilerForEnv(getenv, stderr)
 	if err != nil {
 		return nil, err
 	}
-	x := &execRun{h: h, wasm: wasm, marks: guestErrMarks(wasm), mount: mount, zoneinfo: zoneinfo, dir: dir, vlimit: vlimit, clockCharge: clockCharge, clockPhase: clockPhase, readLat: readLat, writeLat: writeLat, opLat: opLat, spinYield: spinYield, watchdog: watchdog, timeout: timeout, prof: prof, model: model, tune: tune, argv0: argv0, files: files, sched: sched,
+	x := &execRun{h: h, wasm: wasm, marks: guestErrMarks(wasm), mount: mount, zoneinfo: zoneinfo, dir: dir, vlimit: vlimit, clockCharge: clockCharge, clockPhase: clockPhase, epoch: epoch, readLat: readLat, writeLat: writeLat, opLat: opLat, spinYield: spinYield, watchdog: watchdog, timeout: timeout, prof: prof, model: model, tune: tune, argv0: argv0, files: files, sched: sched, crash: crash,
 		comp: comp, fast: comp.FastErrModule(mod) == nil, mod: mod}
-	x.comp, err = execFirstCompile(mod, execCompileConfig(x.fast, x.comp), stderr)
+	x.comp, err = execFirstCompile(mod, execCompileConfig(x.fast, x.comp, true), stderr) // re-runs are checked: bounded by their Ctx (execRun.run), never a worker's
 	if err != nil {
 		return nil, fmt.Errorf("%s: compiling %s: %w", file, wasmPath, err)
 	}
@@ -236,15 +290,20 @@ var execRuns atomic.Int64
 // values, so a replay's or a shrink's re-run carries exactly what the
 // recorded run did — including Header.Exec["watchdog"] (0 = off when absent:
 // an old trace replays as it was recorded).
-func (x *execRun) hostConfig(ctx context.Context, arm *host.Arm, plan *host.Plan) host.Config {
+func (x *execRun) hostConfig(ctx context.Context, crash host.CrashMode, arm *host.Arm, plan *host.Plan) host.Config {
 	return execHostConfig(ctx, x.comp, x.fast, execHostSpec{vlimit: x.vlimit, fs: x.model.FS, sched: x.sched, closeMode: x.tune.Close,
-		clockCharge: x.clockCharge, clockPhase: x.clockPhase, readLat: x.readLat, writeLat: x.writeLat, opLat: x.opLat,
-		spinYield: x.spinYield, watchdog: x.watchdog}, x.h.Seed, x.h.Env, x.argv0, x.files, x.h.Args, arm, plan)
+		clockCharge: x.clockCharge, clockPhase: x.clockPhase, epoch: x.epoch, readLat: x.readLat, writeLat: x.writeLat, opLat: x.opLat,
+		spinYield: x.spinYield, watchdog: x.watchdog, tap: x.tap, crash: crash}, x.h.Seed, x.h.Env, x.argv0, x.files, x.h.Args, arm, plan)
 }
 
 // run runs the recorded (test, seed) with plan's faults (nil: the header's
-// own draw, without a plan) under ctx, bounded by the recorded timeout.
-func (x *execRun) run(ctx context.Context, plan *host.Plan) (*host.Result, outcome) {
+// own draw, without a plan) and the crash helper in mode crash under ctx,
+// bounded by the recorded timeout. The caller names the mode: a replay of
+// the recorded run passes the recorded one (x.crash, with the header's own
+// plan: replayRun), a shrink run of a candidate plan CrashPlan, the plan's
+// crash-point and no other (shrinkExecCmd). A plan does not imply a mode: a
+// run under a fault profile records a plan and ran CrashSeeded.
+func (x *execRun) run(ctx context.Context, crash host.CrashMode, plan *host.Plan) (*host.Result, outcome) {
 	execRuns.Add(1)
 	var arm *host.Arm
 	var timed *host.Plan
@@ -256,7 +315,7 @@ func (x *execRun) run(ctx context.Context, plan *host.Plan) (*host.Result, outco
 	h := x.h
 	ctx, cancel := context.WithTimeout(ctx, x.timeout)
 	defer cancel()
-	r, err := host.RunModule(x.mod, x.hostConfig(ctx, arm, timed))
+	r, err := host.RunModule(x.mod, x.hostConfig(ctx, crash, arm, timed))
 	return r, classify(x.marks, h.Exec["test"], r, err, x.timeout.String(), x.watchdog.String())
 }
 
@@ -339,6 +398,44 @@ var (
 // "usage: " prefix: mangosim shrink's own usage prints it as its third mode.
 const shrinkExecUsage = "mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q] [-merge]"
 
+// shrinkStartPlan is the plan shrink -exec starts from: the trace header's
+// plan (a run under a fault profile or MANGOSIM_PLAN), or, for a run under
+// no profile, whose header keeps no plan, the crash-points the crash helper
+// injected, which only the faults.json beside the trace holds
+// (writeExecTrace). That file must be this run's: the header's target and
+// seed, recorded under MANGOSIM_FAULTS=none, and one or more crash-points
+// and nothing else; any other file is refused (fail closed), and without
+// one there is nothing to shrink.
+func shrinkStartPlan(trace string, h host.Header) (*host.Plan, host.PlanNote, error) {
+	if h.Plan != nil {
+		return h.Plan.Clone(), "", nil
+	}
+	f := filepath.Join(filepath.Dir(trace), "faults.json")
+	b, err := os.ReadFile(f)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", fmt.Errorf("%s has no fault plan (it ran with MANGOSIM_FAULTS=none and the crash helper injected no crash-point: no faults.json beside it): nothing to shrink", trace)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	p, note, err := host.ParsePlan(b) // the note (a version 1 faults.json) is the caller's to print, as every ParsePlan caller does (PlanNote)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", f, err)
+	}
+	if p.Target != h.Target || p.Seed != h.Seed || planProfile(p) != "none" {
+		return nil, "", fmt.Errorf("%s is not the plan of %s (it is %s seed %d under MANGOSIM_FAULTS=%s; the trace is %s seed %d under none)", f, trace, p.Target, p.Seed, planProfile(p), h.Target, h.Seed)
+	}
+	for _, e := range p.Faults {
+		if e.Kind != host.FCrashPoint {
+			return nil, "", fmt.Errorf("%s holds a %s event, but the trace ran under MANGOSIM_FAULTS=none, where only the crash helper injects (crash-point)", f, e.Kind)
+		}
+	}
+	if len(p.Faults) == 0 {
+		return nil, "", fmt.Errorf("%s holds no fault: nothing to shrink", f)
+	}
+	return p, note, nil
+}
+
 // shrinkExecCmd is `mangosim shrink -exec TRACE [-budget N] [-o FILE] [-q] [-merge]`.
 // Exit 0 with a plan that replays (minimal unless the summary line says the
 // budget was reached), 1 if the shrunk plan does not
@@ -378,10 +475,14 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 		return fail("%v", err)
 	}
 	if !strings.HasPrefix(h.Target, "exec:") {
-		return fail("%s is not a mangosim exec trace (target %q); mangosim shrink without -exec shrinks raft runs", trace, h.Target)
+		return fail("%s is not a mangosim exec trace (target %q); mangosim shrink without -exec shrinks raft runs, and mangosim shrink -sim shrinks sim.Run traces", trace, h.Target)
 	}
-	if h.Plan == nil {
-		return fail("%s has no fault plan (it ran with MANGOSIM_FAULTS=none): nothing to shrink", trace)
+	start, startNote, err := shrinkStartPlan(trace, h)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if startNote != "" { // printed before the plan runs, as shrink -plan prints it (shrink.go)
+		fmt.Fprintln(stderr, "mangosim shrink: warning:", startNote)
 	}
 	// The replay line below names the header's test binary, and the default
 	// -o is beside the trace: a header with no binary path (a report bundle's
@@ -403,8 +504,7 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	if *quiet {
 		log = nil
 	}
-	start := h.Plan.Clone()
-	r0, oc0 := x.run(context.Background(), start)
+	r0, oc0 := x.run(context.Background(), host.CrashPlan, start)
 	if err := planUntakenErr(r0); err != nil {
 		return fail("%s: %v", trace, err) // the unedited plan (code step 9)
 	}
@@ -418,7 +518,7 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	tf := func(c shrink.Candidate) ([]string, string, error) {
 		r, oc := r0, oc0
 		if !first {
-			r, oc = x.run(context.Background(), c.Plan)
+			r, oc = x.run(context.Background(), host.CrashPlan, c.Plan)
 			if err := planUntakenErr(r); err != nil {
 				// A candidate can diverge (an earlier fault removed), so
 				// its event lands on an op that cannot take it: not an
@@ -449,10 +549,10 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	if note != "" {
+	if note != "" && note != startNote {
 		fmt.Fprintln(stderr, "mangosim shrink: warning:", note)
 	}
-	r, oc := x.run(context.Background(), back)
+	r, oc := x.run(context.Background(), host.CrashPlan, back)
 	fmt.Fprint(stdout, best.Describe())
 	abs, _ := filepath.Abs(*outPath)
 	wantKey := key
@@ -566,9 +666,11 @@ func execDirCandidates(file string, h host.Header) (dirs []string, looked string
 	rel, pkg := h.Exec["pkg_rel"], h.Exec["pkg"]
 	if rel == "" || pkg == "" {
 		// Recorded before the module-relative path was: the package is
-		// the one the replay runs in, as for mangosim exec.
+		// the one the replay runs in, as for mangosim exec (execPrepare),
+		// cleaned of ".." as it is: os.Getwd returns $PWD as the shell
+		// spells it, and shrink prints this directory after a cd.
 		if wd, err := os.Getwd(); err == nil {
-			add(wd)
+			add(filepath.Clean(wd))
 		}
 		return dirs, ""
 	}

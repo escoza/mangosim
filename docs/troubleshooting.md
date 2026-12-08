@@ -310,7 +310,7 @@ goroutine 0 gp=... [idle]:
 FAIL	go.escoza.com/mangosim/examples/flaky	62.110s
 ```
 
-That is not a mangosim crash. `go test` gives the whole package run one limit, `-timeout` (10 minutes by default), and kills the `-exec` program one minute after it with SIGQUIT, which prints the goroutines of `mangosim exec`'s own process. `mangosim exec` runs every test once per seed inside that limit, so a large package or a long `MANGOSIM_SEEDS` range passes it (that run was `MANGOSIM_SEEDS=1:3000` with `-timeout 2s`). The seeds that finished are lost, because the report is written after the last seed. Add `-timeout 0`, as `mangosim test` does:
+That is not a mangosim crash. `go test` gives the whole package run one limit, `-timeout` (10 minutes by default), and kills the `-exec` program one minute after it with SIGQUIT, which prints the goroutines of the process running the guests: on Linux that is the worker `mangosim exec` started (it gets the SIGQUIT forwarded and dumps, the running guest's goroutines included), and `mangosim exec` then exits 2. `mangosim exec` runs every test once per seed inside that limit, so a large package or a long `MANGOSIM_SEEDS` range passes it (that run was `MANGOSIM_SEEDS=1:3000` with `-timeout 2s`). The seeds that finished are lost, because the report is written after the last seed. Add `-timeout 0`, as `mangosim test` does:
 
 ```
 MANGOSIM_SEEDS=1:3000 go test -count=1 -timeout 0 -exec 'mangosim exec' -run '^TestFetch$' ./examples/flaky
@@ -378,6 +378,28 @@ FAIL	go.escoza.com/mangosim/examples/boundary	4.496s
 The first command runs the tests natively: it unsets the three variables that decide what `go test` builds, `GOOS`, `GOARCH` and `GOFLAGS` (which `mangosim env` set to the overlay flags plus `-trimpath`). The other variables `mangosim env` exports (`MANGOSIM_ENV_USER_GOFLAGS`, `MANGOSIM_ENV_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS_FILE`, `MANGOSIM_ENV_GOMOD` and, when the toolchain lives in the module cache, `GOROOT`, `GOTOOLCHAIN`, `PATH` and three more `MANGOSIM_ENV_` variables that record what those replaced) do not need unsetting: a native build ignores the `MANGOSIM_ENV_` ones, and the shadow toolchain the others point at builds native binaries too. The second command exits 1 on every seed.
 
 The fix is in the test: compare inclusively (`!now.Before(start.Add(d))`, true when the clock is exactly on the deadline) or move the boundary inside a margin (`now.After(start.Add(d - time.Millisecond))`). `TestSleepDeadlineMet` beside it is the fixed form, and passes natively and under mangosim.
+
+## A test fails with `x509: certificate is not yet valid`
+
+```
+=== RUN   TestHTTPSRequireVerify
+    ... x509: certificate has expired or is not yet valid: current time 2026-01-01T00:00:00Z is before 2026-07-16T04:09:00Z
+--- FAIL: TestHTTPSRequireVerify (0.00s)
+mangosim exec: github.com/nsqio/nsq/nsqd: 3 tests x seeds 1:20 (faults none): 3 stable-fail
+mangosim exec: hint: the simulated clock starts at 2026-01-01T00:00:00Z, before this certificate's notBefore 2026-07-16T04:09:00Z; set MANGOSIM_CLOCK_EPOCH=2026-07-17T00:00:00Z
+```
+
+The simulated real-time clock starts at 2026-01-01T00:00:00Z in every run ([virtual time](concepts.md#virtual-time)), so a certificate, token or fixture whose validity starts after that date is not yet valid on every seed, while the same test passes natively at today's date. The time in the message is the simulation's, not your machine's: `current time 2026-01-01T00:00:00Z`.
+
+When a non-passing test prints `current time <T> is before <notBefore>` with both times in RFC3339 and `<T>` inside the run's simulated real-time range, `mangosim exec` adds the `hint:` line to the summary and to `report.md` (`hint` in `report.json`), naming `MANGOSIM_CLOCK_EPOCH` set to the next UTC midnight after `<notBefore>`. The hint is report text only: it does not change any test's class, roll-up or exit code, and if the binary also fails on a missing `os/exec` overlay, that hint takes priority.
+
+Start the clock on a date the certificate is valid on, at or after its notBefore, with `MANGOSIM_CLOCK_EPOCH` (an RFC3339 date with whole seconds):
+
+```sh
+MANGOSIM_CLOCK_EPOCH=2026-12-01T00:00:00Z go test -count=1 -exec 'mangosim exec' ./nsqd
+```
+
+`-count=1` stops `go test` from reusing a cached result, since the test binary does not read the variable itself. The setting is recorded in each trace header, so a replay or a shrink uses it whatever the shell has. The file times the guest sees move with it; the monotonic clock and timers do not. `MANGOSIM_CLOCK_PHASE=seed` does not help here: its latest start is 2026-06-30.
 
 ## A `sched` guest fails with an unknown import `mangosim.sched_seed`
 

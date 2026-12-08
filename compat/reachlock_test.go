@@ -143,6 +143,26 @@ func TestReachFixBBoltReadOnlyLock(t *testing.T) {
 	}
 }
 
+// bbolt v1.4.0 and v1.3.12: a read-only open with a Timeout while a
+// read-write database is open is refused with ErrTimeout, and succeeds once
+// the writer has closed. The guest test of testdata/reachlock, in a guest
+// each, as TestReachFixBBoltReadOnlyLock runs its own: the shared lock of a
+// read-only open conflicts with the writer's exclusive one. A host flock
+// that granted a shared lock beside an exclusive one would let the read-only
+// Open through; TestReachBboltReadOnlyLock does not see it, since its
+// read-write Opens are the only ones it expects to time out.
+func TestReachFixBBoltReadOnlyVersusWriter(t *testing.T) {
+	const path = "go.etcd.io/bbolt"
+	for _, ver := range []string{"v1.4.0", "v1.3.12"} {
+		t.Run(ver, func(t *testing.T) {
+			dir, p := reachProbe(t, path, ver, path)
+			wasm := reachTestBinary(t, dir, p, ".", "reachlock_bbolt_test.go")
+			passed(t, runTests(t, wasm, `^TestReachBboltReadOnlyVersusWriter$`), "TestReachBboltReadOnlyVersusWriter")
+			debug.FreeOSMemory() // the guest is done; give its memory back before the next
+		})
+	}
+}
+
 // The reach fix C overlays: the lock and mmap ones run upstream's own tests
 // under the host at their versions, the stubs guest tests over their API.
 

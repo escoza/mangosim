@@ -11,3 +11,5 @@ continuous/out/
 # the default out dir of mangosim test and exec (-out); an untracked one marks
 # a later go install vcs.modified=true, and that build's replay refuses
 mangosim-out/
+# a killed TestShrinkLineInRun (sim/shrinkline_test.go) leaves one behind; untracked, it marks a later go install vcs.modified=true
+/.mangosim-shrinkline-*/

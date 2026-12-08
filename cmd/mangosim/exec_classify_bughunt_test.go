@@ -96,7 +96,7 @@ func TestClassifyHostErrorAndTimeoutShape(t *testing.T) {
 // test with a fault-fail seed: another seed failing with faults off too
 // must not lower the exit code below the fault-fail-only one.
 func TestExecFlakyOKKeepsFaultFail(t *testing.T) {
-	o := &execOpts{flakyOK: true}
+	o := &execOpts{excused: exc(rollFlaky)}
 	for _, cls := range [][]string{
 		{clsFail, clsFaultFail},
 		{clsFaultFail, clsFail},
@@ -179,7 +179,7 @@ func TestFaultSurfacedTagNeedsOnlySurfacedFailures(t *testing.T) {
 	plainOut := []string{"=== RUN   TestA", "    a_test.go:12: contents differ", "--- FAIL: TestA (0.00s)"}
 	failing := func(seed uint64, out []string, base string) execRecord {
 		rec := execRecord{Seed: seed, Class: clsFail}
-		attribute(&rec, "TestA", out, eio, outcome{Class: base})
+		attribute(&rec, "TestA", out, errBlocks{rule: rulePlain}, eio, outcome{Class: base})
 		return rec
 	}
 	s1 := failing(1, surfacedOut, clsPass) // fails only under faults, names the injected EIO

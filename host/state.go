@@ -61,6 +61,7 @@ type Sim struct {
 	unsup      *Unsupported             // Result.Unsupported
 	emul       [emulCount]bool          // Result.Emulated: the fixed tables the guest read so far, by emulatedTables (xsys.go); all false = none
 	arm        *armState                // Config.Arm (arm.go)
+	crash      *simCrash                // the crash scope (crashscope.go); nil until the first crash_arm under CrashSeeded or CrashPlan
 	stopped    bool                     // the loop saw done and abandoned the run
 	wk         *wakeRun                 // Config.Wakes accumulator for this run
 	// powerLoss is set while kill releases a powered-off node's fds (and
@@ -96,6 +97,10 @@ type simClock struct {
 	// nil unless ClockCharge > 0.
 	compSkew []int64
 	clockRng *rand.Rand // stream (Seed, clockChargeStream): the compSkew draws; nil unless ClockCharge > 0
+	// realEpoch is the realtime clock's base at s.now == 0 in ns since the
+	// Unix epoch (Config.Epoch, initClockPhase): the constant epoch unless
+	// the knob moves it. Read only by realBase.
+	realEpoch int64
 	// realPhase is the realtime clock's per-run phase in ns (Config.
 	// ClockPhase, initClockPhase); 0 when off. Read only by realBase.
 	realPhase int64
@@ -357,7 +362,7 @@ type endpoint struct {
 	// icsk_retransmits); 0 = the first resend is not due yet.
 	retxN int
 	// synWait: a client whose SYN has not reached the server's host yet
-	// (dial to synArrive). PartitionDrops does not drop the data it writes
+	// (dial or openProber to synArrive). PartitionDrops does not drop the data it writes
 	// meanwhile: Linux sends nothing before the handshake, so the data
 	// waits behind the SYN (send's FIFO) as in hold mode. false = server
 	// side, or the SYN arrived.
@@ -367,6 +372,12 @@ type endpoint struct {
 	// due; read only by liveClear (liveness.go), never for scheduling, and
 	// copied by the struct copy in snapshot.go. 0 = none.
 	cutTo int64
+	// prober: host-side silent-prober client end (probe.go); no fd entry.
+	// false = guest socket.
+	prober bool
+	// proberData: prober only; true once the first server write was traced
+	// as discarded so later writes drop silently. false = none yet.
+	proberData bool
 }
 
 // noteCut raises ep.cutTo to t, one place for every partition-imposed

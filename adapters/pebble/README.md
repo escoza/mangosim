@@ -10,12 +10,14 @@ checks below. Everything it reports is **untriaged**.
 | Path | What |
 |---|---|
 | `guest/` | the wasip1 program: HTTP on simnet :8080 (`POST /write`, `GET /get`, `POST /flush`, `POST /dump`), pebble in `/data` |
+| `timing.go` | the dump phase's timing the guest reads (`DumpAt`, `DumpWindow`, `RetryBackoff`; `timing_test.go` pins its harness constants through the target's flags) |
 | `targets/pebble/check/` | the trace checker (`check.Check`): synthetic tests per rule, real-trace tests and mutants |
 | `targets/pebble/testdata/` | twelve recorded, filtered, gzipped traces (regenerate in `mangosim/`: `PEBBLE_RECORD=1 go test -run TestRecordTestdata ./targets/pebble`) |
 | `build.sh` | builds the guest through `mangosim build` (a plain wasip1 `go build` fails: pebble's `vfs` has no wasip1 FS upstream) |
 | `targets/pebble/arms_test.go`, `arms.sh` | `TestArm`: one fault arm over a seed range through the real path, with a total by class |
 | `targets/pebble/target.go` | the registry target the sweep runs (`mangosim sweep -target pebble`; `scripts/sweep_lib.sh` TARGET=pebble, KIND=mangosim): runs seeds and judges each with `check.Check` |
 | `targets/pebble/{main,faults,stop,record}_test.go` | scenario tests through `scenario.Run` |
+| `targets/pebble/dumpwindow_test.go` | the dump window over one supervisor restart (sweep seed 703853), and its fail-closed side |
 | `verify.sh` | `tests`, `lint`, `pin` (the CI determinism gate) and `seeds` (the fsync-cost plan's two arm seeds through `mangosim sweep`) in the CI environment |
 
 ## Workload and promises
@@ -25,6 +27,15 @@ also writes a journal entry `w/<op id>` in the same batch. Mix per client op: 25
 batch, 45% single set, on three keys. Client 0 asks for a `Flush` every 40 ops and a whole-range `Compact` every
 150. A 256 KiB memtable with ~1 KiB journal values and `L0CompactionThreshold` 2 give, fault-free on seed 1, 16
 flushes, 16 compactions and 17 WALs (14 over recycled files) in 1768 writes.
+
+The dump starts at 18 s (`-dump`), two seconds after the clients stop issuing, and the client decides at most
+`DumpWindow` later (`timing.go`: the supervisor's 500 ms restart delay + the 250 ms retry backoff + the reopen
+allowance + one 200 ms retransmit = 1.2 s), so the outcome, the final reads and `CLIENT DONE` are in the trace
+before the default stop at 20 s. The window covers one supervisor restart of the store during the dump's reopen:
+sweep seed 703853's dump reopen hit an EIO on the MANIFEST sync, the store came back 500 ms later, and the dump
+landed 973 ms after it began; the earlier 900 ms window (dump at 19 s) had given up on it, `dump-failed` and
+`harness-incomplete` over a store that held every acked write (`targets/pebble/dumpwindow_test.go`). A store that
+stays down is still `dump-failed`.
 
 | Promise | Checked by |
 |---|---|
@@ -94,9 +105,15 @@ A runtime panic inside `pebble.Open`, or after a `FAILSTOP … open:`, with an i
 before it, is `open-teardown-panic`, never excused: an Open that fails must return its error. Without such a
 fault the exit is a `restart failure`. If the store was
 read back later, the run is judged in full (the kit's #376 `restart-failed-*` warning, "never read back", is
-dropped when the dump closed that ack). If the last server incarnation fail-stopped and the dump never ran, the
-run is **inconclusive** (a warning), and the kit's `dump-failed` / `restart-failed-*` acks are folded into that
-warning. Nothing else is excused. The generic `checker.Check` (#376) of `mangosim sweep` reads every
+dropped when the dump closed that ack). If the dump never ran and a server's
+incarnation at the dump cutoff (built from `SERVER up` and exit lines strictly before
+the earliest of `CLIENT dump FAILED`, the `dump-failed` harness ack, and
+`CLIENT DONE`) fail-stopped with no later incarnation reaching `SERVER up`
+strictly before that instant, the run is **inconclusive** (a warning), and the
+kit's `dump-failed` / backed `restart-failed-*` acks are folded into that
+warning; a restarted incarnation still inside `pebble.Open` at the cutoff does
+not clear that fail-stop, while an exit at or after the cutoff leaves
+`harness-incomplete` and `dump-failed` standing. Nothing else is excused. The generic `checker.Check` (#376) of `mangosim sweep` reads every
 `restart-failed-*` ack as inconclusive, read back or not, and calls the seed-32 trace inconclusive, so the sweep
 judges pebble with the `pebble` registry target (below), which calls `check.Check`.
 

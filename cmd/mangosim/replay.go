@@ -3,17 +3,21 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/internal/diskkeep"
 	"go.escoza.com/mangosim/raftguest/scenario"
 	"go.escoza.com/mangosim/sim"
 	"go.escoza.com/mangosim/targets"
@@ -99,7 +103,7 @@ func replayCmd(args []string, stdout, stderr io.Writer) int {
 	cacheDir := fs.String("cache", "", "persistent wazero compilation cache dir")
 	var rf replayFromFlags
 	fs.StringVar(&rf.from, "from", "", "experimental: resume the raft trace `FILE` from a mid-run state: run its seed to -at, snapshot, and check the resumed run reproduces the rest of the trace")
-	fs.DurationVar(&rf.at, "at", 0, "experimental: with -from: the branch point, virtual time (the first scheduler point at or after it, once every node has booted)")
+	fs.DurationVar(&rf.at, "at", 0, "experimental: with -from: the branch point, virtual time (the first scheduler point at or after it, once every node has booted, with no node in an fsync or spin wait; a wait moves it to the next such point, noted on stderr, and a move past 1s is refused with the point to ask for instead)")
 	fs.StringVar(&rf.branch, "branch", "", "experimental: with -from: fork the seeds `A:B` from the branch point, each re-seeded, and write each as a fork trace (-out). Forks are not seeds")
 	fs.StringVar(&rf.out, "out", "", "experimental: with -from -branch: the `DIR` for the fork traces")
 	fs.BoolVar(&rf.rate, "rate", false, "experimental: with -from -branch: print the snapshot cost and the fork rate")
@@ -107,11 +111,12 @@ func replayCmd(args []string, stdout, stderr io.Writer) int {
 	fs.DurationVar(&rf.stop, "stop", 0, "experimental: with -from: stop the resumed part at this virtual time (the comparison covers the trace before it)")
 	fs.BoolVar(&rf.strictHost, "strict-host", false, "refuse (exit 2) a trace written by a different host build or Go toolchain, instead of replaying with a warning")
 	noRelax := fs.Bool("no-relax-check", false, "experimental: do not replay a violating raft trace with the realistic torn rule (-tornprofile ordered in place of posix) to tag it survives, strict-only (likely model artefact; confirm with a causal A/B) or n/a")
+	keepDir, keepMB := keepFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] <trace>")
+		fmt.Fprintln(stderr, "usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>")
 		fmt.Fprintln(stderr, "       mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]")
 		fmt.Fprintln(stderr, "       mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]")
-		fmt.Fprintln(stderr, "       mangosim replay <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)")
+		fmt.Fprintln(stderr, "       mangosim replay [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)")
 		fs.PrintDefaults()
 	}
 	var rest []string
@@ -125,11 +130,24 @@ func replayCmd(args []string, stdout, stderr io.Writer) int {
 		rest = append(rest, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
+	keep, err := keepFromFlags(*keepDir, *keepMB)
+	if err == nil {
+		err = keep.Check()
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "mangosim replay: %v\n", err)
+		return 2
+	}
+	if keep != nil && (rf.from != "" || rf.branch != "") {
+		fmt.Fprintf(stderr, "mangosim replay: %s does not go with -from or -branch: a resumed or forked run is not captured\n", keep.Origin())
+		return 2
+	}
 	if rf.from != "" {
 		if len(rest) != 0 {
 			fmt.Fprintln(stderr, "mangosim replay: -from takes the trace as its value, not as an argument")
 			return 2
 		}
+		rf.waitMax = branchWaitMax // not a flag: the command's policy, so no caller can forget it
 		return replayFrom(rf, *wasmPath, *cacheDir, stdout, stderr)
 	}
 	if rf.at != 0 || rf.branch != "" || rf.out != "" || rf.rate || rf.sched || rf.stop != 0 {
@@ -153,13 +171,13 @@ func replayCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "mangosim replay: %s\n", bad)
 			return 2
 		}
-		return replayBundle(rest[0], stdout, stderr)
+		return replayBundle(rest[0], keep, stdout, stderr)
 	}
 	if filepath.Base(rest[0]) == bundleName(roleDoc) {
 		fmt.Fprintf(stderr, "mangosim replay: %s is a report document, not a trace: give its directory\n", rest[0])
 		return 2
 	}
-	rc, out := replayFileRelax(rest[0], *wasmPath, *cacheDir, !*noRelax, rf.strictHost, stdout, stderr)
+	rc, out := replayFileRelax(rest[0], *wasmPath, *cacheDir, !*noRelax, rf.strictHost, keep, stdout, stderr)
 	if out != nil {
 		// The replayed run's injected disk faults, after the verdict, on
 		// every exit code the run itself can give (the nightly's replayFile
@@ -178,15 +196,23 @@ func replayCmd(args []string, stdout, stderr io.Writer) int {
 // for raft.wasm). It returns the exit code and, for a raft trace that was run,
 // the replay's outcome (the nightly confirms a hit by replaying it twice).
 func replayFile(file, wasmPath, cacheDir string, stdout, stderr io.Writer) (int, *scenario.Outcome) {
-	return replayFileRelax(file, wasmPath, cacheDir, false, false, stdout, stderr)
+	return replayFileRelax(file, wasmPath, cacheDir, false, false, nil, stdout, stderr)
 }
 
 // replayFileRelax is replayFile; with relax, a raft trace whose replay
 // violates is also run once under the realistic models and tagged (a
 // "relax-check:" line, scenario.RelaxCheck). The tag is output only: the exit
 // code and the outcome are the replay's. With strict, a different host or Go
-// toolchain is refused (-strict-host).
-func replayFileRelax(file, wasmPath, cacheDir string, relax, strict bool, stdout, stderr io.Writer) (int, *scenario.Outcome) {
+// toolchain is refused (-strict-host). keep (nil = no capture) is the disk
+// capture of replay -keep-disk: each kind opens it or keepGuard refuses the
+// run, so a kind that drops the request is an error.
+func replayFileRelax(file, wasmPath, cacheDir string, relax, strict bool, keep *diskkeep.Request, stdout, stderr io.Writer) (int, *scenario.Outcome) {
+	rc, out := replayFileKept(file, wasmPath, cacheDir, relax, strict, keep, stdout, stderr)
+	return keepGuard(keep, rc, stderr), out
+}
+
+// replayFileKept is replayFileRelax before keepGuard.
+func replayFileKept(file, wasmPath, cacheDir string, relax, strict bool, keep *diskkeep.Request, stdout, stderr io.Writer) (int, *scenario.Outcome) {
 	fail := func(a ...any) (int, *scenario.Outcome) { fmt.Fprintln(stderr, a...); return 2, nil }
 
 	raw, err := os.ReadFile(file)
@@ -198,10 +224,10 @@ func replayFileRelax(file, wasmPath, cacheDir string, relax, strict bool, stdout
 		return fail(err)
 	}
 	if strings.HasPrefix(want.Target, "sim:") {
-		return replaySim(file, want, cacheDir, strict, stdout, stderr), nil
+		return replaySim(file, want, cacheDir, strict, keep, stdout, stderr), nil
 	}
 	if strings.HasPrefix(want.Target, "exec:") {
-		return replayExec(file, want, wantBody, wasmPath, stdout, stderr), nil
+		return replayExec(file, want, wantBody, wasmPath, keep, stdout, stderr), nil
 	}
 	if _, err := replayTarget(want); err != nil {
 		return fail(err)
@@ -209,6 +235,9 @@ func replayFileRelax(file, wasmPath, cacheDir string, relax, strict bool, stdout
 	ho, err := optionsFromHeader(want, stderr)
 	if err != nil {
 		return fail(err)
+	}
+	if keep != nil && (ho.branch >= 0 || want.Fork != nil) {
+		return fail(fmt.Sprintf("mangosim replay: %s: a fork trace is not captured: its replay is not a seed's own run", keep.Origin()))
 	}
 	wasm, change, comp, rc := prepareRaft(file, want, ho.o.Model(), wasmPath, cacheDir, strict, stderr)
 	if rc != 0 {
@@ -224,20 +253,32 @@ func replayFileRelax(file, wasmPath, cacheDir string, relax, strict bool, stdout
 	if ho.branch >= 0 || want.Fork != nil {
 		return replayForkTrace(file, want, wantBody, wasm, ho, stdout, stderr)
 	}
+	var sink keepSink // a nil interface without a request: finishKeep reads nil as never opened
+	if keep != nil {
+		s, err := keep.Open(diskkeep.RunInfo{Target: want.Target, Seed: ho.seed})
+		if err != nil {
+			return fail(fmt.Sprintf("mangosim replay: %v", termSafeErr(err)))
+		}
+		sink = s
+		ho.o.DiskTap = host.TapFor(s)
+	}
 	out, err := scenario.Run(wasm, ho.seed, *ho.o)
 	if err != nil {
+		finishKeep(keep, sink, "", false, 2, stdout, stderr)
 		return fail(err)
 	}
 	rc = reportReplay(out, ho.seed, file, want.TraceSHA256, out.Result.Trace, wantBody, "trace identical to "+file, change, stdout)
 	if relax && out.Bad() {
 		printRelax(wasm, ho.seed, *ho.o, stdout)
 	}
+	rc = finishKeep(keep, sink, out.Result.TraceHash, bytes.Equal(out.Result.Trace, wantBody), rc, stdout, stderr)
 	return rc, out
 }
 
 // printRelax prints the relax-check line of a violating raft replay. A failed
 // check is reported, never an error: it is metadata.
 func printRelax(wasm []byte, seed uint64, o sim.RaftOptions, stdout io.Writer) {
+	o.DiskTap = nil // the captured run is the replay, never its relax re-run
 	r, err := scenario.RelaxCheck(wasm, seed, o)
 	if err != nil {
 		fmt.Fprintf(stdout, "  relax-check: failed (%v)\n", err)
@@ -434,7 +475,7 @@ func reportReplay(out *scenario.Outcome, seed uint64, file, wantSHA string, got,
 // header. The command is parsed, not given to a shell: it must have the shape
 // sim.Run writes, `[cd DIR &&] MANGOSIM_REPLAY=FILE go test PKG -run PATTERN
 // -count=1`, and FILE is replaced by the trace given (it may have been moved).
-func replaySim(file string, h host.Header, cacheDir string, strict bool, stdout, stderr io.Writer) int {
+func replaySim(file string, h host.Header, cacheDir string, strict bool, keep *diskkeep.Request, stdout, stderr io.Writer) int {
 	dir, pkg, run, err := parseSimReplay(h.Replay)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s was written by a sim.Run scenario (%s), whose replay is its go test command; it cannot be run from here (%v):\n  %s\n", file, h.Target, err, h.Replay)
@@ -452,15 +493,25 @@ func replaySim(file string, h host.Header, cacheDir string, strict bool, stdout,
 	}
 	sf.Close()
 	defer os.Remove(sf.Name())
-	cmd := exec.Command("go", "test", pkg, "-run", run, "-count=1")
-	cmd.Dir = dir
+	cmd := simTestCmd(dir, pkg, run, nil, []string{"MANGOSIM_REPLAY=" + abs, "MANGOSIM_REPLAY_STATUS=" + sf.Name()})
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.Env = append(os.Environ(), "MANGOSIM_REPLAY="+abs, "MANGOSIM_REPLAY_STATUS="+sf.Name())
 	if cacheDir != "" {
 		cmd.Env = append(cmd.Env, "MANGOSIM_CACHE="+cacheDir)
 	}
 	if strict {
 		cmd.Env = append(cmd.Env, host.StrictHostEnv+"=1")
+	}
+	if keep == nil {
+		// Off: an inherited MANGOSIM_KEEP_DISK must not reach sim.Run, which
+		// would capture behind this process's back (no manifest check).
+		cmd.Env = append(cmd.Env, keepEnvName+"=", keepEnvBoundVar+"=")
+	} else {
+		// The test binary opens the request itself (sim.Run reads the same two
+		// settings, and its Open applies the DIR rules again); both front ends
+		// Checked it before any replay, and this process reads the manifest
+		// after.
+		keep.Delegate()
+		cmd.Env = append(cmd.Env, keepEnvName+"="+keep.Dir(), keepEnvBoundVar+"="+strconv.FormatInt(keep.MaxMiB(), 10))
 	}
 	shown := dir
 	if shown == "" {
@@ -476,6 +527,45 @@ func replaySim(file string, h host.Header, cacheDir string, strict bool, stdout,
 		return int(sim.ReplayRefused)
 	}
 	fmt.Fprintf(stdout, "mangosim replay: %s (exit %d)\n", word, code)
+	return keepSimEnd(keep, h, code, stdout, stderr)
+}
+
+// simTestCmd is the go test command that runs a sim.Run scenario's test, in
+// dir ("" = the current directory): `go test PKG -run RUN -count=1 [extra]`
+// with env added to hostTestEnv(os.Environ()) (stripping mangosim env's
+// GOOS/GOARCH/GOFLAGS so the host-side test binary builds natively). The sim
+// replay and the sim shrink both build their child here, so they run the test
+// the header names the same way.
+func simTestCmd(dir, pkg, run string, extra, env []string) *exec.Cmd {
+	cmd := exec.Command("go", append([]string{"test", pkg, "-run", run, "-count=1"}, extra...)...)
+	cmd.Dir = dir
+	cmd.Env = append(hostTestEnv(os.Environ()), env...)
+	return cmd
+}
+
+// keepSimEnd is the end of a sim: replay with a capture: the child test binary
+// wrote the tree, so this reads the MANIFEST.json it wrote last and checks it
+// is this trace's (target, seed, body hash). A replay that is identical or
+// violating must have one, or the replay never captured what it claims: exit 2.
+// A replay that differs has none by design: the note, and the exit code stays.
+func keepSimEnd(keep *diskkeep.Request, h host.Header, code int, stdout, stderr io.Writer) int {
+	if keep == nil || code == int(sim.ReplayRefused) {
+		return code
+	}
+	if code == int(sim.ReplayDiffers) {
+		fmt.Fprintf(stderr, "mangosim replay: %s: the replay differs from the recording, so the tree in %s has no MANIFEST.json\n", keep.Origin(), keep.Dir())
+		return code
+	}
+	sum, err := keep.ReadSummary(diskkeep.RunInfo{Target: h.Target, Seed: h.Seed}, h.TraceSHA256)
+	if errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(stderr, "mangosim replay: %s: the go test run wrote no disk tree (no MANIFEST.json in %s; the module's mangosim sim package may predate %s)\n", keep.Origin(), keep.Dir(), keepEnvName)
+		return int(sim.ReplayRefused)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "mangosim replay: %s: the test binary's capture is not usable: %v; the tree in %s is incomplete\n", keep.Origin(), termSafeErr(err), keep.Dir())
+		return int(sim.ReplayRefused)
+	}
+	fmt.Fprintf(stdout, "mangosim replay: %s: kept %d captures (%d files, %d bytes) in %s\n", keep.Origin(), sum.Captures, sum.Files, sum.Bytes, keep.Dir())
 	return code
 }
 
@@ -574,14 +664,18 @@ func traceTarget(want host.Header) (sim.Target, error) {
 // mangosim replay does not have. The replay below is the default target's
 // scenario (its Flags parse the header args, its WASM is the guest
 // findWasm looks for, scenario.Run replays it and the raft checks judge
-// it); a known target with no replay of its own is refused naming it, so
-// its traces are never judged with another target's checker.
+// it). The raft runner's family targets (the entries whose Family is the
+// default target's name: badger, rosedb) share that scenario, those flags and those checks, so their traces
+// replay through their own entry: the name is kept (a fork trace written
+// from one carries it) and the guest looked for is the family's wasm. Any
+// other known target is refused naming it, so its traces are never judged
+// with another target's checker.
 func replayTarget(want host.Header) (sim.Target, error) {
 	rt, err := traceTarget(want)
 	if err != nil {
 		return sim.Target{}, err
 	}
-	if rt.Name != defaultTargetName {
+	if rt.Name != defaultTargetName && rt.Family != defaultTargetName {
 		return sim.Target{}, fmt.Errorf("the trace's target %q is known but has no mangosim replay yet: mangosim replay replays the %s scenario (an empty target or %q)", rt.Name, defaultTargetName, defaultTargetName)
 	}
 	return rt, nil

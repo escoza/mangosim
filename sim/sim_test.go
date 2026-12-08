@@ -112,6 +112,22 @@ func TestRunFailsOnBuggyKVWithReplay(t *testing.T) {
 			t.Errorf("failure message lacks %q:\n%s", want, msg)
 		}
 	}
+	lines := strings.Split(msg, "\n")
+	shrinkLines := 0
+	for i, l := range lines {
+		if !strings.HasPrefix(l, "    view:   mangosim view ") {
+			continue
+		}
+		tr := strings.TrimPrefix(l, "    view:   mangosim view ")
+		want := "    shrink: " + shrinkLine(tr)
+		if !filepath.IsAbs(tr) || i+1 >= len(lines) || lines[i+1] != want {
+			t.Errorf("shrink line after %q: want %q\n%s", l, want, msg)
+		}
+		shrinkLines++
+	}
+	if shrinkLines == 0 {
+		t.Errorf("failure message lacks a shrink line:\n%s", msg)
+	}
 	// The artifacts of the first failing seed.
 	ents, err := os.ReadDir(filepath.Join(out, "kv-buggy", "fail"))
 	if err != nil || len(ents) == 0 {

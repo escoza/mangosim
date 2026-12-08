@@ -31,7 +31,7 @@ type nearRow struct {
 }
 
 // handRows are the checked target fields, for the registry as it is
-// (memberlist, nsq, pebble, raft). Each distance is fixed by its edits: two
+// (badger, memberlist, nsq, pebble, raft, rosedb; no row is near a family name). Each distance is fixed by its edits: two
 // words of equal length that differ at k positions are k edits apart (one
 // edit changes one position, or the length), and a length difference of k
 // needs k edits. So the rows one under the limit (1), at it (2) and one over

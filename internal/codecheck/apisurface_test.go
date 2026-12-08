@@ -56,15 +56,37 @@ const (
 	formatsHeader = "# Stable file formats (docs/compatibility.md). Regenerate: go test ./internal/codecheck -run TestStableFormats -update"
 )
 
-// pkgCellRE is the first cell of a package row: one backticked directory name.
-var pkgCellRE = regexp.MustCompile("^`([a-z][a-z0-9]*)`$")
+// pkgCellRE is the first cell of a package row: one backticked package
+// directory, relative to the module root ("sim", "mangosim/crashtest").
+var pkgCellRE = regexp.MustCompile("^`([a-z][a-z0-9]*(?:/[a-z][a-z0-9]*)*)`$")
+
+// expNameRE is a backticked name in an Experimental cell: a declaration of
+// the row's package, or a method or field of one of its types.
+var expNameRE = regexp.MustCompile(`^[A-Z][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*)?$`)
+
+// expColumn is the header cell whose column lists a package's experimental
+// names (checked by checkExperimental).
+const expColumn = "Experimental"
 
 // stablePackages returns the package column of the "| Package |" table in
 // md's stableSection, in order. It fails closed: no section, no table, an
 // empty table, a carriage return, a first cell that is not exactly one
-// backticked directory name, or a duplicate is an error.
+// backticked package directory, or a duplicate is an error.
 func stablePackages(md string) ([]string, error) {
+	pkgs, _, err := packageTable(md)
+	return pkgs, err
+}
+
+// packageTable is stablePackages plus, per package, the backticked names of
+// its Experimental cell. It fails closed on that column too: a header with
+// no cell spelled exactly Experimental, or with two, a row with no such
+// cell, unbalanced backticks, or a backticked token that is not a Go name or
+// Type.Member (expNameRE) is an error, so a renamed or dropped header cannot
+// turn the column check off.
+func packageTable(md string) ([]string, map[string][]string, error) {
 	var out []string
+	exp := map[string][]string{}
+	expCol := -1 // the Experimental column's index in strings.Split(row, "|")
 	seen := map[string]bool{}
 	in, table, found := false, false, false
 	for i, l := range strings.Split(md, "\n") {
@@ -77,34 +99,131 @@ func stablePackages(md string) ([]string, error) {
 			continue
 		}
 		if strings.ContainsRune(l, '\r') {
-			return nil, fmt.Errorf("%s:%d: carriage return in the stable section", compatDoc, i+1)
+			return nil, nil, fmt.Errorf("%s:%d: carriage return in the stable section", compatDoc, i+1)
 		}
 		switch {
 		case strings.HasPrefix(l, "| Package |"):
-			table = true
+			table, expCol = true, -1
+			n := 0
+			for j, c := range strings.Split(l, "|") {
+				if strings.TrimSpace(c) == expColumn {
+					expCol, n = j, n+1
+				}
+			}
+			if n != 1 {
+				return nil, nil, fmt.Errorf("%s:%d: the \"| Package |\" table has %d header cells spelled exactly %q, want 1", compatDoc, i+1, n, expColumn)
+			}
 		case table && strings.HasPrefix(l, "|---"):
 		case table && strings.HasPrefix(l, "|"):
-			cell := strings.TrimSpace(strings.Split(l, "|")[1])
+			cells := strings.Split(l, "|")
+			cell := strings.TrimSpace(cells[1])
 			m := pkgCellRE.FindStringSubmatch(cell)
 			if m == nil {
-				return nil, fmt.Errorf("%s:%d: package cell %q is not one backticked directory name", compatDoc, i+1, cell)
+				return nil, nil, fmt.Errorf("%s:%d: package cell %q is not one backticked package directory", compatDoc, i+1, cell)
 			}
 			if seen[m[1]] {
-				return nil, fmt.Errorf("%s:%d: package %s listed twice", compatDoc, i+1, m[1])
+				return nil, nil, fmt.Errorf("%s:%d: package %s listed twice", compatDoc, i+1, m[1])
 			}
 			seen[m[1]] = true
 			out = append(out, m[1])
+			if expCol >= len(cells)-1 { // the last element of the split is what follows the closing "|"
+				return nil, nil, fmt.Errorf("%s:%d: package %s has no %s cell", compatDoc, i+1, m[1], expColumn)
+			}
+			parts := strings.Split(cells[expCol], "`")
+			if len(parts)%2 == 0 {
+				return nil, nil, fmt.Errorf("%s:%d: unbalanced backticks in the %s cell of %s", compatDoc, i+1, expColumn, m[1])
+			}
+			for j := 1; j < len(parts); j += 2 {
+				if !expNameRE.MatchString(parts[j]) {
+					return nil, nil, fmt.Errorf("%s:%d: %q in the %s cell of %s is not a Go name or Type.Member", compatDoc, i+1, parts[j], expColumn, m[1])
+				}
+				exp[m[1]] = append(exp[m[1]], parts[j])
+			}
 		default:
 			table = false
 		}
 	}
 	if !found {
-		return nil, fmt.Errorf("%s: no section %q", compatDoc, stableSection)
+		return nil, nil, fmt.Errorf("%s: no section %q", compatDoc, stableSection)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("%s: no rows in the \"| Package |\" table of %q", compatDoc, stableSection)
+		return nil, nil, fmt.Errorf("%s: no rows in the \"| Package |\" table of %q", compatDoc, stableSection)
 	}
-	return out, nil
+	return out, exp, nil
+}
+
+// goldenName is the golden file name (without ".txt") of package directory
+// pkg: its slashes turned into dots, so the goldens stay one flat directory.
+func goldenName(pkg string) string { return strings.ReplaceAll(pkg, "/", ".") }
+
+// checkExperimental returns a message unless name (expNameRE) is declared in
+// p and marked Experimental: a top-level declaration with the paragraph in
+// its own doc or its group's; or, for "T.M", a method or a struct field M
+// declared on type T, with the paragraph on M or on T.
+func checkExperimental(p *pkgInfo, name string) string {
+	typ, member, dotted := strings.Cut(name, ".")
+	found, exp := false, false
+	note := func(docs ...*ast.CommentGroup) { found, exp = true, exp || experimental(docs...) }
+	for _, f := range p.Files {
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				switch {
+				case !dotted && d.Recv == nil && d.Name.Name == name:
+					note(d.Doc)
+				case dotted && d.Recv != nil && recvName(d) == typ && d.Name.Name == member:
+					note(append(typeDocs(p, typ), d.Doc)...)
+				}
+			case *ast.GenDecl:
+				for _, sp := range d.Specs {
+					switch sp := sp.(type) {
+					case *ast.TypeSpec:
+						if !dotted && sp.Name.Name == name {
+							note(d.Doc, sp.Doc)
+						}
+						if st, ok := sp.Type.(*ast.StructType); ok && dotted && sp.Name.Name == typ {
+							for _, fl := range st.Fields.List {
+								for _, n := range fl.Names {
+									if n.Name == member {
+										note(fl.Doc, d.Doc, sp.Doc)
+									}
+								}
+							}
+						}
+					case *ast.ValueSpec:
+						for _, n := range sp.Names {
+							if !dotted && n.Name == name {
+								note(d.Doc, sp.Doc)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	switch {
+	case !found:
+		return fmt.Sprintf("%s: the %s column of %s names %s, which the package does not declare", compatDoc, expColumn, p.Dir, name)
+	case !exp:
+		return fmt.Sprintf("%s: the %s column of %s names %s, which has no Experimental: doc paragraph (B3: a name the docs call experimental says so where it is declared)", compatDoc, expColumn, p.Dir, name)
+	}
+	return ""
+}
+
+// typeDocs returns the docs of type name in p: its group's and its own.
+func typeDocs(p *pkgInfo, name string) []*ast.CommentGroup {
+	for _, f := range p.Files {
+		for _, d := range f.Decls {
+			if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.TYPE {
+				for _, sp := range gd.Specs {
+					if ts := sp.(*ast.TypeSpec); ts.Name.Name == name {
+						return []*ast.CommentGroup{gd.Doc, ts.Doc}
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // goldenPackages returns the package goldens in dir (every name but
@@ -499,7 +618,7 @@ func checkAPITree(t testing.TB, root, dir string, write bool) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	pkgs, err := stablePackages(string(md))
+	pkgs, exp, err := packageTable(string(md))
 	if err != nil {
 		return []string{err.Error()}
 	}
@@ -515,13 +634,22 @@ func checkAPITree(t testing.TB, root, dir string, write bool) []string {
 			msgs = append(msgs, fmt.Sprintf("%s lists package %s, which has no non-test Go files in the tree", compatDoc, pkg))
 			continue
 		}
-		msgs = append(msgs, checkGolden(filepath.Join(dir, pkg+".txt"), apiSurface(p, stable), write)...)
+		msgs = append(msgs, checkGolden(filepath.Join(dir, goldenName(pkg)+".txt"), apiSurface(p, stable), write)...)
+		for _, name := range exp[pkg] {
+			if m := checkExperimental(p, name); m != "" {
+				msgs = append(msgs, m)
+			}
+		}
 	}
 	have, err := goldenPackages(dir)
 	if err != nil {
 		return append(msgs, err.Error())
 	}
-	if want := sortedCopy(pkgs); !reflect.DeepEqual(have, want) {
+	names := make([]string, len(pkgs))
+	for i, p := range pkgs {
+		names[i] = goldenName(p)
+	}
+	if want := sortedCopy(names); !reflect.DeepEqual(have, want) {
 		msgs = append(msgs, fmt.Sprintf("goldens in %s are %v, the package table of %s lists %v: one golden per row, no other", dir, have, compatDoc, want))
 	}
 	return msgs
@@ -882,7 +1010,7 @@ func TestAPITreeFixtures(t *testing.T) {
 	const pkgSrc = "package p\n\nfunc F() {}\n"
 	golden := apiHeader + "\n[all]\nfunc F()\nreaches:\n"
 	doc := func(rows string) string {
-		return stableSection + "\n\n| Package | Stable |\n|---|---|\n" + rows + "\n"
+		return stableSection + "\n\n| Package | Stable | Experimental |\n|---|---|---|\n" + rows + "\n"
 	}
 	tests := []struct {
 		name    string
@@ -890,15 +1018,15 @@ func TestAPITreeFixtures(t *testing.T) {
 		want    string            // prefix of the only message; "" = none
 		wantAll int               // with want: the number of messages, 0 = 1
 	}{
-		{"clean", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x |"), "g/p.txt": golden}, "", 0},
-		{"stale golden", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x |"), "g/p.txt": golden, "g/q.txt": golden}, "goldens in ", 0},
-		{"formats golden is not a package golden", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x |"), "g/p.txt": golden, "g/" + formatsGolden: "x"}, "", 0},
-		{"missing golden", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x |"), "g/" + formatsGolden: "x"}, "open ", 2},
-		{"listed package with no files", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x |\n| `q` | x |"), "g/p.txt": golden, "g/q.txt": golden}, compatDoc + " lists package q", 0},
-		{"listed package with only tests", map[string]string{"p/f.go": pkgSrc, "q/q_test.go": "package q\n", compatDoc: doc("| `p` | x |\n| `q` | x |"), "g/p.txt": golden, "g/q.txt": golden}, compatDoc + " lists package q", 0},
-		{"changed declaration", map[string]string{"p/f.go": "package p\n\nfunc F(int) {}\n", compatDoc: doc("| `p` | x |"), "g/p.txt": golden}, "p.txt: [all] not in the golden", 2},
+		{"clean", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x | none |"), "g/p.txt": golden}, "", 0},
+		{"stale golden", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x | none |"), "g/p.txt": golden, "g/q.txt": golden}, "goldens in ", 0},
+		{"formats golden is not a package golden", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x | none |"), "g/p.txt": golden, "g/" + formatsGolden: "x"}, "", 0},
+		{"missing golden", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x | none |"), "g/" + formatsGolden: "x"}, "open ", 2},
+		{"listed package with no files", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x | none |\n| `q` | x | none |"), "g/p.txt": golden, "g/q.txt": golden}, compatDoc + " lists package q", 0},
+		{"listed package with only tests", map[string]string{"p/f.go": pkgSrc, "q/q_test.go": "package q\n", compatDoc: doc("| `p` | x | none |\n| `q` | x | none |"), "g/p.txt": golden, "g/q.txt": golden}, compatDoc + " lists package q", 0},
+		{"changed declaration", map[string]string{"p/f.go": "package p\n\nfunc F(int) {}\n", compatDoc: doc("| `p` | x | none |"), "g/p.txt": golden}, "p.txt: [all] not in the golden", 2},
 		{"no package table", map[string]string{"p/f.go": pkgSrc, compatDoc: stableSection + "\n", "g/p.txt": golden}, compatDoc + ": no rows", 0},
-		{"a directory in the golden dir", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x |"), "g/p.txt": golden, "g/d.txt/x": ""}, "", 0},
+		{"a directory in the golden dir", map[string]string{"p/f.go": pkgSrc, compatDoc: doc("| `p` | x | none |"), "g/p.txt": golden, "g/d.txt/x": ""}, "", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1247,19 +1375,25 @@ func TestStablePackagesShapes(t *testing.T) {
 		{"three rows in order", doc("| `sim` | a | b |", "| `simnet` | a | b |", "| `ev` | a | b |"), []string{"sim", "simnet", "ev"}},
 		{"one row", doc("| `sim` | a | b |"), []string{"sim"}},
 		{"no rows", doc(), nil},
-		{"no section", strings.Replace(doc("| `sim` | a |"), stableSection, "## Elsewhere", 1), nil},
-		{"section heading with a trailing space", strings.Replace(doc("| `sim` | a |"), stableSection, stableSection+" ", 1), nil},
+		{"no Experimental column", strings.Replace(doc("| `sim` | a | b |"), "| Stable | Experimental |", "| Stable | Notes |", 1), nil},
+		{"renamed Experimental column", strings.Replace(doc("| `sim` | a | b |"), "| Stable | Experimental |", "| Stable | Experimental names |", 1), nil},
+		{"no section", strings.Replace(doc("| `sim` | a | b |"), stableSection, "## Elsewhere", 1), nil},
+		{"section heading with a trailing space", strings.Replace(doc("| `sim` | a | b |"), stableSection, stableSection+" ", 1), nil},
 		{"CRLF row", doc("| `sim` | a |\r"), nil},
-		{"trailing space inside the backticks", doc("| `sim ` | a |"), nil},
-		{"trailing # comment", doc("| `sim` # x | a |"), nil},
-		{"two words", doc("| `sim` `simnet` | a |"), nil},
-		{"no backticks", doc("| sim | a |"), nil},
-		{"empty cell", doc("| | a |"), nil},
-		{"nested path", doc("| `sim/x` | a |"), nil},
-		{"capital letter", doc("| `Sim` | a |"), nil},
-		{"duplicate row", doc("| `sim` | a |", "| `sim` | b |"), nil},
-		{"prefix of a package parses; the golden set check rejects it", doc("| `si` | a |"), []string{"si"}},
-		{"padded cell is trimmed", doc("|  `sim`   | a |"), []string{"sim"}},
+		{"trailing space inside the backticks", doc("| `sim ` | a | b |"), nil},
+		{"trailing # comment", doc("| `sim` # x | a | b |"), nil},
+		{"two words", doc("| `sim` `simnet` | a | b |"), nil},
+		{"no backticks", doc("| sim | a | b |"), nil},
+		{"empty cell", doc("| | a | b |"), nil},
+		{"nested path", doc("| `sim/x` | a | b |"), []string{"sim/x"}},
+		{"nested path with a trailing slash", doc("| `sim/` | a | b |"), nil},
+		{"nested path with an empty segment", doc("| `sim//x` | a | b |"), nil},
+		{"absolute path", doc("| `/sim` | a | b |"), nil},
+		{"capital letter in a nested segment", doc("| `sim/X` | a | b |"), nil},
+		{"capital letter", doc("| `Sim` | a | b |"), nil},
+		{"duplicate row", doc("| `sim` | a | b |", "| `sim` | b | c |"), nil},
+		{"prefix of a package parses; the golden set check rejects it", doc("| `si` | a | b |"), []string{"si"}},
+		{"padded cell is trimmed", doc("|  `sim`   | a | b |"), []string{"sim"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

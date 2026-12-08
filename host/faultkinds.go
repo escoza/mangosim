@@ -58,9 +58,9 @@ type faultKind struct {
 // switch's default arm, it is chosen when the draw's k reaches the end of
 // the walk, so its weight is never read by the walk itself.
 //
-// The op fault kinds (arm.go, IsOpFault) and the disk pick (pick.go) are not
-// rows: no mix weight draws them, and they reach plans through the arm
-// flags, not genFaults. A new fault kind is one row here plus its engine
+// The op fault kinds (their own table, opKinds in opkinds.go) and the disk
+// pick (pick.go) are not rows: no mix weight draws them, and they reach
+// plans through the arm flags, not genFaults. A new fault kind is one row here plus its engine
 // effect; its FaultMix weight starts at 0, which draws exactly as before.
 var faultKinds = []faultKind{
 	{

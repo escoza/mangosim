@@ -1,0 +1,62 @@
+== crash scope lose
+0.000000000 n0.0  spawn
+0.000000000 n0.0  crash scope: armed dir=/tmp/s mode=seeded
+0.000000000 n0.0  crash scope: power loss after disk op 6 of 6
+0.000000000 n0.0  disk crash: sectors kept 1/1, journal ops kept 1/1, files 2 profile=ordered
+0.000000000 n0.0  crash scope: 2 files, 8 bytes survive in /tmp/s
+0.000000000 n0.0  | RESULT k=6 sync=4 n=6 liveB=true A="aaaa" B="bbbb"
+0.000000000 n0.0  exit 0
+0.000000000 sim   quiescent: nothing left to do
+== crash scope refused
+0.000000000 n0.0  spawn
+0.000000000 n0.0  crash scope: refused dir=/d/s: not below the node's TMPDIR /tmp (EACCES)
+0.000000000 n0.0  | RESULT arm=2 k=-1 tmp=/tmp
+0.000000000 n0.0  exit 0
+0.000000000 sim   quiescent: nothing left to do
+== crash scope no crash
+0.000000000 n0.0  spawn
+0.000000000 n0.0  crash scope: armed dir=/tmp/s mode=plan
+0.000000000 n0.0  crash scope: no crash (20 disk ops in scope)
+0.000000000 n0.0  | RESULT k=0 n=20
+0.000000000 n0.0  exit 0
+0.000000000 sim   quiescent: nothing left to do
+== crash scope graft failed
+0.000000000 n0.0  spawn
+0.000000000 n0.0  crash scope: armed dir=/tmp/s mode=seeded
+0.000000000 n0.0  crash scope: power loss after disk op 2 of 4
+0.000000000 n0.0  disk crash: sectors kept 0/1, journal ops kept 1/1, files 1 profile=ordered
+0.000000000 n0.0  crash scope: graft of /tmp/s failed: errno 44
+0.000000000 n0.0  | RESULT k=-45
+0.000000000 n0.0  exit 0
+0.000000000 sim   quiescent: nothing left to do
+== crash scope kill
+0.000000000 n0.0  spawn
+0.000000000 n0.0  crash scope: armed dir=/tmp/s mode=seeded
+1.000000000 n0.0  crash scope: closed dir=/tmp/s with no crash: kill
+1.000000000 n0.0  KILL
+1.000000000 n0.0  exit 137
+2.000000000 n0.1  spawn
+2.000000000 n0.1  crash scope: armed dir=/tmp/s mode=seeded
+2.000000000 n0.1  crash scope: power loss after disk op 3 of 5
+2.000000000 n0.1  disk crash: sectors kept 1/1, journal ops kept 1/1, files 3 profile=ordered
+2.000000000 n0.1  crash scope: 2 files, 4 bytes survive in /tmp/s
+2.000000000 n0.1  | RESULT arm2=0 first=2 k=3 n=5
+2.000000000 n0.1  exit 0
+2.000000000 sim   quiescent: nothing left to do
+== crash scope two nodes
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  crash scope: armed dir=/tmp/s mode=seeded
+1.000000000 n1.0  crash scope: end refused: the open scope is on n0.0's disk
+1.000000000 n1.0  crash scope: refused dir=/tmp/t: a scope is open (EBUSY)
+2.000000000 n0.0  crash scope: power loss after disk op 2 of 3
+2.000000000 n0.0  disk crash: sectors kept 0/1, journal ops kept 1/1, files 1 profile=ordered
+2.000000000 n0.0  crash scope: 1 files, 0 bytes survive in /tmp/s
+2.000000000 n0.0  | RESULT node=0 k=2 n=3 A=""
+2.000000000 n0.0  exit 0
+3.000000000 n1.0  crash scope: armed dir=/tmp/t mode=seeded
+3.000000000 n1.0  crash scope: power loss after disk op 4 of 5
+3.000000000 n1.0  disk crash: sectors kept 0/0, journal ops kept 0/1, files 0 profile=ordered
+3.000000000 n1.0  crash scope: 0 files, 0 bytes survive in /tmp/t
+3.000000000 n1.0  exit 0
+3.000000000 sim   quiescent: nothing left to do

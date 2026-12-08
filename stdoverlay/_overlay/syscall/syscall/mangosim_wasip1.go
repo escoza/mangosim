@@ -11,7 +11,7 @@ import (
 )
 
 // The Unix names that Go's wasip1 port leaves undefined and that third-party
-// packages reach for on every Unix (flock, SCM_RIGHTS, statfs).
+// packages reach for on every Unix (flock, SCM_RIGHTS, statfs, SO_LINGER, getrusage).
 //
 // A name is real only when a mangosim.* import with Linux semantics exists
 // (Flock); the others are compile-only declarations or stubs that call a
@@ -37,6 +37,20 @@ const (
 	MSG_PEEK     = 0x2
 	MSG_DONTWAIT = 0x40
 )
+
+// Socket option and getrusage(2) names, Linux values; compile-only (the
+// stubs SetsockoptLinger and Getrusage below take them and never apply them).
+const (
+	SOL_SOCKET  = 0x1
+	SO_LINGER   = 0xd
+	RUSAGE_SELF = 0x0
+)
+
+// Linger is struct linger, the Linux layout; compile-only.
+type Linger struct {
+	Onoff  int32
+	Linger int32
+}
 
 // ForkLock is as on Unix; compile-only (StartProcess does not take it).
 var ForkLock sync.RWMutex
@@ -82,6 +96,12 @@ func mangosimStatfs() uint32
 //go:wasmimport mangosim unixrights
 func mangosimUnixrights() uint32
 
+//go:wasmimport mangosim setsockopt_linger
+func mangosimSetsockoptLinger() uint32
+
+//go:wasmimport mangosim getrusage
+func mangosimGetrusage() uint32
+
 // sleep is time.Sleep: package syscall cannot import time. The runtime
 // pushes the symbol (runtime/time.go, //go:linkname timeSleep time.Sleep),
 // and it parks only the calling goroutine, which Flock needs: the holder of
@@ -122,4 +142,25 @@ func Statfs(path string, buf *Statfs_t) error {
 func UnixRights(fds ...int) []byte {
 	mangosimUnixrights()
 	return nil
+}
+
+// SetsockoptLinger is a stub: the guest's net is the fake net, and a raw fd
+// from RawConn.Control is not a simulated connection, so there is nothing to
+// set SO_LINGER on. The host traces the call and returns ENOSYS (or ends the
+// guest under StrictUnsupported).
+func SetsockoptLinger(fd, level, opt int, l *Linger) error {
+	if e := Errno(mangosimSetsockoptLinger()); e != 0 {
+		return e
+	}
+	return ENOSYS
+}
+
+// Getrusage is a stub: a real answer would invent CPU time. The host traces
+// the call and returns ENOSYS (or ends the guest under StrictUnsupported);
+// rusage is not written.
+func Getrusage(who int, rusage *Rusage) error {
+	if e := Errno(mangosimGetrusage()); e != 0 {
+		return e
+	}
+	return ENOSYS
 }

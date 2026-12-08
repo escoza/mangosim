@@ -321,21 +321,21 @@ The seed is then reported as violating with `keep trace`, and `mangosim-out/<nam
 
 - *Install.* `mangosim` comes from a release binary, from `go install go.escoza.com/mangosim/cmd/mangosim@latest`, or from a checkout with `go install ./cmd/mangosim`, the line the quickstart runs. On a first run `go` prints `go: downloading ...` lines; otherwise there is no output. The binary lands in `$(go env GOBIN)`, or in `$(go env GOPATH)/bin` when `GOBIN` is not set, which is often not on your `PATH`. Put that directory first on `PATH` for this shell (and in your shell profile to keep it). The last line prints the installed binary's path, in one of the two directories above. It goes first, not last, so that an older `mangosim` already on `PATH` does not win: if `command -v mangosim` prints another path, that is what would run.
 - *The example.* Node 0 is the server; nodes 1 and 2 are clients that charge an account and retry on timeout. The server keeps an idempotency-key store, so a retried charge must take effect only once. Every run injects one network partition and one kill and restart of a client, at times the seed picks. The first run is the service with the bug fixed, run once for each of 50 seeds. A seed decides network delays, which node runs next, and when the faults fire.
-- *The planted bug.* It is off by default so that `go test ./...` stays green. `go test`'s own output comes first; the summary `mangosim` prints at the end is the part to read. 25 of the 50 seeds are violating: the check "no idempotency key is charged twice" failed. Each violating seed gets its own lines: what broke, a `replay:` command and a `view:` command. (The `httpretry-fixed` block is the run from step 2: the fixed test runs here too.) The seed list in the quickstart is trimmed: the real output lists more violating seeds (five in the run shown) before the `... and 20 more` line.
+- *The planted bug.* It is off by default so that `go test ./...` stays green. `go test`'s own output comes first; the summary `mangosim` prints at the end is the part to read. 22 of the 50 seeds are violating: the check "no idempotency key is charged twice" failed. Each violating seed gets its own lines: what broke, a `replay:` command and a `view:` command. (The `httpretry-fixed` block is the run from step 2: the fixed test runs here too.) The seed list in the quickstart is trimmed: the real output lists more violating seeds (five in the run shown) before the `... and 17 more` line.
 - *The replay.* Copy the `replay:` line of the first violating seed in your own output and run it. (That is seed 4 in the run shown; built by another Go, it is another seed.) The line starts with `cd` and uses absolute paths, so it works from any directory. `mangosim replay mangosim-out/httpretry-buggy/fail/4/trace.txt` runs the same replay. If you see "DIFFERS" or "refusing to replay" instead, the run did not reproduce: see [replay](concepts.md#replay).
 - *The viewer.* `trace.html` is one self-contained file: no server, no network. It draws one lane per node, the TCP segments between them as rungs from lane to lane, and the faults, and a click on a mark takes you to its trace line. Its invariant boxes come from the built-in Raft checks, so for this trace they say "NOT CHECKED: no raft events in this trace".
 
-In the run shown, seed 4 charged the key `c1-pay-2` three times. The server's log in its trace shows it:
+In the run shown, seed 4 charged the key `c2-pay-1` twice. The server's log in its trace shows it:
 
 ```sh
-grep -n "c1-pay-2" mangosim-out/httpretry-buggy/fail/4/trace.txt
+grep -n "c2-pay-1" mangosim-out/httpretry-buggy/fail/4/trace.txt
 ```
 
 ```
-68:0.457973037 n0.0  | EV effect id=c1-pay-2
-70:0.463317322 n0.0  | EV effect id=c1-pay-2
-72:0.466707743 n0.0  | EV effect id=c1-pay-2
-75:0.470761291 n1.0  | EV ack id=c1-pay-2
+80:0.461117268 n0.0  | EV effect id=c2-pay-1
+81:0.463161012 n0.0  | EV effect id=c2-pay-1
+98:0.532065605 n2.0  | EV ack id=c2-pay-1
+174:1.422394030 n2.1  | EV ack id=c2-pay-1
 ```
 
 The numbers on the left are **virtual time** in seconds; `n0.0` is node 0 in its first life. A few lines above them, the trace shows why:
@@ -343,16 +343,14 @@ The numbers on the left are **virtual time** in seconds; `n0.0` is node 0 in its
 ```
 0.000000000 sim   plan partition [0] 147.796637ms..426.973037ms
 ...
-0.373945692 net   held FIN n1->n0 by partition until 426.973037ms
-0.427735542 n1.0  dial n0:8080 conn=8 fd=8 syn@436.409603ms
-0.427973037 net   conn=4 deliver 144B 008bef96 to n0.0
+0.327828686 net   held SYN n2->n0 by partition until 426.973037ms
+0.327828686 n2.0  dial n0:8080 conn=7 fd=6 syn@431.117268ms
+0.431117268 net   conn=7 deliver 144B e5b9b431 to n0.0
 ...
-0.433317322 net   conn=6 deliver 144B 008bef96 to n0.0
-...
-0.436707743 net   conn=8 deliver 144B 008bef96 to n0.0
+0.433161012 net   conn=5 deliver 144B e5b9b431 to n0.0
 ```
 
-A partition cut node 0, the server, off from 0.15 s to 0.43 s. Client 1 timed out and retried the same payment on several connections. When the partition healed, three copies of the same 144-byte request (same hash `008bef96`) reached the server within 9 ms. The buggy handler looks the key up, releases the lock, and only then charges and records it, so all three found no record and all three charged.
+A partition cut node 0, the server, off from 0.15 s to 0.43 s. Client 2 sent the payment, and the partition held its first copy; the client retried on a second connection. When the partition healed, two copies of the same 144-byte request (same hash `e5b9b431`) reached the server 2 ms apart, the retry first. The buggy handler looks the key up, releases the lock, and only then charges and records it, so both found no record and both charged.
 
 **What is in `mangosim-out/`.** After the quickstart's two runs:
 

@@ -527,29 +527,19 @@ func TestReplayDiskFaultListing(t *testing.T) {
 	// independently (a fresh Run with the branch options, as
 	// TestBranchEqualsFreshBranch) gives the expected listing.
 	//
-	// The branch point is the first of a few times at which no node is in a
-	// host wait: since the fsync cost, a node can be mid-fsync at any given
-	// instant, and the snapshot refuses that (HostWaitError).
-	forkDir, forkAt := "", ""
-	var ats []string
-	for ms := 250; ms <= 12000; ms += 250 {
-		ats = append(ats, (time.Duration(ms) * time.Millisecond).String())
-	}
-	for _, at := range ats {
-		dir := t.TempDir()
+	// -at 250ms is inside a host wait (a node mid-fsync): the first instant
+	// a 250 ms scan used to find refused, before the branch point learned to
+	// wait for the wait (host.Branch); the command now notes the move on
+	// stderr and forks from the next point with no node waiting.
+	forkAt := "250ms"
+	forkDir := t.TempDir()
+	{
 		var so, se bytes.Buffer
-		rc := replayCmd([]string{"-wasm", wasmPath, "-from", incT, "-at", at, "-branch", "1:3", "-out", dir}, &so, &se)
-		if rc == 0 || rc == 1 {
-			forkDir, forkAt = dir, at
-			break
+		if rc := replayCmd([]string{"-wasm", wasmPath, "-from", incT, "-at", forkAt, "-branch", "1:3", "-out", forkDir}, &so, &se); rc != 0 && rc != 1 {
+			t.Fatalf("-branch at %s: rc=%d\n%s\n%s", forkAt, rc, so.String(), se.String())
+		} else if !strings.Contains(se.String(), "mangosim replay: -at 250ms: ") || !strings.Contains(se.String(), " is waiting on an fsync; using the next branch point with no node in a host wait, ") {
+			t.Fatalf("-branch at %s: stderr lacks the note that a host wait moved the branch point:\n%s", forkAt, se.String())
 		}
-		t.Logf("-branch at %s refused: %s", at, strings.TrimSpace(se.String()+so.String()))
-		if !strings.Contains(se.String()+so.String(), "is waiting") {
-			t.Fatalf("-branch at %s: rc=%d\n%s\n%s", at, rc, so.String(), se.String())
-		}
-	}
-	if forkDir == "" {
-		t.Fatal("-branch: every candidate branch point has a node in a host wait")
 	}
 	var forkT string
 	var forkF []host.InjectedFault

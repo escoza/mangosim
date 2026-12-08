@@ -113,7 +113,7 @@ func TestClockChargeTimer(t *testing.T) {
 // so it subtracts the node's compute skew: the deadline for "now + 4ms" read
 // after 3ms of charge is 4ms after the sim clock, not 1ms.
 func TestClockChargeAbstime(t *testing.T) {
-	s := &Sim{cfg: Config{RunSpec: RunSpec{Seed: 1}}, now: 7e6, clk: simClock{monoOff: []int64{1e6}, realOff: []int64{2e6}, compSkew: []int64{3e6}}}
+	s := &Sim{cfg: Config{RunSpec: RunSpec{Seed: 1}}, now: 7e6, clk: simClock{realEpoch: epoch, monoOff: []int64{1e6}, realOff: []int64{2e6}, compSkew: []int64{3e6}}}
 	for _, id := range []uint32{0, 1} { // realtime, monotonic
 		read := s.now + s.clk.compSkew[0]
 		if id == 0 {

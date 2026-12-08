@@ -79,7 +79,7 @@ mangosim replay mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetc
 ```
 
 ```text
-mangosim replay: exec:TestFetch seed 91: identical trace 082ac3a89eca208368db1a5e71fe9ce17eed50c3b2dafb44c7b5d5d9dd65c57a; class fail
+mangosim replay: exec:TestFetch seed 91: identical trace 337e211766bd2d20fcf17e43a2fefa08b2ccf690791b555063c9eb3fea34e8af; class fail
 ```
 
 Exit code 1, and that is the right answer: the seed fails again, and "identical trace" says the re-run matched the recording event for event. It is instant, and it does not depend on your shell. `mangosim-out/` lands in your module root; it holds the traces and the reports ([where the report is](../exec.md#where-the-report-is)).
@@ -131,6 +131,6 @@ This also drops your own `GOFLAGS`. [When the build fails](../compatibility.md#w
 
 A test that passes natively and fails on every seed is usually comparing times at an exact boundary ([troubleshooting](../troubleshooting.md#a-test-passes-natively-but-stable-fails-under-mangosim-exec)).
 
-Next: [faults](03-faults.md).
+Next: [faults](03-faults.md). A store that must survive a power loss has its own test helper: [crash recovery](10-crash-recovery.md).
 
 Reference: [exec](../exec.md), [compatibility](../compatibility.md#what-does-not-run), [mangosim check](../cli.md#mangosim-check-experimental), [troubleshooting](../troubleshooting.md#the-guest-does-not-build-for-wasip1).

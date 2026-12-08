@@ -135,7 +135,7 @@ func TestIdempotencyPlantedBugIsCaught(t *testing.T) {
 // It fails with a replay command per violating seed. Off by default, so that
 // `go test ./...` stays green.
 func TestIdempotencyDemoBug(t *testing.T) {
-	if os.Getenv("MANGOSIM_DEMO_BUG") == "" && os.Getenv("MANGOSIM_REPLAY") == "" { // a replay line must not skip
+	if os.Getenv("MANGOSIM_DEMO_BUG") == "" && os.Getenv("MANGOSIM_REPLAY") == "" && os.Getenv("MANGOSIM_PLAN") == "" && os.Getenv("MANGOSIM_SHRINK") == "" { // a replay line must not skip
 		t.Skip("set MANGOSIM_DEMO_BUG=1 to run the buggy build as a failing test")
 	}
 	sim.Run(t, scenario(false))

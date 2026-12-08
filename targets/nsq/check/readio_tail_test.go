@@ -259,19 +259,19 @@ func TestReadEIOCompanions(t *testing.T) {
 		excused int
 		viol    int
 	}{
-		{"the host EIO read line after the read error (O1)", afterErr, 0, 141},
-		{"the host EIO read's fault below the read position", replace(ls, "disk: EIO read ino=4", strings.Replace(eioL, "off=8192", "off=100", 1)), 0, 141},
+		{"the host EIO read line after the read error (O1)", afterErr, 0, 141 - inFlight100617},
+		{"the host EIO read's fault below the read position", replace(ls, "disk: EIO read ino=4", strings.Replace(eioL, "off=8192", "off=100", 1)), 0, 141 - inFlight100617},
 		{"the host EIO read's fault exactly at the read position", replace(ls, "disk: EIO read ino=4", strings.Replace(eioL, "off=8192", "off=8160", 1)), 141, 0},
 		// readAhead pinned as the literal (4 + 1<<20 + 26 + 4096 = 1052702
 		// bytes, one buffered record's span) so a change to the constant
 		// itself cannot quietly move this boundary: 8160 + 1052702 = 1060862
 		// is the first offset one past the span.
-		{"the host EIO read's fault exactly one readAhead past the read position", replace(ls, "disk: EIO read ino=4", strings.Replace(eioL, "off=8192", "off=1060862", 1)), 0, 141},
-		{"the jump and depth lines of another incarnation (O2)", otherInc, 0, 141},
-		{"the jump and depth lines of another queue (O3)", otherQueue, 0, 141},
-		{"a jump line of another queue as the only jump after the error", jumpOtherQueueOnly, 0, 141},
-		{"the file name without the .dat suffix (O4)", replace(ls, "reading at 8160 of", strings.ReplaceAll(errL, ".dat", ".data")), 0, 141},
-		{"all four event lines on the run's client node (node >= servers)", onClient, 0, 141},
+		{"the host EIO read's fault exactly one readAhead past the read position", replace(ls, "disk: EIO read ino=4", strings.Replace(eioL, "off=8192", "off=1060862", 1)), 0, 141 - inFlight100617},
+		{"the jump and depth lines of another incarnation (O2)", otherInc, 0, 141 - inFlight100617},
+		{"the jump and depth lines of another queue (O3)", otherQueue, 0, 141 - inFlight100617},
+		{"a jump line of another queue as the only jump after the error", jumpOtherQueueOnly, 0, 141 - inFlight100617},
+		{"the file name without the .dat suffix (O4)", replace(ls, "reading at 8160 of", strings.ReplaceAll(errL, ".dat", ".data")), 0, 141 - inFlight100617},
+		{"all four event lines on the run's client node (node >= servers)", onClient, 0, 141 - inFlight100617},
 	} {
 		r := Check(join(c.ls), Config{Servers: 1})
 		if got := excusedWith(r, " data file (input/output error)"); got != c.excused || violations(r, "ack-without-effect") != c.viol {
@@ -310,8 +310,8 @@ func TestReadEIOAnchors(t *testing.T) {
 		{"readDepthRE without its $: trailing text after the depth", replace(ls, "positive depth at tail", depthL+" now")},
 	} {
 		r := Check(join(c.ls), Config{Servers: 1})
-		if got := excusedWith(r, " data file (input/output error)"); got != 0 || violations(r, "ack-without-effect") != 141 {
-			t.Errorf("%s: want 0 read-excused and 141 violations; got %d and %d (%s)", c.name, got, violations(r, "ack-without-effect"), r.Summary())
+		if got := excusedWith(r, " data file (input/output error)"); got != 0 || violations(r, "ack-without-effect") != 141-inFlight100617 {
+			t.Errorf("%s: want 0 read-excused and %d violations; got %d and %d (%s)", c.name, 141-inFlight100617, got, violations(r, "ack-without-effect"), r.Summary())
 		}
 	}
 }

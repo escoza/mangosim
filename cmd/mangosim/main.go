@@ -205,7 +205,7 @@ func kvFlags(fs *flag.FlagSet) *kvOpts {
 	fs.StringVar(&o.mode, "mode", "kv", "kv | bench | cpu")
 	fs.IntVar(&o.bench, "bench", 2000, "bench requests")
 	fs.DurationVar(&o.clockCharge, "clockcharge", 0, "mean virtual time charged to a node per clock read, e.g. 1us (guest time moves during compute; 0 = off)")
-	fs.TextVar(&o.clockPhase, "clockphase", o.clockPhase, "realtime clock start: none (2026-01-01T00:00:00Z in every run) or seed (plus a per-seed phase in [0, 180 days); the monotonic clock is unchanged")
+	fs.TextVar(&o.clockPhase, "clockphase", o.clockPhase, fmt.Sprintf("realtime clock start: none (%s in every run) or seed (plus a per-seed phase in [0, %s); the monotonic clock is unchanged", host.DefaultEpoch().Format(time.RFC3339), clockPhaseBoundText()))
 	fs.DurationVar(&o.spinYield, "spinyield", 0, "virtual time a node blocks after every 1024 host calls without a real block, e.g. 50ms (a syscall spin cannot freeze time; 0 = off, max 1s)")
 	fs.BoolVar(&o.leak, "wallclock", false, "leak real time into the guest clock (benchmarks only; breaks determinism)")
 	fs.BoolVar(&o.interp, "interp", false, "use the wazero interpreter")
@@ -276,6 +276,7 @@ func kvMain() int {
 	mk := func(seed uint64) host.Config {
 		cfg := host.Config{
 			RunSpec: host.RunSpec{
+				Crash:       host.CrashOff,
 				Seed:        seed,
 				Nodes:       o.nodes,
 				StopAt:      o.stop,

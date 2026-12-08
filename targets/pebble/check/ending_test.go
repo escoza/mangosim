@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.escoza.com/mangosim/checker"
 )
@@ -310,6 +311,9 @@ func TestExcusedAcksDroppedOnlyWhenExplained(t *testing.T) {
 	}{
 		{"warning", started(0).stopExit("n0.0").dumpFailed().bytes(), nil, true},
 		{"no warning", up(started(0).stopExit("n0.0").raw("n0.1", "spawn"), "n0.1").dumpFailed().bytes(), []string{"ack-without-effect", "harness-incomplete"}, false},
+		// X16 (review #1904 r3): the same restart under the nosync arm. The ready
+		// line's bool is no part of serverUpLine, so "nosync true" reads as up too.
+		{"no warning, nosync true", started(0).stopExit("n0.0").raw("n0.1", "spawn").say("n0.1", "SERVER up nosync true").dumpFailed().bytes(), []string{"ack-without-effect", "harness-incomplete"}, false},
 		{"vacuous, no client", noClient.bytes(), []string{"vacuous run"}, false},
 		{"vacuous, server killed", noPuts.bytes(), []string{"vacuous run", "harness-incomplete"}, false}, // the kit: dump never ran, nothing acked: inconclusive
 		{"P5 unbacked eio ack, killed", p5.bytes(), []string{"ack-without-effect", "vacuous run"}, false},
@@ -363,5 +367,544 @@ func TestLastEndingPermutations(t *testing.T) {
 	// every line order, so at least that many runs.
 	if runs < (301+200)*nLineOrders {
 		t.Fatalf("only %d runs", runs)
+	}
+}
+
+// cutoffCheckCase is one synthetic trace case for dumpCutoff verdict tests.
+type cutoffCheckCase struct {
+	name      string   // subtest label
+	tr        []byte   // synthetic trace bytes
+	classes   []string // expected r.Classes() in order; nil = clean (OK)
+	warn      string   // substring expected in the one unread warning; "" = no unread warning
+	failStops int      // expected r.Stats.FailStops count
+}
+
+func runCutoffCases(t *testing.T, cases []cutoffCheckCase) {
+	t.Helper()
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := check(t, c.tr)
+			if !slices.Equal(r.Classes(), c.classes) {
+				t.Errorf("classes %q, want %q\n  summary=%s violations=%v warnings=%q", r.Classes(), c.classes, r.Summary(), r.Violations, r.Warnings)
+			}
+			if r.Stats.FailStops != c.failStops {
+				t.Errorf("failstops %d, want %d", r.Stats.FailStops, c.failStops)
+			}
+			var own []string
+			for _, w := range r.Warnings {
+				if strings.Contains(w, stopWarn) || strings.Contains(w, tornWarn) {
+					own = append(own, w)
+				}
+			}
+			if c.warn == "" && len(own) != 0 || c.warn != "" && (len(own) != 1 || !strings.Contains(own[0], c.warn)) {
+				t.Errorf("unread warnings %q, want %q", own, c.warn)
+			}
+		})
+	}
+}
+
+// Item 5: each server node's state at dumpCutoff (the earliest of "CLIENT dump
+// FAILED", the HarnessScope "dump-failed" ack, and "CLIENT DONE"; matching
+// checker/dumpfailed.go's strict at < dump.At) is built only from "SERVER up"
+// lines at or before that instant and exit lines strictly before it. An exit
+// at or after dumpCutoff leaves the server up through the dump window, so
+// harness-incomplete and ack-without-effect ("dump-failed") must stand; a
+// restart that has not printed "SERVER up" at or before dumpCutoff (still
+// inside pebble.Open at the cutoff, spawned at or after it, or up only after
+// it) does not undo an earlier fail-stop or teardown panic.
+func TestFailStopAfterDumpFailed(t *testing.T) {
+	// dumpAckFirst emits the dump-failed ack 1 ms before CLIENT dump FAILED,
+	// with the ack at gap after n0.0's fail-stop exit (0 = tie, 1 ns = exit
+	// strictly before the ack).
+	dumpAckFirst := func(gap time.Duration) []byte {
+		tr := started(0).stopExit("n0.0").after(gap)
+		tr.ev(cl, "ack", "scope", "harness", "id", "dump-failed")
+		tr.say(cl, "CLIENT dump FAILED puts 3 acked 3")
+		tr.ev(cl, "effect", "scope", "harness", "id", "dump-undecided")
+		tr.say(cl, "CLIENT DONE puts 3 acked 3 gets 0 flushes 0")
+		return tr.raw(cl, "exit 0").bytes()
+	}
+	// doneOnly ends with CLIENT DONE and no dump-failed line, followed by a
+	// server fail-stop after CLIENT DONE.
+	doneOnly := func() []byte {
+		tr := started(0)
+		tr.ev(cl, "effect", "scope", "harness", "id", "dump-undecided")
+		tr.say(cl, "CLIENT DONE puts 3 acked 3 gets 0 flushes 0").raw(cl, "exit 0")
+		return tr.stopExit("n0.0").bytes()
+	}
+	// secondIncAfter: n0.0 fail-stopped before the dump, n0.1 came up and
+	// stayed up through dump-failed, then n0.1 fail-stopped after it.
+	secondIncAfter := func() []byte {
+		tr := started(0).stopExit("n0.0")
+		tr.raw("n0.1", "spawn").say("n0.1", "SERVER up nosync false")
+		return tr.dumpFailed().stopExit("n0.1").bytes()
+	}
+
+	runCutoffCases(t, []cutoffCheckCase{
+		{
+			name:      "bug: fail-stop after dump-failed",
+			tr:        started(0).dumpFailed().stopExit("n0.0").bytes(),
+			classes:   []string{"ack-without-effect", "harness-incomplete"},
+			failStops: 1,
+		},
+		{
+			name:    "control: killed at stop after dump-failed",
+			tr:      started(0).dumpFailed().raw("n0.0", "exit 137").bytes(),
+			classes: []string{"ack-without-effect", "harness-incomplete"},
+		},
+		{
+			name:      "control: fail-stop strictly before dump-failed",
+			tr:        started(0).stopExit("n0.0").dumpFailed().bytes(),
+			warn:      stopWarn,
+			failStops: 1,
+		},
+		{
+			name:      "boundary: fail-stop 1 ns before CLIENT dump FAILED",
+			tr:        started(0).stopExit("n0.0").after(time.Nanosecond).dumpFailed().bytes(),
+			warn:      stopWarn,
+			failStops: 1,
+		},
+		{
+			name:      "boundary: fail-stop tied with CLIENT dump FAILED",
+			tr:        started(0).stopExit("n0.0").after(0).dumpFailed().bytes(),
+			classes:   []string{"ack-without-effect", "harness-incomplete"},
+			failStops: 1,
+		},
+		{
+			name:      "boundary: fail-stop 1 ns before dump-failed ack before CLIENT dump FAILED",
+			tr:        dumpAckFirst(time.Nanosecond),
+			warn:      stopWarn,
+			failStops: 1,
+		},
+		{
+			name:      "boundary: fail-stop tied with dump-failed ack before CLIENT dump FAILED",
+			tr:        dumpAckFirst(0),
+			classes:   []string{"ack-without-effect", "harness-incomplete"},
+			failStops: 1,
+		},
+		{
+			name:      "boundary: fail-stop after CLIENT DONE with no dump-failed line",
+			tr:        doneOnly(),
+			classes:   []string{"ack-without-effect", "harness-incomplete"},
+			failStops: 1,
+		},
+		{
+			name:    "bug: open-teardown-panic after dump-failed",
+			tr:      started(0).dumpFailed().tornExit("n0.0").bytes(),
+			classes: []string{"ack-without-effect", "open-teardown-panic", "harness-incomplete"},
+		},
+		{
+			name:    "boundary: open-teardown-panic tied with CLIENT dump FAILED",
+			tr:      started(0).tornExit("n0.0").after(0).dumpFailed().bytes(),
+			classes: []string{"ack-without-effect", "open-teardown-panic", "harness-incomplete"},
+		},
+		{
+			name:    "control: open-teardown-panic strictly before dump-failed",
+			tr:      started(0).tornExit("n0.0").dumpFailed().bytes(),
+			classes: []string{"open-teardown-panic"},
+			warn:    tornWarn,
+		},
+		{
+			name:      "bug: second incarnation fail-stopped after dump-failed",
+			tr:        secondIncAfter(),
+			classes:   []string{"ack-without-effect", "harness-incomplete"},
+			failStops: 2,
+		},
+		{
+			name:      "control: fail-stop before dump-failed with late host line after",
+			tr:        started(0).stopExit("n0.0").dumpFailed().raw("n0.0", crashLine).bytes(),
+			warn:      stopWarn,
+			failStops: 1,
+		},
+	})
+}
+
+// TestServerUpAtDumpCutoff pins that a restarted incarnation counts as up at
+// dumpCutoff only once it prints "SERVER up nosync ..." at or before
+// dumpCutoff (review #1904 r2 PROBE-C and PROBE-D plus the cutoff-1ns, tie,
+// and missing boundaries). The tie is the kit's (checker/dumpfailed.go
+// serverNotDown, SPEC.md item 21): a ready line at the cutoff's own instant
+// is up and an exit at it is not, so a tie fails closed (#1920). With no
+// cutoff line at all (dumpCutoff unbounded) every SERVER up line and every
+// exit line counts, and the two unbounded rows pin each half of that (#1940
+// r1).
+func TestServerUpAtDumpCutoff(t *testing.T) {
+	const errtext = `SERVER errtext eio="input/output error" enospc="no space left on device"`
+	// probeC (review #1904 r2 PROBE-C): n0.0 fail-stopped before the dump,
+	// n0.1 spawned before the cutoff and was still inside pebble.Open when
+	// dump-failed landed (no SERVER up), then n0.1 fail-stopped after it.
+	probeC := func() []byte {
+		tr := started(0).stopExit("n0.0")
+		tr.raw("n0.1", "spawn").say("n0.1", errtext).say("n0.1", "SERVER open begin")
+		return tr.dumpFailed().stopExit("n0.1").bytes()
+	}
+	// probeD (review #1904 r2 PROBE-D): n0.0 fail-stopped before the dump,
+	// n0.1 spawned before the cutoff, then printed SERVER up after dump-failed
+	// and stayed up.
+	probeD := func() []byte {
+		tr := started(0).stopExit("n0.0")
+		tr.raw("n0.1", "spawn").say("n0.1", errtext).say("n0.1", "SERVER open begin")
+		return tr.dumpFailed().say("n0.1", "SERVER open done").say("n0.1", "SERVER up nosync false").bytes()
+	}
+	// upNearCutoff: n0.0 fail-stopped before the dump, n0.1 spawned before the
+	// cutoff and printed SERVER up d off the virtual ns of CLIENT dump FAILED
+	// (d < 0: before it, d == 0: tied with it, d > 0: after it).
+	upNearCutoff := func(d time.Duration) []byte {
+		tr := started(0).stopExit("n0.0")
+		tr.raw("n0.1", "spawn").say("n0.1", errtext).say("n0.1", "SERVER open begin")
+		if d < 0 {
+			tr.say("n0.1", "SERVER up nosync false").after(-d)
+			tr.say(cl, "CLIENT dump FAILED puts 3 acked 3")
+		} else {
+			tr.say(cl, "CLIENT dump FAILED puts 3 acked 3")
+			tr.after(d).say("n0.1", "SERVER up nosync false")
+		}
+		tr.ev(cl, "ack", "scope", "harness", "id", "dump-failed")
+		tr.ev(cl, "effect", "scope", "harness", "id", "dump-undecided")
+		tr.say(cl, "CLIENT DONE puts 3 acked 3 gets 0 flushes 0")
+		return tr.raw(cl, "exit 0").bytes()
+	}
+	// upMissing: n0.0 fail-stopped before the dump, n0.1 spawned and entered
+	// pebble.Open before the cutoff, and never printed SERVER up.
+	upMissing := func() []byte {
+		tr := started(0).stopExit("n0.0")
+		tr.raw("n0.1", "spawn").say("n0.1", errtext).say("n0.1", "SERVER open begin")
+		return tr.dumpFailed().bytes()
+	}
+
+	runCutoffCases(t, []cutoffCheckCase{
+		{
+			name:      "bug: PROBE-C restart still in pebble.Open at dump-failed, fail-stops after",
+			tr:        probeC(),
+			warn:      stopWarn,
+			failStops: 2,
+		},
+		{
+			name:      "PROBE-D: restart spawns before dump-failed, SERVER up after, stays up",
+			tr:        probeD(),
+			warn:      stopWarn,
+			failStops: 1,
+		},
+		{
+			name:      "boundary: SERVER up 1 ns before CLIENT dump FAILED",
+			tr:        started(0).stopExit("n0.0").raw("n0.1", "spawn").say("n0.1", "SERVER up nosync false").after(time.Nanosecond).dumpFailed().bytes(),
+			classes:   []string{"ack-without-effect", "harness-incomplete"},
+			failStops: 1,
+		},
+		// X16 (review #1904 r3): the same boundary under the nosync arm.
+		// serverUpLine stops at "nosync ": the bool is no part of the ready
+		// line, so "nosync true" reads the restart as up too.
+		{
+			name:      "nosync true: SERVER up 1 ns before CLIENT dump FAILED",
+			tr:        started(0).stopExit("n0.0").raw("n0.1", "spawn").say("n0.1", "SERVER up nosync true").after(time.Nanosecond).dumpFailed().bytes(),
+			classes:   []string{"ack-without-effect", "harness-incomplete"},
+			failStops: 1,
+		},
+		// The tie is the kit's, fail closed (#1920): a SERVER up line at CLIENT
+		// dump FAILED's own ns makes the restart up at the cutoff, so no unread
+		// warning is given and dump-failed stands as ack-without-effect next to
+		// harness-incomplete. One ns either side of that is unchanged.
+		{
+			name:      "tie: SERVER up at CLIENT dump FAILED's own ns counts as up",
+			tr:        upNearCutoff(0),
+			classes:   []string{"ack-without-effect", "harness-incomplete"},
+			failStops: 1,
+		},
+		{
+			name:      "boundary: SERVER up 1 ns before CLIENT dump FAILED's own ns",
+			tr:        upNearCutoff(-time.Nanosecond),
+			classes:   []string{"ack-without-effect", "harness-incomplete"},
+			failStops: 1,
+		},
+		{
+			name:      "boundary: SERVER up 1 ns after CLIENT dump FAILED's own ns",
+			tr:        upNearCutoff(time.Nanosecond),
+			warn:      stopWarn,
+			failStops: 1,
+		},
+		{
+			name:      "boundary: SERVER up missing (restart stuck in Open before dump-failed)",
+			tr:        upMissing(),
+			warn:      stopWarn,
+			failStops: 1,
+		},
+		// Review #1940 r1: the same two predicates with no cutoff line at all
+		// (no CLIENT dump FAILED, no dump-failed ack and no CLIENT DONE: the
+		// client was cut off before any of them). Unbounded, both take every
+		// line: a restart's SERVER up still makes the node up at the stop, so
+		// no unread warning is given and the missing dump is
+		// harness-incomplete; without that line n0.0's exit still counts
+		// while the restart sits in pebble.Open, so the warning stands. The
+		// two traces differ in n0.1's one line.
+		{
+			name:      "unbounded: restart SERVER up with no cutoff line counts as up",
+			tr:        started(0).stopExit("n0.0").raw("n0.1", "spawn").say("n0.1", "SERVER up nosync false").bytes(),
+			classes:   []string{"ack-without-effect", "vacuous run", "harness-incomplete"},
+			failStops: 1,
+		},
+		{
+			name:      "unbounded: fail-stop with no cutoff line counts (restart still in Open)",
+			tr:        started(0).stopExit("n0.0").raw("n0.1", "spawn").say("n0.1", "SERVER open begin").bytes(),
+			classes:   []string{"ack-without-effect", "vacuous run"},
+			warn:      stopWarn,
+			failStops: 1,
+		},
+	})
+}
+
+// cutoffPos places a server event relative to dumpCutoff.
+type cutoffPos int
+
+const (
+	posNone   cutoffPos = iota // event does not occur
+	posBefore                  // strictly before dumpCutoff
+	posAt                      // at dumpCutoff's exact virtual ns
+	posAfter                   // strictly after dumpCutoff
+)
+
+var cutoffPosNames = [...]string{posNone: "none", posBefore: "before", posAt: "at", posAfter: "after"}
+
+// cutoffCase describes one two-incarnation trace around dumpCutoff.
+type cutoffCase struct {
+	exit0Kind incEnd    // how n0.0 ends (incFailStop, incTorn, or incKill)
+	exit0Pos  cutoffPos // when n0.0 exits relative to dumpCutoff
+	spawn1Pos cutoffPos // when n0.1 spawns; posNone = no restart
+	up1Pos    cutoffPos // when n0.1 prints SERVER up; posNone = never reaches SERVER up (dies or stays in Open)
+	end1      incEnd    // how n0.1 ends (incUp, incFailStop, or incTorn); unused when spawn1Pos == posNone
+	exit1Pos  cutoffPos // when n0.1 exits; posNone when spawn1Pos == posNone or end1 == incUp
+}
+
+// cutoffTrace builds a trace matching c with CLIENT dump FAILED as dumpCutoff.
+func cutoffTrace(c cutoffCase) []byte {
+	const errtext = `SERVER errtext eio="input/output error" enospc="no space left on device"`
+	tr := started(0)
+	emitExit := func(who string, k incEnd) {
+		switch k {
+		case incFailStop:
+			tr.stopExit(who)
+		case incTorn:
+			tr.tornExit(who)
+		case incKill:
+			tr.killed(who, "KILL")
+		}
+	}
+	prepAtExit := func(who string, k incEnd) {
+		switch k {
+		case incFailStop:
+			tr.stopLines(who)
+		case incTorn:
+			tr.tornLines(who)
+		}
+	}
+	finishAtExit := func(who string, k incEnd) {
+		switch k {
+		case incFailStop:
+			tr.after(0).raw(who, "exit 1")
+		case incTorn:
+			tr.after(0).raw(who, "exit 2")
+		case incKill:
+			tr.after(0).killed(who, "KILL")
+		}
+	}
+
+	// Events strictly before dumpCutoff.
+	if c.exit0Pos == posBefore {
+		emitExit("n0.0", c.exit0Kind)
+	} else if c.exit0Pos == posAt {
+		prepAtExit("n0.0", c.exit0Kind)
+	}
+	if c.spawn1Pos == posBefore {
+		tr.raw("n0.1", "spawn").say("n0.1", errtext)
+		if c.up1Pos == posBefore {
+			tr.say("n0.1", "SERVER up nosync false")
+		}
+		if c.exit1Pos == posBefore {
+			emitExit("n0.1", c.end1)
+		} else if c.exit1Pos == posAt {
+			prepAtExit("n0.1", c.end1)
+		}
+	}
+
+	// dumpCutoff: CLIENT dump FAILED, plus any events tied at that exact ns.
+	tr.say(cl, "CLIENT dump FAILED puts 3 acked 3")
+	if c.exit0Pos == posAt {
+		finishAtExit("n0.0", c.exit0Kind)
+	}
+	if c.spawn1Pos == posAt {
+		tr.after(0).raw("n0.1", "spawn")
+	}
+	if c.up1Pos == posAt {
+		tr.after(0).say("n0.1", "SERVER up nosync false")
+	}
+	if c.exit1Pos == posAt {
+		finishAtExit("n0.1", c.end1)
+	}
+
+	// Remaining dumpFailed lines (all strictly after dumpCutoff).
+	tr.ev(cl, "ack", "scope", "harness", "id", "dump-failed")
+	tr.ev(cl, "effect", "scope", "harness", "id", "dump-undecided")
+	tr.say(cl, "CLIENT DONE puts 3 acked 3 gets 0 flushes 0")
+	tr.raw(cl, "exit 0")
+
+	// Events strictly after dumpCutoff.
+	if c.exit0Pos == posAfter {
+		emitExit("n0.0", c.exit0Kind)
+	}
+	if c.spawn1Pos == posAfter {
+		tr.raw("n0.1", "spawn").say("n0.1", errtext)
+	}
+	if c.up1Pos == posAfter {
+		tr.say("n0.1", "SERVER up nosync false")
+	}
+	if c.exit1Pos == posAfter {
+		emitExit("n0.1", c.end1)
+	}
+	return tr.bytes()
+}
+
+// cutoffModel is the reference verdict for c: every fail-stop and torn exit
+// in the trace is counted/flagged, while the unread warning vs
+// harness-incomplete decision depends solely on the server's state at
+// dumpCutoff: exits strictly before it count, a restarted incarnation counts
+// as up once it prints SERVER up at or before it (the kit's tie, #1920: a
+// ready line at the cutoff's own instant is up), and nothing at or after it
+// does.
+func cutoffModel(c cutoffCase) endingWant {
+	var w endingWant
+	tally := func(k incEnd) {
+		switch k {
+		case incFailStop:
+			w.failStops++
+		case incTorn:
+			w.torn++
+		}
+	}
+	tally(c.exit0Kind)
+	if c.spawn1Pos != posNone {
+		tally(c.end1)
+	}
+	stateAtCutoff := incUp
+	if c.exit0Pos == posBefore {
+		stateAtCutoff = c.exit0Kind
+	}
+	if c.up1Pos == posBefore || c.up1Pos == posAt {
+		stateAtCutoff = incUp
+	}
+	if c.exit1Pos == posBefore {
+		stateAtCutoff = c.end1
+	}
+	switch stateAtCutoff {
+	case incTorn:
+		w.warn = tornWarn
+	case incFailStop:
+		w.warn = stopWarn
+	default:
+		w.incomplete = true
+	}
+	return w
+}
+
+// TestServerStateAtCutoffPermutations checks serverExits against cutoffModel
+// over every causal combination of {n0.0 exit kind: fail-stop/torn/kill} x
+// {n0.0 exit: before/at/after cutoff} x {n0.1 spawn: none/before/at/after
+// cutoff} x {n0.1 SERVER up: none/before/at/after cutoff} x {n0.1 ending:
+// up/fail-stop/torn} x {n0.1 exit: before/at/after}. Covers PROBE-A (n0.0
+// fail-stop before, n0.1 spawn after and fail-stop -> unread warning), PROBE-B
+// (n0.0 fail-stop before, n0.1 spawn+up after and stays up -> unread warning),
+// PROBE-C (n0.0 fail-stop before, n0.1 spawn before without SERVER up and
+// fail-stop after -> unread warning), PROBE-D (n0.0 fail-stop before, n0.1
+// spawn before, SERVER up after and stays up -> unread warning), and PROBE-E
+// (n0.0 fail-stop before, n0.1 SERVER up before, fail-stop after ->
+// harness-incomplete). A SERVER up at the cutoff's own ns is up, the kit's
+// tie (#1920); an exit at that ns stays strict.
+func TestServerStateAtCutoffPermutations(t *testing.T) {
+	runs := 0
+	for _, exit0Kind := range []incEnd{incFailStop, incTorn, incKill} {
+		for _, exit0Pos := range []cutoffPos{posBefore, posAt, posAfter} {
+			for _, spawn1Pos := range []cutoffPos{posNone, posBefore, posAt, posAfter} {
+				if spawn1Pos != posNone && spawn1Pos < exit0Pos {
+					continue
+				}
+				ends1 := []incEnd{incUp}
+				if spawn1Pos != posNone {
+					ends1 = []incEnd{incUp, incFailStop, incTorn}
+				}
+				for _, end1 := range ends1 {
+					exit1Positions := []cutoffPos{posNone}
+					if spawn1Pos != posNone && end1 != incUp {
+						exit1Positions = nil
+						for _, p := range []cutoffPos{posBefore, posAt, posAfter} {
+							if p >= spawn1Pos && (spawn1Pos == posBefore || p == posAfter) {
+								exit1Positions = append(exit1Positions, p)
+							}
+						}
+					}
+					for _, exit1Pos := range exit1Positions {
+						up1Positions := []cutoffPos{posNone}
+						if spawn1Pos != posNone && end1 != incTorn {
+							for _, u := range []cutoffPos{posBefore, posAt, posAfter} {
+								if u < spawn1Pos {
+									continue
+								}
+								if exit1Pos != posNone && u > exit1Pos {
+									continue
+								}
+								if exit1Pos == posAt && u == posAt {
+									continue
+								}
+								up1Positions = append(up1Positions, u)
+							}
+						}
+						for _, up1Pos := range up1Positions {
+							c := cutoffCase{
+								exit0Kind: exit0Kind,
+								exit0Pos:  exit0Pos,
+								spawn1Pos: spawn1Pos,
+								up1Pos:    up1Pos,
+								end1:      end1,
+								exit1Pos:  exit1Pos,
+							}
+							runs++
+							r := check(t, cutoffTrace(c))
+							want := cutoffModel(c)
+							d := endingMismatch(r, want, false)
+							if want.incomplete && !hasClass(r, "ack-without-effect") {
+								if d != "" {
+									d += "; "
+								}
+								d += "harness-incomplete without ack-without-effect"
+							}
+							if d != "" {
+								t.Errorf("exit0=%s@%s spawn1=%s up1=%s end1=%s@%s: %s\n  %s %v %v",
+									incEndNames[exit0Kind], cutoffPosNames[exit0Pos],
+									cutoffPosNames[spawn1Pos], cutoffPosNames[up1Pos],
+									incEndNames[end1], cutoffPosNames[exit1Pos],
+									d, r.Summary(), r.Violations, r.Warnings)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if runs != 141 {
+		t.Fatalf("ran %d permutations, want 141", runs)
+	}
+}
+
+// The kit's "store unreadable" line goes with the "dump-failed" violation it
+// follows: explained exactly when that one is, whatever the unbacked set.
+func TestHarnessAckExplainedStoreUnreadable(t *testing.T) {
+	fail := `ack-without-effect: "dump-failed" (scope "harness") acknowledged by n1.0@19s but no effect was ever recorded`
+	su := "store unreadable: n0.2 could not open its store at 7.001000000 (restart): open /data: x (no disk error injected on n0 before it)"
+	for _, stopped := range []bool{false, true} {
+		for _, unbacked := range []map[string]bool{nil, {"dump-failed": true, "restart-failed-eio": true}} {
+			if a, b := harnessAckExplained(fail, unbacked, stopped), harnessAckExplained(su, unbacked, stopped); a != stopped || b != a {
+				t.Errorf("stopped=%v unbacked=%v: dump-failed %v, store unreadable %v", stopped, unbacked, a, b)
+			}
+		}
+	}
+	if harnessAckExplained("store unreadable", nil, true) || harnessAckExplained("x store unreadable: y", nil, true) {
+		t.Error("a text that is not a store unreadable line is explained")
 	}
 }

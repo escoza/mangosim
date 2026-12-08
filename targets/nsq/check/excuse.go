@@ -133,8 +133,10 @@ func stuckWhy(trace []byte, servers int) string {
 // excuse moves the nsq-scope ack-without-effect violations that nsq's
 // documented caveat covers out of Violations into Excused, each with its
 // reason: first every loss that a power loss (caveats.lost), a metadata read
-// error (caveats.metaLost) or a data-file read error on the file that held
-// the message (caveats.readLost) covers, then up to putDrops of the rest,
+// error (caveats.metaLost), a data-file read error on the file that held
+// the message (caveats.readLost) or, last, a power loss while the message's
+// OK was on the wire (caveats.inFlightLost) covers, then up to putDrops of
+// the rest,
 // one per put drop nsqd logged (an input/output error, or a no space left on
 // device the host itself traced an ENOSPC for). A loss the earlier rules
 // already excused does not spend rule 5's budget: its own reason stands on
@@ -164,6 +166,9 @@ func (r *Report) excuse(trace []byte, servers int) {
 		}
 		if why == "" {
 			why = pl.readLost(m[1])
+		}
+		if why == "" {
+			why = pl.inFlightLost(m[1])
 		}
 		if why != "" {
 			r.Excused = append(r.Excused, v.Text()+" [excused: "+why+"]")
@@ -238,8 +243,9 @@ func (r *Report) excusePhantom(trace []byte, cfg Config) {
 
 // undecided moves the consume phase's own classes to Warnings when the client
 // gave up on the consume (DumpFailed) or the run stopped before it decided
-// (!Done): the "did not drain" harness-incomplete and the open harness acks
-// dump-failed and dump-undecided. Durability was then not observed, so the run
+// (!Done): the "did not drain" harness-incomplete, the open harness acks
+// dump-failed and dump-undecided, and the kit's "store unreadable" lines that
+// follow the dump-failed one (checker SPEC.md invariant 25). Durability was then not observed, so the run
 // is inconclusive, not a finding (nsq-fb seeds 1014, 1084, 1098: a message in
 // flight on a dead connection). A consume that decided "stuck" gets the same
 // treatment under its own prefix (consumeStuck). The ack-count mismatches stay
@@ -248,7 +254,7 @@ func (r *Report) undecided(prefix string) {
 	var kept []checker.Violation
 	for _, v := range r.Violations {
 		t := v.Text()
-		if strings.HasPrefix(t, notDrained) || (strings.HasPrefix(t, nsqLossPrefix) &&
+		if strings.HasPrefix(t, notDrained) || strings.HasPrefix(t, "store unreadable: ") || (strings.HasPrefix(t, nsqLossPrefix) &&
 			(strings.Contains(t, undecidedAck) || strings.Contains(t, failedAck))) {
 			r.Warnings = append(r.Warnings, prefix+t)
 			continue

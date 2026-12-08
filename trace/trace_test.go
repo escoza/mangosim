@@ -188,7 +188,7 @@ func TestHostWordsMatchTracefFormats(t *testing.T) {
 var (
 	hostWordsOracle = map[string]bool{
 		"BAD": true, "CLOCK": true, "CROSS-FILE": true, "DISK": true, "FS": true, "KILL": true, "LIVENESS": true, "PAUSE": true,
-		"SLOW": true, "SUPERVISOR": true, "accept": true, "branch": true, "close": true, "dial": true,
+		"SLOW": true, "SUPERVISOR": true, "accept": true, "branch": true, "close": true, "crash": true, "dial": true,
 		"disk": true, "disk:": true, "drop": true, "error": true, "exec": true, "exit": true, "faults": true,
 		"held": true, "isolate-leader": true, "isolate-leader:": true, "link": true, "listen": true,
 		"pctcp": true, "pipe": true, "plan": true, "quiescent:": true, "run": true, "spawn": true,

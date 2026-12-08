@@ -157,6 +157,23 @@ func tkFamilies() []tkFamily {
 		}},
 		{"partdrop", pd},
 		{"close", closes},
+		{"crashscope", []tkRun{ // crashscope_test.go's and crashscope_cells_test.go's Configs, seed 1
+			{"crash scope lose", crashscopeWasm, func(*testing.T) Config { return csCfg("lose", 1, CrashSeeded, nil, nil) }, nil},
+			{"crash scope refused", crashscopeWasm, func(*testing.T) Config {
+				return csCfg("armdir", 1, CrashSeeded, nil, func(c *Config) { c.Args = func(int) []string { return []string{"-mode", "armdir", "-dir", "/d/s"} } })
+			}, nil},
+			{"crash scope no crash", crashscopeWasm, func(*testing.T) Config { return csCfg("uniform", 1, CrashPlan, nil, nil) }, nil},
+			{"crash scope graft failed", crashscopeWasm, func(*testing.T) Config { return csCfg("gone", 1, CrashSeeded, nil, nil) }, nil},
+			{"crash scope kill", crashscopeWasm, func(*testing.T) Config {
+				return csCfg("again", 1, CrashSeeded, nil, func(c *Config) { c.Kills = []Kill{{Node: 0, At: time.Second, RestartAt: 2 * time.Second}} })
+			}, nil},
+			{"crash scope two nodes", crashscopeWasm, func(*testing.T) Config {
+				return csCfg("multi", 1, CrashSeeded, nil, func(c *Config) {
+					c.Nodes = 2
+					c.Args = func(i int) []string { return []string{"-mode", "multi", "-node", fmt.Sprint(i)} }
+				})
+			}, nil},
+		}},
 		{"netpower", []tkRun{
 			{"power silent", netrealismWasm, func(*testing.T) Config { // netpower_test.go
 				return npCfg(1, "rd", npNet(PowerLossSilent, 0), 100*time.Second, nil, npPower...)
@@ -279,6 +296,11 @@ func tkFamilies() []tkFamily {
 				c := loopCfg(1, DefaultNet(), "-mode", "unreach")
 				c.StrictUnsupported = true
 				return c
+			}, nil},
+		}},
+		{"probe", []tkRun{
+			{"probe write and off", probesrvWasm, func(*testing.T) Config {
+				return probeCfg(1, 300*time.Millisecond, &Arm{On: "READY", Off: "DONE", Net: probeNet(ClosePosixSim), ProbeProb: 1}, "-writes", "2", "-off", "100")
 			}, nil},
 		}},
 	}

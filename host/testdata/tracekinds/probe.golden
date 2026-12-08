@@ -1,0 +1,21 @@
+== probe write and off
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.020000000 n0.0  | READY
+0.020000000 sim   faults armed
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.054077493 net   conn=2 probe open to n0:9000 syn@55.077493ms
+0.054077493 net   conn=1 deliver 2B 683af69a to n0.0
+0.054137712 net   conn=1 FIN to n0.0
+0.055077493 net   conn=2 SYN arrived at n0:9000
+0.055077493 n0.0  accept conn=2 fd=6
+0.057014598 net   conn=2 probe discard 5B (further data discarded silently)
+0.120000000 sim   faults disarmed
+0.120000000 net   conn=2 probe close (window off)
+0.121000000 net   conn=2 FIN to n0.0
+0.300000000 sim   stop
+0.300000000 n0.0  exit 137
+0.300000000 n1.0  exit 137

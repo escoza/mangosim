@@ -68,8 +68,10 @@ if ! go vet ./...; then
 fi
 
 echo "== go test ./internal/codecheck/"
-# TestDeadcode (about 90 s) is left to CI's root suite and to the scheduled e2e run, whose test list has
-# its row: the unit gate runs lint serially before its units, so lint must stay fast.
+# TestDeadcode (about 90 s) is skipped here so lint stays fast: the unit gate (ugate.sh) runs lint
+# serially before its units. It still runs in the unit gate's internal/codecheck unit (`go test -short` over the
+# whole package) and in the e2e run (premerge.sh's full gate on origin/main: the root module's whole `go test
+# ./...`); e2e-tests.txt has no row for it, so neither of them skips it.
 if ! go test -count=1 -skip '^TestDeadcode$' ./internal/codecheck/; then
 	echo "FAIL codecheck: usually a struct field without a doc or line comment, or a darwin cross-vet finding; see the output above"
 	record_fail codecheck

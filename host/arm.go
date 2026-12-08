@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"go.escoza.com/mangosim/disk"
@@ -61,6 +62,10 @@ type Arm struct {
 	// draws). Ignored when Ops is set: a plan already holds the forced fault
 	// as an ordinary op fault, and removing it from a plan stays removed.
 	MinDisk, MinNet bool
+	// ProbeProb is the chance that a guest (non-prober) accept inside the
+	// window opens one silent-prober TCP connection to that listener (0 to 1;
+	// 0 = off, changes nothing by default). Refused without Arm.On (Config.check).
+	ProbeProb float64
 }
 
 // Op fault kinds (plan events with an Op index instead of a time window;
@@ -85,16 +90,22 @@ const (
 	// drop (latencyOp): no loss or reset is drawn for it.
 	FSYNDrop = "syn-drop" // the Op'th SYN after arming (dial) is dropped and retransmitted after RTO
 	FFINDrop = "fin-drop" // the Op'th FIN after arming (sendFIN) is dropped and retransmitted after RTO
+
+	// A silent prober is numbered in a stream of its own (armAccept, stream 5),
+	// counting guest (non-prober) accepts inside the window so it never shifts
+	// other op streams and removing a net-probe never shifts later net-probe ops.
+	FNetProbe = "net-probe" // after the Op'th guest accept inside the window, open a silent TCP connection to that listener
+
+	// A crash-point is numbered among the crash scope's candidates (the
+	// disk calls that change the model, crashscope.go), counted over the
+	// run, not after arming: the power loss crash_end applies to the image
+	// taken after candidate Op. Recorded where it took effect; honoured
+	// under Config.Crash == CrashPlan, matched by Op and node.
+	FCrashPoint = "crash-point"
 )
 
-// IsOpFault reports whether kind is an op fault kind.
-func IsOpFault(kind string) bool {
-	switch kind {
-	case FDiskEIO, FDiskENOSPC, FNetDrop, FNetReset, FNetLoss, FUDPLoss, FUDPReorder, FUDPDup, FSYNDrop, FFINDrop:
-		return true
-	}
-	return false
-}
+// IsOpFault reports whether kind is an op fault kind (an opKinds row).
+func IsOpFault(kind string) bool { return opRow(kind) != nil }
 
 // armState is the per-run state of Config.Arm.
 type armState struct {
@@ -105,6 +116,10 @@ type armState struct {
 	dgrams   int             // UDP datagrams sent since arming
 	syns     int             // SYNs sent since arming (dial)
 	fins     int             // FINs sent since arming (sendFIN)
+	accepts  int             // guest (non-prober) connections accepted inside the window (armAccept, stream 5)
+	probes   int             // silent probers opened in this run (probeRunCap)
+	probers  []*endpoint     // silent-prober client ends opened in this run, in open order; nil = none
+	probeRng *rand.Rand      // stream (Seed, netProbeStream): the prober coin; nil unless Arm.ProbeProb > 0
 	plan     map[armKey]bool // the op faults to inject (Arm.Ops)
 	opened   bool            // the window opened at least once; at is the first time
 	baseNet  NetConfig       // the Config's own net knobs, restored when the window closes
@@ -128,7 +143,7 @@ type armState struct {
 // armKey names one op fault: a segment can draw a drop and a reset at once,
 // so the kind is part of the key (a plan keyed by op alone loses one of them).
 type armKey struct {
-	stream int // 0 disk, 1 net (TCP data segments), 2 UDP, 3 SYN, 4 FIN (segArm)
+	stream int // 0 disk, 1 net (TCP data segments), 2 UDP, 3 SYN, 4 FIN, 5 accept (segArm; opKind.stream)
 	// op is the op index among the stream's eligible ops.
 	op int
 	// kind is the op fault kind (FDiskEIO, FNetDrop, ...).
@@ -144,21 +159,15 @@ func (s *Sim) armInit() error {
 		return fmt.Errorf("host: Config.Arm does not support a branch re-seed")
 	}
 	s.arm = &armState{minKind: splitmix(s.cfg.Seed ^ 0x6d696e666c74)} // "minflt"
+	if a.ProbeProb > 0 {
+		s.arm.probeRng = s.newRand(s.cfg.Seed, netProbeStream)
+	}
 	if a.Ops != nil {
 		s.arm.oldPlan = a.OpsVersion < ctlPlanVersion
 		s.arm.plan = map[armKey]bool{}
 		for _, e := range a.Ops {
-			switch e.Kind {
-			case FDiskEIO, FDiskENOSPC:
-				s.arm.plan[armKey{0, e.Op, e.Kind}] = true
-			case FNetDrop, FNetReset, FNetLoss:
-				s.arm.plan[armKey{1, e.Op, e.Kind}] = true
-			case FUDPLoss, FUDPReorder, FUDPDup:
-				s.arm.plan[armKey{2, e.Op, e.Kind}] = true
-			case FSYNDrop:
-				s.arm.plan[armKey{3, e.Op, FSYNDrop}] = true
-			case FFINDrop:
-				s.arm.plan[armKey{4, e.Op, FFINDrop}] = true
+			if r := opRow(e.Kind); r != nil && r.stream >= 0 {
+				s.arm.plan[armKey{r.stream, e.Op, e.Kind}] = true
 			}
 		}
 	}
@@ -205,6 +214,7 @@ func (s *Sim) armCheck(n *node, line []byte) {
 			d.Hook = nil
 		}
 		s.cfg.Net = st.baseNet
+		s.closeProbers()
 	}
 }
 

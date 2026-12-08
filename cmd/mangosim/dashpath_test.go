@@ -47,6 +47,13 @@ func pastedIn(t *testing.T, bin, dir, line string) (int, string) {
 func TestDashPathPrintedLines(t *testing.T) {
 	bin := goldenBuildMangosim(t)
 	wasmPath, wasm := buildRaft(t)
+	// mangosim test -out -r prints view hints for a violating and an
+	// inconclusive seed; a go shim stands in for go test below and copies a
+	// sweep's results where mangosim test directed it. The two seeds' fail/
+	// directories are what the real sweep wrote (evSweep, run from the package
+	// directory, so before the chdir): a stand-in written by hand drifted from
+	// the writer once (#1825's reader refused it, stop-the-line 2026-12-03).
+	real := []struct{ seed, scen string }{{"2", evSweep(t, "malformed", 2)}, {"7", evSweep(t, "dup", 7)}}
 	trace, _ := seedTrace(t, wasm, 2, 3, 6*time.Second)
 	dir := t.TempDir()
 	t.Chdir(dir) // -out -f, -from -x.trace and -out -r are relative to here
@@ -83,21 +90,20 @@ func TestDashPathPrintedLines(t *testing.T) {
 	}
 	hint, _, _ := strings.Cut(se[i+len(p):], "\n")
 
-	// mangosim test -out -r: a go shim stands in for go test and writes a
-	// sweep's results (a violating and an inconclusive seed, each with the raft
-	// trace for the view) where mangosim test directed it.
+	// The scenario directory the shim copies: shard.json is go test's summary
+	// (shard.Meta) as the shim would print it; fail/<seed>/ is the real sweep's
+	// own, trace.txt and faults.json alike, under the hint's seed.
 	sweep := t.TempDir()
-	for _, seed := range []string{"2", "7"} {
-		if err := os.MkdirAll(filepath.Join(sweep, "svc", "fail", seed), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(sweep, "svc", "fail", seed, "trace.txt"), raw, 0o644); err != nil {
+	svc := filepath.Join(sweep, "svc")
+	if err := os.MkdirAll(svc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range real {
+		if err := os.CopyFS(filepath.Join(svc, "fail", r.seed), os.DirFS(filepath.Join(r.scen, "fail", r.seed))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	os.WriteFile(filepath.Join(sweep, "svc", "shard.json"), []byte(`{"runs":10,"seed_from":1,"seed_to":10,"bad_seeds":[7],"inconclusive_seeds":[2],"wall_seconds":1}`), 0o644)
-	os.WriteFile(filepath.Join(sweep, "svc", "fail", "7", "faults.json"), []byte(`{"violations":["x"],"replay":"go test ./svc"}`), 0o644)
-	os.WriteFile(filepath.Join(sweep, "svc", "fail", "2", "faults.json"), []byte(`{"inconclusive":["y"],"replay":"go test ./svc"}`), 0o644)
+	os.WriteFile(filepath.Join(svc, "shard.json"), []byte(`{"runs":10,"seed_from":1,"seed_to":10,"bad_seeds":[7],"inconclusive_seeds":[2],"wall_seconds":1}`), 0o644)
 	shim := t.TempDir()
 	script := "#!/bin/sh\nmkdir -p \"$MANGOSIM_OUT\" && cp -r \"$DASHPATH_SWEEP\"/. \"$MANGOSIM_OUT/\"\n"
 	if err := os.WriteFile(filepath.Join(shim, "go"), []byte(script), 0o755); err != nil {

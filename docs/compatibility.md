@@ -23,7 +23,7 @@ Also true of every run: no `-race`, and a goroutine that spins without yielding 
 
 - **Linux amd64:** CI tests this.
 - **Linux arm64:** gives the same results. On 2026-11-27, 360 seeds of the kv and raft guests (300 and 60) gave the same per-seed trace hashes on an arm64 machine as on amd64, from byte-identical guest wasm. CI does not test arm64 yet.
-- **macOS:** release binaries are built for darwin, but nobody has tested them.
+- **macOS:** release binaries are built for darwin (amd64 and arm64). CI runs its `test` and `quickstart` jobs on macOS too (`macos-latest`), and both pass on the v0.2.1 release commit (2026-12-03): that is `go test -short` of every package but `host` and `cmd/mangosim`, then steps 1 and 2 of the [quickstart](quickstart.md) and the `mangosim exec` lines of [exec.md](exec.md).
 
 Go versions:
 
@@ -98,7 +98,7 @@ Each test ends in one of the result classes of [exec](exec.md#exit-codes). `mang
 | code | meaning |
 |---|---|
 | 0 | every test is `stable-pass` |
-| 1 | at least one test is `stable-fail`, `flaky`, `fault-fail`, `timeout` or `watchdog` |
+| 1 | at least one test is `stable-fail`, `flaky`, `fault-fail`, `timeout` or `watchdog`, a fault-fail test tagged `fault-surfaced` unless `MANGOSIM_FAULT_SURFACED_OK=1` excuses it |
 | 2 | the runner failed, a setting was refused, or a seed was `internal`. No `MANGOSIM_*_OK` excuses this |
 | 3 | no failure, but some seeds were `inconclusive` or `unsupported` |
 
@@ -106,7 +106,7 @@ When more than one row applies, 2 wins over 1 and 1 over 3. A `MANGOSIM_*_OK` se
 
 Exit 3 is not a pass. Under `go test -exec`, any non-zero code makes `go test` print `FAIL` for the package and exit 1, so read the `mangosim exec:` summary and the `report.md` header (`... exit 3`), not only the `FAIL`.
 
-The classes are counted per seed, not per test. A test with an `unsupported` seed and an `inconclusive` seed needs both `MANGOSIM_UNSUPPORTED_OK` and `MANGOSIM_INCONCLUSIVE_OK` to exit 0. `MANGOSIM_FLAKY_OK` excuses failing seeds beside passing ones, and never a `timeout`, `watchdog`, `inconclusive` or `unsupported` seed of the same test. At exit 3 the `NO VERDICT` line names no excused class, and one class for each test, the one to fix first: an `unsupported` call ahead of an `inconclusive` or skipped seed. A test with both an unexcused `unsupported` seed and an unexcused `inconclusive` seed counts as `1 unsupported`, so setting `MANGOSIM_UNSUPPORTED_OK` alone still exits 3, and the line then names the `inconclusive` one.
+The classes are counted per seed, not per test. A test with an `unsupported` seed and an `inconclusive` seed needs both `MANGOSIM_UNSUPPORTED_OK` and `MANGOSIM_INCONCLUSIVE_OK` to exit 0. `MANGOSIM_FLAKY_OK` excuses failing seeds beside passing ones, and never a `timeout`, `watchdog`, `inconclusive` or `unsupported` seed of the same test. At exit 3 the `NO VERDICT` line names no excused class, and one class for each test, the one to fix first: an `unsupported` call ahead of an `inconclusive` or skipped seed. A test with both an unexcused `unsupported` seed and an unexcused `inconclusive` seed counts as `1 unsupported`, so setting `MANGOSIM_UNSUPPORTED_OK` alone still exits 3, and the line then names the `inconclusive` one. `MANGOSIM_FAULT_SURFACED_OK` excuses the `fault-fail` seeds of a test tagged `fault-surfaced` ([exec](exec.md#faults)) and that test's roll-up; a `fail` or an untagged `fault-fail` seed clears the tag, and the test's other seeds keep their own classes.
 
 Script against the exit code. The text the command prints, `report.md`, `report.json` and the names of the files under the report directory are experimental. A published run report is one self-contained page: reading it needs no install; replaying from it needs the release it names. The nine result names in the table above are stable: `stable-pass`, `stable-fail`, `flaky`, `fault-fail`, `timeout`, `watchdog`, `inconclusive`, `unsupported`, `internal`.
 
@@ -129,7 +129,7 @@ The promise on a stable flag is its name and its value type, not its default or 
 | `mangosim test` | `-seeds`, `-j`, `-out`, `-cache`, `-run`, `-timeout`, `-v` | `-allow-udp` |
 | `mangosim exec` | none | none |
 | `mangosim env` | `-std`, `-dir` | `-compat`, `-modfile` |
-| `mangosim replay` | `-wasm`, `-cache`, `-strict-host` | `-from`, `-at`, `-branch`, `-out`, `-rate`, `-sched`, `-stop`, `-no-relax-check` |
+| `mangosim replay` | `-wasm`, `-cache`, `-strict-host` | `-from`, `-at`, `-branch`, `-keep-disk`, `-keep-disk-max-mb`, `-out`, `-rate`, `-sched`, `-stop`, `-no-relax-check` |
 | `mangosim view` | `-o` | none |
 | `mangosim build` | `-v`, `-o`, `-std`, `-tags` | `-fastpath`, `-overlay`, `-modfile`, `-compat` |
 | `mangosim version` | none | none |
@@ -165,11 +165,11 @@ The promise on a stable setting is its name and its value form, not its default.
 | `MANGOSIM_TIMEOUT` | a Go duration, the wall-clock limit per (test, seed) |
 | `MANGOSIM_OUT` | the report directory |
 | `MANGOSIM_REPLAY` | a trace file to replay |
-| `MANGOSIM_PLAN` | a fault plan file to re-run (the replay command printed for a fault failure uses it) |
-| `MANGOSIM_FAULTS` | a profile name: `none`, `disk`, `net`, `all` (the names are stable; their rates are not); `default`, `disk-linux` and `all-linux` are experimental |
-| `MANGOSIM_FLAKY_OK`, `MANGOSIM_INCONCLUSIVE_OK`, `MANGOSIM_UNSUPPORTED_OK` | `1` excuses that class from the exit code |
+| `MANGOSIM_PLAN` | a fault plan file to re-run (the replay command printed for a fault failure uses it); its reading by a `sim.Run` test, the run of a shrunk plan of a scenario, is experimental |
+| `MANGOSIM_FAULTS` | a profile name: `none`, `disk`, `net`, `all` (the names are stable; their rates are not); `default`, `disk-linux`, `all-linux` and `probe` are experimental |
+| `MANGOSIM_FLAKY_OK`, `MANGOSIM_INCONCLUSIVE_OK`, `MANGOSIM_UNSUPPORTED_OK`, `MANGOSIM_FAULT_SURFACED_OK` | `1` excuses that class from the exit code |
 
-Experimental: `MANGOSIM_FAULT_RATE`, `MANGOSIM_FAULTS_MIN`, `MANGOSIM_NETCLOSE`, `MANGOSIM_WATCHDOG`, `MANGOSIM_VIRTUAL_LIMIT`, `MANGOSIM_CLOCK_CHARGE`, `MANGOSIM_CLOCK_PHASE`, `MANGOSIM_READ_LAT`, `MANGOSIM_WRITE_LAT`, `MANGOSIM_OP_LAT`, `MANGOSIM_SPIN_YIELD`, `MANGOSIM_WHOLE`, `MANGOSIM_YIELD`, `MANGOSIM_CACHE`, `MANGOSIM_CACHE_MAX`, `MANGOSIM_FASTPATH`, `MANGOSIM_BUILD_VERBOSE`, `MANGOSIM_ALLOW_UDP`, `MANGOSIM_STRICT_HOST`, `MANGOSIM_SCHED`. The variables `mangosim env` exports for itself (`MANGOSIM_ENV_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS_FILE`, `MANGOSIM_ENV_GOMOD` and, with a shadow toolchain, `MANGOSIM_ENV_GOROOT`, `MANGOSIM_ENV_USER_GOROOT`, `MANGOSIM_ENV_USER_GOTOOLCHAIN`) are not settings. `TestEnvVars` and `TestEnvVarsDocumented` in `cmd/mangosim` tie the tiers to the code and the help, and `TestStableSettingsTable` ties the table and this list to the tiers, and `TestStableFaultProfiles` the `MANGOSIM_FAULTS` row to the profile table.
+Experimental: `MANGOSIM_FAULT_RATE`, `MANGOSIM_FAULTS_MIN`, `MANGOSIM_NETCLOSE`, `MANGOSIM_WATCHDOG`, `MANGOSIM_VIRTUAL_LIMIT`, `MANGOSIM_CLOCK_CHARGE`, `MANGOSIM_CLOCK_PHASE`, `MANGOSIM_CLOCK_EPOCH`, `MANGOSIM_READ_LAT`, `MANGOSIM_WRITE_LAT`, `MANGOSIM_OP_LAT`, `MANGOSIM_SPIN_YIELD`, `MANGOSIM_WHOLE`, `MANGOSIM_YIELD`, `MANGOSIM_CACHE`, `MANGOSIM_CACHE_MAX`, `MANGOSIM_FASTPATH`, `MANGOSIM_BUILD_VERBOSE`, `MANGOSIM_ALLOW_UDP`, `MANGOSIM_STRICT_HOST`, `MANGOSIM_SCHED`, `MANGOSIM_KEEP_DISK`, `MANGOSIM_KEEP_DISK_MAX_MB`, `MANGOSIM_TIMEOUT_PREEMPT`, `MANGOSIM_DEMO_BUG`. The variables `mangosim env` exports for itself (`MANGOSIM_ENV_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS_FILE`, `MANGOSIM_ENV_GOMOD` and, with a shadow toolchain, `MANGOSIM_ENV_GOROOT`, `MANGOSIM_ENV_USER_GOROOT`, `MANGOSIM_ENV_USER_GOTOOLCHAIN`) are not settings. `TestEnvVars` and `TestEnvVarsDocumented` in `cmd/mangosim` tie the tiers to the code and the help, and `TestStableSettingsTable` ties the table and this list to the tiers, and `TestStableFaultProfiles` the `MANGOSIM_FAULTS` row to the profile table.
 
 ## Stable Go API and file formats in 0.x
 
@@ -184,8 +184,9 @@ The installed command and the module in your `go.mod` must be the same release.
 | `sim` | `TB`, `Scenario`, `Check`, `Result`, `Line`, `Result.Lines`, `Result.DiskCrashes`, `Converge`, `AtMostOnce`, `Options`, `EnvOptions`, `CacheDir`, `Build`, `Failure`, `SeedError`, `Report`, `Sweep`, `Run`, `ReplayStatus` with its five constants and its methods `ExitCode` and `String` | `Scenario.AllowUDP`; `Report.FaultLine`, `Report.FaultWarning` and `Report.Warnings`; the raft sweep's option set: `RaftOptions` and its methods, `Defaults`, `Option`, `Table`, `Register`, `Args`, `RunID`, `HostConfig`, `Target`, `SeedSpec`, `Bounds` and `Bounds.Apply`, `BoundsFlags`, `DefaultSeedTimeout` |
 | `simnet` | `Net`, `Net.Listen`, `Net.Dial` | UDP: `Net.ListenPacket`, `PacketConn` and its methods |
 | `mangosim` | `Prefix`, `Event`, `Format` | none |
+| `mangosim/crashtest` | none | the whole package: `CrashRecover`, `TB`, `Crash` with its field `Crash.Dir` and its methods `Crash.Ack`, `Crash.Acked` and `Crash.Crashed` |
 
-The promise on a stable declaration is its name, its signature or type, its exported fields and methods, and a constant's value. A test pins each package's list (`TestAPISurface` in `internal/codecheck`).
+The promise on a stable declaration is its name, its signature or type, its exported fields and methods, and a constant's value. A test pins each package's list (`TestAPISurface` in `internal/codecheck`), and checks that each name in the Experimental column is declared in that package and marked `Experimental:`.
 
 Four stable `sim` declarations reach into packages that are not stable: `Scenario.Tune` is a `func(*host.Config)`, `Scenario.Kit` is a `*checker.KitConfig`, `Result` embeds `*host.Result`, and `Failure.Violations` is a `[]checker.Violation`. These four names and their types are stable; what you reach through them (the fields and methods of `host.Config`, `host.Result`, `checker.KitConfig` and `checker.Violation`) is experimental, except one field: `Result.Trace`, the run's trace text as a `[]byte`, is stable (`TestResultTraceStable` in `sim`). One more field reached through `host.Result` is stable: `Result.DiskCrashes`, its name, its type `int` and its meaning, one per `disk crash:` line in the trace (`TestResultDiskCrashesStable` in `sim` pins its name and type, and `TestResultDiskCrashes` in `host` pins the count). `Result.Lines` returns only what guests printed, so a check that reads the host's lines (a `disk crash:`, a fault) reads `r.Trace`. This list only shrinks.
 

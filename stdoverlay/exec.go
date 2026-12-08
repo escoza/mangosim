@@ -70,7 +70,9 @@ var Exec = Set{
 		{Rel: "os/pidfd_other.go", Pins: []Pin{pin("fad483ca74092ba62abc53c236e2b19f553e6dd3bbe5be11dd50c52d3f1fe751", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
 	},
 	Imports: []string{"mangosim.pipe", "mangosim.proc_spawn", "mangosim.proc_wait", "mangosim.proc_waitfd", "mangosim.proc_kill"},
-	Fix:     fixExec,
+	// proc_kill is also imported by the test guest host/testdata/callspin, built without this set.
+	Detect: []string{"mangosim.pipe", "mangosim.proc_spawn", "mangosim.proc_wait", "mangosim.proc_waitfd"},
+	Fix:    fixExec,
 }
 
 // fixExec adapts the exec set's go1.27 sources to the upstream file they
@@ -105,7 +107,7 @@ func sourceFor(s Set, f File, goroot string) ([]byte, error) {
 // generated files), which Key cannot hash: bump it in any change to that
 // code that can change what Write writes, or an old cache directory would be
 // reused for a different overlay.
-const KeyFormat = "stdoverlay/2"
+const KeyFormat = "stdoverlay/4"
 
 // Key is a short hex hash of what an overlay of sets written for the
 // toolchain e depends on: KeyFormat, the toolchain (GOROOT, GOVERSION) and

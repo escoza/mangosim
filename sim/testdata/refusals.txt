@@ -26,7 +26,7 @@ refusal 24 "parse: invalid value \"bogus\" for flag -fs: unknown filesystem prof
 refusal 25 "parse: invalid value \"bogus\" for flag -fsyncerr: unknown fsync error model \"bogus\" (want posix or linux; btrfs is an alias of linux)" <- ["-fsyncerr" "bogus"]
 refusal 26 "parse: invalid value \"bogus\" for flag -netclose: unknown close mode \"bogus\" (posix, linux)" <- ["-netclose" "bogus"]
 refusal 27 "parse: invalid value \"bogus\" for flag -netpower: unknown power-loss mode \"bogus\" (reset, silent)" <- ["-netpower" "bogus"]
-refusal 28 "parse: invalid value \"bogus\" for flag -tornprofile: unknown torn profile \"bogus\" (want posix, ordered or writeback)" <- ["-tornprofile" "bogus"]
+refusal 28 "parse: invalid value \"bogus\" for flag -tornprofile: unknown torn profile \"bogus\" (want posix, ordered, writeback or ordered512)" <- ["-tornprofile" "bogus"]
 refusal 29 "parse: invalid value \"x\" for flag -faultpick: disk pick \"x\": no = (want n<node>:<op>=ok|eio|enospc, e.g. n2:4123=ok)" <- ["-faultpick" "x"]
 refusal 30 "resolve: -keepalive needs -netpower silent" <- ["-keepalive" "-1s"]
 refusal 31 "resolve: -liveness-at and -liveness-bound must be >= 0" <- ["-liveness" "-liveness-at" "-1s"]

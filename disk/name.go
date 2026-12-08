@@ -285,7 +285,7 @@ func (fs *FS) Rename(odir *Inode, opath string, ndir *Inode, npath string) Errno
 	np.dirGrown = np.dirGrown || grow
 	j := jop{kind: opRename, dir: op.Ino, name: oname, dir2: np.Ino, name2: nname, ino: ino, replace: replace, liveReplace: liveReplace,
 		unsynced: !src.Dir && (len(src.dirty) > 0 || len(src.data) != len(src.dur)), srcPersist: src.persistSeq}
-	if replace && (fs.mode.TornProfile == TornOrdered || fs.prof().renameFlush) && !src.Dir {
+	if replace && (fs.mode.TornProfile.ordered() || fs.prof().renameFlush) && !src.Dir {
 		// ext4's auto_da_alloc starts writeback of the pages dirty at
 		// rename time (C52); later writes are not part of it.
 		j.carry, j.snap, j.snapPersist, j.snapTrunc = true, fs.flushed(src), src.persistSeq, src.truncSeq

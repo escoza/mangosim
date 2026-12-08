@@ -24,6 +24,8 @@ var streamParams = map[string]bool{
 	"nodeStreamStride": true,
 	"diskStreamBase":   true,
 	"childStreamTag":   true,
+	"crashImageTag":    true,
+	"crashImageBits":   true,
 	"maxStreamNodes":   true,
 	"maxStreamIncs":    true,
 	"StreamLayout":     true,
@@ -34,9 +36,10 @@ var streamParams = map[string]bool{
 // only these may appear as a stream argument; streams.go declaring any other
 // func fails TestStreamLiterals until it is added here and to that test.
 var streamFuncs = map[string]bool{
-	"nodeStream":  true,
-	"diskStream":  true,
-	"childStream": true,
+	"nodeStream":   true,
+	"diskStream":   true,
+	"childStream":  true,
+	"crashImageAt": true,
 }
 
 // registryConsts parses streams.go and evaluates every constant it declares
@@ -110,6 +113,7 @@ func streamSpanErrors(consts map[string]uint64) []string {
 		span{"node streams", consts["nodeStreamBase"], consts["nodeStreamBase"] + nodes*consts["nodeStreamStride"]},
 		span{"disk streams", consts["diskStreamBase"], consts["diskStreamBase"] + nodes},
 		span{"child streams", consts["childStreamTag"], 2 * consts["childStreamTag"]},
+		span{"crash image streams", consts["crashImageTag"], consts["crashImageTag"] + 1<<consts["crashImageBits"]},
 	)
 	slices.SortFunc(spans, func(a, b span) int { return strings.Compare(a.who, b.who) })
 	for i, a := range spans {
@@ -146,10 +150,15 @@ func TestStreamsGolden(t *testing.T) {
 		"udpLossStream":     17,
 		"udpReorderStream":  18,
 		"udpDupStream":      19,
+		"crashPickStream":   20,
+		"crashImageStream":  21,
+		"netProbeStream":    22,
 		"nodeStreamBase":    1000,
 		"nodeStreamStride":  100,
 		"diskStreamBase":    3000,
 		"childStreamTag":    1 << 48,
+		"crashImageTag":     21 << 40,
+		"crashImageBits":    40,
 		"maxStreamNodes":    20,
 		"maxStreamIncs":     100,
 		"StreamLayout":      3,
@@ -174,6 +183,7 @@ func TestStreamsGolden(t *testing.T) {
 		{"nodeStream(2,3)", nodeStream(2, 3), 1203},
 		{"diskStream(2)", diskStream(2), 3002},
 		{"childStream(2,3,4)", childStream(2, 3, 4), 1<<48 | 2<<32 | 3<<20 | 4},
+		{"crashImageAt(7)", crashImageAt(7), 21<<40 | 7},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s = %d, want %d", c.name, c.got, c.want)
@@ -221,6 +231,9 @@ func TestStreamsDisjoint(t *testing.T) {
 				add(childStream(id, inc, pid), fmt.Sprintf("child %d.%d.%d", id, inc, pid))
 			}
 		}
+	}
+	for _, k := range []uint64{1, 2, 1000, 1<<crashImageBits - 1} {
+		add(crashImageAt(k), fmt.Sprintf("crash image %d", k))
 	}
 	// The supported range ends exactly where node streams reach disk 0's.
 	if nodeStream(int(nodes), 0) != diskStream(0) {
@@ -417,7 +430,7 @@ func TestStreamChecksCatchMutations(t *testing.T) {
 			{"fooSeed inside node range", "const fooSeed = 1005\n", true},
 			{"fooSeed inside disk range", "const fooSeed = 3001\n", true},
 			{"fooSeed collides with udpDupStream", "const fooSeed = 19\n", true},
-			{"fooSeed free", "const fooSeed = 20\n", false},
+			{"fooSeed free", "const fooSeed = 23\n", false},
 		} {
 			consts, err := parseRegistry(string(src) + c.add)
 			if err != nil {

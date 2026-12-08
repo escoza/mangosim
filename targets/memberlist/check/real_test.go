@@ -62,19 +62,22 @@ func TestRealMissedLeave(t *testing.T) {
 // carry the leave is past every peer's GossipToTheDeadTime (30 s after the
 // leave), and n0.1's synchronous probe loop is blocked several seconds per
 // failing probe (awareness backs its interval off towards 8 s), so its
-// suspicion of node4 is armed 9.04 s after the heal and fires at
-// 46.850507839 s = 33.042 s after the heal: past the old n x probe + max
+// suspicion of node4 is armed after the heal and fires at
+// 46.850507839 s = 35.099 s after the heal (partition [3 4] ends at
+// 11.751932206 s; the clock step at 10.850507839 s is instantaneous,
+// host/faults.go:128-150): past the old n x probe + max
 // suspicion model (33 s, a false convergence violation) but inside the
 // blocked-slot bound. memberlist converged exactly per its own timers.
 func TestRealMissedLeaveBlockedProbe(t *testing.T) {
 	tr := load(t, "missedleave-seed101462-faults4.txt.gz")
 	r := Check(tr, Config{Servers: 5})
 	wantClean(t, r)
-	// (5-1-1) x 1 s + 1 x max(8x1 s, 500 ms) + 24 s suspicion + 2 s + 1 s.
-	if r.Stats.Settle != 38*time.Second || r.Stats.After != 51808488319*time.Nanosecond {
+	// (5-1-1) x 1 s + 1 x max(8x1 s, 500 ms) + 24 s suspicion + 2 s + 1 s = 38 s;
+	// LastHeal = 11.751932206 s (partition [3 4] end; clock step at 10.85 s heals at once).
+	if r.Stats.Settle != 38*time.Second || r.Stats.After != 49751932206*time.Nanosecond {
 		t.Fatalf("stats: %s", r.Summary())
 	}
-	// The last 5-member line is 33.042 s after the heal: still past the old
+	// The last 5-member line is 35.099 s after the heal: still past the old
 	// 33 s bound (so this trace was a violation before the blocked-slot
 	// term), inside the new one.
 	last := 46850507839*time.Nanosecond - r.Stats.LastHeal
@@ -100,11 +103,11 @@ func TestRealMissedLeaveBoundary(t *testing.T) {
 		at  string
 		bad bool
 	}{
-		{"51.808488318", false}, // 1 ns before After: not judged
-		{"51.808488319", true},  // exactly After (heal + 38 s): judged
+		{"49.751932205", false}, // 1 ns before After: not judged
+		{"49.751932206", true},  // exactly After (heal + 38 s): judged
 	} {
 		line := []byte(tc.at + " n0.1  | MEMBERS node0,node1,node2\n")
-		r := Check(bytes.Replace(tr, []byte("51.850507839 n0.1  | MEMBERS node0,node1,node2,node3\n"), line, 1), Config{Servers: 5})
+		r := Check(bytes.Replace(tr, []byte("49.850507839 n0.1  | MEMBERS node0,node1,node2,node3\n"), line, 1), Config{Servers: 5})
 		if tc.bad {
 			wantClass(t, r, "convergence")
 		} else {

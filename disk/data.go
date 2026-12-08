@@ -320,6 +320,13 @@ func (fs *FS) truncate(in *Inode, size int64) {
 	// The truncate's own size rides the journal, so the timer's landing
 	// persists the whole file as for a plain early timer, a sim choice.
 	in.wbMap, in.wbSnap = false, nil
+	if size != old || size == 0 {
+		// The image's size log (FS.ext4Image): a fsync since the last
+		// truncate committed every one logged, so they become the base
+		// before this one is logged. No draws.
+		in.foldLog(fs.syncs)
+		in.logMark, in.logTo = fs.syncs+1, size
+	}
 	if size == 0 {
 		in.truncSeq++
 	}
@@ -328,7 +335,17 @@ func (fs *FS) truncate(in *Inode, size int64) {
 		in.trimHoles(size)
 		in.data = in.data[:size:size]
 		fs.markDirty(in, size, old)
+		if size < in.baseLen() && (in.cutLow == 0 || size < in.cutLow) {
+			in.cutLow = size
+		}
+		if in.growTo = min(in.growTo, size); in.growTo <= in.growFrom {
+			in.growFrom, in.growTo = 0, 0 // the shrink cut the zero extension away
+		}
 	case size > old:
+		if in.growTo == 0 {
+			in.growFrom = old
+		}
+		in.growTo = size
 		in.addHole(old, size)
 		nd := make([]byte, size)
 		copy(nd, in.data)

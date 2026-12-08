@@ -1,24 +1,26 @@
 <!-- doccheck: start=module -->
 # Shrinking a failing seed
 
-By the end of this chapter you will know whether the failing seed you hold can be shrunk today, and how to get a smaller fault plan from it: a `faults.json` file with only the faults the failure needs, which you can run again. Shrinking works for the raft target and for `mangosim exec` runs that had faults injected and failed. It does not work for a `mangosim test` (`sim.Run`) trace. Shrinking is marked experimental in the reference.
+By the end of this chapter you will know whether the failing seed you hold can be shrunk today, and how to get a smaller fault plan from it: a `faults.json` file with only the faults the failure needs, which you can run again. Shrinking works for the raft target, for `mangosim exec` runs that had faults injected and failed, and for a failing `mangosim test` (`sim.Run`) seed with `mangosim shrink -sim`. Shrinking is marked experimental in the reference.
 
 The outputs below are copied from recorded runs, with the checkout shown as `/home/you/mangosim` and a scratch module as `/home/you/shrinkdemo`.
 
-## A `mangosim test` trace is refused
+## A `mangosim test` trace takes `-sim`, not `-exec`
 
-Seed 2 of the buggy payment service from [reading the results](04-reading-results.md) is a `sim:` trace. Shrinking it fails at once:
+A failing seed of a `mangosim test` run prints a `shrink:` line under its replay line: `mangosim shrink -sim <trace.txt>`. It reruns the test with smaller fault plans (`MANGOSIM_PLAN`) and keeps the faults the failure needs; `-o` names the plan file, `-class`, `-budget` and `-merge` work as for `-exec`, and the summary ends with a replay line for the shrunk plan. A trace with no test command (a `sim.Sweep` run) is refused with exit 2. Faults a test lists itself (a `Tune` list) are counted as not shrunk.
+
+Giving the same trace to `-exec` is refused:
 
 <!-- doccheck: not run: needs the trace that the quickstart sweep writes; output copied from a recorded run -->
 ```sh
-mangosim shrink -exec mangosim-out/httpretry-buggy/fail/2/trace.txt
+mangosim shrink -exec mangosim-out/httpretry-buggy/fail/6/trace.txt
 ```
 
 ```text
-mangosim shrink: mangosim-out/httpretry-buggy/fail/2/trace.txt is not a mangosim exec trace (target "sim:httpretry-buggy"); mangosim shrink without -exec shrinks raft runs
+mangosim shrink: mangosim-out/httpretry-buggy/fail/6/trace.txt is not a mangosim exec trace (target "sim:httpretry-buggy"); mangosim shrink without -exec shrinks raft runs, and mangosim shrink -sim shrinks sim.Run traces
 ```
 
-Exit code 2. Naming the target instead does not help: `mangosim shrink -target httpretry` exits 2 with `unknown target "httpretry"` and lists the targets it knows. There is no shrinker for a `sim.Run` scenario today.
+Exit code 2. Naming the target instead does not help: `mangosim shrink -target httpretry` exits 2 with `unknown target "httpretry"` and lists the targets it knows. Use `mangosim shrink -sim` for a `sim.Run` trace.
 
 ## Shrink an exec run that failed under faults
 
@@ -86,8 +88,8 @@ mangosim shrink -exec mangosim-out/exec/example.com/shrinkdemo/store/TestKeepsDa
 ```
 
 ```text
-mangosim shrink: exec:TestKeepsData: 2 -> 2 faults in 4 runs, keeps "fail (data_test.go:26, testing.go:1619)" (trace 0d528f2ab1d6)
-mangosim shrink: replay: cd /home/you/shrinkdemo/store && MANGOSIM_PLAN=/home/you/shrinkdemo/shrunk.json MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s mangosim exec /home/you/shrinkdemo/mangosim-out/exec/example.com/shrinkdemo/store/test-abf57d0dbcc9.wasm -test.paniconexit0 -test.timeout=10m0s -test.count=1 -test.v=true '-test.run=^TestKeepsData$'
+mangosim shrink: exec:TestKeepsData: 2 -> 2 faults in 4 runs, keeps "fail (data_test.go:26, testing.go:1619)" (trace 5738cf086b1e)
+mangosim shrink: replay: cd /home/you/shrinkdemo/store && MANGOSIM_PLAN=/home/you/shrinkdemo/shrunk.json MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=/usr/local/go/lib/time/zoneinfo.zip mangosim exec /home/you/shrinkdemo/mangosim-out/exec/example.com/shrinkdemo/store/test-abf57d0dbcc9.wasm -test.paniconexit0 -test.timeout=10m0s -test.count=1 -test.v=true '-test.run=^TestKeepsData$'
 ```
 
 Exit code 0. Both faults stayed: with either one alone the test failed as `fail (data_test.go:26)`, not the exact failure it started from.

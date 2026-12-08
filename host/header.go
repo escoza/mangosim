@@ -105,19 +105,31 @@ type Header struct {
 }
 
 // ForkInfo says where a forked trace came from: the run of seed Base up to
-// virtual time At (the branch point), then re-seeded with Seed. The same
-// triple gives the same trace.
+// the branch point (the first scheduler point at or after At with no node
+// in a host wait), then re-seeded with Seed. The same triple Base, At, Seed
+// gives the same trace.
 type ForkInfo struct {
 	Base uint64 `json:"base"` // seed of the run the fork branched from
-	At   string `json:"at"`   // time.Duration.String(), e.g. "2s"
-	Seed uint64 `json:"seed"` // the fork's re-seed from At on
+	At   string `json:"at"`   // the branch point asked for (-branch D), time.Duration.String(), e.g. "2s"; the fork's identity key
+	Seed uint64 `json:"seed"` // the fork's re-seed from the branch point on
+	// Point is the scheduler point the fork was taken at,
+	// time.Duration.String() (e.g. "2.0003s"): At's first such point, or a
+	// later one when a host wait (an fsync, a spin wait) moved the branch
+	// point there. Every fork written since the move (NewForkHeader) records
+	// it; absent in a fork written before, whose point was At's first
+	// scheduler point. Informational: (Base, At, Seed) is the identity.
+	Point string `json:"point,omitempty"`
 }
 
 func (f *ForkInfo) String() string {
 	if f == nil {
 		return "none"
 	}
-	return fmt.Sprintf("base %d at %s seed %d", f.Base, f.At, f.Seed)
+	s := fmt.Sprintf("base %d at %s seed %d", f.Base, f.At, f.Seed)
+	if f.Point != "" && f.Point != f.At {
+		s += " (point " + f.Point + ")"
+	}
+	return s
 }
 
 // Equal reports whether f and g describe the same fork (both nil counts).
@@ -128,10 +140,12 @@ func (f *ForkInfo) Equal(g *ForkInfo) bool {
 	return *f == *g
 }
 
-// NewForkHeader is NewHeader for a fork: seed is the fork's branch seed.
-func NewForkHeader(wasm []byte, base uint64, at time.Duration, seed uint64, args []string, m disk.Model) Header {
+// NewForkHeader is NewHeader for a fork: seed is the fork's branch seed, at
+// the branch point asked for (-branch D) and point the scheduler point the
+// fork was taken at (Snapshot.At; ForkInfo.Point).
+func NewForkHeader(wasm []byte, base uint64, at, point time.Duration, seed uint64, args []string, m disk.Model) Header {
 	h := NewHeader(wasm, seed, args, m)
-	h.Fork = &ForkInfo{Base: base, At: at.String(), Seed: seed}
+	h.Fork = &ForkInfo{Base: base, At: at.String(), Seed: seed, Point: point.String()}
 	return h
 }
 

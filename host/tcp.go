@@ -62,9 +62,9 @@ func (s *Sim) cutAt(a, b int, t int64) (int64, bool) {
 // latency is latencyOp for a control segment, what "SYN" (a dial) or "FIN"
 // (a sendFIN): numbered in an arm stream of its own (armCtl), so the drop
 // the profile draws on it is a recorded op fault, as a data segment's is.
-// Its second result says a partition held the send to the heal (see
-// latencyOp).
-func (s *Sim) latency(from, to int, what string) (int64, bool) {
+// Its second result says a partition held the send to the heal and its
+// third that the segment was dropped (see latencyOp).
+func (s *Sim) latency(from, to int, what string) (int64, bool, bool) {
 	return s.latencyOp(from, to, what, s.armCtl(what))
 }
 
@@ -72,8 +72,11 @@ func (s *Sim) latency(from, to int, what string) (int64, bool) {
 // -1 for none). Its second result says a partition cut the path at send: the
 // arrival is then fixed to the heal plus the latency (a hold), which the
 // caller stamps on the sending endpoint (noteCut; sendFIN ignores it: a FIN
-// carries no progress).
-func (s *Sim) latencyOp(from, to int, what string, op int) (int64, bool) {
+// carries no progress). Its third says the segment was dropped (DropProb or
+// an arm fault): the arrival is then the retransmit's, one RTO later, and
+// the caller marks the event dropped for the sender's power loss
+// (dropPendingRetransmits).
+func (s *Sim) latencyOp(from, to int, what string, op int) (at int64, held, dropped bool) {
 	c := s.cfg.Net
 	lat := int64(c.MinLat)
 	if c.MaxLat > c.MinLat {
@@ -88,17 +91,18 @@ func (s *Sim) latencyOp(from, to int, what string, op int) (int64, bool) {
 		lat += int64(c.SlowLat)
 	}
 	stream, kind := segArm(what)
-	if s.armDecide(stream, op, kind, c.DropProb > 0 && s.netDropRng.Float64() < c.DropProb, from) {
+	dropped = s.armDecide(stream, op, kind, c.DropProb > 0 && s.netDropRng.Float64() < c.DropProb, from)
+	if dropped {
 		s.tracef("net", trace.FmtDropRetransmit, what, from, to, c.RTO)
 		lat += int64(c.RTO)
 	}
-	t := s.now + lat
+	at = s.now + lat
 	if heal, ok := s.cut(from, to, s.now); ok {
 		s.tracef("net", trace.FmtHeldByPartition, what, from, to, time.Duration(heal))
-		t = heal + lat
-		return t, true
+		at = heal + lat
+		return at, true, dropped
 	}
-	return t, false
+	return at, false, dropped
 }
 
 // maxHeld bounds how often heldAtArrival re-queues one segment: each
@@ -208,28 +212,33 @@ func (s *Sim) dial(n *node, addr string) (int32, uint32) {
 	srv := &endpoint{owner: s.nodes[target], conn: cid, listening: l, lport: tport}
 	c.peer, srv.peer = srv, c
 	fd := n.alloc(&fdEntry{ep: c})
-	at, held := s.latency(n.id, target, "SYN")
+	at, held, dropped := s.latency(n.id, target, "SYN")
 	c.lastAt = at
 	if held {
 		c.noteCut(at)
 	}
 	s.tracef(n.name, trace.FmtDialConn, guestStr(addr), cid, fd, time.Duration(at))
-	s.push(at, &event{kind: evSYN, a: c, b: srv, l: l, addr: addr, cid: cid})
+	s.push(at, &event{kind: evSYN, a: c, b: srv, l: l, addr: addr, cid: cid, dropped: dropped})
 	return fd, 0
 }
 
 func (s *Sim) synArrive(e *event) {
 	l, c, srv, cid := e.l, e.a, e.b, e.cid
-	if cur := s.lis[e.addr]; cur != nil {
-		l = cur // a restarted node may have re-listened
-		srv.owner, srv.listening = l.owner, l
-	}
-	if s.synLost(e) {
-		return
+	if !c.prober {
+		if cur := s.lis[e.addr]; cur != nil {
+			l = cur // a restarted node may have re-listened
+			srv.owner, srv.listening = l.owner, l
+		}
+		if s.synLost(e) {
+			return
+		}
 	}
 	// No aborted client here: only a resend (partDrop, under !synWait)
 	// aborts a socket, so c cannot be aborted before this line.
 	c.synWait = false
+	if c.prober && c.closed {
+		return
+	}
 	if l == nil || l.dead || l.owner.state == stDead {
 		s.tracef("net", trace.FmtConnRefusedAtArrival, cid)
 		s.deliverRST(c)
@@ -261,7 +270,7 @@ func (s *Sim) send(ep *endpoint, data []byte) {
 		s.push(s.now+int64(s.cfg.Net.RTO), &event{kind: evReset, a: ep, b: p})
 		return
 	}
-	at, held := s.latencyOp(ep.owner.id, p.owner.id, "seg", op)
+	at, held, dropped := s.latencyOp(ep.owner.id, p.owner.id, "seg", op)
 	if at < ep.lastAt {
 		at = ep.lastAt // TCP is FIFO per direction
 	}
@@ -278,7 +287,7 @@ func (s *Sim) send(ep *endpoint, data []byte) {
 		s.push(at, &event{kind: evReset, a: ep, b: p})
 		return
 	}
-	s.push(at, &event{kind: evDeliver, a: ep, b: p, buf: buf, h: h})
+	s.push(at, &event{kind: evDeliver, a: ep, b: p, buf: buf, h: h, dropped: dropped})
 }
 
 func (s *Sim) sendFIN(ep *endpoint) {
@@ -289,12 +298,12 @@ func (s *Sim) sendFIN(ep *endpoint) {
 	p := ep.peer
 	// A FIN carries no progress: a hold on it is not stamped (noteCut),
 	// it would only lengthen the clear time.
-	at, _ := s.latency(ep.owner.id, p.owner.id, "FIN")
+	at, _, dropped := s.latency(ep.owner.id, p.owner.id, "FIN")
 	if at < ep.lastAt {
 		at = ep.lastAt
 	}
 	ep.lastAt = at
-	s.push(at, &event{kind: evFIN, a: ep, b: p})
+	s.push(at, &event{kind: evFIN, a: ep, b: p, dropped: dropped})
 }
 
 func (s *Sim) sendRST(ep *endpoint) {
@@ -493,6 +502,9 @@ func (s *Sim) deliverRST(p *endpoint) {
 	// error is EPIPE, not ECONNRESET (claim C9), and reads still end in EOF.
 	p.rstPipe = s.cfg.Net.Close == CloseLinux && p.eof
 	s.tracef("net", trace.FmtConnRSTTo, p.conn, p.owner.name)
+	if p.prober {
+		s.probeReset(p)
+	}
 }
 
 func (s *Sim) closeListener(l *listener) {

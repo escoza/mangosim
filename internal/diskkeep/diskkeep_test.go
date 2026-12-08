@@ -851,3 +851,21 @@ func TestOutputDirRules(t *testing.T) {
 		}
 	})
 }
+
+// TestRequestOriginDir pins the two accessors a caller's messages use: the
+// setting's name as typed and the absolute directory, and "" for a nil
+// request.
+func TestRequestOriginDir(t *testing.T) {
+	var nilReq *Request
+	if nilReq.Origin() != "" || nilReq.Dir() != "" {
+		t.Errorf("nil request: Origin=%q Dir=%q, want both empty", nilReq.Origin(), nilReq.Dir())
+	}
+	r, err := Parse("rel/tree", "", "MANGOSIM_KEEP_DISK")
+	if err != nil {
+		t.Fatal(err)
+	}
+	abs, _ := filepath.Abs("rel/tree")
+	if r.Origin() != "MANGOSIM_KEEP_DISK" || r.Dir() != abs {
+		t.Errorf("Origin=%q Dir=%q, want MANGOSIM_KEEP_DISK and %q", r.Origin(), r.Dir(), abs)
+	}
+}

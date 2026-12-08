@@ -384,10 +384,11 @@ var Modules = []Module{
 	logrus("v1.9.2", "mailgun/groupcache"),
 	logrus("v1.9.3", "cadence-workflow/cadence", "knative/serving", "cometbft/cometbft"),
 
-	// goleveldb file storage: the two releases census repos pin have
+	// goleveldb file storage: the three releases census repos pin have
 	// byte-identical file_storage_unix.go.
 	goleveldb("v1.0.0", "lovoo/goka"),
 	goleveldb("v1.0.1-0.20210819022825-2ae1ddf74ef7", "cometbft/cometbft"),
+	goleveldb("v1.0.1-0.20190318030020-c3a204f8e965", "seaweedfs/seaweedfs"),
 
 	// Terminal libraries (X8 blocker 3).
 	// golang.org/x/term and mattn/go-isatty need no entry: their fallback

@@ -114,7 +114,10 @@ target() {
     # rosedb and its wal never fsync a directory, so posix-strict loses every acked put of a new segment (adapters/rosedb/README.md).
     rosedb)    DEF_ROOT=$sweep_base/sweep-rosedb; DEF_SLOTS=1; DEF_CHUNK=2000; PKG=./adapters/rosedb; WASMNAME=rosedb.wasm
                MAX_GB_DEF=20
-               GUEST_ARGS=(-servers 1 -faults 4 -mix kill=3,power=3,slowdisk=1,clock=1 -eio 0.0002 -torn -tornprofile ordered -fs ext4) ;;
+               # A registry target (targets/raft Families: `mangosim sweep -target rosedb`, the raft runner under its own
+               # name), so -target leads the args: default_target_name and check_target_args refuse an ARGS that drops or
+               # changes it (without it the sweep names and judges the run as the default raft target).
+               GUEST_ARGS=(-target rosedb -servers 1 -faults 4 -mix kill=3,power=3,slowdisk=1,clock=1 -eio 0.0002 -torn -tornprofile ordered -fs ext4) ;;
     # badger: built through adapters/badger/build.sh (sweep_build): `mangosim build` applies the ristretto/v2 compat entry
     # (mmap), which a plain go build does not (ENOSYS at open). -fs ext4: the real-Linux crash profile (posix is stricter
     # than ext4 and xfs for un-dir-fsynced entries; 18/50 posix seeds died on that alone, see adapters/badger/README.md).
@@ -123,7 +126,10 @@ target() {
                # -restart-on-exit -restart-max 3: as bbolt above (the same unread-fail-stop class, acked
                # restart-failed-open): the failed start is retried, so the store is read back and judged; the kit
                # keeps the restart-failed warning either way, as the bbolt comment says.
-               GUEST_ARGS=(-servers 1 -faults 4 -mix kill=3,power=3,slowdisk=1,clock=1 -eio 0.0002 -torn -tornprofile ordered -fs ext4 -restart-on-exit -restart-max 3) ;;
+               # A registry target (targets/raft Families: `mangosim sweep -target badger`, the raft runner under its own
+               # name), so -target leads the args: default_target_name and check_target_args refuse an ARGS that drops or
+               # changes it (without it the sweep names and judges the run as the default raft target).
+               GUEST_ARGS=(-target badger -servers 1 -faults 4 -mix kill=3,power=3,slowdisk=1,clock=1 -eio 0.0002 -torn -tornprofile ordered -fs ext4 -restart-on-exit -restart-max 3) ;;
     # nsq: adapters/nsq (nsqd v1.3.0, mem-queue-size 0 so every accepted PUB is on the diskqueue, sync-every 1; one server and a
     # never-faulted client). The registry target targets/nsq (`mangosim sweep -target nsq`) judges each seed with the nsq checker
     # (targets/nsq/check). Built by adapters/nsq/build.sh (`mangosim build`). -fs ext4: the real-Linux crash
@@ -168,7 +174,7 @@ target() {
 }
 
 # default_target_name: the target name TARGET's own default guest args carry as `-target <name>` or
-# `-target=<name>` (pebble: the registry target swept as `mangosim sweep -target pebble`), or nothing when they
+# `-target=<name>` (pebble, badger and rosedb: the registry targets swept as `mangosim sweep -target <name>`), or nothing when they
 # carry no -target (raft and the rest: a guest run without -target is judged and named by the default raft
 # target, whatever TARGET the root runs). check_target_args and the drivers' written-directory checks both
 # read the table through this, so they cannot drift. Needs TARGET set; the table is re-read in a subshell, so
@@ -187,7 +193,7 @@ default_target_name() {
 }
 
 # check_target_args ARGS...: refuse (exit 2) when the effective guest args drop or change a -target flag the
-# target's own default args carry (pebble: GUEST_ARGS starts `-target pebble`). ARGS (sweep12h.sh,
+# target's own default args carry (pebble, badger, rosedb: GUEST_ARGS starts `-target <name>`). ARGS (sweep12h.sh,
 # sweep_preflight.sh) replaces the default guest args wholesale, so an ARGS without the flag runs the guest
 # under `mangosim sweep`'s default raft checker: every record says target raft with ops=0 and the run is vacuous,
 # with no error (a real 1000-seed TARGET=pebble run on 9e5dc88e did exactly that). Fail closed, never add the
@@ -682,8 +688,16 @@ def mangosim_bad(rec):
 # an empty set would bucket every registry-target record's classes under CHECKER's names as if the raft
 # family had written them. The default target alone is kept out of the set: every guest run without -target —
 # the raft family and its ports — writes its records under that name.
-def _env_names(var):
-    """The names of a SWEEP_REGISTRY_JSON-shaped value from the environment, fail closed."""
+# A registry name is not always a checker of its own: the raft runner's family entries (badger, rosedb —
+# targets/raft.Families) are registry names, so `mangosim sweep -target badger` names its records "badger",
+# but the run is the raft run's (the same scenario, flags and checks), and the raft checkers judge it. Each
+# -json element says so: "family" is the registry name of the entry whose runner it shares (sim.Target.Family;
+# absent on a package target). FAMILIES holds those pairs and judged_by() routes a record: a family's record
+# reads as its runner's, so badger's inconclusive reasons (the raft checker's sentences) add no ~ class and
+# its violations bucket under CHECKER's checker for the class (sweep12h.sh's report), never under "badger".
+def _env_entries(var):
+    """[(name, family)] of a SWEEP_REGISTRY_JSON-shaped value from the environment, fail closed: family is the
+    element's "family" (a string; "" when the key is absent)."""
     try:
         arr = json.loads(os.environ[var])
     except KeyError:
@@ -692,20 +706,29 @@ def _env_names(var):
         raise ValueError("%s is not JSON: %s" % (var, e))
     if not isinstance(arr, list) or not arr:
         raise ValueError("%s is not a non-empty JSON array" % var)
-    names = []
+    entries = []
     for el in arr:
         if not isinstance(el, dict) or not isinstance(el.get("name"), str) or not el["name"]:
             raise ValueError("%s holds an element that is not an object with a non-empty string name: %r" % (var, el))
-        names.append(el["name"])
-    return names
+        fam = el.get("family", "")
+        if not isinstance(fam, str):
+            raise ValueError("%s holds an element whose family is not a string: %r" % (var, el))
+        entries.append((el["name"], fam))
+    return entries
 
 DEFAULT_TARGET = "raft"  # `mangosim sweep`'s -target default (cmd/mangosim/sweep.go): the record name of every guest run without -target
-REGISTRY_TARGETS = frozenset(_env_names("SWEEP_REGISTRY_JSON")) - {DEFAULT_TARGET}
+REGISTRY_TARGETS = frozenset(n for n, _ in _env_entries("SWEEP_REGISTRY_JSON")) - {DEFAULT_TARGET}
 if not REGISTRY_TARGETS:
     # fail closed here too (registry_targets_json() checks the same at the shell edge): only the default
     # target in the answer is an empty set, and an empty set silently demotes every registry record to the
     # summary parse.
     raise ValueError("SWEEP_REGISTRY_JSON holds only the default target (%s): the registry set would be empty (every registry record would read through the summary parse)" % DEFAULT_TARGET)
+FAMILIES = {n: f for n, f in _env_entries("SWEEP_REGISTRY_JSON") if f}  # {family entry: its runner}, the -json "family" pairs
+
+def judged_by(name):
+    """The registry target whose checker classes a record of target `name` reads: a family entry's runner
+    (badger and rosedb: raft), else the entry itself."""
+    return FAMILIES.get(name, name)
 
 def chunk_classes(d, kind):
     """{class: [seeds, first seed]} of one chunk dir. A warning class (natsim WCLASS) is "~<class>"."""
@@ -742,8 +765,9 @@ def chunk_classes(d, kind):
                 # a warning class is ~, as the memberlist judge host's WCLASS line was: a warning is no
                 # bug class (saturation skips a ~ class), but the report names it. Only a registry
                 # target's inconclusive holds the judge's warning classes; the default target's
-                # inconclusive reasons are sentences, never classes, and add none.
-                if rec.get("target") in REGISTRY_TARGETS:
+                # inconclusive reasons are sentences, never classes, and add none. The target is read
+                # through judged_by(): a family's record (target "badger") is the default target's run.
+                if judged_by(rec.get("target")) in REGISTRY_TARGETS:
                     for k in rec.get("inconclusive") or []:
                         add("~" + k, 1, rec["seed"])
                 continue

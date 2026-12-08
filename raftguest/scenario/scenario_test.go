@@ -342,9 +342,14 @@ func TestKnown695Seed415(t *testing.T) {
 // check the first one. The 1 ms fsync cost (0.2.0) moved 152: with -getput,
 // seeds 1-1000 violate log matching on 34, 185, 313, 484 and 566 (5/1000;
 // 8/1000 at cost 0: 152, 185, 369, 386, 424, 513, 566, 572), and 34 and
-// 185 are the two of 1-200, both clean without it (job fsb3-a).
+// 185 are the two of 1-200, both clean without it (job fsb3-a). A power loss
+// now cancels the dead host's pending dropped-segment retransmits (#1878):
+// seed 34's n0 drops a reply to n1 at 7.256 s and loses power at 7.352 s, so
+// its two 79B replies no longer reach n1 at 7.464 s and the run no longer
+// violates; 185 is unchanged, and of 1-400 only 185 and 313 violate log
+// matching with -getput, both clean without it (job f4-scan1).
 func TestKnownGetPutSeeds(t *testing.T) {
-	for _, seed := range []uint64{34, 185} {
+	for _, seed := range []uint64{185, 313} {
 		g := sim.Defaults()
 		g.GetPut = true
 		a := run(t, seed, g)

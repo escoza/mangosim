@@ -41,7 +41,13 @@ user-facing test API.
   (`sim.go:858-890`).
 - Environment (`sim.go:24-29`, plus `MANGOSIM_ALLOW_UDP`, `MANGOSIM_BUILD_VERBOSE`,
   `MANGOSIM_REPLAY_STATUS`): `MANGOSIM_SEEDS`, `MANGOSIM_J`, `MANGOSIM_OUT`, `MANGOSIM_CACHE`,
-  `MANGOSIM_REPLAY`, `MANGOSIM_FASTPATH`.
+  `MANGOSIM_REPLAY`, `MANGOSIM_FASTPATH`; the re-runs `MANGOSIM_PLAN`
+  (experimental for `sim.Run`, with `MANGOSIM_PLAN_STATUS`) and
+  `MANGOSIM_SHRINK` (internal: the request file `mangosim shrink -sim`
+  writes), all three re-runs in the table `reruns` (`shrink.go`); the disk
+  capture `MANGOSIM_KEEP_DISK` and `MANGOSIM_KEEP_DISK_MAX_MB` (experimental,
+  `internal/diskkeep`), which only the `MANGOSIM_REPLAY` row takes (its
+  `kept` column).
 - Internal: `runTarget` (the `shard.Target` of `Run`/`Sweep`, `sim.go`; renamed from `target` by refactor step 5 so `sim.Target` is unambiguous) and `flat`
   (`flat.go:15`, a `shard.Backend` that drops the first three key elements).
 - Targets (refactor step 5, `target.go`): `Target` (one simulated system:
@@ -129,6 +135,24 @@ user-facing test API.
    in the header's hard fields, and reports one of five `ReplayStatus` values.
    `ExitCode` maps `ReplayInconclusive` to 1 (`sim.go:882`). Nothing is
    written. Test: `TestRunFailsOnBuggyKVWithReplay`.
+   With `MANGOSIM_KEEP_DISK=<dir>` the replay also writes the seed's
+   surviving files to dir (`replayStatus`): the request is opened after the
+   trace is loaded and checked (a skipped scenario or a refused build makes
+   no dir) and before the run, the host shows it each power loss and the end
+   (`host.TapFor`), and it is closed after the run with whether the run's
+   trace is the recorded body byte for byte. `MANIFEST.json` is written only
+   then, and only when the tree is whole; a reproduced run whose tree failed
+   (the size bound, a write error) is `ReplayRefused`, never clean or
+   violating, and a run that differs keeps its own status with no manifest.
+   The capture draws nothing and traces nothing, so the replay's status and
+   trace are the same with and without it. The setting with a sweep,
+   `MANGOSIM_PLAN` or `MANGOSIM_SHRINK` is an error before anything runs or
+   is written (`reruns`' `kept` is nil there). `mangosim replay -keep-disk`
+   of a `sim:` trace passes both settings to the `go test` child and
+   requires this trace's `MANIFEST.json` after an identical replay. Tests:
+   `TestSimReplayKeepDisk`, `TestSimKeepDiskRefusals`, and in
+   `cmd/mangosim` `TestKeepDiskSimChildWithoutManifest`, `TestKeepDiskSimEnv`
+   and the `sim trace` row of `TestKeepDiskEveryReplayKind`.
 9. **UDP use is detected and refused unless allowed** (`scanGuest`,
    `sim.go:448-470`; `AllowUDP` or `MANGOSIM_ALLOW_UDP`). Test:
    `TestScanGuestUDPPolicy`.
@@ -152,6 +176,29 @@ user-facing test API.
     `TestHostConfigGolden`, `TestProbeSetGolden`, `TestTableFieldsCovered`,
     `TestTableRulesLive`, `TestTableProbesChange`, `TestTableRunPosDense`,
     `TestTableFlagsUnique`, `TestCheckTornSwarmModesAnyPosition`.
+12. **A plan run is the plan's seed with the plan's faults, and a shrink
+    starts only from the seed's own run.** `runPlan` (`sim.go`) is the one
+    setter of `host.Config.Plan` for a `Scenario` run (`RaftOptions.Plan`,
+    `table.go`, sets it for raft runs): `config(p.Seed)` with `Plan = p`, so
+    a lifted plan (`host.LiftPlan`) makes the host skip the legacy draw and
+    no fault applies twice (a plan without `Lifted` still draws them). `MANGOSIM_PLAN` runs one plan
+    whose `Target` is `sim:<name>` (any other target, the empty one included,
+    is skipped) and writes its outcome to `MANGOSIM_PLAN_STATUS`.
+    `MANGOSIM_SHRINK` (`shrinkTrace`, `shrink.go`) refuses unless, in order:
+    the trace passes `loadTrace` (the checks a replay makes); the seed's
+    replay is byte-identical and violating (otherwise the refusal carries the
+    replay's status word); the lifted plan is `Lifted` and its run, through
+    the plan's JSON form, is the trace byte for byte; `shrink.Shrink` keeps
+    the requested class (default: the seed's first); and the written plan,
+    read back from its bytes, runs to the shrink's class and trace hash (a
+    plan that does not is removed). The explicit partitions and kills of the
+    config (a `Tune`'s) are counted, never shrunk. Nothing is written under
+    the output directory, and two of `MANGOSIM_REPLAY`, `MANGOSIM_PLAN` and
+    `MANGOSIM_SHRINK` at once are refused (`rerunOf`). Tests:
+    `TestShrinkSimKeepsClass`, `TestShrinkSimKeepsTheClassNotAnyFailure`,
+    `TestShrinkSimRefusesWhenPlanRunDiffers`,
+    `TestShrinkSimChecksTheWrittenPlan`, `TestShrinkSimRefuses`,
+    `TestPlanRunSeedAndTarget`, `TestPlanRunHasNoLegacyDraw`, `TestRerunOf`.
 
 ## Determinism and trace obligations
 

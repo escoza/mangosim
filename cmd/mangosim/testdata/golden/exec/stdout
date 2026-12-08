@@ -4,11 +4,7 @@ exit 1
 --- FAIL: TestTCPEcho (1.98s)
 mangosim exec: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults: 2 tests x seeds 1:6 (faults net): 1 fault-fail, 1 stable-pass
 mangosim exec: faults: 1 of 2 tests had no fault injected at any seed (their passes say nothing about faults)
-mangosim exec:   fault-fail (fault-surfaced) TestTCPEcho failing seeds [1 2 4 5 6]: 5 of 6 seeds fail only under faults: fails under faults (7 net-drop, 1 net-reset injected), passes with faults off at this seed
-mangosim exec:     replay: mangosim replay $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/trace.txt
-mangosim exec:     seed 1 fault plan $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/faults.json (7 net-drop, 1 net-reset)
-mangosim exec:     plan replay: cd $MODULE/cmd/mangosim/testdata/exec/faults && MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'
-mangosim exec:     shrink: mangosim shrink -exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/trace.txt
+mangosim exec:   fault-surfaced: 1 tests failed only on an injected error their own check reported (net-drop, net-loss, net-reset); list: $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/report.md
 mangosim exec: unsupported: 0
 mangosim exec: report $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/report.md
 FAIL

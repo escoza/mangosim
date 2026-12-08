@@ -8,7 +8,7 @@ Start with the quick start. The guide teaches one task per page; the reference h
 
 ## Guide
 
-Nine chapters, read in order:
+Ten chapters, read in order:
 
 1. [Test your service](guide/01-test-your-service.md)
 2. [Run your existing tests under the simulator](guide/02-run-existing-tests.md)
@@ -19,6 +19,7 @@ Nine chapters, read in order:
 7. [Viewing a trace](guide/07-view.md)
 8. [Clean sweeps](guide/08-clean-sweeps.md)
 9. [What mangosim cannot tell you](guide/09-limits.md)
+10. [Test that your store survives a power loss](guide/10-crash-recovery.md)
 
 [demo.md](demo.md) is a terminal demo: a bug found and replayed, a flaky test caught, a replay on a second machine.
 
@@ -26,6 +27,7 @@ Nine chapters, read in order:
 
 - [writing-tests.md](writing-tests.md): the `sim` Go API, from an empty directory to a failing seed.
 - [exec.md](exec.md): `mangosim exec`, which runs an existing `go test` suite once per seed, and its report.
+- [ci.md](ci.md): the same `go test -exec 'mangosim exec'` in GitHub Actions: a workflow file to copy, the settings that matter in CI, and how to replay a failure from the artifact.
 - [cli.md](cli.md): every `mangosim` command, with its usage and flags.
 - [concepts.md](concepts.md): what a seed decides and what it does not; replay, shrink, faults, the scheduler and the limits.
 - [compatibility.md](compatibility.md): what runs under mangosim, what does not, and what stays stable in 0.x.
@@ -52,6 +54,7 @@ Fenced shell examples in the five user pages (`README.md`, `quickstart.md`, `exe
 | [concepts.md](concepts.md) | user | what is deterministic and what is not; seeds, traces, build-pinned replay; virtual time; simnet and the disk fault model; the scheduler; platform limits | exported |
 | [writing-tests.md](writing-tests.md) | user | the `sim` Go API: guests, scenario options, faults, checks, reading results, the dialer and listener seam | exported |
 | [exec.md](exec.md) | user | `go test -exec 'mangosim exec'`: run an existing test suite once per seed, read the report and the classes | exported |
+| [ci.md](ci.md) | user | run `go test -exec 'mangosim exec'` in GitHub Actions: a workflow file to copy, which packages to start with, the settings that matter in CI, reading a failure and replaying its artifact, and the cost of seeds | exported |
 | [demo.md](demo.md) | user | a terminal demo in three acts: a bug in an HTTP service found and replayed, a flaky test shown by its failing seeds and replayed, and the failing run replayed on a second machine | exported |
 | [troubleshooting.md](troubleshooting.md) | user | messages and fixes: wasip1 build failures, refused replays, slow first compile, hangs, non-determinism | exported |
 | [compatibility.md](compatibility.md) | user | what runs under mangosim and what does not, by failure class; how a build failure looks, how to tell a mangosim limit from a real compile error, the `mangosim exec` exit codes | exported |

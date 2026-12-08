@@ -119,10 +119,13 @@ func TestAccuserExcuse(t *testing.T) {
 		{"cut ending 1ns before the probe start", "0", []tline{sus(accFirst, "n1.0"), accCut(1, accFirst-3*time.Second, accProbe-1)}, false},
 		{"cut starting at the suspect line", "0", []tline{sus(accFirst, "n1.0"), accCut(1, accFirst, accFirst+2*time.Second)}, true},
 		{"cut starting 1ns after the suspect line", "0", []tline{sus(accFirst, "n1.0"), accCut(1, accFirst+1, accFirst+2*time.Second)}, false},
+		// Item 4a: a prior kill of the accuser node never explains a failed
+		// probe by the restarted incarnation (awareness.go:36, state.go:311,
+		// net.go:565-596: fresh sockets and awareness 0).
 		{"accuser killed through the probe", "0", accJoin(
-			[]tline{sus(accFirst, "n1.1")}, accKill(accFirst-3*time.Second, accFirst-time.Second)), true},
+			[]tline{sus(accFirst, "n1.1")}, accKill(accFirst-3*time.Second, accFirst-time.Second)), false},
 		{"accuser respawned at the probe start", "0", accJoin(
-			[]tline{sus(accFirst, "n1.1")}, accKill(accFirst-3*time.Second, accProbe)), true},
+			[]tline{sus(accFirst, "n1.1")}, accKill(accFirst-3*time.Second, accProbe)), false},
 		{"accuser respawned 1ns before the probe start", "0", accJoin(
 			[]tline{sus(accFirst, "n1.1")}, accKill(accFirst-3*time.Second, accProbe-1)), false},
 		{"accuser restarted long before the probe", "0", accJoin(
@@ -130,7 +133,7 @@ func TestAccuserExcuse(t *testing.T) {
 		{"accuser restarted long before the probe, line labelled with the old incarnation", "0", accJoin(
 			[]tline{sus(accFirst, "n1.0")}, accKill(accFirst-10*time.Second, accFirst-9*time.Second)), false},
 		{"accuser killed through the probe, line labelled with the old incarnation", "0", accJoin(
-			[]tline{sus(accFirst, "n1.0")}, accKill(accFirst-3*time.Second, accFirst-time.Second)), true},
+			[]tline{sus(accFirst, "n1.0")}, accKill(accFirst-3*time.Second, accFirst-time.Second)), false},
 
 		// the window of accusing lines, [accLo, accStart]
 		{"line at the window start", "0", []tline{sus(accLo, "n1.0"), accPause(1, accLo-4*time.Second, 5*time.Second)}, true},
@@ -170,10 +173,14 @@ func TestAccuserExcuse(t *testing.T) {
 		{"accuser line about another node", "0", []tline{accSus(accFirst, "n1.0", "| ML INFO Suspect node0 has failed, no acks received"), accPause(1, accFirst-2*time.Second, time.Second)}, false},
 
 		// a confirmed death (c >= 1): the window widens to the decision
-		// ([accLo, accDecide]) and the every-line rule applies unchanged
+		// ([accLo, accDecide]), every line in it must be explained, and at
+		// least one must sit at or before accDecide - confirmTimeout (27 s
+		// here, suspicion.go:89-95) to explain how the suspicion began.
 		{"a peer confirmation", "1", []tline{sus(accFirst, "n1.0"), accPause(1, accFirst-2*time.Second, time.Second)}, true},
 		{"two peer confirmations", "2", []tline{sus(accFirst, "n1.0"), accCut(1, accFirst-2*time.Second, accFirst-time.Second)}, true},
-		{"confirmed, accuser at the decision", "1", []tline{sus(accDecide, "n1.0"), accPause(1, accDecide-2*time.Second, time.Second)}, true},
+		{"confirmed, accuser at the decision only (no initiator)", "1", []tline{sus(accDecide, "n1.0"), accPause(1, accDecide-2*time.Second, time.Second)}, false},
+		{"confirmed, initiator plus faulted confirmer at the decision", "1", []tline{sus(accFirst, "n1.0"), accPause(1, accFirst-2*time.Second, time.Second), sus(accDecide, "n0.0"), accPause(0, accDecide-2*time.Second, time.Second)}, true},
+		{"confirmed, initiator plus healthy confirmer at the decision", "1", []tline{sus(accFirst, "n1.0"), accPause(1, accFirst-2*time.Second, time.Second), sus(accDecide, "n0.0")}, false},
 		{"confirmed, accuser after the decision", "1", []tline{sus(accFirst, "n1.0"), accPause(1, accFirst-2*time.Second, time.Second), sus(accDecide+1, "n0.0")}, true},
 		{"confirmed, second accuser unexplained", "1", []tline{sus(accFirst, "n1.0"), accPause(1, accFirst-2*time.Second, time.Second), sus(accStart+time.Second, "n0.0")}, false},
 		{"confirmed, healthy accuser only", "1", []tline{sus(accFirst, "n0.0")}, false},
@@ -217,7 +224,6 @@ func TestAccuserExcuseMonotone(t *testing.T) {
 		"pause":      {sus(accFirst, "n1.0"), accPause(1, accFirst-2*time.Second, time.Second)},
 		"clock step": {sus(accFirst, "n1.0"), accStep(1, accFirst-time.Second)},
 		"cut":        {sus(accFirst, "n1.0"), accCut(1, accFirst-2*time.Second, accFirst-time.Second)},
-		"kill":       accJoin([]tline{sus(accFirst, "n1.1")}, accKill(accFirst-3*time.Second, accFirst-time.Second)),
 		"two lines":  {sus(accLo, "n1.0"), sus(accFirst, "n1.0"), accPause(1, accLo-time.Second, 2*time.Second), accPause(1, accFirst-time.Second, 2*time.Second)},
 	}
 	pos := []time.Duration{0, accLo - time.Second, accLo - 1, accLo, accLo + 1, accFirst - 1, accFirst, accFirst + 1,

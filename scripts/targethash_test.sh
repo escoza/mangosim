@@ -1572,16 +1572,16 @@ FAKE_MODE=good
 # latest), 300x50 ms = 15 s for the kill marker (it follows the rc marker by
 # the copy-out poll's 0.7 s bound).
 slowread() { # slowread OUTBASE: reads the runner's stdout into OUTBASE.out
-  local i=0 b=$1 line
+  local i=0 b=$1 line pt t0 t1
   until [ -e "$FAKE_LOG.rcseen" ] || [ "$i" -ge 400 ]; do sleep 0.05; i=$((i + 1)); done
   if [ ! -e "$FAKE_LOG.rcseen" ]; then
-    printf '%s' rcseen > "$b.miss"
+    printf '%s' rcseen > "$b.miss"; : > "$b.gate"
     return
   fi
   i=0
   until [ -e "$FAKE_LOG.killed" ] || [ "$i" -ge 300 ]; do sleep 0.05; i=$((i + 1)); done
   if [ ! -e "$FAKE_LOG.killed" ]; then
-    printf '%s' killed > "$b.miss"
+    printf '%s' killed > "$b.miss"; : > "$b.gate"
     return
   fi
   # the copy-out oracle, independent of the driver's win(): the kill marker
@@ -1590,12 +1590,34 @@ slowread() { # slowread OUTBASE: reads the runner's stdout into OUTBASE.out
   # line is there to read now (read -t 0.2, no drain: one line only, the cat
   # stays blocked). A kill that landed before the copy-out (the planted
   # th-sleep shape) reads an empty pipe and leaves OUTBASE.nobytes for the
-  # row to fail on.
+  # row to fail on. The probe answers for the moment it runs, and under load
+  # it runs late (thsleep-1206, the race note at the th-sleep block), so in
+  # that shape the plant holds the runner in its wait -n — no copy-out, no
+  # byte into this pipe — until the gate below opens, after the probe.
+  # The probe's own length, timed here for the row to bound (review 1925 r1):
+  # since the gate, the -t is no longer what the th-sleep row passes on — a
+  # probe of -t 5 reads the same empty pipe, 4.8 s later — so OUTBASE.probeus
+  # holds the read's µs (bash 5's EPOCHREALTIME, read as the driver reads it;
+  # no fork, so load adds no process start to the number). An end that does
+  # not parse leaves no file, and the row fails on that (fail closed).
+  # pt is read here, above the read, and t1 below it, and both must stay
+  # there: the row bounds the µs on two sides (150000 to 1000000), so clock
+  # reads grouped together measure about 25 µs and fail the row (review
+  # 1931 r1).
+  pt=${EPOCHREALTIME:-}
   if IFS= read -r -t 0.2 line; then
     printf '%s\n' "$line" > "$b.out"
   else
     : > "$b.out"; : > "$b.nobytes"
   fi
+  case $pt in [0-9]*.[0-9]*) t0=${pt/./} ;; *) t0= ;; esac
+  case ${EPOCHREALTIME:-} in [0-9]*.[0-9]*) t1=${EPOCHREALTIME/./} ;; *) t1= ;; esac
+  [ -n "$t0" ] && [ -n "$t1" ] && printf '%s' "$((t1 - t0))" > "$b.probeus"
+  # the gate: OUTBASE.gate, opened on every exit path of this reader (the
+  # two marker misses above included, so a reader that leaves early never
+  # holds a gated script to the row's timeout). Only the planted th-sleep
+  # script reads it (TH_PLANT_GATE); the real script has no such wait.
+  : > "$b.gate"
   sleep 2
   cat >> "$b.out"
 }
@@ -1672,27 +1694,49 @@ else
   fail "kill outside the wait: raft's bytes already in the runner's stdout at the kill (the pipe was empty at the kill marker)"
 fi
 # review 1124 r1 B1: the th-sleep shape planted — the outer subshell alive
-# past its .rc — against a sed'd copy of the script, the round-1 mutant's
-# exact text (`; sleep 1` after the .rc mv inside the outer subshell). The
-# lingering subshell is a child of the runner that holds the slot file open
-# as its stdout (what the fd-holder predicate of before read as the window)
-# but is not the copy-out cat; while it lingers the runner has no child to
-# reap and stays in its wait -n, so the copy-out cannot start and the poll
-# spends its 0.7 s bound unseen: the kill lands outside the copy-out, and
-# the row asserts the miss IS reported — poll=no live=no (both sampled
-# before the kill, when no cat exists) and no yes/yes line — while every
-# verdict assertion of rowa still holds on the same shape of output (only
-# the timing rows tell the two worlds apart, which is why the mutant
-# survived them all). The plant itself is checked both ways: it must apply
-# to the script exactly once, and it must refuse (fail the row, never
-# silently no-op) a copy whose launcher line does not match.
+# past its .rc — against a sed'd copy of the script. The plant was the
+# round-1 mutant's exact text (`; sleep 1` after the .rc mv inside the
+# outer subshell); since thsleep-1206 it is a wait for the row's gate file
+# (TH_PLANT_GATE), see the race below. The lingering subshell is a child of
+# the runner that holds the slot file open as its stdout (what the fd-holder
+# predicate of before read as the window) but is not the copy-out cat; while
+# it lingers the runner has no child to reap and stays in its wait -n, so
+# the copy-out cannot start and the poll spends its 0.7 s bound unseen: the
+# kill lands outside the copy-out, and the row asserts the miss IS reported
+# — poll=no live=no (both sampled before the kill, when no cat exists) and
+# no yes/yes line — while every verdict assertion of rowa still holds on the
+# same shape of output (only the timing rows tell the two worlds apart,
+# which is why the mutant survived them all). The plant itself is checked
+# both ways: it must apply to the script exactly once, and it must refuse
+# (fail the row, never silently no-op) a copy whose launcher line does not
+# match.
+# the race (thsleep-1206: e2e 12051847 and premergetest-e2e-12060910-f899ce6e
+# both failed 'th-sleep shape: the pipe was empty at the kill marker
+# (rowb.nobytes missing: the oracle never fired)'). With `; sleep 1` the
+# launcher line carried the sleep for BOTH targets' outer subshells. raft's
+# ran from its .rc (t=0) to t=1.0; the kill fired at the driver's 0.7 s
+# poll bound, and nats's outer subshell then wrote its .rc and slept on to
+# t=1.7. The runner's wait -n returned only when raft's outer subshell
+# exited, at t=1.0, and its copy-out cat wrote the first line a few ms
+# after. The reader's probe began when its 50 ms poll noticed .killed
+# (t=0.70-0.75 on an idle box) and its read -t 0.2 still returned a line
+# if one arrived before t=0.90-0.95: a margin of 50-100 ms. Under load each
+# step of the reader's side is late by a scheduling latency (the fork+exec
+# of every sleep 0.05, the test, the read), and the driver's last poll
+# round (win() forks pgrep, cat, tr and sed per child) ends after its
+# bound, moving the kill marker later; a probe starting at t>=0.80 was
+# still waiting at t=1.0, took the copy-out's first line, and wrote no
+# .nobytes. The oracle asked "was the pipe empty at the kill?" and read the
+# pipe up to 250 ms after it. Now the plant holds every outer subshell —
+# so the runner, so the copy-out — until the reader's gate opens, after the
+# probe, and the probe's answer holds whenever it runs.
 thplant() { # thplant IN OUT: sed the th-sleep shape into IN; rc 0 only if it applied once
-  sed 's|mv -f "$PAROUT/$i.rc.t" "$PAROUT/$i.rc" )|mv -f "$PAROUT/$i.rc.t" "$PAROUT/$i.rc"; sleep 1 )|' \
+  sed 's|mv -f "$PAROUT/$i.rc.t" "$PAROUT/$i.rc" )|mv -f "$PAROUT/$i.rc.t" "$PAROUT/$i.rc"; until [ -e "${TH_PLANT_GATE:-}" ]; do sleep 0.05; done )|' \
     "$1" > "$2" || return 1
   # the sed must have applied: the marker line present exactly once AND the
   # file changed (an input that already carries the shape — a mutated
   # targethash.sh — would pass the grep count with a no-op sed)
-  { [ "$(grep -Fc '; sleep 1 )' "$2")" -eq 1 ] && ! cmp -s "$1" "$2"; } || return 1
+  { [ "$(grep -Fc 'until [ -e "${TH_PLANT_GATE:-}" ]' "$2")" -eq 1 ] && ! cmp -s "$1" "$2"; } || return 1
   # targethash.sh resolves two things from its own directory: sweep_lib.sh
   # (sourced) and the targethash/ goldens (check's wantfiles). A copy without
   # them refuses before any target runs (rc 2 with no lib, rc 1 with no
@@ -1715,11 +1759,12 @@ else
   pass "th-sleep shape: the plant refuses a launcher line that does not match"
 fi
 mkdir -p "$T/tmpb"; : > "$FAKE_LOG"
-rm -f "$FAKE_LOG.rcseen" "$FAKE_LOG.killed" "$T/rowb.nobytes" "$T/rowb.miss"
+rm -f "$FAKE_LOG.rcseen" "$FAKE_LOG.killed" "$T/rowb.nobytes" "$T/rowb.miss" "$T/rowb.gate"
 env FAKE_MODE=good TARGETHASH_BIN="$T/bin" TARGETHASH_ROOT="$T/sweeproot" \
   FAKE_KILLRC=0 FAKE_BIGCAP_OUT="$T/sweeproot/raft/out" FAKE_BIGCAP_SLOT=0 \
   FAKE_SLOWOUT= FAKE_SLOWSECS=0 FAKE_CONC= FAKE_KILLPPID= FAKE_KILLGP= FAKE_HOLDDIR= \
   FAKE_ROW= TH_LAUNCH_FIRST= TH_FAKE_BASH_VERSION= \
+  TH_PLANT_GATE="$T/rowb.gate" \
   TMPDIR="$T/tmpb" TH_MAIN_SHA=$TSHA TH_GOVER=go9.9.9 TH_PAR=2 J=2 \
   timeout 60 bash "$T/thsleep.sh" check raft nats 2> "$T/rowb.err" |
   slowread "$T/rowb"
@@ -1747,16 +1792,44 @@ lacks "th-sleep shape: no poll=yes live=yes line" "$(cat "$FAKE_LOG")" \
 has "th-sleep shape: kill after rc: yes" "$(cat "$FAKE_LOG")" '^kill after rc: yes$'
 # review 1124 r2 item 3: the pipe oracle's positive control. In this shape
 # the kill lands BEFORE the copy-out starts (the lingering subshell holds
-# the runner in its wait), so the probe at the kill marker reads an empty
-# pipe and rowb.nobytes must exist. rowa's [ ! -e rowa.nobytes ] vouches
-# only for the good shape: an oracle that never fires (the probe's else
-# branch, which writes the marker, dropped) kept every row of round 1
+# the runner in its wait), and the plant keeps it there until this reader's
+# probe is over (the gate), so the probe at the kill marker reads an empty
+# pipe on any load and rowb.nobytes must exist. rowa's [ ! -e rowa.nobytes ]
+# vouches only for the good shape: an oracle that never fires (the probe's
+# else branch, which writes the marker, dropped) kept every row of round 1
 # green, rowa's included
 if [ -e "$T/rowb.nobytes" ]; then
   pass "th-sleep shape: the pipe was empty at the kill marker (rowb.nobytes)"
 else
   fail "th-sleep shape: the pipe was empty at the kill marker (rowb.nobytes missing: the oracle never fired)"
 fi
+# review 1925 r1: the probe is short. Since thsleep-1206 the pipe stays
+# empty by construction (the gate), so this row no longer owes its pass to
+# the probe's -t 0.2, and a probe of -t 5 went unnoticed: the same empty
+# pipe, read 4.8 s later. The reader timed its own read (rowb.probeus, µs);
+# over 1 s is a longer -t, not load: the read is 0.2 s, and the 5x margin
+# covers the lateness load adds to a timed-out read and to the two clock
+# reads around it. An unmeasured probe (no file, or not a decimal) fails the
+# row too: a probe nobody timed is no evidence.
+# review 1931 r1: two-sided, because a bound with no floor passes any number
+# under it. A timed-out read -t 0.2 never returns before its 200 000 µs (load
+# only adds lateness), so a measurement under the 150000 µs floor is not that
+# read: a clock that is not around it (both reads below it, about 25 µs
+# apart; or one read taken twice, 0 µs) or a shortened -t. The floor cannot
+# flake under load. The pass needs both comparisons, so a [ that refuses its
+# operand (rc 2) is no pass. A -t widened but still under about 1 s reads
+# inside the window (Follow-ups).
+pus=$(cat "$T/rowb.probeus" 2>/dev/null) || pus=
+case $pus in
+  ''|*[!0-9]*) fail "th-sleep shape: the probe stayed short (rowb.probeus missing or malformed: '$pus')" ;;
+  *) if [ "$pus" -ge 150000 ] && [ "$pus" -le 1000000 ]; then
+    pass "th-sleep shape: the probe stayed short (rowb.probeus $pus us, floor 150000, bound 1000000)"
+  elif [ "$pus" -lt 150000 ]; then
+    fail "th-sleep shape: the probe stayed short (the read took $pus us, under the 150000 us floor: the clock is not around the read)"
+  else
+    fail "th-sleep shape: the probe stayed short (the read took $pus us, over the 1000000 us bound: its -t is not 0.2)"
+  fi ;;
+esac
 # the same fixture knobs at TH_PAR=1: no subshell pair, no PAROUT, so the
 # fakes' slot-file discovery fails and both refuse (rc 3, the sweep's exit
 # becomes FAIL raft: no full row set, the driver's exit FAIL nats: no full

@@ -3,6 +3,7 @@ package host
 import (
 	"fmt"
 	"math/rand/v2"
+	"time"
 )
 
 // ClockPhaseMode selects the realtime clock's start (Config.ClockPhase).
@@ -22,6 +23,9 @@ const (
 // clock stays in 2026-01-01..2026-06-30 (no year, leap-day or 32-bit-seconds
 // edge).
 const clockPhaseMaxSec = 180 * 86400
+
+// ClockPhaseMax is the exclusive upper bound of ClockPhaseSeed's drawn phase: [0, ClockPhaseMax).
+const ClockPhaseMax = clockPhaseMaxSec * time.Second
 
 func (m ClockPhaseMode) String() string {
 	switch m {
@@ -71,17 +75,52 @@ func drawClockPhase(seed uint64) int64 {
 	return sec*1e9 + ns
 }
 
-// initClockPhase sets s.clk.realPhase once, before any node runs. Off, it draws
-// nothing and realPhase stays 0, so every trace is what it was before the
-// knob. A snapshot copy keeps the scalar (*c = *s) and never re-inits.
+// EpochMin and EpochMax bound Config.Epoch (checkEpoch): whole seconds in UTC
+// in [EpochMin, EpochMax). The window is conservative on purpose: it keeps
+// epoch + phase + clock-skew far from the int64 nanosecond edges (1678, 2262),
+// and it is a two-way door (a wider one can follow).
+var (
+	EpochMin = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	EpochMax = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+)
+
+// DefaultEpoch returns the default realtime clock start when Config.Epoch is
+// zero (unset).
+func DefaultEpoch() time.Time { return time.Unix(0, epoch).UTC() }
+
+// checkEpoch validates Config.Epoch: the zero value (unset) is always fine;
+// else whole seconds, within the window.
+func (cfg Config) checkEpoch() error {
+	if cfg.Epoch.IsZero() {
+		return nil
+	}
+	if cfg.Epoch.Nanosecond() != 0 {
+		return fmt.Errorf("host: Config.Epoch %s: want whole seconds", cfg.Epoch.Format(time.RFC3339Nano))
+	}
+	if cfg.Epoch.Before(EpochMin) || !cfg.Epoch.Before(EpochMax) {
+		return fmt.Errorf("host: Config.Epoch %s: want a time in [%s, %s)", cfg.Epoch.Format(time.RFC3339), EpochMin.Format(time.RFC3339), EpochMax.Format(time.RFC3339))
+	}
+	return nil
+}
+
+// initClockPhase sets s.clk.realEpoch and s.clk.realPhase once, before any
+// node runs. Off, it draws nothing and realPhase stays 0, so every trace is
+// what it was before the knobs. A snapshot copy keeps both scalars (*c = *s
+// plus the clk slice copies) and never re-inits.
 func (s *Sim) initClockPhase() {
+	s.clk.realEpoch = epoch // time.Time{}.UnixNano() is not 0, so the unset value is mapped here, once
+	if !s.cfg.Epoch.IsZero() {
+		s.clk.realEpoch = s.cfg.Epoch.UnixNano()
+	}
 	if s.cfg.ClockPhase == ClockPhaseSeed {
 		s.clk.realPhase = drawClockPhase(s.cfg.Seed)
 	}
 }
 
 // realBase is the realtime clock's value at s.now == 0, before per-node
-// offsets: epoch plus the run's phase. Every sim-to-wall conversion uses it
-// (clockTimeGet, filestat times, abstimeDeadline); TestEpochOnlyInRealBase
-// keeps it the only reader of epoch.
-func (s *Sim) realBase() int64 { return epoch + s.clk.realPhase }
+// offsets: the run's epoch (the constant unless Config.Epoch moves it) plus
+// the run's phase. Every sim-to-wall conversion uses it (clockTimeGet,
+// filestat times, abstimeDeadline); TestEpochOnlyInRealBase keeps
+// initClockPhase and DefaultEpoch the only readers of epoch, and realBase
+// the only reader of realEpoch.
+func (s *Sim) realBase() int64 { return s.clk.realEpoch + s.clk.realPhase }

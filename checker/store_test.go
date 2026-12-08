@@ -107,13 +107,15 @@ func TestStoreRecoverySilent(t *testing.T) {
 		openLine("n2.0"), hostLine(9.28, "n2.0", "exit 137"),
 		line(9.61, "n2.1", "STORE kind=wal first=54 last=137"),
 	), 3))
-	// After an injected disk error a fail-stop is how raft reacts: EIO, ENOSPC,
-	// a failed fsync and a lost fsync each exempt the node.
+	// After an injected disk error a fail-stop is how raft reacts: EIO, ENOSPC
+	// and a pending-errseq fsync EIO each exempt the node. A lost fsync returns
+	// OK and leaves the page cache intact, so without a subsequent power loss
+	// ("disk crash:") it does not exempt a plain-kill restart
+	// (TestStoreRecoveryLostFsyncNoPowerLoss, TestStoreRecoveryLostFsyncWithPowerLossExempt).
 	for _, d := range []string{
 		"disk: EIO write ino=5 off=0 len=8",
 		"disk: ENOSPC write ino=5 off=0 len=8 landed=0",
 		"disk: fsync ino=5 EIO (pending errseq)",
-		"disk: fsync ino=5 LOST",
 	} {
 		wantNone(t, storeRules(storeTrace(append([]string{openLine("n2.0"), hostLine(8, "n2.0", d)},
 			panicExit("n2.1", 9)...)...), 3))
@@ -134,7 +136,7 @@ func TestGuestFatalFires(t *testing.T) {
 		line(0.1, "n1.0", "FATAL -bug nostablesync needs -store file: the bolt store cannot plant it"),
 	)
 	got := guestFatalRules(tr, 3)
-	wantOne(t, got, "guest fatal: n1.0 exited at its first boot at 0.100000000")
+	wantOne(t, got, "guest fatal: n1.0 exited at 0.100000000 in its first incarnation")
 	if !strings.Contains(got[0].Text(), "FATAL -bug nostablesync needs -store file") {
 		t.Fatalf("message lacks the guest text: %q", got[0].Text())
 	}
@@ -162,12 +164,13 @@ func TestGuestFatalFires(t *testing.T) {
 }
 
 func TestGuestFatalSilent(t *testing.T) {
-	// A fail-stop after an injected disk error is how raft reacts.
+	// A fail-stop after an injected disk error is how raft reacts. A lost fsync
+	// returns OK and leaves the page cache intact (and incarnation 0 has seen no
+	// power loss), so it does not exempt incarnation 0 (TestGuestFatalLostFsyncNoExemption).
 	for _, d := range []string{
 		"disk: EIO write ino=5 off=0 len=8",
 		"disk: ENOSPC write ino=5 off=0 len=8 landed=0",
 		"disk: fsync ino=5 EIO (pending errseq)",
-		"disk: fsync ino=5 LOST",
 	} {
 		wantNone(t, guestFatalRules(storeTrace(hostLine(0.05, "n1.0", d), line(0.1, "n1.0", "FATAL x")), 3))
 	}

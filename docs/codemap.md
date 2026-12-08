@@ -62,7 +62,7 @@ SPEC.md, then open only the files it names.
 | adapters/nutsdb/check | Package check judges one trace of the nutsdb guest (../guest). | — |
 | adapters/nutsdb/flockstub (module) | Package flock is the adapter's stand-in for github.com/gofrs/flock, wired in by the replace directive in ../go.mod. | — |
 | adapters/nutsdb/guest | Command nutsdb is the guest for github.com/nutsdb/nutsdb: one server (node 0) that is the database at /data with SyncEnable on, behind a tiny HTTP API on simnet port 8080, and one never-faulted client (node 1) that drives it and reports what it saw as kit events. | — |
-| adapters/pebble (module) | (module root; no package) | — |
+| adapters/pebble (module) | Package pebbleadapter holds the timing the pebble guest and its sweep target (targets/pebble) must agree on, so the two cannot drift apart: the dump phase's start and window, sized from the harness's own constants. | — |
 | adapters/pebble/guest | Command pebble is the mangosim guest for github.com/cockroachdb/pebble/v2 v2.1.7: one server (node 0) that is the database at /data behind a tiny HTTP API on simnet port 8080, and one never-faulted client (node 1) that drives it and reports what it saw as kit events. | — |
 | adapters/rosedb (module) | Package rosedbadapter is the sweep target for rosedb, a bitcask-style write-ahead-log store with an in-memory btree index, with tests of its judgments. | — |
 | adapters/rosedb/flockstub (module) | Package flock is the adapter's stand-in for github.com/gofrs/flock, wired in by the replace directive in ../go.mod. | — |
@@ -87,6 +87,7 @@ SPEC.md, then open only the files it names.
 | examples/clientview/guest | Command guest is one node of the clientview example, the measurement behind the "What a client call sees" table in docs/concepts.md: node 0 is an HTTP server whose /slow handler sleeps -hold before answering, node 1 makes exactly one POST and prints what the call returned and how long it took. | — |
 | examples/controller | Package controller is gallery example (d): a Kubernetes-style controller that creates pods until its watch cache shows Replicas of them, against an API server whose watch lags. | — |
 | examples/controller/guest | Command guest is one node of the controller example: node 0 is the API server, node 1 runs the controller. | — |
+| examples/crashstore | Package crashstore is an append-only key store whose test, TestStoreSurvivesPowerLoss, checks with crashtest.CrashRecover that every key Put acknowledged survives a power loss. | — |
 | examples/flaky | Package flaky is gallery (g): a fetch that races a backend goroutine against a deadline timer. | — |
 | examples/grpcpool (module) | Package grpcpool is gallery example (b): a pool of stock grpc-go clients calling a service that restarts, over the simulated network. | — |
 | examples/grpcpool/guest | Command guest is one node of the grpcpool example. | — |
@@ -114,6 +115,7 @@ SPEC.md, then open only the files it names.
 | knownbug | Package knownbug is the registry of bugs a sweep has already found, and the matching of a violating seed against it. | — |
 | kv | Package kv is a tiny 3-node replicated key/value store over net/http. | — |
 | mangosim | Package mangosim is what a guest imports to tell the checkers what happened. | — |
+| mangosim/crashtest | Package crashtest is a crash/recover test helper for storage code: it checks that what a store acknowledged survives a power loss. | — |
 | mangosim/mmap | Package mmap is the guest side of mangosim's memory-mapping registry and flock table (the design is in host/MMAP.md). | — |
 | mangosim/mmap/probeguest | Command probeguest exercises mangosim's mapping registry and flock table from a wasip1 guest (host/mmap_test.go runs it). | — |
 | nightly | Package nightly is the logic of the continuous runner (N1): the target config, the violation signature and the class database that dedupes hits, the pass/fail reading of regression plans and controls, and the static dashboard. | — |
@@ -140,7 +142,7 @@ SPEC.md, then open only the files it names.
 | simnet/udpprobe | Command udpprobe exercises simnet's UDP PacketConn from a wasip1 guest (host/udp_test.go runs it, 3 nodes). | — |
 | stdoverlay | Package stdoverlay replaces a few standard-library files of a wasip1 guest build through `go build -overlay`. | [SPEC.md](../stdoverlay/SPEC.md) |
 | synctestkv | Package synctestkv runs the same 3-node kv in ONE native process inside a testing/synctest bubble with a fake, seeded, delaying network, to measure how far synctest gets without wasm: virtual time yes, but is the trace a function of the seed? | — |
-| targets | Package targets holds the registry of the systems mangosim can run: one sim.Target per target package (targets/<name>/target.go), looked up by name for the -target flag and the commands. | [SPEC.md](../targets/SPEC.md) |
+| targets | Package targets holds the registry of the systems mangosim can run: one sim.Target per target package (targets/<name>/target.go) plus the raft runner's family entries, looked up by name for the -target flag and the commands. | [SPEC.md](../targets/SPEC.md) |
 | targets/memberlist | Package memberlist is the hashicorp/memberlist target: the memberlist guest (adapters/memberlist/guest, its own module) as a sim.Target (the registry entry targets.All holds), judged per seed by the memberlist checker (targets/memberlist/check: the three SWIM promises over the gossip trace, which the generic checker.Check, that knows raft and the K2 kit events, lacks). | [SPEC.md](../targets/memberlist/SPEC.md) |
 | targets/memberlist/check | Package check judges one trace of the memberlist guest (../guest) against the three SWIM promises, host-side: | — |
 | targets/nsq | Package nsq is the nsqio/nsq target: the nsq guest (adapters/nsq/guest, its own module) as a sim.Target (the registry entry targets.All holds), judged per seed by the nsq checker (targets/nsq/check: ack-has-effect and at-most-once over the guest's queue, with the harness's own vacuity and consume rules). | [SPEC.md](../targets/nsq/SPEC.md) |

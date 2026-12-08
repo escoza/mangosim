@@ -103,7 +103,7 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
    `Key` hashes `KeyFormat`, GOROOT, GOVERSION and each set's name, pins and
    replacement sources, with the sets sorted by name (`exec.go:118`). Code that
    changes what `Write` writes for the same inputs (a `Fix`, the layout, a
-   generated file) must bump `KeyFormat` (now `stdoverlay/2`), or an old cache
+   generated file) must bump `KeyFormat` (now `stdoverlay/4`; `/3` was this set's first draft, whose Rdev was 0 for every file), or an old cache
    directory is reused for a different overlay. Test: `TestKey`.
 10. **A GOROOT under GOMODCACHE gets a shadow GOROOT.** The go command refuses
     an overlay of files under GOMODCACHE, so `Write` builds `out/goroot` of
@@ -144,6 +144,46 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
     toolchain and `STDOVERLAY_GOROOTS`), `host` `TestSyscallPagesize`
     (a guest's os and syscall values, then a 32 MiB allocation),
     `adapters/bbolt` `TestDBPageSize4096` (the DB's meta pages).
+14. **`syscall.Stat_t.Rdev` exists: 0 for a file on the disk, 0x103 for a
+    character device.** The set's `Fix` also adapts upstream
+    `syscall/fs_wasip1.go`: it replaces upstream's whole `type Stat_t`
+    (`syscallStatBlock`, the same text in every pinned version) with the
+    snippet `_overlay/syscall/syscall/fs_wasip1.go`, which adds `Rdev uint64`
+    after `Gid`, past the 64 bytes WASI's filestat writes, and adds lines to
+    `setDefaultMode` (which `Stat`, `Lstat` and `Fstat` call after the host
+    fills the struct) that set `Rdev` from the filetype (`syscallRdevLines`).
+    Either text missing or present twice is an error naming the set (as
+    invariant 5). Soundness rests on two facts of the host. **The simulated
+    disk holds no device nodes** (there is no `Mknod`), so every file a path
+    names is not a device, and 0 is Linux's `st_rdev` for those. **The host's
+    only character devices are the null device and fds 0-2**: an opened
+    `/dev/null` and a child's stdio slot with no parent fd
+    (`host/proc.go` `pipeFiletype`), and the guest's fds 0-2
+    (`host/wasi.go` `fdFilestatGet`). They get Linux's `/dev/null` number,
+    1:3, as Linux encodes it in `st_rdev` (0x103). For an opened `/dev/null`
+    that is Linux's value. For fds 0-2 Linux's value depends on how the
+    process was started (a terminal is 136:n, `/dev/null` 1:3, a pipe or a
+    file is no character device at all); the sim's are character devices
+    that are not terminals, and 1:3 is Linux's value for a process started
+    with its stdio on `/dev/null`. A change that lets the disk hold a device
+    node, or adds a character device to the host, must report its `Rdev`
+    here. `os.Stat("/dev/null")` stays ENOENT: only `path_open` serves the
+    null device, the disk has no such path. Tests: `TestFixSyscallStat`
+    (fails closed; the output is upstream with the two edits, for the
+    running toolchain and `STDOVERLAY_GOROOTS`), `host` `TestSyscallRdev` (a
+    file and a directory through `os.Stat`, `os.Lstat` and `File.Stat`, a
+    reused `syscall.Stat_t`, fd 1 through `File.Stat` and a reused
+    `syscall.Fstat`, an opened `/dev/null`, and `os.Stat("/dev/null")`; the
+    disk has no symlinks, so the test shows only that `os.Symlink` fails
+    with ENOSYS).
+15. **`SetsockoptLinger` and `Getrusage` are host-visible stubs.** Like
+    `Statfs`, each calls its own import (`mangosim.setsockopt_linger`,
+    `mangosim.getrusage`), which the host registers with `nosys`: ENOSYS and
+    a trace line, or the end of the guest under `StrictUnsupported` with
+    `Unsupported{Call: "syscall: <name>"}`. `SOL_SOCKET`, `SO_LINGER`,
+    `RUSAGE_SELF` and `Linger` are compile-only, with Linux values and layout.
+    Tests: `host` `TestSyscallStubsLenient`, `TestSyscallStubsStrict`,
+    `cmd/mangosim` `TestExecSyscallStub`.
 
 ## Determinism and trace obligations
 
@@ -164,6 +204,10 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
   The set's page size (invariant 13) changes what a guest that reads
   `Getpagesize` does (bbolt's and boltdb's DB page size, so their file
   offsets, I/O sizes and traces); a guest that never reads it is unchanged.
+  `Stat_t.Rdev` (invariant 14) makes every `os.FileInfo` 8 bytes larger, so
+  every guest built with the set is a different wasm; no host call, draw or
+  clock read changes, and the stubs (invariant 15) add a trace line only when
+  a guest calls them.
   Guests built without the set (the raft pin guest, `hashcheck.sh` without
   `STD=1`, `adapters/nutsdb/build.sh`) are unaffected. `adapters/nats/build.sh`
   and the patched guests of `adapters/nats/nb1vs8659.sh` use the set (`STD`,
@@ -176,10 +220,11 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
 ## Non-goals
 
 - No patching of upstream files line by line, except the one marked insertion of
-  `Sched` (`fixSched`), the rename of `fixExec` and the one-line replacement
-  of `Syscall` (`fixSyscall`; `runtime/runtime.go` differs between pinned
-  versions, so a whole file would need one source per version). Everything
-  else is a whole file.
+  `Sched` (`fixSched`), the rename of `fixExec` and the replacements of
+  `Syscall` (`fixSyscall`: one line of `runtime/runtime.go`, and `type Stat_t`
+  plus one added line in `syscall/fs_wasip1.go`; both files differ between
+  pinned versions, so a whole file would need one source per version).
+  Everything else is a whole file.
 - No automatic support of a new Go release: a new pin is a human re-read.
 - No overlays of third-party modules: that is `compat`.
 - No host side: the `mangosim.*` imports are implemented in `host`

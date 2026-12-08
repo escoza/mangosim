@@ -11,7 +11,8 @@ type KitClass struct {
 // (an adapter's class table, the known-bug registry's checks) build on it
 // instead of keeping their own copy of the kit's rules. It is append only.
 // "kv linearizability" is both a violation and an inconclusive warning, so it
-// is Warn false. TestKitClassesComplete keeps it equal to the literals in kit.go.
+// is Warn false. TestKitClassesComplete keeps it equal to the literals in kit.go and
+// storeunreadable.go.
 var KitClasses = []KitClass{
 	{Name: "at-most-once"},
 	{Name: "ack-without-effect"},
@@ -21,4 +22,5 @@ var KitClasses = []KitClass{
 	{Name: "convergence"},
 	{Name: "liveness"},
 	{Name: "kv linearizability"},
+	{Name: "store unreadable"},
 }

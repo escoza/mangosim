@@ -4,7 +4,20 @@
 (*Sim).closeLinux	0	"net"	"conn=%d close by %s: RST (unread %dB)"	ep.conn, ep.owner.name, len(ep.rbuf)
 (*Sim).closeLinux	1	"net"	"conn=%d close by %s: FIN"	ep.conn, ep.owner.name
 (*Sim).countSpin	0	n.name	"spinyield %v"	s.cfg.SpinYield
-(*Sim).crashDisk	0	n.name	"disk crash: %v"	rep
+(*Sim).crashArm	0	n.name	"crash scope: refused dir=%s: %s"	guestStr(raw), "a scope is open (EBUSY)"
+(*Sim).crashArm	1	n.name	"crash scope: refused dir=%s: %s"	guestStr(raw), "not an absolute directory below the root (EINVAL)"
+(*Sim).crashArm	2	n.name	"crash scope: refused dir=%s: %s"	guestStr(raw), "not below the node's TMPDIR " + guestStr(s.nodeTmpdir(n)) + " (EACCES)"
+(*Sim).crashArm	3	n.name	"crash scope: refused dir=%s: %s"	guestStr(raw), errnoName(de)
+(*Sim).crashArm	4	n.name	"crash scope: refused dir=%s: %s"	guestStr(raw), "the disk has disk picks (ENOTSUP)"
+(*Sim).crashArm	5	n.name	"crash scope: refused dir=%s: %s"	guestStr(raw), "fsync: " + errnoName(se)
+(*Sim).crashArm	6	n.name	"crash scope: armed dir=%s mode=%v"	guestStr("/" + dir), s.cfg.Crash
+(*Sim).crashEnd	0	caller.name	"crash scope: end refused: the open scope is on %s's disk"	c.node.name
+(*Sim).crashEnd	1	n.name	"crash scope: no crash (%d disk ops in scope)"	c.ops - c.first
+(*Sim).crashEnd	2	n.name	"crash scope: power loss after disk op %d of %d"	k, c.ops
+(*Sim).crashEnd	3	n.name	"crash scope: graft of %s failed: %s"	guestStr("/" + c.dir), errnoName(e)
+(*Sim).crashEnd	4	n.name	"crash scope: %d files, %d bytes survive in %s"	files, bytes, guestStr("/" + c.dir)
+(*Sim).crashReport	0	n.name	"disk crash: %v"	rep
+(*Sim).crashShut	0	c.node.name	"crash scope: closed dir=%s with no crash: %s"	guestStr("/" + c.dir), why
 (*Sim).deliverRST	0	"net"	"conn=%d RST to %s"	p.conn, p.owner.name
 (*Sim).dial	0	n.name	"dial %s refused"	guestStr(addr)
 (*Sim).dial	1	n.name	"dial %s conn=%d fd=%d syn@%v"	guestStr(addr), cid, fd, time.Duration(at)
@@ -69,6 +82,7 @@
 (*Sim).mangosimPipe	0	n.name	"pipe fd=%d,%d"	r, w
 (*Sim).nosys	0	who	"unsupported %s%s returns ENOSYS"	prefix, name
 (*Sim).nosys	1	who	"unsupported %s%s is not implemented: the host ends the guest"	prefix, name
+(*Sim).openProber	0	"net"	"conn=%d probe open to %s syn@%v"	cid, l.key, time.Duration(at)
 (*Sim).partDrop	0	"net"	"conn=%d DROP %dB n%d->n%d (%s)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, why
 (*Sim).partDrop	1	"net"	"conn=%d resend %dB n%d->n%d due %v (behind the resend chain)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, time.Duration(ep.retxAt)
 (*Sim).partDrop	2	"net"	"conn=%d resend %dB n%d->n%d due %v (RTO)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, time.Duration(t)
@@ -76,6 +90,9 @@
 (*Sim).pathLink	0	n.name	"link %s %s: EXDEV (no hard links)"	guestStr(op), guestStr(np)
 (*Sim).planFaults	0	"sim"	"plan partition %v %v..%v"	side, from, from + dur
 (*Sim).planFaults	1	"sim"	"plan kill n%d at %v restart %v"	nd, at, at + down
+(*Sim).probeClose	0	"net"	"conn=%d probe close (%s)"	c.conn, why
+(*Sim).probeDeliver	0	"net"	"conn=%d probe discard %dB (further data discarded silently)"	p.conn, n
+(*Sim).probeReset	0	"net"	"conn=%d probe close (%s)"	c.conn, "server RST"
 (*Sim).procTerminate	0	c.name	"KILL signal %d"	sig
 (*Sim).procTerminate	1	c.name	"exit %d"	128 + sig
 (*Sim).resolveExe	0	n.name	"exec %s: not found"	guestStr(req.argv0)

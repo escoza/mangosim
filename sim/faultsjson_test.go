@@ -47,7 +47,7 @@ func TestFaultsJSONNote(t *testing.T) {
 	if err := json.Unmarshal(tg.Artifacts(3, &shard.Outcome{})["faults.json"], &fj); err != nil {
 		t.Fatal(err)
 	}
-	const want = "the options that generate the faults plus the plan lines the host traced; this file is a record, not a replayable fault plan (mangosim shrink refuses it)"
+	const want = "the options that generate the faults plus the plan lines the host traced; this file is a record, not a replayable fault plan (shrink the failing run with mangosim shrink -sim on the trace.txt beside it)"
 	if fj.Note != want {
 		t.Errorf("note = %q, want %q", fj.Note, want)
 	}

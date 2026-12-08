@@ -229,7 +229,7 @@ func udpArmCfg(seed uint64, net NetConfig, ops []FaultEvent) Config {
 	return c
 }
 
-func opKinds(fs []FaultEvent) map[string]int {
+func kindCounts(fs []FaultEvent) map[string]int {
 	m := map[string]int{}
 	for _, f := range fs {
 		m[f.Kind]++
@@ -256,7 +256,7 @@ func sameOpFaults(a, b []FaultEvent) bool {
 func TestUDPArmRecordsAndReplaysLoss(t *testing.T) {
 	net := NetConfig{MinLat: time.Millisecond, MaxLat: 4 * time.Millisecond, DropProb: 0.5}
 	a := runUDP(t, udpArmCfg(3, net, nil))
-	k := opKinds(a.OpFaults)
+	k := kindCounts(a.OpFaults)
 	if k[FUDPLoss] == 0 || len(a.OpFaults) != k[FUDPLoss] {
 		t.Fatalf("OpFaults = %v, want only udp-loss entries", k)
 	}
@@ -289,7 +289,7 @@ func TestUDPArmRecordsAndReplaysAllKinds(t *testing.T) {
 	net := NetConfig{MinLat: time.Millisecond, MaxLat: 30 * time.Millisecond, DropProb: 0.4, UDPReorderProb: 0.5, UDPDupProb: 0.5}
 	for seed := uint64(1); seed <= 3; seed++ {
 		a := runUDP(t, udpArmCfg(seed, net, nil))
-		k := opKinds(a.OpFaults)
+		k := kindCounts(a.OpFaults)
 		if k[FUDPLoss] == 0 || k[FUDPReorder] == 0 || k[FUDPDup] == 0 {
 			t.Fatalf("seed %d: OpFaults = %v, want all three kinds", seed, k)
 		}

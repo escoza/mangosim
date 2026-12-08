@@ -149,21 +149,43 @@ func runtimeConfig(cfg Config) wazero.RuntimeConfig {
 	return rc
 }
 
-// moduleConfig is the per-guest module configuration: name, argv, env.
+// moduleConfig is the per-guest module configuration: name, argv, env. A
+// child's argv is its request's, nothing from Config.
 func (s *Sim) moduleConfig(n *node) wazero.ModuleConfig {
+	var args []string
 	if n.proc != nil {
-		return n.proc.moduleConfig()
-	}
-	args := []string{s.cfg.argv0()}
-	if s.cfg.Args != nil {
-		args = append(args, s.cfg.Args(n.id)...)
+		args = n.proc.argv
+	} else {
+		args = []string{s.cfg.argv0()}
+		if s.cfg.Args != nil {
+			args = append(args, s.cfg.Args(n.id)...)
+		}
 	}
 	mc := wazero.NewModuleConfig().WithName(n.name).WithArgs(args...)
-	for _, kv := range s.cfg.Env {
-		k, v, _ := strings.Cut(kv, "=")
-		mc = mc.WithEnv(k, v)
+	for _, kv := range s.nodeEnv(n) {
+		mc = mc.WithEnv(kv[0], kv[1])
 	}
 	return mc
+}
+
+// nodeEnv is the environment n's guest gets, as name/value pairs in order
+// (a later name replaces an earlier one, as wazero's WithEnv does): a
+// child's request env, whose entry without '=' is dropped, else Config.Env,
+// whose entry without '=' sets the name to "". It is the one parse of
+// both: moduleConfig sets these pairs and nodeTmpdir reads TMPDIR from
+// them, so the scope's TMPDIR is the one the guest sees.
+func (s *Sim) nodeEnv(n *node) [][2]string {
+	env, bare := s.cfg.Env, true
+	if n.proc != nil {
+		env, bare = n.proc.env, false
+	}
+	out := make([][2]string, 0, len(env))
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok || bare {
+			out = append(out, [2]string{k, v})
+		}
+	}
+	return out
 }
 
 // closeLeftovers closes guest modules a run left open, so the pooled
@@ -273,6 +295,9 @@ func (s *Sim) initStreams() {
 // nothing here hashes it.
 func (fresh Sim) run(mod *Module, from *Snapshot) (*Result, error) {
 	if err := checkImports(mod.fixedBytes); err != nil {
+		return nil, err
+	}
+	if err := checkCrashImport(mod.fixedBytes, fresh.cfg.Crash); err != nil {
 		return nil, err
 	}
 	wall := time.Now()
@@ -471,6 +496,9 @@ func (s *Sim) finish(wall time.Time, compile time.Duration) *Result {
 	if s.arm != nil {
 		res.OpFaults, res.PlanUntaken = s.arm.injected, s.arm.untaken
 	}
+	if s.crash != nil && s.crash.injected != nil { // a crash-point of a run without Arm
+		res.OpFaults = s.crash.injected
+	}
 	sum := sha256.Sum256(res.Trace)
 	res.GuestMem = gmem
 	res.MemCapHit, res.PeakMemPages = s.mem.memCapHit, uint32(s.mem.memPeak>>16)
@@ -490,10 +518,17 @@ func (s *Sim) finish(wall time.Time, compile time.Duration) *Result {
 }
 
 // planFaults draws the kv harness's random partitions (Net.RandPartitions)
-// and kills (RandKills) from legacyPlanStream, and traces each one.
+// and kills (RandKills) from legacyPlanStream, and traces each one. Under a
+// lifted plan (Config.Plan.Lifted, LiftPlan) it returns after the copy of
+// the explicit partitions: the plan lists those draws as events, which
+// planRandom applies in the draw's place, so nothing is drawn and the counts
+// on the Config change nothing.
 func (s *Sim) planFaults() {
 	srv := s.cfg.Servers // Servers = Nodes unless set: the draws below are then as before
 	s.parts = append(s.parts, s.cfg.Net.Partitions...)
+	if p := s.cfg.Plan; p != nil && p.Lifted {
+		return
+	}
 	for i := 0; i < s.cfg.Net.RandPartitions; i++ {
 		w := s.cfg.Net.RandWindow
 		if w == 0 {

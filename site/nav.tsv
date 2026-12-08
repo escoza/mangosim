@@ -23,8 +23,10 @@ docs/guide/06-shrink.md	guide/shrink	6. Shrinking a failing seed	-
 docs/guide/07-view.md	guide/view	7. Viewing a trace	-
 docs/guide/08-clean-sweeps.md	guide/clean-sweeps	8. Clean sweeps	-
 docs/guide/09-limits.md	guide/limits	9. What mangosim cannot tell you	-
+docs/guide/10-crash-recovery.md	guide/crash-recovery	10. Test that your store survives a power loss	-
 -	-	In depth	-
 docs/writing-tests.md	writing-tests	Writing tests in Go	-
+docs/ci.md	ci	Run in GitHub Actions	-
 docs/troubleshooting.md	troubleshooting	-	-
 -	-	Concepts	-
 docs/concepts.md	concepts	Seeds, runs, traces and limits	-

@@ -276,6 +276,7 @@ func TestUndecidedMovesOnlyConsumeClasses(t *testing.T) {
 		notDrained + " (failed=true)",
 		`ack-without-effect: "dump-undecided" (scope "harness") x`,
 		`ack-without-effect: "dump-failed" (scope "harness") x`,
+		"store unreadable: n0.2 could not open its store at 7.001000000 (restart): open /data: x (no disk error injected on n0 before it)",
 	}
 	kept := []string{
 		`ack-without-effect: "op3" (scope "nsq") acked and never observed`,

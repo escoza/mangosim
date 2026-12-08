@@ -206,16 +206,23 @@ func TestSyncCostForkWaitsToEnd(t *testing.T) {
 // TestSyncOnlyThroughSyncBegin is T6, an allowlist over host's non-test
 // sources: the disk calls that end an fsync (FS.Sync, and FS.Fsync, which
 // syncs with no wait) and the one that starts its wait (FS.SyncBegin) are
-// each called from exactly one function: SyncBegin from syncInode, Sync
-// from syncDone, Fsync from none; and syncInode calls SyncBegin before
-// syncDone. So a new fsync path cannot reach the disk's sync without the
-// cost.
+// each referenced from exactly the functions listed, once each, in file
+// order: SyncBegin from syncInode, Sync from scopeSync (crashscope.go: the
+// crash scope's own fsync, the host's, which takes no cost) and syncDone,
+// Fsync from none; scopeSync itself only from crash_arm and the graft
+// (crashArm, graft, copyDir), never from a guest fsync path; and syncInode
+// calls SyncBegin before syncDone. A reference is any use of the name, not
+// only a call: a method value (n.fs.Sync) or a function passed as a value
+// (scopeSync) reaches the sync as surely, and a use at package level (a
+// var initialiser) is outside every listed function. So a new fsync path
+// cannot reach the disk's sync without the cost.
 func TestSyncOnlyThroughSyncBegin(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed := map[string]string{"SyncBegin": "syncInode", "Sync": "syncDone", "Fsync": ""}
+	allowed := map[string][]string{"SyncBegin": {"syncInode"}, "Sync": {"scopeSync", "syncDone"}, "Fsync": nil,
+		"scopeSync": {"crashArm", "graft", "copyDir"}}
 	seen := map[string][]string{}
 	var order []string // calls inside syncInode, in source order
 	fset := token.NewFileSet()
@@ -228,42 +235,50 @@ func TestSyncOnlyThroughSyncBegin(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, d := range file.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+			// Every identifier is a use (a call, a method value, a value,
+			// a selector's name) except a function's own declared name;
+			// one outside a function's body is the package level's ("").
+			owner, nodes := "", []ast.Node{d}
+			if fn, ok := d.(*ast.FuncDecl); ok {
+				owner, nodes = fn.Name.Name, []ast.Node{fn.Type}
+				if fn.Recv != nil {
+					nodes = append(nodes, fn.Recv)
+				}
+				if fn.Body != nil {
+					nodes = append(nodes, fn.Body)
+				}
 			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
+			for _, root := range nodes {
+				ast.Inspect(root, func(n ast.Node) bool {
+					id, ok := n.(*ast.Ident)
+					if !ok {
+						return true
+					}
+					if owner == "syncInode" && (id.Name == "SyncBegin" || id.Name == "syncDone") {
+						order = append(order, id.Name)
+					}
+					if _, ok := allowed[id.Name]; ok {
+						seen[id.Name] = append(seen[id.Name], fmt.Sprintf("%s (%s)", owner, fset.Position(id.Pos())))
+					}
 					return true
-				}
-				name := ""
-				switch x := call.Fun.(type) {
-				case *ast.SelectorExpr:
-					name = x.Sel.Name
-				case *ast.Ident:
-					name = x.Name
-				}
-				if fn.Name.Name == "syncInode" && (name == "SyncBegin" || name == "syncDone") {
-					order = append(order, name)
-				}
-				if _, ok := allowed[name]; ok {
-					seen[name] = append(seen[name], fmt.Sprintf("%s (%s)", fn.Name.Name, fset.Position(call.Pos())))
-				}
-				return true
-			})
+				})
+			}
 		}
 	}
-	for name, fn := range allowed {
+	for name, fns := range allowed {
 		got := seen[name]
-		if fn == "" {
+		if len(fns) == 0 {
 			if len(got) != 0 {
-				t.Errorf("%s called in host at %v: an fsync must go through syncInode", name, got)
+				t.Errorf("%s referenced in host at %v: an fsync must go through syncInode", name, got)
 			}
 			continue
 		}
-		if len(got) != 1 || !strings.HasPrefix(got[0], fn+" ") {
-			t.Errorf("%s called at %v, want exactly once, from %s", name, got, fn)
+		ok := len(got) == len(fns)
+		for i := 0; ok && i < len(fns); i++ {
+			ok = strings.HasPrefix(got[i], fns[i]+" ")
+		}
+		if !ok {
+			t.Errorf("%s referenced at %v, want once from each of %v", name, got, fns)
 		}
 	}
 	if strings.Join(order, ",") != "SyncBegin,syncDone" {

@@ -48,6 +48,33 @@ func TestTornProfileFlag(t *testing.T) {
 	}
 }
 
+// -tornprofile ordered512 (the sector-coin opt-in) rides every carrier
+// ordered does: the canonical args, the replay line, the parsed options and
+// the disk mode, unchanged by the effective-profile rule on ext4.
+func TestTornProfileFlagOrdered512(t *testing.T) {
+	d := sim.Defaults()
+	d.TornProfile = disk.TornOrdered512
+	args := sim.Args(d)
+	if !strings.Contains(strings.Join(args, " "), "-tornprofile ordered512") || !strings.Contains(ReplayCommand(1, d, GuestWithSched(false)), " -tornprofile ordered512") {
+		t.Fatalf("args %v replay %q", args, ReplayCommand(1, d, GuestWithSched(false)))
+	}
+	o := sim.Defaults()
+	fs := flag.NewFlagSet("x", flag.ContinueOnError)
+	resolve := sim.Register(fs, &o)
+	if err := fs.Parse(args); err != nil {
+		t.Fatal(err)
+	}
+	if err := resolve(); err != nil {
+		t.Fatal(err)
+	}
+	if o.TornProfile != disk.TornOrdered512 {
+		t.Fatalf("parsed %v", o.TornProfile)
+	}
+	if m := disk.New(Config(1, o).Disk, nil).Mode(); !m.Torn || m.TornProfile != disk.TornOrdered512 {
+		t.Fatalf("disk mode %+v, want torn ordered512", m)
+	}
+}
+
 // -torn=false with a torn profile other than posix, or with -swarm-modes
 // tornprofile (which can draw one), is refused at parse time, in either flag
 // order; every other combination parses, and -tornprofile alone keeps the
@@ -64,6 +91,8 @@ func TestTornProfileNeedsTornFlags(t *testing.T) {
 		{[]string{"-torn=false", "-tornprofile", "posix"}, false},
 		{[]string{"-torn=false", "-tornprofile", "ordered"}, true},
 		{[]string{"-tornprofile", "writeback", "-torn=false"}, true},
+		{[]string{"-torn=false", "-tornprofile", "ordered512"}, true},
+		{[]string{"-tornprofile", "ordered512"}, false},
 		{[]string{"-torn=false", "-fs", "ext4", "-tornprofile", "ordered"}, true},
 		{[]string{"-torn=false", "-swarm", "-swarm-modes", "tornprofile"}, true},
 		{[]string{"-torn=false", "-swarm", "-swarm-modes", "fsyncerr,tornprofile,sched"}, true},

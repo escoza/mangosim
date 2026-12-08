@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // taint records which derived tables a refused line may have left
@@ -89,9 +90,10 @@ type parsed struct {
 
 // viol raises a raft safety or client-history violation whose evidence is
 // refs; one whose evidence names a node after its amnesiac boot
-// (amnesia.go) carries the tag. nil refs: never tagged.
-func (p *parsed) viol(refs []ref, f string, a ...any) {
-	p.rep.Violations = append(p.rep.Violations, NewViolation(fmt.Sprintf(f, a...)+p.am.tagFor(refs...)))
+// (amnesia.go) carries the tag. nil refs: never tagged. at is the virtual
+// time of the trace line that completes it, or noTime (violationAt).
+func (p *parsed) viol(at time.Duration, refs []ref, f string, a ...any) {
+	p.rep.Violations = append(p.rep.Violations, violationAt(at, "%s%s", fmt.Sprintf(f, a...), p.am.tagFor(refs...)))
 }
 
 // raftVerb is the first field of every raft line the parse reads.
@@ -384,7 +386,7 @@ func (p *parsed) parseServer(f []string, msg, line string, node int, who string,
 			if prev == who {
 				break // the same leader announced twice is one leader
 			}
-			p.viol([]ref{whoRef(prev, p.leaderAt[term]), whoRef(who, t)}, "election safety: term %d won by %s and %s", term, prev, who)
+			p.viol(noTime, []ref{whoRef(prev, p.leaderAt[term]), whoRef(who, t)}, "election safety: term %d won by %s and %s", term, prev, who)
 		} else {
 			rep.Leaders[term], p.leaderAt[term] = who, t
 		}
@@ -405,7 +407,7 @@ func (p *parsed) parseServer(f []string, msg, line string, node int, who string,
 		if prev, ok := p.chains[idx]; !ok {
 			p.chains[idx] = apply{hash: f[2], who: who, t: t}
 		} else if prev.hash != f[2] {
-			p.viol([]ref{whoRef(prev.who, prev.t), whoRef(who, t)}, "state machine chain: head after index %d is %s on %s but %s on %s", idx, prev.hash, prev.who, f[2], who)
+			p.viol(noTime, []ref{whoRef(prev.who, prev.t), whoRef(who, t)}, "state machine chain: head after index %d is %s on %s but %s on %s", idx, prev.hash, prev.who, f[2], who)
 		}
 	case "DUMP", "LOG", "FSM":
 		p.parseDump(f, msg, line, node, t)
@@ -446,7 +448,7 @@ func (p *parsed) parseEntry(f []string, line, who string, t int64) {
 			p.appends[key] = a
 		} else if prev.hash != a.hash && !p.seenConflict[key] {
 			p.seenConflict[key] = true
-			p.viol([]ref{whoRef(prev.who, prev.t), whoRef(who, t)}, "log matching: entry (index %d, term %d) stored as type/hash %s by %s and %s by %s",
+			p.viol(time.Duration(t), []ref{whoRef(prev.who, prev.t), whoRef(who, t)}, "log matching: entry (index %d, term %d) stored as type/hash %s by %s and %s by %s",
 				key[0], key[1], prev.hash, prev.who, a.hash, a.who)
 		}
 	case "APPLY":
@@ -465,7 +467,7 @@ func (p *parsed) parseEntry(f []string, line, who string, t int64) {
 			p.applies[idx] = a
 			p.applyBound[idx] = p.maxAppendTerm // the first APPLY fixes the bound; a later APPLY never moves it
 		} else if prev.term != a.term || prev.hash != a.hash {
-			p.viol([]ref{whoRef(prev.who, prev.t), whoRef(who, t)}, "state machine safety: index %d applied as (t%d,%s) by %s and (t%d,%s) by %s",
+			p.viol(noTime, []ref{whoRef(prev.who, prev.t), whoRef(who, t)}, "state machine safety: index %d applied as (t%d,%s) by %s and (t%d,%s) by %s",
 				idx, prev.term, prev.hash, prev.who, a.term, a.hash, a.who)
 		}
 		rep.MaxIndex = max(rep.MaxIndex, idx)

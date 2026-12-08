@@ -34,6 +34,7 @@ var simFlat = map[string]bool{
 	"diskFaults": true, "leader": true, "pcg": true, "done": true,
 	"unsup": true, "emul": true, "arm": true, "stopped": true, "wk": true,
 	"powerLoss": true, "schedChaosRng": true, "yieldRng": true, "live": true,
+	"crash": true, // the crash scope (crashscope.go): nil until a crash_arm; a run that opened one refuses a snapshot (crashSnapshotErr), so no clone copies it
 }
 
 // TestSimStateShape pins the grouping of Sim's fields: every field is cfg,

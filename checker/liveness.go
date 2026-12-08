@@ -49,9 +49,10 @@ import (
 // stopped itself earlier can wedge for a reason that is the run's own fault
 // injection and not a liveness bug. It stays a violation (a wedge that
 // outlives a healed fault is the bug this rule finds); the tag tells the
-// reader which case to check first. A leader is a node
-// incarnation with a LEADER line and no later "entering follower/candidate
-// state" line of the hashicorp/raft guest.
+// reader which case to check first. A leader is a node incarnation with a
+// LEADER line and no later step-down ("entering follower/candidate state" in
+// hashicorp/raft, or an APPEND at a higher term in either guest), host
+// kill/exit, or newer incarnation (host spawn or guest line).
 const livenessMarker = "LIVENESS core="
 
 // livenessClearMarker prefixes the clear line (host.LivenessClearLine): the
@@ -220,28 +221,7 @@ func checkLiveness(tr []byte, servers int, t taint) (res *LivenessResult, violat
 			}
 		}
 	}
-	skipped := "" // the first guest line this pass skips for its prefix, "" = none
-	for _, line := range lines {
-		// A guest line whose prefix splitGuest refuses is skipped here, and
-		// the skip taints like the parse's refusal of the same line
-		// (refuseAll): it may be a CLIENT DONE, a role or an incarnation
-		// line, an ack or an APPLY, so every would-be violation below is
-		// undecided (#513 review round 9 B1).
-		pre, msg, guest, ok, _ := splitGuest(line)
-		if guest && !ok && skipped == "" {
-			skipped = line
-		}
-		if !ok {
-			continue
-		}
-		t, node, inc := pre.t, pre.node, pre.inc
-		f := strings.Fields(msg)
-		if len(f) == 0 {
-			continue
-		}
-		// A line of a newer incarnation of a node means the older one is
-		// dead (killed or crashed): it is no longer a leader, whatever its
-		// last role line said.
+	clearOlder := func(node, inc int) {
 		if inc > lastInc[node] {
 			lastInc[node] = inc
 			for w := range leaders {
@@ -250,6 +230,57 @@ func checkLiveness(tr []byte, servers int, t taint) (res *LivenessResult, violat
 				}
 			}
 		}
+	}
+	skipped := "" // the first guest line this pass skips for its prefix, "" = none
+	for _, line := range lines {
+		// A line trace.Parse refuses is skipped here, and the skip taints like
+		// the parse's refusal of the same line (refuseAll): it may be a CLIENT
+		// DONE, a role or an incarnation line, an ack or an APPLY, so every
+		// would-be violation below is undecided (#513 review round 9 B1).
+		ln := trace.Parse(line)
+		switch ln.Kind {
+		case trace.Refused:
+			if skipped == "" {
+				skipped = line
+			}
+			continue
+		case trace.Host:
+			node, inc, okW := trace.ParseWho(ln.Pre.Who)
+			if !okW || node >= servers {
+				continue
+			}
+			dead := hostDead(line, ln.Msg)
+			newer := ln.Msg == trace.FmtSpawn && inc > lastInc[node]
+			if !dead && !newer {
+				continue
+			}
+			// A leader that dies or is replaced strictly after start was
+			// alive at start and counts for the window; one dead at or before
+			// start does not.
+			if ln.Pre.T > start && !started {
+				started = true
+				check()
+			}
+			if newer {
+				clearOlder(node, inc)
+			}
+			if dead {
+				delete(leaders, ln.Pre.Who)
+			}
+			continue
+		case trace.Guest:
+		default:
+			continue
+		}
+		t, node, inc := ln.Pre.T, ln.Pre.Node, ln.Pre.Inc
+		f := strings.Fields(ln.Msg)
+		if len(f) == 0 {
+			continue
+		}
+		// A line of a newer incarnation of a node means the older one is
+		// dead (killed or crashed): it is no longer a leader, whatever its
+		// last role line said.
+		clearOlder(node, inc)
 		if t >= start && !started {
 			started = true
 			check()
@@ -294,15 +325,28 @@ func checkLiveness(tr []byte, servers int, t taint) (res *LivenessResult, violat
 		switch f[0] {
 		case "LEADER":
 			if len(f) > 1 {
-				leaders[pre.who] = u(f[1])
+				leaders[ln.Pre.Who] = u(f[1])
 				if inWin {
 					check()
+				}
+			}
+		case "APPEND":
+			// A leader only appends entries in its own term (hashicorp/raft
+			// raft.go:572-573, 1480-1484; go.etcd.io/raft/v3 raft.go:891-900,
+			// 960-965). Storing an entry of a higher term proves this
+			// incarnation stepped down (etcdraft discards its logger and
+			// prints no follower-state line, adapters/etcdraft/main.go:315).
+			if len(f) > 2 {
+				if term, ok := uparse(f[2]); ok {
+					if lt, ok := leaders[ln.Pre.Who]; ok && term > lt {
+						delete(leaders, ln.Pre.Who)
+					}
 				}
 			}
 		case "raft:":
 			msg := strings.Join(f[1:], " ")
 			if strings.Contains(msg, "entering follower state") || strings.Contains(msg, "entering candidate state") {
-				delete(leaders, pre.who)
+				delete(leaders, ln.Pre.Who)
 			}
 		case "APPLY":
 			if len(f) < 4 {
@@ -377,7 +421,23 @@ func checkLiveness(tr []byte, servers int, t taint) (res *LivenessResult, violat
 		return res, nil
 	}
 	res.Kind = kind
-	return res, append(violations, NewViolation(v))
+	return res, append(violations, violationAt(noTime, "%s", v))
+}
+
+// hostDead reports whether a host trace line leaves the incarnation that
+// printed it not alive: a host kill line that ends the process (hostKill),
+// any "exit <code>" line (trace.ExitOf), or a power loss of an
+// already-down process (trace.FmtKillPowerLossDown). That last line ends
+// nothing, as hostKill's doc says: the process is already down and the host
+// terminates none (host/node.go kill), so the incarnation stays dead and
+// never counts as a leader after it. Deferred kills (trace.IsKillDeferred)
+// leave the process alive until the wait completes, so they return false.
+func hostDead(line, msg string) bool {
+	if hostKill(msg) || msg == trace.FmtKillPowerLossDown {
+		return true
+	}
+	_, ok := trace.ExitOf(line)
+	return ok
 }
 
 // damagedTag marks a liveness violation whose core was damaged before At.

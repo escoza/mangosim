@@ -57,6 +57,19 @@ type execRecord struct {
 	// (execPlan.json). Its lines sit behind a func, so fmt prints an
 	// address and not the marker bytes (TestGuestOutNoMarkerBytes).
 	rawOut guestOut
+	// crash is the crash helper's power loss in this run as its trace line
+	// says it ("power loss after disk op 17 of 212", crashNote), for the
+	// terminal's seed line and the summary's "+ crash helper"; "" when the
+	// run injected no crash-point. Not in report.json: the crash-point is in
+	// FaultKinds and faults.json.
+	crash string
+	// unreached is what a MANGOSIM_PLAN run never reached of its plan: each
+	// crash-point event of the plan that the run injected no crash-point at
+	// (unreachedPoints), "plan event 1 (crash-point at disk op 17)" each, for
+	// the summary's warning line (printUnreached); nil = none (no plan replay,
+	// every crash-point reached, or no crash scope opened). Not in
+	// report.json.
+	unreached []string
 }
 
 type execTest struct {
@@ -106,32 +119,95 @@ type execReport struct {
 	// .sum.
 	Compat      string     `json:"compat"`
 	CompatStale bool       `json:"compat_stale,omitempty"` // shell env older than its go.mod/.sum; false = fresh or unchecked
-	Hint        string     `json:"hint,omitempty"`         // noExecHint when a failure looks like a missing exec set; "" otherwise
+	Hint        string     `json:"hint,omitempty"`         // one-line hint for a known failure cause (missing exec set, or cert notBefore past the simulated clock); "" otherwise
 	Counts      [][2]any   `json:"counts"`                 // per roll-up class, how many tests, sorted by class
 	Tests       []execTest `json:"tests"`                  // one entry per test, in test order
 	Exit        int        `json:"exit"`                   // the package's exit code (execExit)
 }
 
+// execCmd is mangosim exec at the process edge (main's commands table): the
+// command line that reached it is the one the supervisor re-invokes as the
+// worker (execEdge).
 func execCmd(args []string, stdout, stderr io.Writer) int {
-	return execMain(args, os.Getenv, stdout, stderr)
+	exe, err := os.Executable()
+	if err != nil {
+		exe = "" // no path to re-invoke: newExecSup refuses, every run is checked
+	}
+	return execMainEdge(&execEdge{exe: exe, argv: os.Args, environ: os.Environ, stdin: os.Stdin}, args, os.Getenv, stdout, stderr)
 }
 
-// execMain is mangosim exec (R18): execPrepare parses and plans, runTests runs
-// every (test, seed), report rolls up, prints and writes the report.
-func execMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+// execEdge is what the process edge knows and the logic does not read from
+// os (R8): the command line that reached mangosim exec and the environment a
+// worker re-invoked from it inherits. A nil edge, or one whose argv does not
+// end with exec's args, runs checked in one process (no worker).
+type execEdge struct {
+	exe     string          // os.Executable: the file the worker runs; "" = no worker. Never argv[0], a bare name when go test -exec found mangosim on PATH
+	argv    []string        // os.Args: the worker's command line is argv, with args as its suffix
+	environ func() []string // os.Environ: the worker's environment, MANGOSIM_EXEC_WORKER added
+	stdin   io.Reader       // os.Stdin: inherited by the worker, as its stdout and stderr are
+}
+
+// execMainEdge is mangosim exec (R18): execPrepare parses and plans, runTests
+// runs every (test, seed), report rolls up, prints and writes the report. The
+// process is one of three: a worker (MANGOSIM_EXEC_WORKER is set: the
+// supervisor started it, and its runs are unchecked under its records); a
+// supervisor (execSuper decides: Linux, a command line to re-invoke, the
+// watchdog off and MANGOSIM_TIMEOUT_PREEMPT unset), which runs the package in
+// a worker and either passes the worker's exit through or runs it again
+// itself, checked; or checked from the start, as before the worker existed.
+func execMainEdge(e *execEdge, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
 		fmt.Fprint(stdout, execHelp())
 		return 0
 	}
+	keep, err := keepFromEnv(getenv)
+	if err == nil {
+		err = keep.Check()
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "mangosim exec: %v\n", err)
+		return 2
+	}
 	if tr := getenv("MANGOSIM_REPLAY"); tr != "" {
-		rc, _ := replayFile(tr, "", "", stdout, stderr)
+		rc, _ := replayFileRelax(tr, "", "", false, false, keep, stdout, stderr)
 		return rc
+	}
+	if keep != nil {
+		fmt.Fprintf(stderr, "mangosim exec: %v\n", errNoKeepEnv)
+		return 2
 	}
 	if len(args) == 0 {
 		fmt.Fprint(stderr, execHelp())
 		return 2
 	}
-	rc, err := execSteps(args, getenv, stdout, stderr)
+	if pipe := getenv(execWorkerEnv); pipe != "" {
+		return execWorkerMain(pipe, args, getenv, stdout, stderr)
+	}
+	checked := func() int {
+		rc, err := execSteps(nil, args, getenv, stdout, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "mangosim exec: %v\n", err)
+			return 2
+		}
+		return rc
+	}
+	if sup := newExecSup(e, args, getenv, stdout, stderr); sup != nil {
+		return sup.run(checked)
+	}
+	return checked()
+}
+
+// execWorkerMain is the worker's process (execWorkerPipe): it opens the
+// control pipe the supervisor named, before anything else so that a variable
+// set by hand ends here (exit 2) and no run is made, then runs the steps with
+// every run unchecked under a record (execPlan.sup).
+func execWorkerMain(pipe string, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	w, err := dialExecWorker(pipe, execWorkerDialWait, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "mangosim exec: %v\n", err)
+		return 2
+	}
+	rc, err := execSteps(w, args, getenv, stdout, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim exec: %v\n", err)
 		return 2
@@ -139,15 +215,18 @@ func execMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	return rc
 }
 
-// execSteps runs the steps of execMain after the help and replay forms; an
-// error is a runner error (exit 2). The process's Compiler comes from
+// execSteps runs the steps of execMainEdge after the help and replay forms; an
+// error is a runner error (exit 2). w is the worker's control pipe when this
+// process is one: the plan holds it (execPlan.sup), and only then are its
+// runs unchecked; nil on the checked path, in a supervisor and in a process
+// that embeds the runner. The process's Compiler comes from
 // MANGOSIM_CACHE (compilerForEnv, the sim.Run rule), and the guest's first
 // compile is made before the first run of either path (execFirstCompile).
 // compilerForEnv's warning is held (heldWarn) through execPrepare, which
 // drops it on a refused test binary (heldWarn.refuse), so that one prints
 // its refusal alone (TestExecRefusesNonWasm); on every other exit of
 // execPrepare, error or not, heldWarn.flush prints it first.
-func execSteps(args []string, getenv func(string) string, stdout, stderr io.Writer) (int, error) {
+func execSteps(w *execWorkerPipe, args []string, getenv func(string) string, stdout, stderr io.Writer) (int, error) {
 	held := &heldWarn{w: stderr}
 	comp, err := compilerForEnv(getenv, &held.buf)
 	if err != nil {
@@ -158,6 +237,7 @@ func execSteps(args []string, getenv func(string) string, stdout, stderr io.Writ
 	if err != nil {
 		return 0, err
 	}
+	x.sup = w // the one place a plan becomes unchecked: with the worker's pipe, and nowhere else
 	if x.list != "" {
 		if err := x.firstCompile(stderr); err != nil {
 			return 0, err
@@ -229,6 +309,7 @@ type execPlan struct {
 	list     string          // -test.list, "" if none
 	rep      *execReport     // the report, filled as the run goes
 	wasmCopy string          // the copy of the binary in o.out that replays run; set before any test runs
+	sup      *execWorkerPipe // the supervisor's control pipe when this process is a worker: its runs are unchecked, bounded by the wall limit at host calls and reported to the supervisor; nil = every run is checked (bounded by its Ctx)
 }
 
 // heldWarn is the stderr of execPrepare (execSteps): it writes to w, but

@@ -51,12 +51,20 @@ func TestCommittedEntryLost(t *testing.T) {
 		t.Fatalf("term mismatch: %q", Texts(r.Violations))
 	}
 
+	// A non-command entry type (a noop, a config change) at the applied,
+	// committed index is lost too: an APPLY is printed for a command entry
+	// only, so another type there is not the applied entry (verify-raft
+	// 2026-12-05 item 2; this case was pinned silent before).
+	r = check(t, cat(applied, dump(19, "n0.0", 7, [4]string{"7", "2", "1", "bbbb"}))...)
+	if len(r.Violations) != 1 || r.Violations[0].Text() != "committed entry lost: n0 log has (t2,bbbb) at committed index 7, applied was (t2,aaaa)" {
+		t.Fatalf("config entry: want exactly the committed-entry-lost violation, got %q", Texts(r.Violations))
+	}
+
 	// Silent cases: the same entry; an index above commit (not committed yet);
-	// a non-normal entry type (config change); an index nobody applied.
+	// an index nobody applied.
 	for name, d := range map[string][]string{
 		"same entry":        dump(19, "n0.0", 7, [4]string{"7", "2", "0", "aaaa"}),
 		"above commit":      dump(19, "n0.0", 6, [4]string{"7", "3", "0", "bbbb"}),
-		"config entry":      dump(19, "n0.0", 7, [4]string{"7", "2", "1", "bbbb"}),
 		"index not applied": dump(19, "n0.0", 9, [4]string{"9", "2", "0", "bbbb"}),
 	} {
 		r := check(t, cat(applied, d)...)

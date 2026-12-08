@@ -7,6 +7,7 @@ import (
 	"context"
 	"time"
 
+	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/host"
 )
 
@@ -20,3 +21,9 @@ func probePlan() *host.Plan {
 		Liveness:   &host.LivenessSpec{At: host.Dur(3 * time.Second), Bound: host.Dur(time.Second), Core: []int{1, 2}},
 		Supervisor: &host.SupervisorSpec{Delay: host.Dur(2 * time.Second), Max: 3}}
 }
+
+// probeSink is the DiskTap probe's sink: it reads nothing.
+type probeSink struct{}
+
+func (probeSink) PowerLoss(int, string, int64, disk.Tree) {}
+func (probeSink) End([]string, int64, []disk.Tree)        {}

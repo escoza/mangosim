@@ -1,17 +1,18 @@
 // reachlock_bbolt_test.go is the guest test of the bbolt lock overlays
-// (bolt_wasip1.go of the v1.4.0 and v1.3.12 entries): TestReachFixBBoltLock
-// and TestReachFixBBoltReadOnlyLock copy it into a probe module over the
-// module's public API. bbolt's own tests cannot check the lock in one guest:
-// the ones that open a locked file twice (cmd/bbolt's sanity tests) run a
-// second process, which wasip1 has none of, and TestOpen_MultipleGoroutines
-// opens from goroutines that wait for the lock to be released. So: a second
-// read-write open of an open database is refused while the first holds the
-// lock, and allowed after the first closes; a read-only open shares the lock
-// (two read-only opens hold it at once, a read-write one times out while a
-// reader holds it, and one succeeds once the readers close); and (v1.3.12
-// only, where the constant bounds the slice over a page's value) a value past
-// 386's maxAllocSize (256 MiB; wasm's int is 64-bit) is stored and read back
-// whole.
+// (bolt_wasip1.go of the v1.4.0 and v1.3.12 entries): TestReachFixBBoltLock,
+// TestReachFixBBoltReadOnlyLock and TestReachFixBBoltReadOnlyVersusWriter
+// copy it into a probe module over the module's public API. bbolt's own tests
+// cannot check the lock in one guest: the ones that open a locked file twice
+// (cmd/bbolt's sanity tests) run a second process, which wasip1 has none of,
+// and TestOpen_MultipleGoroutines opens from goroutines that wait for the
+// lock to be released. So: a second read-write open of an open database is
+// refused while the first holds the lock, and allowed after the first closes;
+// a read-only open shares the lock (two read-only opens hold it at once, a
+// read-write one times out while a reader holds it, and one succeeds once the
+// readers close; a read-only one times out while a writer holds it, and
+// succeeds once the writer closes); and (v1.3.12 only, where the constant
+// bounds the slice over a page's value) a value past 386's maxAllocSize
+// (256 MiB; wasm's int is 64-bit) is stored and read back whole.
 
 package main
 
@@ -89,6 +90,33 @@ func TestReachBboltReadOnlyLock(t *testing.T) {
 		t.Fatalf("read-write Open after the readers closed: %v", err)
 	}
 	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestReachBboltReadOnlyVersusWriter: the shared lock of a read-only open
+// conflicts with the exclusive lock a read-write database holds, as on Linux,
+// so a read-only Open with a Timeout is refused with ErrTimeout while the
+// writer is open, and succeeds once the writer has closed. A host flock that
+// granted the shared lock beside the exclusive one would answer the refused
+// Open with nil.
+func TestReachBboltReadOnlyVersusWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	db, err := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := bolt.Open(path, 0600, &bolt.Options{ReadOnly: true, Timeout: 200 * time.Millisecond}); !errors.Is(err, bolt.ErrTimeout) {
+		t.Fatalf("read-only Open while the writer holds the lock: %v, want ErrTimeout", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := bolt.Open(path, 0600, &bolt.Options{ReadOnly: true, Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("read-only Open after the writer closed: %v", err)
+	}
+	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
 }

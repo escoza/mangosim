@@ -100,5 +100,5 @@ html.dark .ms-home .ms-btn-primary { color: #0F1317; }
   .ms-hero h1 { font-size: 2rem; }
 }
 
-/* The recorded run wraps rather than scrolls, so the verdict ("13 violating") shows on a phone. */
+/* The recorded run wraps rather than scrolls, so the verdict ("22 violating") shows on a phone. */
 .ms-term pre { white-space: pre-wrap; overflow-wrap: anywhere; }

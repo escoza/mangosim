@@ -55,12 +55,12 @@ Not every action works on every kind of run today. `mangosim test` runs your own
 | Action | `mangosim test` | `mangosim exec` | raft target |
 |---|---|---|---|
 | Replay | yes | yes | yes |
-| Shrink | no | under faults, with `mangosim shrink -exec` | yes |
+| Shrink | `-sim` | under faults, with `mangosim shrink -exec` | yes |
 | Resume and fork | no | no | yes |
 | View: invariant boxes | NOT CHECKED | NOT CHECKED | checked |
 
-- **Shrink.** A `mangosim test` trace is refused. A `mangosim exec` test that failed under faults shrinks with `mangosim shrink -exec`. Of the built-in targets only raft has a shrinker, and the others are refused. See [shrink](../concepts.md#shrink).
+- **Shrink.** A `mangosim test` trace shrinks with `mangosim shrink -sim` and is refused by `-exec`. A `mangosim exec` test that failed under faults shrinks with `mangosim shrink -exec`. Of the built-in targets only raft has a shrinker, and the others are refused. See [shrink](../concepts.md#shrink).
 - **Resume and fork.** Only raft traces can be resumed or forked. See [resuming and forking a run](../concepts.md#resuming-and-forking-a-run).
 - **Disk defaults differ by entry point.** The built-in commands start with torn crashes on, and `mangosim test` and `mangosim exec` start with the strict profile, so compare runs only from one entry point. See [the simulated disk](../concepts.md#the-simulated-disk).
 
-Next: this is the last chapter. Reference: [concepts](../concepts.md#limits-of-the-platform), [compatibility](../compatibility.md#what-a-result-does-not-say), [troubleshooting](../troubleshooting.md).
+Next: [crash recovery](10-crash-recovery.md), the last chapter. Reference: [concepts](../concepts.md#limits-of-the-platform), [compatibility](../compatibility.md#what-a-result-does-not-say), [troubleshooting](../troubleshooting.md).

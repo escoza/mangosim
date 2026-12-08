@@ -105,6 +105,17 @@ func (b *tb) listAt(at time.Duration, who string, nodes ...int) *tb {
 	return b.host(at, who, "| MEMBERS "+strings.Join(ls, ","))
 }
 
+// joinsAt adds an "EVENT join" line of process who at exactly at for each of
+// nodes: what a decider born at or before at logs for the live peers its JOIN
+// push-pull merges as StateAlive (state.go:995-1035, memberlist.go:465;
+// guest/main.go:202). Callers pass no process's own node.
+func (b *tb) joinsAt(at time.Duration, who string, nodes ...int) *tb {
+	for _, n := range nodes {
+		b.host(at, who, fmt.Sprintf("| EVENT join node%d", n))
+	}
+	return b
+}
+
 // bytesEnd is bytes with the run's final exit lines at end instead of 60 s,
 // so a test can place the end of the run where its window needs it.
 func (b *tb) bytesEnd(end time.Duration) []byte {

@@ -799,6 +799,7 @@ func (fs *FS) commitSizes() {
 		nd := make([]byte, in.sizePend)
 		copy(nd, in.dur[:keep])
 		in.dur = nd
+		in.clearImageMarks() // the commit holds every truncate logged
 		if in.sizePend > 0 {
 			in.truncDur = in.truncSeq
 		}

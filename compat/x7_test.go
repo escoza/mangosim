@@ -205,8 +205,8 @@ func TestX7EntriesBuild(t *testing.T) {
 			}
 		})
 	}
-	if n != 31 {
-		t.Errorf("only %d X7 entries; want 31: sockaddr 2, logrus 5, goleveldb 3, speakeasy 2, go-kit/log 1, etcd fileutil 1, etcd transport 3, go-systemd journal 1, ristretto 1, bbolt 3, pebble 4, procfs 1, prometheus 1, pb 1, mmap-go 1, moby/sys/user 1", n)
+	if n != 32 {
+		t.Errorf("only %d X7 entries; want 32: sockaddr 2, logrus 5, goleveldb 4, speakeasy 2, go-kit/log 1, etcd fileutil 1, etcd transport 3, go-systemd journal 1, ristretto 1, bbolt 3, pebble 4, procfs 1, prometheus 1, pb 1, mmap-go 1, moby/sys/user 1", n)
 	}
 }
 

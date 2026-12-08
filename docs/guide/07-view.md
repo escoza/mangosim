@@ -3,7 +3,7 @@
 
 By the end of this chapter you will have a single HTML file that draws a failing run: one lane per node, the network traffic between them, and the faults, with a link from each mark to its line in the trace. `mangosim view` works on a trace from any of the three entry points.
 
-The example is seed 2 of the buggy payment service from [reading the results](04-reading-results.md). The output is copied from one recorded run, with the checkout shown as `/home/you/mangosim`.
+The example is seed 6 of the buggy payment service from [reading the results](04-reading-results.md). The output is copied from one recorded run, with the checkout shown as `/home/you/mangosim`.
 
 ## Write the page
 
@@ -11,11 +11,11 @@ Copy the `view:` line printed under the failing seed:
 
 <!-- doccheck: not run: needs the trace that the quickstart sweep writes; output copied from a recorded run -->
 ```sh
-mangosim view mangosim-out/httpretry-buggy/fail/2/trace.txt
+mangosim view mangosim-out/httpretry-buggy/fail/6/trace.txt
 ```
 
 ```text
-wrote mangosim-out/httpretry-buggy/fail/2/trace.html (36213 bytes, 192 trace lines)
+wrote mangosim-out/httpretry-buggy/fail/6/trace.html (44579 bytes, 213 trace lines)
 ```
 
 Exit code 0. The page is written beside the trace. `-o` chooses another path. Your byte count depends on the path, so expect a different number.
@@ -31,6 +31,7 @@ Open the file in a browser. It is one self-contained HTML file, so you can attac
 - **Assertions.** A `VIOLATION ...` line printed by the service is a red mark.
 - **Output.** Any other line the service printed is a small grey mark. The "output" checkbox is on when the trace has no `EV` line, so a service that has not adopted events still shows where it printed. When many lines of one node fall close together in virtual time they draw as one mark, standing for the first of them; the tooltip says how many lines it holds.
 - **Links.** A click on a mark goes to its trace line, so you can read the lines around it.
+- **The run's own verdict.** When the `faults.json` that the sweep wrote sits beside the trace, the page lists every violation the run recorded, marked `run`, next to the ones the viewer finds itself (marked `view`). A click on one shows the trace lines it is about, such as all the lines of an effect that was applied more than once, and the faults just before it. A violation with no line in the trace says so. Without that file the page says there is no run record and shows only its own check. For an exec trace there is no `faults.json` with a verdict: the verdict is the test binary's own output in the trace, every `--- FAIL: <test>` line and `panic:` line it printed is a `run` hit, linked to the test's output lines, and an output with neither reads as an inconclusive run record, never a clean run.
 
 ## Which entry points it supports
 
@@ -50,12 +51,12 @@ mangosim view mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetch/
 ```
 
 ```text
-wrote mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetch/91/trace.html (25672 bytes, 7 trace lines)
+wrote mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetch/91/trace.html (30828 bytes, 8 trace lines)
 ```
 
 ## What it does not draw
 
-The invariant boxes at the top come from the built-in raft checks only. For a trace with no raft events the page says `NOT CHECKED: no raft events in this trace`. That is not a pass. Your own checks are not drawn: their violations are in `report.txt` and in the trace lines, so use [reading the results](04-reading-results.md) for them.
+The invariant boxes at the top come from the built-in raft checks only. For a trace with no raft events the page says `NOT CHECKED: no raft events in this trace`. That is not a pass. Your own checks are not drawn: their violations are in `report.txt` and in the trace lines, so use [reading the results](04-reading-results.md) for them. For an exec trace the page draws what the test binary printed — its `--- FAIL` and `panic:` lines are `run` hits — but when its output holds neither, the run record reads inconclusive (never a clean run: exec writes a trace only for a run that did not pass), and `mangosim exec`'s own class for the run is in its report, not in the trace.
 
 ## When it refuses
 

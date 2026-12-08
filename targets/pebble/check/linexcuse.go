@@ -20,13 +20,17 @@ package check
 //     host/wasi.go, or the guest's "SERVER up", which it prints once its
 //     listen returned and which traces from before the host wrote its line
 //     have alone; before it the incarnation refused every request, and one
-//     with neither line served nothing), at or before its end, the first of its end lines (any
+//     with neither line served nothing), before its end, the first of its end lines (any
 //     kill line, or its exit; a power loss of the process already down comes
-//     after that end, review #901 r6 B6), and never acked (a kv.info, or no
+//     after that end, review #901 r6 B6; a write invoked at the end's
+//     instant reached the server only after it, every segment taking at
+//     least MinLat, host/tcp.go:81), and never acked (a kv.info, or no
 //     completion: pending, so the kit lets it take effect at any later time);
 //   - the dump found no effect for it (the record is gone), and
 //   - some get read it inside its window: on the put's key, returning after
-//     the put's invoke, invoked before that incarnation's end (the read is
+//     the put's invoke and before the next incarnation's first listen line
+//     (powerLoss.next: from then on that incarnation may have served the
+//     get), invoked before that incarnation's end (the read is
 //     "before WAL sync", so it cannot come from after the cut or from the
 //     downtime after the end, and it cannot be another key's or a value that predates
 //     the put), and no other put wrote that value. A delete (a put
@@ -38,12 +42,22 @@ package check
 //     main.go, server.write), so "no effect" shows the delete itself was
 //     lost, and a get that returned absent while it was pending read a value
 //     pebble's contract allows, whichever delete it read;
+//   - no write acked at or before that next listen line was invoked at or
+//     after such a get returned (syncedAfterRead): the put's WAL record was
+//     written before it was published (commit.go:317-336, prepare's WAL
+//     write under p.mu at 455-468, then publish), so before the get read
+//     it, and that later acked Sync write's WAL sync covers every record
+//     written before it (record/log_writer.go:962-968), so the put was
+//     durable at the power loss and losing it is no read-before-sync loss;
 //   - the history before the cut is linearizable with the lost writes in it
 //     (preKillHistory): for each power loss that excused a write, its keys'
 //     history up to the kill line, with every write it excused kept and
 //     completing at the kill line, and every get that read one of them
-//     kept, is re-checked. Pebble publishes a batch once, so before the cut
-//     each lost write took effect exactly once (a get read it), like any
+//     kept, is re-checked; a get that returned from the next incarnation's
+//     listen line on is left out of it (answeredBefore: that incarnation
+//     answered it, so the history after the cut alone judges it). Pebble
+//     publishes a batch once, so before the cut each lost write took
+//     effect exactly once (a get read it), like any
 //     other write: a get that went back to a state older than it (a value
 //     it replaced, or the key absent again with no second delete to explain
 //     it) is a visibility anomaly no crash explains, and porcupine finds it
@@ -67,12 +81,17 @@ package check
 //
 // Those puts and the gets that read them inside that window are dropped from
 // the kv history, which is then re-checked too: the lost writes are gone
-// after the cut, and every get that read one was checked before it. That
-// history after the cut also leaves out every other lost write (lostWrites:
-// never acked, no effect in the dump, and not invoked inside the final,
-// never-killed incarnation: invoked in an incarnation a power loss or a kill
-// -9 ended, or one no incarnation served, in the downtime between a kill and
-// the restart or before the first incarnation's first line), so no lost
+// after the cut, every recovered write that a pre-kill re-check places at
+// p.first is completed before p.first in the kept history too (so it cannot
+// float past a post-recovery read and apply on both sides of the cut), and
+// every get that read a lost write was checked before it. That history after
+// the cut also leaves out every other lost write (lostWrites: never acked, no
+// effect in the dump, and not invoked inside the final, still-live
+// incarnation's serve window — at or after its first listen line, when it
+// listened and neither a kill nor a self-exit ended it: invoked in an
+// incarnation a power loss, a kill -9, or a self-exit ended, or one no
+// incarnation served, before a listen line, in the downtime between a kill and
+// the restart, or before the first incarnation's first line), so no lost
 // write takes effect after the restart there, as none does in the pre-kill
 // history (review #901 r4 B3, r5 B4: left in, the kit applied a lost delete
 // after the restart to explain a final read of the key absent that the dump
@@ -120,6 +139,7 @@ type powerLoss struct {
 	listen int64  // ns of its first listen line (isListenLine), math.MaxInt64 when none came before the kill line: it served nothing
 	end    int64  // ns of that incarnation's first end line (any kill line, or its exit): nothing served after it
 	at     int64  // ns of the power loss's own kill line (the cut: the disk crashes there); end <= at
+	next   int64  // ns of the first listen line of an incarnation started after this one, math.MaxInt64 when none: a response from then on may be that incarnation's
 }
 
 // isEndLine reports whether rest (a node line's text) ends the incarnation
@@ -147,14 +167,21 @@ func isListenLine(rest string) bool {
 // process already down follows later (review #901 r6 B6: no write invoked
 // and no get invoked after that end was served by the incarnation, so
 // neither may be bounded by the later power loss). It also returns live: the
-// first line's time of the final incarnation (the last to start) when no
-// kill line ("KILL", with or without a cause) ended it, else math.MaxInt64
-// (the final incarnation was killed: none is never-killed). A write invoked
-// at or after live was invoked inside that final, never-killed incarnation,
-// which no restart follows.
+// first listen line's time (isListenLine) of the final incarnation (the last
+// to start) when it listened and neither a kill line ("KILL", with or without
+// a cause) nor a self-exit ("exit <code>" other than the host's "exit 137" at
+// sim stop) ended it, else math.MaxInt64 (the final incarnation never
+// listened, was killed, or self-exited: none is live). A write invoked before
+// live was refused before the final incarnation listened (adapters/pebble/guest
+// main.go:328-337 runs pebble.Open WAL replay and flush, pebble v2.1.7
+// open.go:494-537, before Listen) or predates it, so only writes invoked at or
+// after live were invoked inside that final, still-live incarnation. Each power
+// loss's next is the earliest listen line of the incarnations that started
+// after its own (powerLoss.next).
 func powerLosses(trace []byte, servers int) (out []powerLoss, live int64) {
 	first, end, listen := map[string]int64{}, map[string]int64{}, map[string]int64{}
-	final, killed := "", map[string]bool{}
+	final, ended := "", map[string]bool{}
+	var incs []string // the incarnations, in the order of their first lines
 	for _, line := range strings.Split(string(trace), "\n") {
 		m := lineRE.FindStringSubmatch(line)
 		if m == nil {
@@ -167,9 +194,10 @@ func powerLosses(trace []byte, servers int) (out []powerLoss, live int64) {
 		if _, ok := first[who]; !ok {
 			first[who] = at
 			final = who
+			incs = append(incs, who)
 		}
-		if strings.HasPrefix(m[4], "KILL") {
-			killed[who] = true
+		if strings.HasPrefix(m[4], "KILL") || (strings.HasPrefix(m[4], "exit ") && strings.TrimSpace(m[4]) != "exit 137") {
+			ended[who] = true
 		}
 		if _, ok := end[who]; !ok && isEndLine(m[4]) {
 			end[who] = at
@@ -185,10 +213,22 @@ func powerLosses(trace []byte, servers int) (out []powerLoss, live int64) {
 			out = append(out, powerLoss{who: who, first: first[who], listen: l, end: end[who], at: at})
 		}
 	}
-	if final == "" || killed[final] {
+	for i := range out {
+		out[i].next = math.MaxInt64
+		for _, w := range incs {
+			if l, ok := listen[w]; ok && first[w] > out[i].first && l < out[i].next {
+				out[i].next = l
+			}
+		}
+	}
+	if final == "" || ended[final] {
 		return out, math.MaxInt64
 	}
-	return out, first[final]
+	l, ok := listen[final]
+	if !ok {
+		return out, math.MaxInt64
+	}
+	return out, l
 }
 
 // kvOp is one put or get of the kv history, as the trace completed it.
@@ -203,7 +243,8 @@ type kvOp struct {
 }
 
 // inWindow reports whether get read put inside its read-before-sync window:
-// on the put's key, its kv.ok after the put's kv.inv, and its own kv.inv
+// on the put's key, its kv.ok after the put's kv.inv and before next (the
+// next incarnation's first listen line, powerLoss.next), and its own kv.inv
 // before kill: the end of the put's incarnation (powerLoss.end) for the
 // excuse and the drops. A get outside that window is a real anomaly —
 // another key's read of the value, a read that completed before the put was
@@ -221,22 +262,110 @@ type kvOp struct {
 // writes often) never widens the excuse: a get that returned at the put's
 // kv.inv instant was served before the put's request reached the server, and
 // a get invoked at the kill line's instant reached the server only after the
-// cut (every segment takes at least MinLat, 1 ms by default, host/sim.go:446;
+// cut (every segment takes at least MinLat, 1 ms by default, host/tcp.go:81;
 // with a zero MinLat a tie is still left out, which keeps the violation).
-func inWindow(get, put *kvOp, kill int64) bool {
-	return get.key == put.key && get.okAt > put.call && get.call < kill
+//
+// The kv.ok's upper end is next, open too (answeredBefore): a get that
+// returned from next on was answered after the cut, so its read is no read
+// before the cut's WAL sync.
+func inWindow(get, put *kvOp, kill, next int64) bool {
+	return get.key == put.key && get.okAt > put.call && answeredBefore(get, next) && get.call < kill
+}
+
+// answeredBefore reports whether get's completion came before next, the
+// first listen line of an incarnation started after the killed one
+// (powerLoss.next): only such a get may have been answered by the killed
+// incarnation, and both re-checks place a get by it, so they agree on
+// which side of the cut answered it. inWindow lets only such a get read a
+// lost write (the excuse and the drops); preKillHistory keeps only such a
+// get in the history before the cut, so a get that returned from next on
+// is judged by the history after the cut alone, invoked there no earlier
+// than next (answeredFrom; review #1906 r1 B1: kept in both, a get a
+// replayed request had the next incarnation answer had to fit the state
+// before the cut too).
+//
+// A get invoked before the cut and returning from next on was answered by
+// that next incarnation (net/http resends a GET on a fresh connection,
+// adapters/pebble/guest main.go /get), which lost no power before the dump.
+// One the killed incarnation answered arrives before next under the pebble
+// target's net and faults: a power loss cancels that incarnation's pending
+// retransmits (host/node.go kill, dropPendingRetransmits), so its response
+// arrives within MaxLat plus SlowLat (10 ms + 80 ms, host/config.go
+// DefaultNet), and the restart comes at least 100 ms after the kill
+// (host/faultkinds.go FKill, FPowerLoss); a kill -9 ends the incarnation
+// the same way. A response at next's instant is the next incarnation's too
+// (next is at least 100 ms after the end, past the 90 ms bound), so the tie
+// is out: it reads no lost write (fail closed for the excuse), and it is
+// judged once, after the cut.
+func answeredBefore(get *kvOp, next int64) bool {
+	return get.okAt < next
+}
+
+// answeredFrom returns the earliest instant the incarnation that answered o
+// can have read for it: o's invoke, or for a get that completed ok from some
+// power loss's next on (answeredBefore false) the latest such next, the
+// answering incarnation's listen line at the earliest. The history after
+// the cut invokes the get there, so it reads the state after that cut
+// (review #1906 r1 B1, seed 12117 of TestReadBeforeSyncPreKillProperty: a
+// get invoked before a power loss and answered by the next incarnation
+// read c8-1 after an acked delete of it; at its own invoke the kit placed
+// it before that delete, while preKillHistory left it out). A write is
+// never moved: it is one POST, never replayed.
+func answeredFrom(o *kvOp, kills []powerLoss) int64 {
+	from := o.call
+	if o.put || o.status != "ok" {
+		return from
+	}
+	for i := range kills {
+		if !answeredBefore(o, kills[i].next) && kills[i].next > from {
+			from = kills[i].next
+		}
+	}
+	return from
 }
 
 // observes reports whether g is a completed get that read put's value (the
 // key absent for a delete) inside put's read-before-sync window (inWindow).
-func observes(g, put *kvOp, kill int64) bool {
-	return !g.put && g.status == "ok" && g.out == put.val && inWindow(g, put, kill)
+func observes(g, put *kvOp, kill, next int64) bool {
+	return !g.put && g.status == "ok" && g.out == put.val && inWindow(g, put, kill, next)
 }
 
 // readInWindow reports whether some get observes the put (observes).
-func readInWindow(ops map[string]*kvOp, order []string, put *kvOp, kill int64) bool {
+func readInWindow(ops map[string]*kvOp, order []string, put *kvOp, kill, next int64) bool {
 	for _, id := range order {
-		if observes(ops[id], put, kill) {
+		if observes(ops[id], put, kill, next) {
+			return true
+		}
+	}
+	return false
+}
+
+// syncedAfterRead reports whether put, lost at power loss p, was durable
+// there all the same: some write acked by p's incarnation (its kv.ok at or
+// before p.next: no later incarnation answered before it) was invoked at or
+// after the return of a get that observes put. Pebble writes a batch's WAL
+// record before it publishes it (pebble v2.1.7 commit.go:317-336, Commit:
+// prepare, whose WAL write is under p.mu at 455-468, then publish), so put's record
+// was in the WAL before that get read it; the later write reached the
+// server after that read (every segment takes at least MinLat,
+// host/tcp.go:81), and its Sync commit returned only once "any record
+// written to the LogWriter to this point" was synced
+// (record/log_writer.go:962-968; a WAL rotation in between closes and
+// syncs put's WAL first, db.go:2818). The guest commits every write
+// with pebble.Sync (adapters/pebble/guest main.go runServer; -bug nosync is
+// the canary, whose losses stay violations). An ack at next's instant is
+// the killed incarnation's (the next one cannot answer at its listen's
+// instant), and a write invoked at the get's return instant comes after
+// the read: both ties count, which keeps the violation.
+func syncedAfterRead(ops map[string]*kvOp, order []string, put *kvOp, p *powerLoss) bool {
+	read := int64(math.MaxInt64) // the earliest return of a get that observes put
+	for _, id := range order {
+		if g := ops[id]; observes(g, put, p.end, p.next) && g.okAt < read {
+			read = g.okAt
+		}
+	}
+	for _, id := range order {
+		if a := ops[id]; a.put && a.status == "ok" && a.call >= read && a.okAt <= p.next {
 			return true
 		}
 	}
@@ -251,12 +380,16 @@ func readInWindow(ops map[string]*kvOp, order []string, put *kvOp, kill int64) b
 //   - A lost write is kept, its completion (kv.info, or none) replaced by a
 //     kv.ok at the kill line: it took effect once, before the cut.
 //   - A get that observes a lost write (observes) is kept whatever its
-//     return time: the excuse claims it read the state before the cut.
+//     return time before next: the excuse claims it read the state before
+//     the cut.
 //   - Any other get on those keys invoked at or before the kill line is
 //     kept with its value, unless drop holds it (it read a write an earlier
-//     power loss lost: that state ended at that loss). A get that returned
-//     after the kill line must fit the state before the cut too: a straddle
-//     or a tie refuses the excuse, never grants it.
+//     power loss lost: that state ended at that loss) or it completed ok
+//     from next on (answeredBefore: the next incarnation answered it, so the
+//     history after the cut alone judges it, as inWindow places it). A get
+//     that returned after the kill line and before next must fit the state
+//     before the cut too: a straddle or a tie refuses the excuse, never
+//     grants it.
 //   - Any other write on those keys is kept only if it was acked at or
 //     before the kill line: it took effect before the cut, here and in the
 //     history after the cut; or if it was recovered (recoveredBefore), kept
@@ -276,7 +409,7 @@ func readInWindow(ops map[string]*kvOp, order []string, put *kvOp, kill int64) b
 // Ties are ordered: an event at time t is put at 2t for a completion and at
 // 2t+1 for an invocation, so a return and a call at one instant keep their
 // real-time order (every network segment takes at least MinLat,
-// host/sim.go:446), where the kit would take them as concurrent. An op
+// host/tcp.go:81), where the kit would take them as concurrent. An op
 // invoked and completed at one instant keeps a zero-length interval. The kit
 // reads only the events' times, so the out-of-order times are fine.
 func preKillHistory(evs []checker.KitEvent, ops map[string]*kvOp, effects map[string]bool, lost []string, drop map[string]bool, p *powerLoss) []checker.KitEvent {
@@ -300,11 +433,13 @@ func preKillHistory(evs []checker.KitEvent, ops map[string]*kvOp, effects map[st
 			return o.status == "ok" && o.okAt <= kill || recoveredBefore(o, effects[id], p)
 		}
 		for _, w := range lost {
-			if observes(o, ops[w], kill) {
+			if observes(o, ops[w], kill, p.next) {
 				return true
 			}
 		}
-		return !drop[id] && o.call <= kill
+		// A completed get answered from next on is the next incarnation's
+		// read (answeredBefore): the history after the cut judges it.
+		return !drop[id] && o.call <= kill && (o.status != "ok" || answeredBefore(o, p.next))
 	}
 	call := func(o *kvOp) int64 { return 2*o.call + 1 }
 	var out []checker.KitEvent
@@ -360,8 +495,9 @@ func recoveredBefore(o *kvOp, durable bool, p *powerLoss) bool {
 // whose effect the dump does not find, and not invoked inside the final,
 // never-killed incarnation (before live, powerLosses). Each maps to a power
 // loss of the incarnation that served it (invoked at or after that
-// incarnation's first listen line, powerLoss.listen, at or before its end,
-// powerLoss.end), or to nil when there is none: a write invoked before an
+// incarnation's first listen line, powerLoss.listen, before its end,
+// powerLoss.end: a write invoked at the end's instant reached the server
+// only after it, MinLat later, host/tcp.go:81), or to nil when there is none: a write invoked before an
 // incarnation listened (it was refused: seed 844682's deletes, refused
 // between n0.2's spawn and its listen, were charged to n0.2's power loss
 // before), one invoked in an incarnation that never listened, a write
@@ -385,13 +521,92 @@ func lostWrites(ops map[string]*kvOp, order []string, effects map[string]bool, k
 		}
 		lost[id] = nil
 		for i := range kills {
-			if o.call >= kills[i].listen && o.call <= kills[i].end {
+			if o.call >= kills[i].listen && o.call < kills[i].end {
 				lost[id] = &kills[i]
 				break
 			}
 		}
 	}
 	return lost
+}
+
+// recoveredAt maps each durable, unacked write that some pre-kill re-check
+// keeps as recovered (recoveredBefore, on a key that power loss excused) to
+// the earliest first-line instant among those power losses. Pebble replays the
+// WAL and flushes it during pebble.Open before Listen (pebble v2.1.7
+// open.go:494-550, adapters/pebble/guest/main.go:328-337), so a write treated
+// as recovered before p.first is durable and visible for every read and write
+// from p.first onward.
+func recoveredAt(ops map[string]*kvOp, order []string, effects map[string]bool, losses []*powerLoss, excused map[*powerLoss][]string) map[string]int64 {
+	recAt := map[string]int64{}
+	for _, p := range losses {
+		keys := map[string]bool{}
+		for _, id := range excused[p] {
+			keys[ops[id].key] = true
+		}
+		for _, id := range order {
+			o := ops[id]
+			if !keys[o.key] || !recoveredBefore(o, effects[id], p) {
+				continue
+			}
+			if prev, ok := recAt[id]; !ok || p.first < prev {
+				recAt[id] = p.first
+			}
+		}
+	}
+	return recAt
+}
+
+// keptHistory builds the kv history after the cut: it leaves out the dropped
+// ops and every other lost write (none can take effect after the restart,
+// review #901 r4 B3, r5 B4), and completes every recovered write (recAt) with
+// a kv.ok at recAt[id]-1 (matching preKillHistory's 2*p.first < 2*p.first+1
+// ordering against ops invoked at p.first, since checker.KVLinearizable treats
+// equal timestamps as concurrent). That prevents a recovered kv.info/pending
+// write from floating to pendingRet in kept and applying after a post-recovery
+// read while preKillHistory placed it before the cut. A get a later
+// incarnation answered is invoked there no earlier than that incarnation's
+// listen (answeredFrom), so it reads the state after the cut, as
+// preKillHistory, which leaves it out, assumes.
+//
+// The two moves agree with preKillHistory on both sides of the cut and touch
+// disjoint ops: recAt holds writes only, and answeredFrom moves gets only (a
+// write is one POST, never replayed). For one power loss p, a write recovered
+// there completes at p.first-1 at the latest and a get moved to p.next (a
+// listen line after p.first) is invoked after that, so it reads the recovered
+// write as preKillHistory has it before the cut.
+func keptHistory(evs []checker.KitEvent, ops map[string]*kvOp, drop map[string]bool, lost map[string]*powerLoss, recAt map[string]int64, kills []powerLoss) []checker.KitEvent {
+	var kept []checker.KitEvent
+	seenInv := map[string]bool{}
+	seenEnd := map[string]bool{}
+	for _, e := range evs {
+		id := e.Get("id")
+		if strings.HasPrefix(e.Kind, "kv.") {
+			if _, isLost := lost[id]; drop[id] || isLost {
+				continue
+			}
+			if at, rec := recAt[id]; rec {
+				if e.Kind == "kv.inv" {
+					seenInv[id] = true
+					kept = append(kept, e, checker.KitEvent{
+						At:     time.Duration(at - 1),
+						Kind:   "kv.ok",
+						Fields: map[string]string{"id": id},
+					})
+					continue
+				}
+				if e.Kind == "kv.info" && seenInv[id] && !seenEnd[id] {
+					seenEnd[id] = true
+					continue // replaced by the kv.ok emitted with kv.inv above
+				}
+			}
+			if o := ops[id]; e.Kind == "kv.inv" && o != nil {
+				e.At = time.Duration(answeredFrom(o, kills))
+			}
+		}
+		kept = append(kept, e)
+	}
+	return kept
 }
 
 // readBeforeSyncExcuse returns the warning that replaces the kit's
@@ -467,8 +682,11 @@ func readBeforeSyncExcuse(trace []byte, cfg Config) string {
 		// loss of the process already down: a get invoked after the end was
 		// not served before the cut (review #901 r6 B6).
 		cut := kill.end
-		if (o.val != "" && byVal[o.val] != id) || !readInWindow(ops, order, o, cut) {
+		if (o.val != "" && byVal[o.val] != id) || !readInWindow(ops, order, o, cut, kill.next) {
 			continue // an ambiguous value (a delete never is: see the package comment), or never read
+		}
+		if syncedAfterRead(ops, order, o, kill) {
+			continue // durable at the power loss: a later acked Sync write synced its record
 		}
 		drop[id] = true
 		putEnd[id] = cut
@@ -490,7 +708,7 @@ func readBeforeSyncExcuse(trace []byte, cfg Config) string {
 			// A get that returned the key absent: dropped inside the window of
 			// some dropped delete of its key.
 			for _, did := range dels {
-				if inWindow(o, ops[did], putEnd[did]) {
+				if inWindow(o, ops[did], putEnd[did], putKill[did].next) {
 					drop[id] = true
 					ngets++
 					break
@@ -503,29 +721,11 @@ func readBeforeSyncExcuse(trace []byte, cfg Config) string {
 			continue
 		}
 		p := ops[pid]
-		if !inWindow(o, p, putEnd[pid]) {
+		if !inWindow(o, p, putEnd[pid], putKill[pid].next) {
 			continue // another key's get, a return from before the put was invoked, or an invoke from after the cut
 		}
 		drop[id] = true // a get that read a dropped put's value inside its window, and no other put's
 		ngets++
-	}
-	// The history after the cut leaves out the dropped ops and every other
-	// lost write: none can take effect after the restart (review #901 r4 B3,
-	// r5 B4).
-	var kept []checker.KitEvent
-	for _, e := range evs {
-		id := e.Get("id")
-		if _, isLost := lost[id]; strings.HasPrefix(e.Kind, "kv.") && (drop[id] || isLost) {
-			continue
-		}
-		kept = append(kept, e)
-	}
-	// Fail closed: only histories the re-checks prove linearizable (and decide,
-	// no porcupine warning) excuse anything; otherwise the original violations
-	// stand as the kit wrote them. The kept history is the one after the cut;
-	// the history before each power loss keeps the writes it lost.
-	if v, w, _, _ := checker.KVLinearizable(kept); len(v) > 0 || len(w) > 0 {
-		return ""
 	}
 	excused := map[*powerLoss][]string{} // a power loss -> the writes it excused, in order
 	var losses []*powerLoss
@@ -536,6 +736,19 @@ func readBeforeSyncExcuse(trace []byte, cfg Config) string {
 			}
 			excused[p] = append(excused[p], id)
 		}
+	}
+	recAt := recoveredAt(ops, order, effects, losses, excused)
+	// The history after the cut leaves out the dropped ops and every other
+	// lost write (none can take effect after the restart, review #901 r4 B3,
+	// r5 B4) and pins every recovered write (recAt) before p.first so kept and
+	// preKillHistory agree on when it took effect.
+	kept := keptHistory(evs, ops, drop, lost, recAt, kills)
+	// Fail closed: only histories the re-checks prove linearizable (and decide,
+	// no porcupine warning) excuse anything; otherwise the original violations
+	// stand as the kit wrote them. The kept history is the one after the cut;
+	// the history before each power loss keeps the writes it lost.
+	if v, w, _, _ := checker.KVLinearizable(kept); len(v) > 0 || len(w) > 0 {
+		return ""
 	}
 	for _, p := range losses {
 		if v, w, _, _ := checker.KVLinearizable(preKillHistory(evs, ops, effects, excused[p], drop, p)); len(v) > 0 || len(w) > 0 {

@@ -36,10 +36,15 @@ func overwriteEverywhereTrace(logged, apply bool) []string {
 // The reviewer's probe TestRR198cOlderTermOverwriteEverywhere: the stale-entry
 // rule of #198 keeps every dump silent (t3 < the ack's t4, past commit=4), so
 // only the missing APPLY catches it. Never logged, it is also "lost".
+// Logged, it is also "acked write lost everywhere" (verify-raft 2026-12-05
+// item 1): every node's entry at 5 is the excused stale (t3,eeee), which is
+// not the write, so no final log holds it. This case pinned the old
+// lenient count, where an excused stale entry accounted for the write.
 func TestAckedWriteOlderTermOverwriteEverywhere(t *testing.T) {
 	r := check(t, overwriteEverywhereTrace(true, false)...)
-	if !reflect.DeepEqual(Texts(r.Violations), []string{neverApplied}) {
-		t.Errorf("logged: want %q, got %q", neverApplied, Texts(r.Violations))
+	everywhere := eViol("k0", "0.1", 5, 3, "n0 last=5 snap=0", "n1 last=5 snap=0", "n2 last=5 snap=0")
+	if want := []string{neverApplied, everywhere}; !reflect.DeepEqual(Texts(r.Violations), want) {
+		t.Errorf("logged: want %q, got %q", want, Texts(r.Violations))
 	}
 	r = check(t, overwriteEverywhereTrace(false, false)...)
 	if got := violsWith(r, "acked write never applied"); !reflect.DeepEqual(got, []string{neverApplied}) {

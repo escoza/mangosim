@@ -1,6 +1,9 @@
 package host
 
-// Wall-time accounting by category, enabled by Config.Prof. Execution in a
+// Wall-time accounting by category, enabled by Config.Prof, and wrapProf,
+// the one wrapper every host import the host defines passes through, which
+// carries the accounting, the spin count (Config.SpinYield, spinyield.go)
+// and the host-call wall check (Config.WallLimitCalls, wallStop). Execution in a
 // Sim is strictly serialized (one guest or the scheduler runs at a time), so a
 // single "current category" clock per Sim attributes every nanosecond of a
 // run to exactly one category. The accounting never touches simulation state
@@ -14,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero/sys"
 )
 
 type (
@@ -109,6 +113,23 @@ func (s *Sim) acct(c Cat) Cat {
 	return prev
 }
 
+// wallStop is the Config.WallLimitCalls check at the entry of every host
+// call (wrapProf). Past the run's wallEnd (Config.WallLimit) the calling
+// guest is unwound as a killed node is, flushOut then exit 137, and the
+// loop's own wallEnd test ends the run with ErrWallLimit. It runs on the
+// guest's goroutine while the scheduler waits for the step, so it owns the
+// sim's state as kill does, and it reads the wall clock only: no draw, no
+// trace line, no virtual time (R12). An armed run always has a wallEnd:
+// checkWallLimitCalls refuses WallLimitCalls without WallLimit, and run
+// sets wallEnd before any guest starts.
+func (s *Sim) wallStop(n *node) {
+	if n == nil || !time.Now().After(s.wch.wallEnd) {
+		return
+	}
+	n.flushOut()
+	panic(sys.NewExitError(137))
+}
+
 func guestCat(n *node) Cat {
 	if n.booted {
 		return CatGuest
@@ -129,7 +150,11 @@ var netCalls = map[string]bool{
 }
 
 // wrapProf wraps a host function with category accounting. fd_read/fd_write
-// are charged to disk or net by fd type at call time.
+// are charged to disk or net by fd type at call time. It is also where
+// every host call is counted for Config.SpinYield and checked for
+// Config.WallLimitCalls, so an import defined outside it would dodge both:
+// every NewFunctionBuilder of the package exports through it
+// (TestEveryImportIsWrapped).
 func (s *Sim) wrapProf(name string, f fn) fn {
 	c := CatHostMisc
 	switch {
@@ -164,6 +189,9 @@ func (s *Sim) wrapProf(name string, f fn) fn {
 	}
 	spin := !noSpinCount[name]
 	return func(ctx contextT, m moduleT, st []uint64) {
+		if s.cfg.WallLimitCalls {
+			s.wallStop(s.node(m))
+		}
 		if spin && s.cfg.SpinYield > 0 {
 			s.countSpin(m)
 		}

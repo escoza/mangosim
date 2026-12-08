@@ -118,8 +118,9 @@ func TestLeaverFalseDeath(t *testing.T) {
 	if r.Stats.Excused != 1 {
 		t.Fatalf("after LEFT: excused %d, want 1: %s", r.Stats.Excused, r.Summary())
 	}
-	// a partition that cuts node2 off excuses the early decision
-	wantClean(t, check(t, leaver().host(7500*time.Millisecond, "n0.0", marking).sim("plan partition [2] 5s..7s")))
+	// a partition that cuts node2 off before f.at - minSusp (7.5 s - 4 s = 3.5 s,
+	// suspicion.go:72-76, 93-95) excuses the early decision
+	wantClean(t, check(t, leaver().host(7500*time.Millisecond, "n0.0", marking).sim("plan partition [2] 2s..3s")))
 	// node2 killed after its leave, restarted: the new process prints STAYOUT
 	// and no CONFIG, so it never counts as running, however late the decision
 	b := leaver().sim("plan kill n2 at 12s restart 13s").host(12*time.Second, "n2.0", "exit 137").

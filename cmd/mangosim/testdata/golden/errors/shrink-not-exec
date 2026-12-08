@@ -1,4 +1,4 @@
 exit 2
 --- stdout
 --- stderr
-mangosim shrink: $SCRATCH/sweep/raft/sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/$RAFT_SHARD/fail/15/trace.txt is not a mangosim exec trace (target "raft"); mangosim shrink without -exec shrinks raft runs
+mangosim shrink: $SCRATCH/sweep/raft/sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/$RAFT_SHARD/fail/15/trace.txt is not a mangosim exec trace (target "raft"); mangosim shrink without -exec shrinks raft runs, and mangosim shrink -sim shrinks sim.Run traces

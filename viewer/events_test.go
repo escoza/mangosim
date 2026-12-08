@@ -248,20 +248,30 @@ func TestGuestLineOneMark(t *testing.T) {
 // "EV <kind>" boundary: the first word (the exact "EV", its case variants,
 // extensions of it, a word holding it, "EV="), what follows it (each white
 // space byte of Go regexp's \s, a \v and a non-breaking space, which are none
-// there, two of them, nothing), the kind (a word, a letter, none) and the rest
-// (none, a field, "result=refused", "err=[ERROR]", a field the kit cannot
-// read). A line the kit reads is an event of that kind for the viewer; a line
-// the kit reports as a malformed event is still an event for the viewer (the
-// kit drops it and warns; the page draws it, SPEC 5); every other line is no
-// event for the viewer either, and draws exactly one other mark. Then the
-// writer's own lines (mangosim.Format), kind and values whatever they hold,
-// are events of the kind it wrote for both. A widened gate (a case-insensitive
-// or prefix "EV", a \v as a separator) fails here on the row it widens.
+// there, two of them, nothing), the kind (a word, a letter, none, a \v and a
+// non-breaking space inside it) and the rest (none, a field, "result=refused",
+// "err=[ERROR]", a field the kit cannot read, each behind a space; then a
+// field behind a tab, a form feed and a carriage return, the other three
+// bytes of \s a trace line holds after the kind: each ends the kind, as it
+// ends the kit's (\S+), so a kind cut at a space only fails on these rows;
+// and one behind a \v, which ends nothing for either reader, so it is inside
+// the kind). A line the kit reads is an event of that kind for the viewer; a
+// line the kit reports as a malformed event is still an event for the viewer
+// (the kit drops it and warns; the page draws it, SPEC 5); every other line
+// is no event for the viewer either, and draws exactly one other mark. Then
+// the writer's own lines (mangosim.Format), kind and values whatever they
+// hold, are events of the kind it wrote for both. A widened gate (a
+// case-insensitive or prefix "EV", a \v as a separator) fails here on the row
+// it widens.
 func TestEventClassIsTheKits(t *testing.T) {
 	heads := []string{"EV", "ev", "Ev", "eV", "EVEN", "EVX", "xEV", "EV=", "E"}
 	seps := []string{" ", "\t", "\v", "\f", "\r", "  ", " \t", "\u00a0", ""}
 	kinds := []string{"effect", "x", "", "a\vb", "a\u00a0b"}
-	rests := []string{"", " id=1", " result=refused", " err=[ERROR]", " [WARN] refused"}
+	// A field behind a tab, a form feed and a carriage return (the other bytes
+	// of \s a trace line holds after the kind: each ends it), then one behind
+	// a \v (no separator for either reader, so it is inside the kind).
+	rests := []string{"", " id=1", " result=refused", " err=[ERROR]", " [WARN] refused",
+		"\tresult=x", "\frun=1", "\rerr=[ERROR]", "\vresult=x"}
 	var msgs []string
 	for _, h := range heads {
 		for _, s := range seps {
@@ -272,8 +282,9 @@ func TestEventClassIsTheKits(t *testing.T) {
 			}
 		}
 	}
-	// One trace, one second per line, so no two out marks share a bucket and
-	// every mark keeps its own line; the marks are read back per line.
+	// One trace, one second per line (under 4000 lines, so a bucket is under
+	// a second wide), so no two out marks share a bucket and every mark keeps
+	// its own line; the marks are read back per line.
 	ls := make([]string, len(msgs))
 	for i, msg := range msgs {
 		ls[i] = line(float64(i+1), "n0.0", msg)
@@ -355,6 +366,61 @@ func TestEventClassIsTheKits(t *testing.T) {
 		evs, _ := checker.ParseEvents([]byte(one))
 		if !vev || len(evs) != 1 || vk != evs[0].Kind || len(others) != 0 {
 			t.Errorf("mangosim.Format(%q, %v) = %q: the viewer draws event %v of kind %q and %q, the kit reads %+v", c.kind, c.kv, msg, vev, vk, others, evs)
+		}
+	}
+}
+
+// TestEventKindCutsAtRegExpSpace pins the white space of eventKind to Go
+// regexp's \s, " \t\n\f\r" (SPEC invariant 5), on both sides of the kind: a
+// byte of that set after EV opens the kind, and the first one after the kind
+// ends it; no other byte does either. TestEventClassIsTheKits ties the bytes
+// a trace line can hold to the kit's own reader, through Parse; this one asks
+// eventKind directly, so the \n is covered too (it ends a trace line before
+// it can sit inside a message). Every byte 0-255 is asked on each side
+// against the set written here, so a set with a byte removed, a wider one (a
+// \v, U+0085 or U+00A0, which strings.Fields and unicode.IsSpace take for
+// white space) or a kind cut at a space only fails on the byte that moved.
+// Then the shapes themselves, the kind "conn" as the SPEC's examples have it.
+func TestEventKindCutsAtRegExpSpace(t *testing.T) {
+	const ws = " \t\n\f\r" // Go regexp's \s, the set the SPEC names
+	for b := 0; b < 256; b++ {
+		c := string(byte(b))
+		inSet := strings.IndexByte(ws, byte(b)) >= 0
+		wKind, wOK := "", false
+		if inSet {
+			wKind, wOK = "conn", true
+		}
+		if kind, ok := eventKind("EV" + c + "conn"); kind != wKind || ok != wOK {
+			t.Errorf("EV, byte %#02x, conn: eventKind = %q, %v; want %q, %v", b, kind, ok, wKind, wOK)
+		}
+		msg, want := "EV conn"+c+"x", "conn"+c+"x" // a byte outside the set is inside the kind
+		if inSet {
+			want = "conn"
+		}
+		if kind, ok := eventKind(msg); !ok || kind != want {
+			t.Errorf("EV, a space, conn, byte %#02x, x: eventKind = %q, %v; want %q, true", b, kind, ok, want)
+		}
+	}
+	for _, r := range []struct{ msg, kind string }{
+		// A field behind each byte of the set: the kind ends at it.
+		{"EV conn result=x", "conn"},
+		{"EV conn\tresult=x", "conn"},
+		{"EV conn\nresult=x", "conn"},
+		{"EV conn\fresult=x", "conn"},
+		{"EV conn\rresult=x", "conn"},
+		// A \v and a non-breaking space: inside the kind, for the kit's (\S+) too.
+		{"EV conn\vresult=x", "conn\vresult=x"},
+		{"EV conn\u00a0result=x", "conn\u00a0result=x"},
+		{"EV conn\v x", "conn\v"},
+		{"EV conn\u00a0 x", "conn\u00a0"},
+		// The whole set opens the kind and ends it; nothing after it is fine too.
+		{"EV\tconn\tx", "conn"},
+		{"EV \t\n\f\rconn \t\n\f\rx", "conn"},
+		{"EV conn", "conn"},
+		{"EV conn\t", "conn"},
+	} {
+		if kind, ok := eventKind(r.msg); !ok || kind != r.kind {
+			t.Errorf("eventKind(%q) = %q, %v; want %q, true", r.msg, kind, ok, r.kind)
 		}
 	}
 }

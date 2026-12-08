@@ -13,13 +13,29 @@ not run a simulation, own an invariant, or reach the network.
 
 ## Interface
 
-- `Render(w, trace, title) error` writes the page: the embedded
-  `template.html` with the JSON of `Parse` in its single data slot
-  (`viewer.go:706`). The only caller outside the package is `mangosim view`
-  (`cmd/mangosim/view.go:53`).
+- `Render(w, trace, title, rec Recorded) error` writes the page: the
+  embedded `template.html` with the JSON of `ParseRecorded(trace, title,
+  rec)` in its single data slot. The only caller outside the package is
+  `mangosim view` (`cmd/mangosim/view.go`), which passes what
+  `readRecorded` (`view_record.go`) read — from the `faults.json` beside the
+  trace, or, for an exec trace, from the test binary's own verdict lines in
+  the trace itself; the viewer's own tests pass `Recorded{}`.
+- `Recorded` is what the run itself recorded: its violation lines
+  (`RecordedHit`), why it was inconclusive, its seed, whether the file
+  was a fault plan (`Plan`), and why the sweep could not generate the
+  plan (`NoPlan`: the sweep targets write that error alone in the plan's
+  place). `ParseRecorded` folds it into `Model.Hits`
+  (a `Hit` has `Src` "run" or "view", and `Before`, the up to
+  `beforeFaults` fault lines at or before the hit, oldest first) and sets
+  `Model.Run` (`RunRecord`: `State` none, plan, noplan, clean, failed or
+  inconclusive; plan and noplan say nothing about the verdict). `Parse(trace, title)` is `ParseRecorded` with
+  `Recorded{}`. `ParseRecorded` is an error for a plan that carries a
+  verdict, for a no-plan note that carries a verdict or a seed, for a record whose seed differs from a header's, and for a hit
+  whose caller line is outside the trace (code-of-code R20: no page from a
+  record it cannot trust).
 - `Parse(trace, title) *Model` builds the model (`viewer.go:174`). `Model`,
   `Header`, `Lane`, `Inc`, `Band`, `Seg`, `Mark`, `EventKind`, `Op`, `Hit`,
-  `Group` and `Checks` are its JSON shape. `Model.Kinds` lists the event
+  `Group`, `Checks` and `RunRecord` are its JSON shape. `Model.Kinds` lists the event
   kinds of the trace's `EV <kind>` lines with their counts, sorted by name;
   a `Mark` of kind `event` carries its kind in `Name`, and a merged mark
   (`bucketMarks`) the lines it stands for in `Count`.
@@ -96,12 +112,33 @@ not run a simulation, own an invariant, or reach the network.
 
 ## Invariants
 
-1. **One source of truth for violations.** The viewer has no check of its
-   own: `Parse` calls `checker.Check(body, servers)` once (`viewer.go:414`)
+1. **One source of truth for violations.** The page's hits have two
+   sources, `checker.Check` and the run's record, and the viewer decides
+   nothing: it has no check of its own — `Parse` calls
+   `checker.Check(body, servers)` once (`viewer.go:414`)
    and localizes each reported violation string to trace lines through the
    `rules` table. `TestEveryViolationFormatLocalized` fails when a violation
    format in `checker/checker.go` has no rule; `TestEveryCheckerClass`
    requires the viewer to show exactly as many hits as the checker reports.
+   The hits the run recorded (`Src` "run") are added, never merged into or
+   dropped for the viewer's own: every recorded violation line is one run hit
+   with the run's own text (`TestRecordedFoldKeepsEveryViolation`), a
+   token from it (`effect "<id>"`, a scope, a node) selects trace lines
+   only by an exact match of that token's node and incarnation
+   (`TestRecordedTokenMatcher`), and a recorded violation with no line in
+   the trace is a hit with no line, "checked at the end of the run"
+   (`TestRecordedCallerLines`). A fault plan is never a verdict
+   (`TestRecordedStates`, `TestViewRecordStateMatrix`). What the run recorded
+   is the edge's reading, not the viewer's: for a sim sweep it is the
+   `faults.json` beside the trace, for an exec run the test binary's own
+   verdict lines in the trace, which `cmd/mangosim` reads with plainOut's
+   framing reader (`plainFrame`, `plainClean`) — one hit per
+   `--- FAIL: <test>` and one per `panic:` line, and, when the output holds
+   neither, an inconclusive note pointing at exec's report: an exec trace
+   never reads clean, since exec writes one only for a run that did not pass
+   (`TestViewExecHitsUnit`, `TestViewExecFailE2E`). `TestExecVerdictReader`
+   runs that reader beside exec's own classifier over a generated corpus and
+   requires agreement.
 2. **What ran is always stated.** `Model.Checks` carries the classes that
    ran, the assumed server count, the summary and the warnings; a trace with
    no raft events reads "NOT CHECKED", never "clean". Test:
@@ -197,7 +234,10 @@ or environment in `Render`; ordering of hits and lines is by explicit
 `sort` calls (`viewer.go:628-682`). `Model.Kinds` is kept sorted by name
 and the mark buckets are integer nanoseconds over the run's end time, so
 the page's colours and merged marks do not depend on a map's order or on a
-float (`TestRenderTwiceIdentical`). `time` is imported only for
+float (`TestRenderTwiceIdentical`, `TestRecordedRenderTwiceIdenticalAndSelfContained`).
+The run record is an input like the title: the same
+`(trace, title, rec)` gives the same bytes, and `Before` is built from the
+sorted fault marks. `time` is imported only for
 `time.ParseDuration` of trace timestamps (`viewer.go:211`). The one
 nondeterminism is cost: `checker.Check` may spend its porcupine time budget
 (see `checker/SPEC.md`), so a hard history can make `mangosim view` slow and
@@ -219,7 +259,8 @@ on any recorded trace.
 
 ## Covers
 
-- `Render`, `Parse`, `RenderReport`, `RenderReportShell`, `ReportAsset`,
+- `Render`, `Parse`, `ParseRecorded`, `Recorded`, `RecordedHit`,
+  `RunRecord`, `RenderReport`, `RenderReportShell`, `ReportAsset`,
   `DecodeReport`, `Cut`, `CheckCut`, `CheckAnalysis`, `MaxAnalysisBytes`,
   `InstallVersion`
 - `Report`, `ReportText`, `ReportTool`, `ReportHashes`, `ReportKV`,

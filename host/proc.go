@@ -522,17 +522,6 @@ func (s *Sim) execUnsupported(n *node, argv0, why string) uint32 {
 	panic(sys.NewExitError(UnsupportedExit))
 }
 
-// moduleConfig of a child: the request's argv and env, nothing from Config.
-func (p *proc) moduleConfig() wazero.ModuleConfig {
-	mc := wazero.NewModuleConfig().WithName(p.n.name).WithArgs(p.argv...)
-	for _, kv := range p.env {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			mc = mc.WithEnv(k, v)
-		}
-	}
-	return mc
-}
-
 // ---- wait, kill, exit ----
 
 // mangosim.proc_wait(pid, options, status *u32) errno: parks the caller until
@@ -631,6 +620,7 @@ func (s *Sim) procTerminate(p *proc, sig int) {
 	c := p.n
 	s.killKids(c)
 	s.tracef(c.name, trace.FmtKillSignal, sig)
+	s.crashCloseOwner(c, "kill")
 	p.killed = true
 	if c.state != stDead {
 		started := c.state != stStart

@@ -59,9 +59,14 @@ func viewCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "refusing to overwrite the input trace %s; pass a different -o\n", in)
 		return 2
 	}
+	rec, err := readRecorded(filepath.Dir(in), trace)
+	if err != nil {
+		fmt.Fprintf(stderr, "mangosim view: %v\n", err)
+		return 1
+	}
 	var buf bytes.Buffer
-	if err := viewer.Render(&buf, trace, filepath.Base(in)); err != nil {
-		fmt.Fprintln(stderr, err)
+	if err := viewer.Render(&buf, trace, filepath.Base(in), rec); err != nil {
+		fmt.Fprintf(stderr, "mangosim view: %s: %v\n", in, err)
 		return 1
 	}
 	if err := os.WriteFile(dst, buf.Bytes(), 0o644); err != nil {

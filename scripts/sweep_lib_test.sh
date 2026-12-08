@@ -89,6 +89,8 @@ cta() { # cta TARGET ARGS: check_target_args' rc, its stderr in $T/cta.err
 dtn() { bash -c '. "$1"; TARGET=$2; printf "%s\n" "$(default_target_name)"' _ "$LIB" "$1"; }
 eq "default_target_name: pebble (the registry target)" "$(dtn pebble)" "pebble"
 eq "default_target_name: raft carries no -target" "$(dtn raft)" ""
+eq "default_target_name: badger (the raft runner's family target)" "$(dtn badger)" "badger"
+eq "default_target_name: rosedb (the raft runner's family target)" "$(dtn rosedb)" "rosedb"
 eq "default_target_name: an unknown target carries none (fail closed as no check)" "$(dtn nosuch)" ""
 eq "default_target_name: a GUEST_ARGS in the caller's environment is not read" \
   "$(GUEST_ARGS='-target nats' bash -c '. "$1"; TARGET=raft; printf "%s\n" "$(default_target_name)"' _ "$LIB")" ""
@@ -112,6 +114,15 @@ for row in \
   'pebble|-servers 1 -faults 4 -eio 0.00005|2' \
   'raft|-liveness -fs xfs|0' \
   'raft|-target pebble|0' \
+  'badger|-target badger -servers 1 -eio 0.0002|0' \
+  'badger|-target=badger|0' \
+  'badger|--target badger -restart-max 3|0' \
+  'badger|-target badger -target raft|2' \
+  'badger|-target rosedb -servers 1|2' \
+  'badger|-servers 1 -faults 4 -eio 0.0002 -torn|2' \
+  'rosedb|-target rosedb -fs ext4|0' \
+  'rosedb|-servers 1 -faults 4 -eio 0.0002 -torn -tornprofile ordered -fs ext4|2' \
+  'rosedb|-target badger|2' \
 ; do
   IFS='|' read -r ct ca cw <<< "$row"
   eq "check_target_args TARGET=$ct ARGS='$ca': rc" "$(cta "$ct" "$ca")" "$cw"
@@ -177,7 +188,7 @@ cat > "$T/rgbin/mangosim" << 'GOEOF'
 # fake mangosim, `targets -json` only (registry_targets_json reads no other command of it)
 if [ "$1" = targets ]; then
   if [ "${FAKE_TJ_RC:-0}" != 0 ]; then echo "boom (FAKE_TJ_RC=$FAKE_TJ_RC)" >&2; exit "$FAKE_TJ_RC"; fi
-  if [ -n "${FAKE_TJ:-}" ]; then printf '%b' "$FAKE_TJ"; else printf '[{"name": "memberlist"}, {"name": "nsq"}, {"name": "pebble"}, {"name": "raft"}]\n'; fi
+  if [ -n "${FAKE_TJ:-}" ]; then printf '%b' "$FAKE_TJ"; else printf '[{"name": "badger", "family": "raft"}, {"name": "memberlist"}, {"name": "nsq"}, {"name": "pebble"}, {"name": "raft"}, {"name": "rosedb", "family": "raft"}]\n'; fi
   exit 0
 fi
 echo "fake mangosim: not a sweep: $*" >&2
@@ -199,7 +210,7 @@ rtj() {
   fi
 }
 # accepted answers (rc 0): the real shape, printed back as one normalised JSON line
-rtj "registry_targets_json: the real shape (targets.All) rc 0" 0 '[{"name": "memberlist"}, {"name": "nsq"}, {"name": "pebble"}, {"name": "raft"}]'
+rtj "registry_targets_json: the real shape (targets.All) rc 0" 0 '[{"name": "badger", "family": "raft"}, {"name": "memberlist"}, {"name": "nsq"}, {"name": "pebble"}, {"name": "raft"}, {"name": "rosedb", "family": "raft"}]'
 rtj "registry_targets_json: an unknown but well-formed name is accepted (the JSON is the source, not the old tuple: badger has a sweep row)" 0 '[{"name": "badger"}]' '[{"name":"badger"}]'
 rtj "registry_targets_json: an extra element field is kept (mangosim's shape is additive)" 0 '[{"name": "pebble", "x": 1}]' '[{"name":"pebble","x":1}]'
 rtj "registry_targets_json: CRLF is accepted (json.load reads it as whitespace; the re-print drops it)" 0 '[{"name": "pebble"}]' '[{"name":"pebble"}]\r\n'
@@ -430,7 +441,7 @@ export CHUNK_RAFT="$T/chunkraft" CHUNK_PEB="$T/chunkpeb" CHUNK_ML="$T/chunkml" C
 # "FAIL NAME" line each, rc 1 on any FAIL. The env is what sweep12h.sh exports for every invocation: the
 # registry list as `mangosim targets -json` prints it (the real shape — raft INCLUDED, so the raft-chunk oracle
 # below pins that the reader's set keeps the default target out) and the shell's one driver list.
-REGJSON='[{"name": "memberlist"}, {"name": "nsq"}, {"name": "pebble"}, {"name": "raft"}]'
+REGJSON='[{"name": "badger", "family": "raft"}, {"name": "memberlist"}, {"name": "nsq"}, {"name": "pebble"}, {"name": "raft"}, {"name": "rosedb", "family": "raft"}]'
 bash -c '. "$1" || exit 2; printf "%s\n" "$CLASSLIB_PY"; cat "$2"' _ "$LIB" /dev/stdin > "$T/t.py" << 'PY'
 import os
 FAILS = []
@@ -447,7 +458,9 @@ E = os.environ
 # the raft-chunk oracle 6 below reads the same fixtures through that exclusion).
 eq("DRIVERS: the shell list through SWEEP_DRIVERS", DRIVERS, ("natsim", "paxisim"))
 eq("DRIVER_TARGET: one record target per shell DRIVERS kind", sorted(DRIVER_TARGET), sorted(DRIVERS))
-eq("REGISTRY_TARGETS: the JSON's names, the default target (raft) kept out", sorted(REGISTRY_TARGETS), ["memberlist", "nsq", "pebble"])
+eq("REGISTRY_TARGETS: the JSON's names, the default target (raft) kept out", sorted(REGISTRY_TARGETS), ["badger", "memberlist", "nsq", "pebble", "rosedb"])
+eq("FAMILIES: the -json \"family\" pairs, {family entry: its runner}", FAMILIES, {"badger": "raft", "rosedb": "raft"})
+eq("judged_by: a family entry reads as its runner's, every other name as itself", [judged_by(n) for n in ("badger", "rosedb", "raft", "pebble", "nosuch")], ["raft", "raft", "raft", "pebble", "nosuch"])
 
 import json
 def chunk(name, data):
@@ -781,6 +794,27 @@ eq("oracle: the head's reader is byte-identical to main's on memberlist records"
 eq("nsq: registry reading — classes field (a known seed's too), ~ warnings",
    chunk_classes(E["CHUNK_NSQ"], "mangosim"),
    {"ack-without-effect": [2, 2], "duplicate-effect": [1, 2], "~nsqd stalled": [1, 3]})
+
+# 9. a raft runner's family entry (badger, rosedb: registry names whose -json element says "family": "raft")
+# names its records with its own name, but the run is the raft run's, so chunk_classes reads them as the raft
+# chunk's: a violating seed keeps its classes field's kinds and an inconclusive seed's reason — a sentence the
+# raft checker wrote — adds no ~ class. The fixtures are the raft chunk's records under the family's name. A
+# reader that routes by the record's own name (M46: the names alone in REGISTRY_TARGETS) adds the sentence as a
+# "~the trace ended ..." class and fails both rows.
+def fam_chunk(name):
+    d = os.path.join(E["DRVT"], "fam-" + name)
+    os.makedirs(os.path.join(d, "out", name, "img", "sh"))
+    lines = open(os.path.join(E["CHUNK_RAFT"], "out", "raft", "img", "sh", "summary.jsonl")).read()
+    open(os.path.join(d, "out", name, "img", "sh", "summary.jsonl"), "w").write(lines.replace('"target":"raft"', '"target":"%s"' % name))
+    return d
+FAM = {}
+for name in ("badger", "rosedb"):
+    FAM[name] = fam_chunk(name)
+    eq("9 %s: a family record reads as the raft run's (the classes kept, the sentence reason no ~ class)" % name,
+       chunk_classes(FAM[name], "mangosim"), want)
+    eq("9 %s: byte-identical to the raft chunk's classes" % name, chunk_classes(FAM[name], "mangosim"), chunk_classes(E["CHUNK_RAFT"], "mangosim"))
+# the routing is by the -json "family" field, never by a name the reader knows: 9b below runs the classlib
+# again under other registry values.
 sys.exit(1 if FAILS else 0)
 PY
 SWEEP_REGISTRY_JSON="$REGJSON" SWEEP_DRIVERS="natsim paxisim" python3 -I "$T/t.py"
@@ -844,6 +878,31 @@ eq "classlib: the default target plus one non-default name: a set of one (raft k
   "$(clreg '[{"name":"raft"},{"name":"pebble"}]')" "['pebble']"
 eq "classlib: two non-default names: {nsq, pebble}" \
   "$(clreg '[{"name":"pebble"},{"name":"nsq"}]')" "['nsq', 'pebble']"
+# 9b (section 9's rows, through a second run of the classlib under other registry values): the routing is by
+# the -json "family" field, never by a name the reader knows. The badger-named chunk (section 9's: the raft
+# records under "target":"badger") under the real shape (family raft) reads as the raft chunk's; under a
+# registry that lists badger WITHOUT "family" (a package target of that name) it reads as a registry target's
+# — the sentence reason a ~ class, the names-only reading M46 gives every family — and a made-up family of
+# memberlist ("mlkit") reads as memberlist's, its warning a ~ class there. A reader that routes by a list of
+# names it knows fails the middle row (badger would still read as raft's).
+clchunk() { # clchunk JSON CHUNK: the classlib's sorted chunk_classes(CHUNK, "mangosim") under SWEEP_REGISTRY_JSON=JSON
+  SWEEP_REGISTRY_JSON="$1" SWEEP_DRIVERS=natsim python3 -I - "$T/classlib.py" "$2" << 'PY'
+import sys
+exec(compile(open(sys.argv[1]).read(), sys.argv[1], "exec"))
+print(sorted(chunk_classes(sys.argv[2], "mangosim")))
+PY
+}
+SENT='~the trace ended at 1m0s before the partition healed: reachability unknown'
+eq "9b badger under the real shape (family raft): the raft chunk's classes, no ~ class" \
+  "$(clchunk "$REGJSON" "$T/drv/fam-badger")" "['election safety', 'log matching']"
+eq "9b badger listed without family (a package target of that name): read by its own name, the sentence reason a ~ class" \
+  "$(clchunk '[{"name":"badger"},{"name":"memberlist"},{"name":"raft"}]' "$T/drv/fam-badger")" "['election safety', 'log matching', '$SENT']"
+mkdir -p "$T/drv/fam-mlkit/out/mlkit/img/sh"
+sed 's/"target":"memberlist"/"target":"mlkit"/' "$T/chunkml/out/memberlist/img/sh/summary.jsonl" > "$T/drv/fam-mlkit/out/mlkit/img/sh/summary.jsonl"
+eq "9b a family of memberlist (a made-up entry mlkit): reads as memberlist's, its warning a ~ class" \
+  "$(clchunk '[{"name":"memberlist"},{"name":"mlkit","family":"memberlist"},{"name":"raft"}]' "$T/drv/fam-mlkit")" "['convergence', 'false-death', '~unknown-fault']"
+clenv "classlib: an element whose family is not a string raises (fail closed, as a bad name does)" "family is not a string" \
+  SWEEP_REGISTRY_JSON='[{"name":"pebble","family":3}]' SWEEP_DRIVERS=natsim
 # the registry mutant runner's own guard: a REGEX that selects no row fails closed (rc 2, naming the empty
 # selection), never the rc 0 a vacuous subset run would read as "everything killed" — the body's s15p2-m43
 # evidence went vacuous exactly that way. Selecting no row runs no suite, so this row is cheap.

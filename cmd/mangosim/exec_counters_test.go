@@ -39,12 +39,18 @@ const counterExec = "#!/bin/sh\nexec \"$MANGOSIM_TEST_SELF\" -test.run='^%s$' -t
 // execCounted is mangosim exec run by this test binary (flag.Args(): the
 // test binary go test built, then its -test.* flags), with the counters
 // line appended to $MANGOSIM_TEST_COUNTERS after it returns. The line is
-// fast=N slow=N rc=N compiles=N one=N hashes=N: the host configs built on
-// each path, the exit code, how many times the process's Compiler called
-// CompileModule (Compiles; -1 when no config was built), whether every
-// config carried that one Compiler (1) or another (0), read off
-// execCompilerHook, and how many times the process hashed the test binary
-// whole (host.ModuleHashes; PR 3's counter).
+// fast=N slow=N rc=N compiles=N one=N hashes=N checked=N workers=N fallbacks=N:
+// the host configs built on each path, the exit code, how many times the
+// process's Compiler called CompileModule (Compiles; -1 when no config was
+// built), whether every config carried that one Compiler (1) or another (0),
+// read off execCompilerHook, how many times the process hashed the test
+// binary whole (host.ModuleHashes; PR 3's counter), the host configs built
+// with a Ctx (a checked run), the workers this process started and the ones
+// it killed (exec speed PR 4b's counters). The run goes through the edge
+// (execMainEdge with the process's own command line), so on Linux it is
+// supervised unless the fixture's MANGOSIM_TIMEOUT_PREEMPT=1 is overridden:
+// a worker is this test binary re-exec'd to this test, runs execCounted too
+// and writes its own line before the supervisor writes its.
 func execCounted() {
 	args := flag.Args()
 	b, err := os.ReadFile(args[0])
@@ -67,7 +73,12 @@ func execCounted() {
 	}
 	var comps []*host.Compiler
 	execCompilerHook = func(c *host.Compiler) { comps = append(comps, c) }
-	rc := execMain(args, os.Getenv, os.Stdout, os.Stderr)
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "execCounted:", err)
+		os.Exit(9)
+	}
+	rc := execMainEdge(&execEdge{exe: self, argv: os.Args, environ: os.Environ, stdin: os.Stdin}, args, os.Getenv, os.Stdout, os.Stderr)
 	compiles, one := -1, 1
 	if len(comps) > 0 {
 		compiles = comps[0].Compiles()
@@ -77,7 +88,7 @@ func execCounted() {
 			}
 		}
 	}
-	line := fmt.Sprintf("fast=%d slow=%d rc=%d compiles=%d one=%d hashes=%d\n", execFastConfigs.Load(), execSlowConfigs.Load(), rc, compiles, one, host.ModuleHashes())
+	line := fmt.Sprintf("fast=%d slow=%d rc=%d compiles=%d one=%d hashes=%d checked=%d workers=%d fallbacks=%d\n", execFastConfigs.Load(), execSlowConfigs.Load(), rc, compiles, one, host.ModuleHashes(), execCheckedConfigs.Load(), execWorkers.Load(), execFallbacks.Load())
 	f, err := os.OpenFile(os.Getenv(counterFileEnv), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err == nil {
 		_, err = f.WriteString(line)
@@ -152,11 +163,17 @@ func (p counterPaths) env(t *testing.T, extra ...string) []string {
 	// (os/exec keeps the last of a duplicate): the cache rows set MANGOSIM_J=1,
 	// because with J workers a Fast pool makes up to J runtimes and Compiles
 	// counts each. GOCACHE is the test process's, so a row's HOME=<temp dir>
-	// never makes the go command create <temp dir>/.cache/go-build.
+	// never makes the go command create <temp dir>/.cache/go-build. These rows
+	// are about one process's runs, so the exec program runs checked (no
+	// worker: exec speed PR 4b's MANGOSIM_TIMEOUT_PREEMPT=1); the supervisor's
+	// rows (exec_super_test.go) override it with an empty value.
 	return envWith(append([]string{"MANGOSIM_TEST_SELF=" + self, "MANGOSIM_TEST_WRAP=" + p.wrap, counterFileEnv + "=" + p.counts,
 		counterKeepEnv + "=" + p.keep, "MANGOSIM_TEST_STDERR=" + p.stderr, "MANGOSIM_OUT=" + p.out, "MANGOSIM_SEEDS=1:4", "MANGOSIM_J=2",
-		"GOCACHE=" + goCacheDir(t)}, extra...)...)
+		execPreemptEnv + "=1", "GOCACHE=" + goCacheDir(t)}, extra...)...)
 }
+
+// counterFields is the number of fields of a counters line (execCounted).
+const counterFields = 9
 
 // goTestCounted runs eval "$(mangosim env)" then go test -count=1 -exec
 // <this binary as mangosim exec> . in dir with extra env, as a user does, and
@@ -202,7 +219,7 @@ func TestExecGoTestStrippedIsFast(t *testing.T) {
 	}
 	dir := filepath.Join(testWd, httptestDir)
 	rc, out, counts, wasm := goTestCounted(t, dir)
-	if rc != 0 || len(counts) != 6 || counts[1] != "slow=0" || counts[0] == "fast=0" || counts[2] != "rc=0" {
+	if rc != 0 || len(counts) != counterFields || counts[1] != "slow=0" || counts[0] == "fast=0" || counts[2] != "rc=0" {
 		t.Fatalf("go test -exec: exit %d, counters %q; want exit 0 and only Fast runs\n%s", rc, counts, out)
 	}
 	if hasNameSection(t, wasm) || len(wasm) == 0 {
@@ -212,7 +229,7 @@ func TestExecGoTestStrippedIsFast(t *testing.T) {
 		t.Fatalf("exec warned on a Fast binary:\n%s", out)
 	}
 	rc, out, counts, _ = goTestCounted(t, dir, counterDamageEnv+"=1")
-	if rc != 0 || len(counts) != 6 || counts[0] != "fast=0" || counts[1] == "slow=0" || counts[2] != "rc=0" {
+	if rc != 0 || len(counts) != counterFields || counts[0] != "fast=0" || counts[1] == "slow=0" || counts[2] != "rc=0" {
 		t.Fatalf("damaged table: exit %d, counters %q; want exit 0 and only non-Fast runs\n%s", rc, counts, out)
 	}
 	if n := strings.Count(out, "cannot take the fast path (Go function table: no runtime.poll_oneoff"); n != 1 {
@@ -243,7 +260,7 @@ func TestExecCompileCacheCounts(t *testing.T) {
 	dir := filepath.Join(testWd, httptestDir)
 	counted := func(step string, rc int, out string, counts []string) {
 		t.Helper()
-		if rc != 0 || len(counts) != 6 || counts[1] != "slow=0" || counts[2] != "rc=0" || counts[3] != "compiles=1" || counts[4] != "one=1" || counts[5] != "hashes=1" {
+		if rc != 0 || len(counts) != counterFields || counts[1] != "slow=0" || counts[2] != "rc=0" || counts[3] != "compiles=1" || counts[4] != "one=1" || counts[5] != "hashes=1" {
 			t.Fatalf("%s: exit %d, counters %q; want exit 0, Compiles 1, one Compiler, Fast only, hashes 1\n%s", step, rc, counts, out)
 		}
 	}
@@ -313,7 +330,7 @@ func TestExecHashesModuleOnce(t *testing.T) {
 		}
 		rc, out, counts, _ := goTestCounted(t, dir, extra...)
 		label := fmt.Sprintf("seeds %s, J %s", c.seeds, c.j)
-		if rc != 0 || len(counts) != 6 || counts[0] == "fast=0" || counts[1] != "slow=0" || counts[2] != "rc=0" || counts[3] == "compiles=0" || counts[4] != "one=1" || counts[5] != "hashes=1" {
+		if rc != 0 || len(counts) != counterFields || counts[0] == "fast=0" || counts[1] != "slow=0" || counts[2] != "rc=0" || counts[3] == "compiles=0" || counts[4] != "one=1" || counts[5] != "hashes=1" {
 			t.Fatalf("%s: exit %d, counters %q; want exit 0, Fast runs only, Compiles at least 1, one Compiler, hashes 1\n%s", label, rc, counts, out)
 		}
 		if c.j == "1" && counts[3] != "compiles=1" {

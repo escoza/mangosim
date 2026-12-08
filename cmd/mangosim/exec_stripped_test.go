@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -29,8 +30,10 @@ func TestExecStrippedEqualsUnstripped(t *testing.T) {
 			t.Fatalf("binary %d: name section %v, want %v", i, hasNameSection(t, b), i == 0)
 		}
 		// Each run writes under its own MANGOSIM_OUT, which stdout names (the
-		// replay and report lines): compare stdout with it masked.
-		out := t.TempDir()
+		// replay and report lines): compare stdout with it masked. Cleaned,
+		// as execOutDir cleans it before stdout names it: a t.TempDir() under
+		// a TMPDIR with a ".." keeps that spelling, which the lines lack.
+		out := filepath.Clean(t.TempDir())
 		_, so, rep := runExec(t, outreplayDir, w, map[string]string{"MANGOSIM_SEEDS": "1:8", "MANGOSIM_OUT": out})
 		outs[i], reps[i] = strings.ReplaceAll(so, out, "$MANGOSIM_OUT"), rep
 	}

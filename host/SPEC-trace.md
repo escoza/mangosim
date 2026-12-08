@@ -17,7 +17,10 @@ closed table of the formats is `trace.Kinds` (`trace/SPEC.md`), each host
 `tracef` call's format is exactly one row's, and a changed format is a
 baseline bump here as much as there. A literal format in `host/` is not
 allowed: every host `tracef` call's format is a `Kinds` (or disk)
-constant (`trace`'s `TestNoLiteral` refuses a literal).
+constant (`trace`'s `TestNoLiteral` refuses a literal). The three
+silent-prober formats (`FmtConnProbeOpen`, `FmtConnProbeDiscard`,
+`FmtConnProbeClose`) are emitted only in probed runs (`Arm.ProbeProb > 0`
+or a `net-probe` plan event), so unprobed `-hashes` baselines are unchanged.
 
 ## Interface
 

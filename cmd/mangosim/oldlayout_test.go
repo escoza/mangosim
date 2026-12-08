@@ -124,8 +124,9 @@ func TestReplayRefusesOldLayout(t *testing.T) {
 // a relative MANGOSIM_OUT (a refused guest prints its refusal alone:
 // TestExecRefusesNonWasm); what is checked is the warning line.
 // raftsim -plan is covered in internal/raftcmd (TestRaftsimPlanV1Note);
-// nightly, natsim and the shrink write-back print the same note through the
-// ParsePlan callers that TestParsePlanNoteHandled holds to it.
+// nightly and natsim print the same note through the ParsePlan callers that
+// TestParsePlanNoteHandled holds to it (shrink prints it once from the start
+// plan, skipping a duplicate on read-back).
 func TestPlanV1Note(t *testing.T) {
 	dir := copyLayout1(t)
 	v1 := filepath.Join(dir, "faults-v1.json")

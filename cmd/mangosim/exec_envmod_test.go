@@ -90,13 +90,16 @@ func TestExecEnvModule(t *testing.T) {
 		t.Skipf("symlink: %v", err)
 	}
 	wasm := buildTestWasm(t, a)
-	gone := copyDir(t, a)
+	// The refusal names a directory without a go.mod as execPrepare cleans
+	// the working directory (#1818), so these two are cleaned here too: a
+	// t.TempDir() under a TMPDIR with a ".." keeps that spelling.
+	gone := filepath.Clean(copyDir(t, a))
 	gwasm := buildTestWasm(t, gone)
 	if err := os.Remove(filepath.Join(gone, "go.mod")); err != nil {
 		t.Fatal(err)
 	}
 	amod, bmod := filepath.Join(a, "go.mod"), filepath.Join(b, "go.mod")
-	acopy, outside := copyDir(t, a), t.TempDir()
+	acopy, outside := copyDir(t, a), filepath.Clean(t.TempDir())
 	for _, c := range []struct {
 		name   string
 		set    bool     // the variable is exported (else unset)

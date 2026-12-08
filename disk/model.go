@@ -116,8 +116,11 @@ type Mode struct {
 	// FsyncErr model: dirtiness is tracked per page, so a write anywhere in
 	// a page whose earlier failed fsync was dropped marks the whole page
 	// dirty, and the next successful fsync writes all of it, including the
-	// dropped bytes. It is rounded up to a multiple of SectorSize and does
-	// not affect torn crashes or any other model.
+	// dropped bytes. It is rounded up to a multiple of SectorSize. It is
+	// also the grain of a torn crash under the ordered rule on ext4, xfs
+	// and an ext4 image: an append's size and data move per page
+	// (tearGrain) and, under TornOrdered, an overwrite tears per page
+	// (overGrain).
 	PageSize int
 	// TornProfile picks how a torn crash (Torn) treats file data (see
 	// TornProfileMode). A non-zero profile needs Torn: Check refuses it
@@ -150,9 +153,12 @@ const (
 	// default; ALICE's permissive model, C127).
 	TornPosix TornProfileMode = iota
 	// TornOrdered: ext4 data=ordered (also nodelalloc), XFS and btrfs. A
-	// dirty sector wholly below the durable size (an overwrite) still tears
-	// on its own coin (C44), but appended data persists as an in-order
-	// prefix chosen by one draw, and the durable size ends with the kept
+	// dirty overwrite below the durable size tears per page under ext4,
+	// xfs and an ext4 image, per sector under FSPosix (overGrain): the
+	// dirty sectors of one page all keep the coin of the page's first, so
+	// a page is written whole or not at all, as on 4 KiB-atomic storage
+	// with a 4 KiB block (Mode.PageSize). Appended data persists as an
+	// in-order prefix chosen by one draw, and the durable size ends with the kept
 	// prefix, so it never runs ahead of the data and an append never leaves
 	// a zero hole (C43, C45, C48, C55, C128). A rename over a durable name
 	// makes the renamed file's data as it was at the rename durable when
@@ -166,7 +172,23 @@ const (
 	// appended sector inside the kept size holds stale garbage rather than
 	// zeros (C47, C129), filled from one draw per affected file.
 	TornWriteback
+	// TornOrdered512: TornOrdered on a sector-atomic device (a 512e drive
+	// without power-loss protection, C44): every rule of TornOrdered
+	// except that an overwrite below the durable size keeps its own coin
+	// per 512-byte sector, so a page may tear inside (overGrain). Its draws
+	// and outcomes are TornOrdered's before overwrites tore per page.
+	TornOrdered512
+
+	tornProfileEnd // one past the last profile: ParseTornProfile's bound
 )
+
+// ordered reports whether m is one of the ordered rules (TornOrdered,
+// TornOrdered512): the append prefix, the rename carry and
+// truncate-then-append. Every site that asks for the ordered rule asks
+// this, so a new ordered value cannot miss one (TestNoBareOrderedCompare).
+func (m TornProfileMode) ordered() bool {
+	return m == TornOrdered || m == TornOrdered512
+}
 
 func (m TornProfileMode) String() string {
 	switch m {
@@ -176,19 +198,23 @@ func (m TornProfileMode) String() string {
 		return "ordered"
 	case TornWriteback:
 		return "writeback"
+	case TornOrdered512:
+		return "ordered512"
 	}
 	return fmt.Sprintf("TornProfileMode(%d)", uint8(m))
 }
 
 // ParseTornProfile parses a TornProfileMode name ("posix", "ordered",
-// "writeback").
+// "writeback", "ordered512").
 func ParseTornProfile(s string) (TornProfileMode, error) {
-	for m := TornPosix; m <= TornWriteback; m++ {
+	var names []string
+	for m := TornPosix; m < tornProfileEnd; m++ {
 		if s == m.String() {
 			return m, nil
 		}
+		names = append(names, m.String())
 	}
-	return 0, fmt.Errorf("unknown torn profile %q (want posix, ordered or writeback)", s)
+	return 0, fmt.Errorf("unknown torn profile %q (want %s or %s)", s, strings.Join(names[:len(names)-1], ", "), names[len(names)-1])
 }
 
 // MarshalText and UnmarshalText make the profile a flag.TextVar and a JSON
@@ -287,4 +313,33 @@ func (m Mode) EffectiveTornProfile() TornProfileMode {
 		return fsProfiles[m.FS].torn
 	}
 	return m.TornProfile
+}
+
+// imageTornProfile is the torn rule a CrashImage of a disk built with m
+// tears under. A disk whose own crash tears (Torn) hands the image its
+// effective profile (EffectiveTornProfile), so the image crashes as the
+// disk itself would (TestCloneThenCrash). A disk whose own crash keeps no
+// unsynced byte (Torn off: mangosim exec's, whatever its filesystem
+// profile) has no torn rule of its own, since Check leaves its profile at
+// the default; the image tears under TornOrdered as ext4 data=ordered does
+// (FS.ext4Image, set by CrashImage): a file that grew comes back with a
+// kept in-order prefix of the appended data in whole pages and the size
+// that ends at it, never its new size over zeroed sectors and never a size
+// inside a page below its length (C43, C45; tearGrain), a growing truncate
+// keeps its size whole (tearOrdered), a size change a later fsync
+// committed is kept (applyBase), a shrink keeps the bytes it cut until it commits
+// (tearPosix, tearBytes), the names logged before the last file fsync are
+// kept (Crash), and an overwrite below the durable size
+// tears per page, its dirty sectors on the coin of the page's first
+// (overGrain: 4 KiB-atomic storage; TestCrashImageOverwritePage).
+// TornPosix would keep a grown file's new size over lost sectors, a state
+// ext4 does not give (TestCrashImageAppendPrefix,
+// TestCrashImageTruncateUp, TestCrashImageFsyncCommitsName,
+// TestCrashImageGrowthCommitted, TestCrashImageShrinkKeepsOld,
+// TestCrashImageSizeCommitted).
+func (m Mode) imageTornProfile() TornProfileMode {
+	if !m.Torn {
+		return TornOrdered
+	}
+	return m.EffectiveTornProfile()
 }

@@ -103,6 +103,12 @@ var reachFixC = []reachEntry{
 	{"github.com/moby/sys/user", "v0.4.0", false},
 }
 
+// reachFixD is the round-2 version lines for modules that already have an
+// overlay: goleveldb at the release seaweedfs pins.
+var reachFixD = []reachEntry{
+	{"github.com/syndtr/goleveldb", "v1.0.1-0.20190318030020-c3a204f8e965", false},
+}
+
 // Each entry applies to a module requiring it, in both layouts, mapping every
 // file it adds or retags to ours exactly once; a wrong sha on any pin, replace
 // or retag (each in turn) refuses the whole entry and the note names the file;
@@ -112,6 +118,8 @@ var reachFixC = []reachEntry{
 func TestReachFixBEntries(t *testing.T) { reachEntries(t, reachFixB) }
 
 func TestReachFixCEntries(t *testing.T) { reachEntries(t, reachFixC) }
+
+func TestReachFixDEntries(t *testing.T) { reachEntries(t, reachFixD) }
 
 func reachEntries(t *testing.T, entries []reachEntry) {
 	for _, tc := range entries {

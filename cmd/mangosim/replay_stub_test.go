@@ -75,7 +75,7 @@ func TestReplayRunStubbedReason(t *testing.T) {
 		for _, s := range shapes {
 			for _, r := range hostileReasons {
 				t.Run(f.name+"/"+s.name+"/"+r.name, func(t *testing.T) {
-					run := func(context.Context, *host.Plan) (*host.Result, outcome) {
+					run := func(context.Context, host.CrashMode, *host.Plan) (*host.Result, outcome) {
 						return s.res, outcome{Class: s.class, Reason: r.reason}
 					}
 					var so, se bytes.Buffer

@@ -27,8 +27,10 @@
 //     Mode.TornProfile swaps that file-data rule for ext4-ordered/XFS/btrfs
 //     (appends persist as an in-order prefix, a replacing rename carries
 //     the data written before it, an O_TRUNC rewrite is truncate-then-
-//     append) or ext4 data=writeback (lost appended sectors hold
-//     garbage); the default TornPosix is the rule above.
+//     append, and on ext4 and xfs an overwrite tears per 4 KiB page, not
+//     per sector; TornOrdered512 keeps the sector there) or ext4
+//     data=writeback (lost appended sectors hold garbage); the default
+//     TornPosix is the rule above.
 //   - A process kill without power loss changes nothing: the page cache
 //     survives. The host simply does not call Crash for that.
 //   - A failed fsync (injected EIO) persists nothing. By default the data
@@ -287,6 +289,40 @@ type Inode struct {
 	// sizePending: sizePend holds a size not yet durable, and the inode is
 	// in FS.sizePend. false = none.
 	sizePending bool
+	// growFrom, growTo: bytes; the file's size before and after the growing
+	// truncates and allocates since its data was last durable or since its
+	// size log was last committed (baseSet; a zero extension, ext4 logs its
+	// size whole: tearOrdered under FS.ext4Image), a shrink cutting growTo;
+	// growTo 0 = none. Set by truncate, cleared by clearImageMarks and
+	// foldLog; no draws.
+	growFrom, growTo int64
+	// cutLow: bytes; the lowest size a shrinking truncate gave the file
+	// below its base size (baseLen) since its data was last durable or its
+	// size log last committed; 0 = none (a truncate to 0 is truncSeq's).
+	// Under FS.ext4Image the bytes from it to the base size are freed
+	// blocks: their bytes until the shrink commits, zero or rewritten after
+	// (tearOrdered). Set by truncate, cleared by clearImageMarks and
+	// foldLog; no draws.
+	cutLow int64
+	// logMark: the size log of an ext4 image (FS.ext4Image): FS.syncs+1
+	// at the last size-changing truncate since the data was durable, 0 =
+	// none. A count past logMark-1 means a fsync of some file or
+	// directory (a jbd2 commit) followed it, and every truncate logged is
+	// committed (foldLog). Set by truncate, cleared by clearImageMarks; no
+	// draws.
+	logMark uint64
+	logTo   int64 // bytes: the size that last truncate set (with logMark)
+	// baseSet: the truncates a fsync committed (foldLog) are the file's
+	// base, what ext4's journal holds for it whatever the crash: its
+	// durable bytes below baseLow, then zeros to baseSize, every truncate
+	// to 0 up to truncSeq baseTrunc. The image's crash starts the file's
+	// tear from that base (FS.applyBase), as an ext4 profile's commitSizes
+	// does on the live disk. false = none; cleared by clearImageMarks; no
+	// draws.
+	baseSet   bool
+	baseSize  int64  // bytes: the base's size (valid while baseSet)
+	baseLow   int64  // bytes: the base keeps the durable bytes below it (valid while baseSet)
+	baseTrunc uint64 // the truncSeq the base holds: its truncates to 0 are durable (valid while baseSet)
 }
 
 type Stats struct {
@@ -398,6 +434,19 @@ type FS struct {
 	// commit may not yet have rescued (lostSync, writeback.go); always nil
 	// under FSPosix.
 	lost []lostSync
+	// ext4Image: the disk is a CrashImage of a disk with Torn off, so its
+	// crash is ext4 data=ordered's (Mode.imageTornProfile): page grain
+	// (tearGrain), a zero extension's size whole (tearOrdered), the names a
+	// file fsync would have committed kept (Crash). false = the disk's own
+	// rules. A truncate's size is one change (Mode.AtomicTruncate, set by
+	// CrashImage), every size change a later fsync committed is kept (a
+	// growth, a shrink, a truncate to 0: Inode.logMark, applyBase), and a
+	// shrink's freed blocks keep their bytes until the shrink commits
+	// (cutLow).
+	ext4Image bool
+	// syncs counts the successful, not lost, fsyncs of a file or a
+	// directory: each is a jbd2 commit on ext4 (Inode.logMark). No draws.
+	syncs uint64
 }
 
 // New builds a disk in mode. It panics when mode.Check fails, a programmer

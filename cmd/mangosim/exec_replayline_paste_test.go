@@ -104,9 +104,12 @@ func pastedReplayLine(t *testing.T, bin, line string) (int, string, *execReport)
 	if i < 0 {
 		t.Fatalf("the pasted line printed no report line (exit %d):\n%s%s", rc, so.String(), se.String())
 	}
-	// The line ends at the verdict line after it.
-	report, _, _ := strings.Cut(so.String()[i+len(last):], "\n")
-	report = strings.TrimSpace(report)
+	// The line ends at the verdict line after it; the path is shell-quoted.
+	raw, _, _ := strings.Cut(so.String()[i+len(last):], "\n")
+	report, ok := bashOneWord(t, strings.TrimSpace(raw))
+	if !ok {
+		t.Fatalf("the pasted line's report path %q is not one shell word (exit %d):\n%s%s", raw, rc, so.String(), se.String())
+	}
 	t.Cleanup(func() {
 		if err := removeOwnDir(filepath.Dir(report), out); err != nil {
 			t.Errorf("removing the pasted line's report directory %s: %v", filepath.Dir(report), err)
@@ -182,7 +185,10 @@ func TestRemoveOwnDir(t *testing.T) {
 		{"a dir under a sibling of stop that starts with stop's name is removed alone", "out2/pkg/report.json", []string{shard}, []string{"out2"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			root := t.TempDir()
+			// Cleaned: filepath.WalkDir joins each path below root with
+			// filepath.Join, which cleans it, so a root spelled through ".."
+			// (a t.TempDir() under a TMPDIR with one) would not prefix them.
+			root := filepath.Clean(t.TempDir())
 			stop := filepath.Join(root, "out")
 			for _, f := range append([]string{c.own}, c.keep...) {
 				if err := os.MkdirAll(filepath.Dir(filepath.Join(root, f)), 0o755); err != nil {

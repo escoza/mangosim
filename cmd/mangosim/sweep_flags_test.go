@@ -144,6 +144,21 @@ func TestSweepRunIDDiskModel(t *testing.T) {
 	}
 }
 
+// -tornprofile ordered512 (the sector-coin opt-in) is its own sweep run:
+// its run id differs from ordered's and its run-id options name it, so a
+// sweep under the page grain and one under the sector coin never share
+// shards.
+func TestSweepRunIDOrdered512(t *testing.T) {
+	ord := []string{"-torn", "-tornprofile", "ordered"}
+	o512 := []string{"-torn", "-tornprofile", "ordered512"}
+	if sweepRunID(t, ord) == sweepRunID(t, o512) {
+		t.Fatal("-tornprofile ordered and ordered512 share a sweep run id")
+	}
+	if got := sweepOptions(t, o512)["tornprofile"]; got != "ordered512" {
+		t.Fatalf("run-id options tornprofile=%v, want ordered512", got)
+	}
+}
+
 // Every flag sim.Register defines (found by iterating the flag set,
 // so a new flag is covered the day it is added) must change the sweep run id
 // when set to a non-default value, unless it is on sweepFlagsNoEffect (or,

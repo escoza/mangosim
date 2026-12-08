@@ -93,7 +93,7 @@ func (m lostModel) want() []string {
 			for i, e := range b.log {
 				idx := uint64(i + 1)
 				a, ok := m.applies[idx]
-				if !ok || idx > b.commit || e.typ != "0" || (e.term == a.term && e.hash == a.hash) {
+				if !ok || idx > b.commit || (e.typ == "0" && e.term == a.term && e.hash == a.hash) {
 					continue
 				}
 				key := fmt.Sprint(idx, e)

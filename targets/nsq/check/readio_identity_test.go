@@ -59,11 +59,14 @@ func reuse100617(t *testing.T, direct bool, fresh int) []string {
 // R3-1: event B on the fresh 000000 excuses nothing acked into the old
 // 000000 — A's K=1 is all the old file's 201 rule-5 candidates (the 141 of
 // the fixture plus the 60 synthetic; rule 1's 29 stay excused) can draw on,
-// so 200 stay violations: 201 - 1. Messages acked into the fresh file (the
+// so 200 stay violations: 201 - 1, less the 2 of inFlight100617's 3 that
+// A's K=1 leaves to rule 1's in-flight form (198, and 2 more excused). Messages acked into the fresh file (the
 // positive control, 5 retimed to 11.5) are B's to excuse. The direct form
 // (no 000001 between: the writer reopens the abandoned name at once) gives
 // the same counts; without A the reopen is the same file and B's K=170
-// covers the old file (the control: 31 = 201 - 170).
+// covers the old file (the control: 31 = 201 - 170; the 31 are c0-94 and
+// c1-87, which passed refuses, and 29 over the budget, see
+// TestReviewProbeSlack).
 func TestReadEIOFileNameReuse(t *testing.T) {
 	for _, c := range []struct {
 		name          string
@@ -71,10 +74,10 @@ func TestReadEIOFileNameReuse(t *testing.T) {
 		viol, excused int
 		rule5         int
 	}{
-		{"S4: A on the old 000000, 000001, fresh 000000, B", reuse100617(t, false, 0), 200, 30, 1},
-		{"S4 + 5 acked into the fresh 000000", reuse100617(t, false, 5), 200, 35, 6},
-		{"S4 direct reopen (no 000001)", reuse100617(t, true, 0), 200, 30, 1},
-		{"S4 direct reopen + 5 acked into the fresh 000000", reuse100617(t, true, 5), 200, 35, 6},
+		{"S4: A on the old 000000, 000001, fresh 000000, B", reuse100617(t, false, 0), 198, 32, 1},
+		{"S4 + 5 acked into the fresh 000000", reuse100617(t, false, 5), 198, 37, 6},
+		{"S4 direct reopen (no 000001)", reuse100617(t, true, 0), 198, 32, 1},
+		{"S4 direct reopen + 5 acked into the fresh 000000", reuse100617(t, true, 5), 198, 37, 6},
 		{"control: no A, no reopen (the 60 slack losses only)", addLostAt(load(t, "read-eio-100617"), 60, "7.105500900"), 31, 199, 170},
 	} {
 		r := Check(join(c.ls), Config{Servers: 1})
@@ -94,16 +97,16 @@ func TestReadEIOFileNameReuse(t *testing.T) {
 		t.Fatalf("E2: want 3 valid events (A, E2, B); got %d", n)
 	}
 	r := Check(join(e2), Config{Servers: 1})
-	if got, r5 := violations(r, "ack-without-effect"), excusedWith(r, readWhy); got != 200 || r5 != 1 {
-		t.Errorf("E2 on the abandoned name: want 200 violations, 1 by rule 5; got %d, %d (%s)", got, r5, r.Summary())
+	if got, r5 := violations(r, "ack-without-effect"), excusedWith(r, readWhy); got != 198 || r5 != 1 {
+		t.Errorf("E2 on the abandoned name: want 198 violations, 1 by rule 5; got %d, %d (%s)", got, r5, r.Summary())
 	}
 	// No writeOne() line of the topic's queue at all: the timeline names no
 	// file, so neither the losses nor the event have an identity, and two
 	// unknowns are not one file (fail closed).
 	none := dropLines(load(t, "read-eio-100617"), "writeOne() opened /data/t.diskqueue.")
 	r = Check(join(none), Config{Servers: 1})
-	if got, r5 := violations(r, "ack-without-effect"), excusedWith(r, readWhy); got != 141 || r5 != 0 {
-		t.Errorf("no writeOne lines: want 141 violations, 0 by rule 5; got %d, %d (%s)", got, r5, r.Summary())
+	if got, r5 := violations(r, "ack-without-effect"), excusedWith(r, readWhy); got != 141-inFlight100617 || r5 != 0 {
+		t.Errorf("no writeOne lines: want 138 violations, 0 by rule 5; got %d, %d (%s)", got, r5, r.Summary())
 	}
 }
 

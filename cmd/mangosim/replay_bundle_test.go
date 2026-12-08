@@ -282,6 +282,8 @@ func TestReplayPathForms(t *testing.T) {
 		{"-strict-host with a directory", []string{"-strict-host", dir}, 2, "", "-strict-host does not go with a report bundle"},
 		{"-no-relax-check with a directory", []string{"-no-relax-check", dir}, 2, "", "-no-relax-check does not go with a report bundle"},
 		{"-strict-host after a directory", []string{dir, "-strict-host"}, 2, "", "-strict-host does not go with a report bundle"},
+		// Not in bundleRefusedFlags: a bundle replay captures its own run.
+		{"-keep-disk with a directory", []string{"-keep-disk", filepath.Join(t.TempDir(), "keep"), dir}, 1, "-keep-disk: kept ", ""},
 		// The stat guard's two conjuncts: a path stat refuses is a trace
 		// path, whose read names the error, never a bundle's.
 		{"missing path", []string{filepath.Join(t.TempDir(), "absent")}, 2, "", "no such file or directory"},
