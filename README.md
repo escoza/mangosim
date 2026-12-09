@@ -12,7 +12,7 @@ mangosim builds your code for `GOOS=wasip1 GOARCH=wasm` with a stock Go toolchai
 
 ## Install and try it
 
-You need Linux (amd64 or arm64) or macOS, and Go 1.26 or newer. Linux amd64 and arm64 are tested, and on macOS the `test` and `quickstart` jobs of CI pass as well ([platforms and Go versions](https://escoza.com/mangosim/docs/compatibility/#platforms-and-go-versions)). The module asks for Go 1.27.3, and `go` downloads it by itself without changing the Go you have installed. From a checkout of this repository, at its root (the directory that holds `go.mod`; the module path is `go.escoza.com/mangosim`):
+You need Linux (amd64 or arm64) or macOS, and Go 1.26 or newer. Linux amd64 and arm64 are tested on every push, and macOS on each release tag ([platforms and Go versions](https://escoza.com/mangosim/docs/compatibility/#platforms-and-go-versions)). The module asks for Go 1.27.3, and `go` downloads it by itself without changing the Go you have installed. From a checkout of this repository, at its root (the directory that holds `go.mod`; the module path is `go.escoza.com/mangosim`):
 
 ```sh doccheck
 go install ./cmd/mangosim

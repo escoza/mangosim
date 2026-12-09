@@ -1,7 +1,7 @@
 package codecheck
 
 // Cross-vet: the module must type-check for darwin/arm64 too, because the
-// public CI runs a macOS job. A symbol used from an untagged file but defined
+// release CI runs a macOS job (CircleCI, on release tags). A symbol used from an untagged file but defined
 // only in a _linux.go file builds on Linux and fails on every other platform.
 // TestDarwinVet runs go vet ./... at the module root for darwin/arm64 and reads
 // the result through darwinVetCheck, the one reading of the verdict.
@@ -53,7 +53,7 @@ func darwinVetCheck(out string, err error) string {
 		return ""
 	}
 	return fmt.Sprintf("go vet ./... (GOOS=darwin GOARCH=arm64): %v\n%s\n"+
-		"this module must type-check for darwin/arm64 (the macOS CI job); a symbol used from an untagged file is defined only in a _linux.go file: "+
+		"this module must type-check for darwin/arm64 (the macOS release CI job); a symbol used from an untagged file is defined only in a _linux.go file: "+
 		"add a !linux stub (see probes/linux/disk/d2/fill_other.go) or drop the accidental _linux suffix", err, out)
 }
 

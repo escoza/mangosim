@@ -6,8 +6,8 @@ package codecheck
 // field below (KnownFields), and the checks read the parsed tree: the
 // triggers, the read-only token, the cancelling concurrency group, one job
 // whose runner and display name read the matrix's os, whose ubuntu-latest
-// entries are exactly `bash scripts/ci.sh --jobs` and whose macos-latest
-// entries are exactly macJobs, each entry with its own time limit, actions
+// entries are exactly `bash scripts/ci.sh --jobs` and which has no macos-latest
+// entry (macOS runs on CircleCI for release tags only), each entry with its own time limit, actions
 // pinned by a 40-hex SHA, and a setup-go that installs the version the
 // toolchain step wrote.
 
@@ -67,14 +67,15 @@ type ciWorkflowEntry struct {
 	Minutes int    `yaml:"minutes"` // its time limit
 }
 
-// The two runners an entry may name, and the jobs of the macos-latest entries: the two whose
-// bodies bash 3.2 and BSD userland run (scripts/ci_test.sh's mac_jobs says the same).
+// The two runners an entry may name, and the jobs of the macos-latest entries: none since
+// 2026-12-09, when macOS moved to CircleCI for release tags only (.circleci/config.yml;
+// scripts/ci_test.sh's mac_jobs says the same).
 const (
 	ciLinux = "ubuntu-latest"
 	ciMac   = "macos-latest"
 )
 
-var ciMacJobs = []string{"test", "quickstart"}
+var ciMacJobs []string // nil: no macos-latest entry
 
 const ciWorkflowPath = "../../.github/workflows/ci.yml"
 
@@ -258,7 +259,7 @@ func checkCIJob(t *testing.T, id string, j ciWorkflowJob) (problems []string) {
 	if want := strings.Fields(string(out)); len(want) == 0 || !reflect.DeepEqual(got, want) {
 		bad("job %s: the %s entries are %q, want `ci.sh --jobs`: %q", id, ciLinux, got, want)
 	}
-	if !reflect.DeepEqual(mac, ciMacJobs) {
+	if len(mac) != len(ciMacJobs) || (len(mac) > 0 && !reflect.DeepEqual(mac, ciMacJobs)) {
 		bad("job %s: the %s entries are %q, want exactly %q", id, ciMac, mac, ciMacJobs)
 	}
 	gover, setup, runs, upload := "", 0, 0, 0
@@ -317,7 +318,8 @@ func checkCIJob(t *testing.T, id string, j ciWorkflowJob) (problems []string) {
 
 // TestCIWorkflowMatrixMutants plants one wrong matrix, runner, name or condition at a time on the
 // parsed workflow: each must yield a problem. The unplanted workflow is the positive control.
-// The names M1-M9 are those of the macOS CI plan's mutant list.
+// The names M1-M9 are those of the macOS CI plan's mutant list; M1 and M4, which planted on the
+// macos-latest entries, now plant the same faults on ubuntu-latest and as an added macOS entry.
 func TestCIWorkflowMatrixMutants(t *testing.T) {
 	b, err := os.ReadFile(ciWorkflowPath)
 	if err != nil {
@@ -357,14 +359,14 @@ func TestCIWorkflowMatrixMutants(t *testing.T) {
 		name string
 		do   func(j *ciWorkflowJob)
 	}{
-		{"M1 os macos-13", func(j *ciWorkflowJob) { j.Strategy.Matrix.Include[at(j, "test", ciMac)].OS = "macos-13" }},
+		{"M1 os macos-13", func(j *ciWorkflowJob) { j.Strategy.Matrix.Include[at(j, "test", ciLinux)].OS = "macos-13" }},
 		{"M2 ubuntu test removed", func(j *ciWorkflowJob) { drop(j, "test", ciLinux) }},
 		{"M3 macos lint added", func(j *ciWorkflowJob) { add(j, ciWorkflowEntry{Job: "lint", OS: ciMac, Minutes: 3}) }},
-		{"M4 macos quickstart removed", func(j *ciWorkflowJob) { drop(j, "quickstart", ciMac) }},
+		{"M4 macos quickstart added", func(j *ciWorkflowJob) { add(j, ciWorkflowEntry{Job: "quickstart", OS: ciMac, Minutes: 6}) }},
 		{"M5 entry without os", func(j *ciWorkflowJob) { j.Strategy.Matrix.Include[at(j, "lint", ciLinux)].OS = "" }},
 		{"M6 runs-on ubuntu-latest", func(j *ciWorkflowJob) { j.RunsOn = ciLinux }},
 		{"M7 codecov if without the os clause", func(j *ciWorkflowJob) { j.Steps[codecov(j)].If = "matrix.job == 'test'" }},
-		{"M8 macos test twice", func(j *ciWorkflowJob) { add(j, ciWorkflowEntry{Job: "test", OS: ciMac, Minutes: 30}) }},
+		{"M8 a macos test entry added", func(j *ciWorkflowJob) { add(j, ciWorkflowEntry{Job: "test", OS: ciMac, Minutes: 30}) }},
 		{"M9 job name removed", func(j *ciWorkflowJob) { j.Name = "" }},
 		{"windows entry", func(j *ciWorkflowJob) { add(j, ciWorkflowEntry{Job: "test", OS: "windows-latest", Minutes: 30}) }},
 		// An ubuntu entry swapped or renamed at the same count: the table's order and names are the
@@ -375,12 +377,11 @@ func TestCIWorkflowMatrixMutants(t *testing.T) {
 			e[i], e[k] = e[k], e[i]
 		}},
 		{"ubuntu entry renamed", func(j *ciWorkflowJob) { j.Strategy.Matrix.Include[at(j, "pin", ciLinux)].Job = "pin2" }},
-		{"macos entries in the wrong order", func(j *ciWorkflowJob) {
-			i, k := at(j, "test", ciMac), at(j, "quickstart", ciMac)
-			e := j.Strategy.Matrix.Include
-			e[i], e[k] = e[k], e[i]
+		{"the old macos pair restored", func(j *ciWorkflowJob) {
+			add(j, ciWorkflowEntry{Job: "test", OS: ciMac, Minutes: 30})
+			add(j, ciWorkflowEntry{Job: "quickstart", OS: ciMac, Minutes: 6})
 		}},
-		{"macos test below go test -timeout", func(j *ciWorkflowJob) { j.Strategy.Matrix.Include[at(j, "test", ciMac)].Minutes = 1 }},
+		{"ubuntu test below go test -timeout", func(j *ciWorkflowJob) { j.Strategy.Matrix.Include[at(j, "test", ciLinux)].Minutes = 1 }},
 		{"macos test uploads coverage too", func(j *ciWorkflowJob) { j.Steps[codecov(j)].If = "matrix.job == 'test' || matrix.os == 'macos-latest'" }},
 	}
 	for id, j := range w.Jobs {

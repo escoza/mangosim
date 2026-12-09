@@ -23,7 +23,7 @@ Also true of every run: no `-race`, and a goroutine that spins without yielding 
 
 - **Linux amd64:** CI tests this.
 - **Linux arm64:** gives the same results. On 2026-11-27, 360 seeds of the kv and raft guests (300 and 60) gave the same per-seed trace hashes on an arm64 machine as on amd64, from byte-identical guest wasm. CI does not test arm64 yet.
-- **macOS:** release binaries are built for darwin (amd64 and arm64). CI runs its `test` and `quickstart` jobs on macOS too (`macos-latest`), and both pass on the v0.2.1 release commit (2026-12-03): that is `go test -short` of every package but `host` and `cmd/mangosim`, then steps 1 and 2 of the [quickstart](quickstart.md) and the `mangosim exec` lines of [exec.md](exec.md).
+- **macOS:** release binaries are built for darwin (amd64 and arm64). CI runs its `test` and `quickstart` jobs on macOS for each release tag (CircleCI; GitHub's runner ran them through v0.2.1, and both passed on its release commit, 2026-12-03): that is `go test -short` of every package but `host` and `cmd/mangosim`, then steps 1 and 2 of the [quickstart](quickstart.md) and the `mangosim exec` lines of [exec.md](exec.md).
 
 Go versions:
 

@@ -25,7 +25,7 @@ To find where a change goes, start with [docs/codemap.md](docs/codemap.md): it m
 
 There is no Makefile or justfile: building and testing is plain `go` plus `./lint.sh`.
 
-You need Linux (amd64 or arm64) and Go 1.26 or newer (macOS is untested; see [platforms and Go versions](docs/compatibility.md#platforms-and-go-versions)). The module's `toolchain` line asks for Go 1.27.3, which `go` fetches by itself (`GOTOOLCHAIN=auto`) without changing your installed Go.
+You need Linux (amd64 or arm64) and Go 1.26 or newer (macOS is tested only on release tags, on CircleCI; see [platforms and Go versions](docs/compatibility.md#platforms-and-go-versions)). The module's `toolchain` line asks for Go 1.27.3, which `go` fetches by itself (`GOTOOLCHAIN=auto`) without changing your installed Go.
 
 Build and install the command:
 

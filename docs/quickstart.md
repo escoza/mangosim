@@ -6,7 +6,7 @@ The output below is one run on Linux (amd64) with Go 1.27.3, trimmed with `...`.
 
 ## 1. Install
 
-You need Linux (amd64 or arm64) or macOS, and Go 1.26 or newer. Linux amd64 and arm64 are tested; on macOS, CI passes its `test` job and steps 1 and 2 of this quickstart ([platforms and Go versions](compatibility.md#platforms-and-go-versions)). The example in step 2 lives in the repository, so clone it first (`git clone https://github.com/escoza/mangosim`), then, in the directory of the checkout that holds `go.mod`:
+You need Linux (amd64 or arm64) or macOS, and Go 1.26 or newer. Linux amd64 and arm64 are tested on every push; on macOS, release CI runs the `test` job and steps 1 and 2 of this quickstart ([platforms and Go versions](compatibility.md#platforms-and-go-versions)). The example in step 2 lives in the repository, so clone it first (`git clone https://github.com/escoza/mangosim`), then, in the directory of the checkout that holds `go.mod`:
 
 ```sh doccheck
 go install ./cmd/mangosim

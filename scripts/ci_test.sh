@@ -53,7 +53,7 @@
 #   workflow  every matrix entry has exactly one job:, os: and minutes: (wf_entries, which prints
 #           a ? for what is missing, repeated or malformed); the ubuntu-latest entries' jobs ==
 #           `ci.sh --jobs`; every os is ubuntu-latest or macos-latest; the macos-latest entries are
-#           exactly mac_jobs (test quickstart, the two jobs bash 3.2 and BSD userland run); no
+#           exactly mac_jobs (none: macOS runs on CircleCI for release tags only); no
 #           (job, os) pair twice; every uses: is one of three actions at a 40-hex SHA;
 #           every run: is one of two allowed lines; the one if: is the codecov upload's, on
 #           ubuntu-latest only; on, the permissions block, concurrency, the job name and runs-on
@@ -73,7 +73,7 @@ root=$(cd "$here/.." && pwd)
 CI=${1:-${CI_SH:-$here/ci.sh}}
 WF=${WF:-$root/.github/workflows/ci.yml}
 
-mac_jobs="test quickstart" # the jobs the workflow's macos-latest entries must be, in order: the two whose bodies bash 3.2 and BSD userland run
+mac_jobs="" # the jobs the workflow's macos-latest entries must be, in order: none since 2026-12-09 (macOS runs on CircleCI for release tags, .circleci/config.yml)
 
 pass=0
 fail=0

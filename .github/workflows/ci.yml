@@ -18,9 +18,9 @@ jobs:
       matrix:
         # Each entry is one `bash scripts/ci.sh <job>` step below, on the runner its os: names.
         # scripts/ci_test.sh fails unless the ubuntu-latest entries' job names equal
-        # `bash scripts/ci.sh --jobs` and the macos-latest entries are exactly test and quickstart
-        # (the two jobs whose bodies are bash 3.2 and BSD userland clean).
-        # Measured on 4 cores (n4-standard-4, 16 GB), cold caches: lint 62 s, test 477-681 s, test-host 646-678 s, pin 42 s, quickstart 71-78 s, cmd/mangosim whole 1535 s (hence three shards, each under half of go test's -timeout 25m). lint, pin and quickstart get about 3x; test, test-host and test-cmd-<k> get 30, over go test's -timeout 25m so that it fires first with its goroutine dump. The macos-latest limits are not measured: test keeps 30 for the same reason (ubuntu's worst 681 s scaled by 4/3 for the runner's 3 cores is about 15 minutes), quickstart gets 6, twice ubuntu's 3, for 3 cores and 7 GB against 4 and 16 and cold caches; the first macOS run replaces both with about 3x its measured time.
+        # `bash scripts/ci.sh --jobs`, and there is no macos-latest entry: macOS runs on CircleCI
+        # for release tags only (.circleci/config.yml), not on every push here.
+        # Measured on 4 cores (n4-standard-4, 16 GB), cold caches: lint 62 s, test 477-681 s, test-host 646-678 s, pin 42 s, quickstart 71-78 s, cmd/mangosim whole 1535 s (hence three shards, each under half of go test's -timeout 25m). lint, pin and quickstart get about 3x; test, test-host and test-cmd-<k> get 30, over go test's -timeout 25m so that it fires first with its goroutine dump.
         include:
           - job: lint
             os: ubuntu-latest
@@ -46,12 +46,6 @@ jobs:
           - job: quickstart
             os: ubuntu-latest
             minutes: 3
-          - job: test
-            os: macos-latest
-            minutes: 30
-          - job: quickstart
-            os: macos-latest
-            minutes: 6
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Go version (the toolchain line of go.mod)
