@@ -325,6 +325,11 @@ func TestDecodeReport(t *testing.T) {
 		// A high half followed by something that is not a low escape.
 		{"a high half then a plain escape", esc("d800", "0041"), "refused"},
 		{"a high half then a newline escape", esc("d800") + bs + "n", "refused"},
+		// A high half, then a shape the pair lookahead can misread as a low
+		// escape: the "u" of an escape is there, the backslash is not (and the
+		// other way round).
+		{"a high half, then xu and a low half", esc("d800") + "xu" + "dc00", "refused"},
+		{"a high half, a newline escape, then a low half", esc("d800") + bs + "n" + "dc00", "refused"},
 		{"a high half then text", esc("d800") + "ab", "refused"},
 		// Valid pairs, and what follows one.
 		{"a pair", esc("d83d", "de00"), "ok"},

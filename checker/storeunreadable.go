@@ -64,8 +64,8 @@ type unreadRecord struct {
 // violation and nowhere else, so the class never stands alone and never
 // changes a verdict.
 //
-// A record is in force at the ack when it is the state serverNotDown reads
-// for its node: restart form, the latest incarnation that printed
+// A record is in force at the ack when the restart form or the dump form
+// below holds for its node: restart form, the latest incarnation that printed
 // serverUpLine at or before the ack or exited strictly before it is an
 // `exit 1` at an instant with a FATAL open line of the same incarnation, and
 // that incarnation printed no serverUpLine at or before it; dump form, the
@@ -102,7 +102,7 @@ func storeUnreadable(trace []byte, evs []KitEvent) []Violation {
 		errno string        // diskErrno of the line ("EIO", "ENOSPC", "EROFS")
 	}
 	incs := map[string]*inc{}
-	now := map[int]state{}          // node -> state at the ack (serverNotDown's reading)
+	now := map[int]state{}          // node -> state in force at the ack (the forms above)
 	lastBefore := map[int]int{}     // node -> latest incarnation with a line strictly before the ack
 	diskErrs := map[int][]diskErr{} // node -> its injected disk errors in trace order
 	for _, m := range lineRE.FindAllStringSubmatch(string(trace), -1) {

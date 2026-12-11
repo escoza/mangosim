@@ -25,14 +25,14 @@ import (
 // done, so a capped run cannot print a result without it.
 type kvTally struct {
 	runs     int                 // runs added: the N of "K of N seeds"
-	diverged []uint64            // seeds whose Result.Diverged is set, in arrival order; sorted by sortedDiverged
+	diverged []uint64            // seeds whose finished trace diverged, in arrival order; sorted by sortedDiverged
 	bound    map[uint64][]string // seed -> shard.MemCapReasons(Result.MemCapHit), only seeds with a hit; nil = none
 }
 
 // add records seed's result. The sweep calls it under its mutex.
 func (t *kvTally) add(seed uint64, r *host.Result) {
 	t.runs++
-	if r.Diverged {
+	if _, diverged := finals(r.Trace, r.Nodes); diverged {
 		t.diverged = append(t.diverged, seed)
 	}
 	if rs := shard.MemCapReasons(r.MemCapHit); len(rs) > 0 {
@@ -90,12 +90,11 @@ func kvOne(stdout io.Writer, wasm []byte, cfg host.Config, tracePath string, kvG
 	if tracePath != "" {
 		os.WriteFile(tracePath, r.Trace, 0o644)
 	}
+	_, diverged := finals(r.Trace, r.Nodes)
 	fmt.Fprintf(stdout, "seed=%d trace_sha256=%s lines=%d steps=%d events=%d virt=%v wall=%v compile=%v diverged=%v\n",
-		cfg.Seed, r.TraceHash, strings.Count(string(r.Trace), "\n"), r.Steps, r.Events, r.VirtEnd, r.Wall.Round(time.Millisecond), r.Compile.Round(time.Millisecond), r.Diverged)
+		cfg.Seed, r.TraceHash, strings.Count(string(r.Trace), "\n"), r.Steps, r.Events, r.VirtEnd, r.Wall.Round(time.Millisecond), r.Compile.Round(time.Millisecond), diverged)
 	if kvGuest {
-		for i := 0; i < 3; i++ {
-			fmt.Fprintf(stdout, "  n%d FINAL %s\n", i, r.Final[i])
-		}
+		printFinals(stdout, r.Trace, r.Nodes)
 	}
 	t := &kvTally{}
 	t.add(cfg.Seed, r)
@@ -118,7 +117,8 @@ func kvSweep(wasm []byte, mk func(uint64) host.Config, n, jobs int, hashes strin
 	hs := map[uint64]string{}
 	var mu sync.Mutex
 	shard.ForEachSeed(jobs, shard.SeedRange{First: 1, Last: uint64(n)}, func(s uint64) bool {
-		r, err := host.Run(wasm, mk(s))
+		c := mk(s)
+		r, err := host.Run(wasm, c)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -138,4 +138,40 @@ func kvSweep(wasm []byte, mk func(uint64) host.Config, n, jobs int, hashes strin
 		os.WriteFile(hashes, []byte(b.String()), 0o644)
 	}
 	return t, el, nil
+}
+
+// finals extracts the last FINAL line of each node and checks convergence.
+func finals(trace []byte, nodes int) (map[int]string, bool) {
+	out := map[int]string{}
+	for _, line := range strings.Split(string(trace), "\n") {
+		i := strings.Index(line, "| FINAL ")
+		if i < 0 {
+			continue
+		}
+		var id, inc int
+		f := strings.Fields(line)
+		if len(f) < 2 || strings.Contains(f[1], "/") {
+			continue // a child process ("n0.0/p4", proc.go) is not its node
+		}
+		fmt.Sscanf(f[1], "n%d.%d", &id, &inc)
+		out[id] = line[i+len("| FINAL "):]
+	}
+	if len(out) != nodes {
+		return out, true
+	}
+	for i := 1; i < nodes; i++ {
+		if out[i] != out[0] {
+			return out, true
+		}
+	}
+	return out, false
+}
+
+// printFinals writes the kv guest's FINAL lines, one per node, as the bare
+// mode always has: a node that printed none prints an empty payload.
+func printFinals(w io.Writer, trace []byte, nodes int) {
+	final, _ := finals(trace, nodes)
+	for i := 0; i < nodes; i++ {
+		fmt.Fprintf(w, "  n%d FINAL %s\n", i, final[i])
+	}
 }

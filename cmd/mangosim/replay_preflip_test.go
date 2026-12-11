@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -70,6 +71,12 @@ func preflipTrace(t *testing.T, name string) (host.Header, []byte) {
 func execHeaderForReplay(t *testing.T, want host.Header, wasm []byte, pkgDir string) host.Header {
 	t.Helper()
 	h := want
+	// h's own Exec map: h := want copied the struct, not the map, and the
+	// re-pins below must not reach the caller's recorded Exec.
+	h.Exec = maps.Clone(want.Exec)
+	if h.Exec == nil {
+		h.Exec = map[string]string{}
+	}
 	h.Host, h.Go = host.HostVersion(), runtime.Version()
 	s := sha256.Sum256(wasm)
 	h.GuestSHA256 = hex.EncodeToString(s[:])
@@ -95,6 +102,52 @@ func execHeaderForReplay(t *testing.T, want host.Header, wasm []byte, pkgDir str
 		h.Exec["zoneinfo_src"] = z
 	}
 	return h
+}
+
+// TestExecHeaderForReplayCopiesExec pins that the header execHeaderForReplay
+// returns carries its own Exec map: the helper re-pins dir and guest_dir by
+// writing into h.Exec, and h := want copies the Header struct but not its
+// map, so without a clone those writes land in the caller's recorded header
+// too — a later check against want then reads what the helper wrote, not
+// what the fixture recorded — and a nil Exec panics. Only dir and guest_dir
+// are asserted: zoneinfo_src depends on the box.
+func TestExecHeaderForReplayCopiesExec(t *testing.T) {
+	const pkgDir = "/this/checkout/pkg"
+	t.Run("caller's map is unchanged", func(t *testing.T) {
+		want := host.Header{Exec: map[string]string{"dir": "/recorded/dir"}}
+		before := map[string]string{"dir": "/recorded/dir"}
+		got := execHeaderForReplay(t, want, []byte("wasm"), pkgDir)
+		if !maps.Equal(want.Exec, before) {
+			t.Fatalf("execHeaderForReplay wrote into the caller's Exec map: want %v, got %v", before, want.Exec)
+		}
+		if d := got.Exec["dir"]; d != pkgDir {
+			t.Fatalf("the returned header's Exec[dir] is %q, want this checkout's package directory %q", d, pkgDir)
+		}
+		if g := got.Exec["guest_dir"]; g != "/recorded/dir" {
+			t.Fatalf("the returned header's Exec[guest_dir] is %q, want the recorded /recorded/dir", g)
+		}
+	})
+	t.Run("guest_dir already recorded", func(t *testing.T) {
+		want := host.Header{Exec: map[string]string{"dir": "/recorded/dir", "guest_dir": "/g"}}
+		before := map[string]string{"dir": "/recorded/dir", "guest_dir": "/g"}
+		got := execHeaderForReplay(t, want, []byte("wasm"), pkgDir)
+		if !maps.Equal(want.Exec, before) {
+			t.Fatalf("execHeaderForReplay wrote into the caller's Exec map: want %v, got %v", before, want.Exec)
+		}
+		if g := got.Exec["guest_dir"]; g != "/g" {
+			t.Fatalf("the returned header's Exec[guest_dir] is %q, want the recorded /g kept as is", g)
+		}
+	})
+	t.Run("nil Exec", func(t *testing.T) {
+		want := host.Header{}
+		got := execHeaderForReplay(t, want, []byte("wasm"), pkgDir)
+		if want.Exec != nil {
+			t.Fatalf("execHeaderForReplay put a map in the caller's nil Exec: %v", want.Exec)
+		}
+		if d := got.Exec["dir"]; d != pkgDir {
+			t.Fatalf("the returned header's Exec[dir] is %q, want this checkout's package directory %q", d, pkgDir)
+		}
+	})
 }
 
 // preflipExecRun drives the exec header path both exec entry points share:

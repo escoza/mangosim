@@ -51,13 +51,14 @@ func main() {
 	clientOffMs := flag.Int("client-off", 0, "ms from client start to print DONE")
 	reopenMs := flag.Int("reopen", 0, "ms after READY to print READY again")
 	exitMs := flag.Int("exit", 0, "ms after READY to exit")
+	acceptStartMs := flag.Int("accept-start", 0, "ms after READY before the server starts accepting (dials queue in the backlog meanwhile)")
 	flag.Parse()
 
 	if *id != *srv {
 		runClient(*srv, *listeners, *pre, *clients, *gapMs, *clientOffMs)
 		return
 	}
-	runServer(*listeners, *pre, *acceptMore, *acceptDelayMs, *writes, *closeConn, *closeLis, *offMs, *reopenMs, *exitMs)
+	runServer(*listeners, *pre, *acceptMore, *acceptDelayMs, *writes, *closeConn, *closeLis, *offMs, *reopenMs, *exitMs, *acceptStartMs)
 }
 
 func runClient(srv, listeners, pre, clients, gapMs, clientOffMs int) {
@@ -96,7 +97,7 @@ func runClient(srv, listeners, pre, clients, gapMs, clientOffMs int) {
 	time.Sleep(time.Hour)
 }
 
-func runServer(listeners, pre int, acceptMore bool, acceptDelayMs, writes int, closeConn, closeLis bool, offMs, reopenMs, exitMs int) {
+func runServer(listeners, pre int, acceptMore bool, acceptDelayMs, writes int, closeConn, closeLis bool, offMs, reopenMs, exitMs, acceptStartMs int) {
 	lns := make([]net.Listener, listeners)
 	for i := range listeners {
 		ln, err := (simnet.Net{}).Listen(9000 + i)
@@ -180,6 +181,11 @@ func runServer(listeners, pre int, acceptMore bool, acceptDelayMs, writes int, c
 				time.Sleep(time.Duration(acceptDelayMs) * time.Millisecond)
 			}
 		}
+	}
+	if acceptStartMs > 0 {
+		// Every listener starts accepting at the same instant, so backlogged
+		// dials are accepted together.
+		time.Sleep(time.Duration(acceptStartMs) * time.Millisecond)
 	}
 	for _, extra := range lns[1:] {
 		go serve(extra)

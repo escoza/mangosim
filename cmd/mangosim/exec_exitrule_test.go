@@ -526,3 +526,80 @@ func seedsOf(recs []execRecord) []uint64 {
 func summaryHasRow(got string) bool {
 	return regexp.MustCompile(`(?m)^mangosim exec:   [a-z-]+( \([a-z-]+\))? +T( |:|$)`).MatchString(got)
 }
+
+// testNames is the display names of tests, for a message.
+func testNames(tests []execTest) []string {
+	names := make([]string, len(tests))
+	for i, t := range tests {
+		names[i] = t.Name
+	}
+	return names
+}
+
+// TestExecExitPairsRequire is execExit's MANGOSIM_PAIRS_REQUIRE precedence:
+// the run's base code (0, 1, 2, 3, and a flaky run under MANGOSIM_FLAKY_OK,
+// which is 0) crosses the setting (off, on) and where the one test with a
+// missing pair sits among three tests (first, middle, last, or none), in
+// every order (seedOrders). Off, the exit is the base code. On, a missing
+// pair exits 1 unless the base code is 2, a failure of mangosim itself, and
+// with no missing pair the base code. docs/exec.md "Exit codes" and the
+// MANGOSIM_PAIRS_REQUIRE row are the contract, so an inconclusive run (3)
+// with a missing pair is 1 and an internal one (2) stays 2.
+func TestExecExitPairsRequire(t *testing.T) {
+	pass := func(name string) execTest { return execTest{Name: name, Rollup: rollStablePass} }
+	missingTest := pass("TestMissing")
+	missingTest.PairsMissing = []string{"Get@compaction"}
+	bases := []struct {
+		name string
+		test execTest // the test that gives the run its base code; the zero value for a pass run
+		o    execOpts
+		code int
+	}{
+		{name: "pass", code: 0},
+		{name: "stable-fail", test: execTest{Name: "TestFail", Rollup: rollStableFail}, code: 1},
+		{name: "internal", test: execTest{Name: "TestInternal", Rollup: rollInternal}, code: 2},
+		{name: "inconclusive", test: execTest{Name: "TestInconclusive", Rollup: rollInconclusive}, code: 3},
+		{name: "flaky excused", test: execTest{Name: "TestFlaky", Rollup: rollFlaky, Seeds: []execRecord{
+			{Test: "TestFlaky", Seed: 1, Class: clsPass},
+			{Test: "TestFlaky", Seed: 2, Class: clsFail},
+		}}, o: execOpts{excused: exc(rollFlaky)}, code: 0},
+	}
+	// threeTests builds the run's three tests with the missing-pair test at
+	// at (0, 1 or 2), or with none when at is -1: the base test when the
+	// base code needs one, pass fillers elsewhere.
+	threeTests := func(base execTest, at int) []execTest {
+		var ts []execTest
+		placed := false
+		for i := 0; i < 3; i++ {
+			switch {
+			case i == at:
+				ts = append(ts, missingTest)
+			case base.Name != "" && !placed:
+				ts = append(ts, base)
+				placed = true
+			default:
+				ts = append(ts, pass(fmt.Sprintf("TestFiller%d", i)))
+			}
+		}
+		return ts
+	}
+	for _, b := range bases {
+		for _, at := range []int{-1, 0, 1, 2} {
+			for _, order := range seedOrders(threeTests(b.test, at)) {
+				for _, req := range []bool{false, true} {
+					o := b.o
+					o.pairsReq = req
+					want := b.code
+					if req && at >= 0 && b.code != 2 {
+						want = 1
+					}
+					rep := &execReport{Package: "p", Tests: order}
+					if got := execExit(rep, &o); got != want {
+						t.Errorf("%s, missing pair at %d, require=%v, tests %v: exit %d, want %d",
+							b.name, at, req, testNames(order), got, want)
+					}
+				}
+			}
+		}
+	}
+}

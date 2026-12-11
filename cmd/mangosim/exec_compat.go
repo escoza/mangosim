@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,20 +30,43 @@ const execStaleWarning = `mangosim exec: warning: mangosim env is stale (%s chan
 const execEnvModuleMsg = `the mangosim env of this shell is for %s, not for %s: rerun eval "$(mangosim env)"`
 
 // execEnvNoModuleMsg is the refusal (exit 2) of a test binary run with
-// GOFLAGS whose -modfile mangosim env made (a compat directory's, with its
-// source.json) when envGomodVar is unset or empty: the env was evaluated by a
-// mangosim older than the variable, or GOFLAGS were copied without it, so the
-// module the -modfile is for is not known. It names the -modfile.
-const execEnvNoModuleMsg = `the GOFLAGS of this shell carry the -modfile %s of a mangosim env, but not the module it is for (` + envGomodVar + ` is unset or empty): rerun eval "$(mangosim env)"`
+// GOFLAGS that carry a file mangosim env made (the -modfile, or, as
+// "-overlay=<file>", the -overlay of an env that wrote no modfile: a vendor
+// tree, or the module under test alone; a compat directory's, with its
+// source.json) when envGomodVar is unset or empty: the env was evaluated by
+// a mangosim older than the variable, or GOFLAGS were copied without it, so
+// the module the overlay is for is not known, and in another checkout of the
+// same module go test would miss every overlay key and build without it. It
+// names the file.
+const execEnvNoModuleMsg = `the GOFLAGS of this shell carry the %s of a mangosim env, but not the module it is for (` + envGomodVar + ` is unset or empty): rerun eval "$(mangosim env)"`
 
-// execCompatInfo is the module compat overlay of the test binary's build.
+// execMainOverlayElsewhereMsg is what mangosim exec prints on stderr when the
+// shell's mangosim env overlaid the module under test but this test binary
+// was not built with that overlay: the env's overlay names the module's files
+// under another spelling of its directory than the one go test built from
+// (the module reached through a symlink at the eval, then cd "$(pwd -P)"), or
+// the binary's compat copies are another env's. The report then names no main
+// module overlay: -overlay leaves nothing in the build info, and a claim of
+// one that was not applied would be false. %s says which.
+const execMainOverlayElsewhereMsg = `mangosim exec: warning: the mangosim env of this shell overlays the module under test, but this test binary was not built with it (%s); rerun eval "$(mangosim env)" here if the overlay is wanted` // execCompatInfo is the module compat overlay of the test binary's build.
 type execCompatInfo struct {
 	// applied is the comma-separated path@version of the patched modules,
 	// "none", or "unknown" (the binary's build info cannot be read, or it
 	// was built from a vendor tree, whose overlay leaves no trace there).
 	applied string
-	stale   bool   // the base modfile, its .sum or a replaced directory's go.mod or go.sum changed since mangosim env
-	changed string // what changed, for the warning ("go.mod", "go.mod and go.sum", "../lib/go.mod")
+	stale   bool   // the base modfile, its .sum, a replaced directory's go.mod or go.sum, or (the module under test overlaid) one of its pinned files changed since mangosim env
+	changed string // what changed, for the warning ("go.mod", "go.mod and go.sum", "../lib/go.mod", "bolt_unix.go")
+	// mainOverlay is the overlay the shell's mangosim env applied to the
+	// module under test, when the binary's main module is that module (the
+	// env's source.json says so: -overlay leaves nothing in the build info)
+	// and the env's overlay names the module's files as this package's go
+	// test spelled them. nil = none, not claimed for this binary
+	// (mainOverlayWhy), or the shell has no mangosim env of ours.
+	mainOverlay *compat.MainOverlay
+	// mainOverlayWhy says why the main module overlay of the shell's env is
+	// not claimed for this binary, when that env has one and the binary's
+	// module is the one it names; "" = nothing to say.
+	mainOverlayWhy string
 }
 
 // The go command wraps the module part of a binary's build info (what
@@ -185,8 +210,8 @@ func shellCompat(getenv func(string) string) (src compatSource, dir string, ok b
 // compat's -modfile. Unset or empty, the binary is refused all the same when
 // GOFLAGS carry a -modfile that mangosim env made (shellModfile): such a
 // shell is an older mangosim's eval, or GOFLAGS copied without the variable,
-// and the -modfile's module cannot be read back from it. With a -modfile of
-// the caller's own, or none, nothing is checked. The module of the package is
+// and the -modfile's module cannot be read back from it. With a -modfile or
+// -overlay of the caller's own, or none, nothing is checked. The module of the package is
 // the nearest go.mod above the working directory (modRoot, execPackage); its
 // go.mod and the env's must both exist and be the same file, compared as
 // files (os.SameFile), so a shell that reaches its module through a symlink
@@ -194,9 +219,9 @@ func shellCompat(getenv func(string) string) (src compatSource, dir string, ok b
 // its package is outside the build's main module (envModuleApplies). dir, the
 // working directory, is named when no go.mod is above it.
 func execEnvModule(getenv func(string) string, dir, modRoot string, wasm []byte) error {
-	envMod, modfile := getenv(envGomodVar), ""
+	envMod, ours := getenv(envGomodVar), ""
 	if envMod == "" {
-		if modfile = shellModfile(getenv); modfile == "" {
+		if ours = shellCompatFile(getenv); ours == "" {
 			return nil
 		}
 	}
@@ -204,7 +229,7 @@ func execEnvModule(getenv func(string) string, dir, modRoot string, wasm []byte)
 		return nil
 	}
 	if envMod == "" {
-		return fmt.Errorf(execEnvNoModuleMsg, modfile)
+		return fmt.Errorf(execEnvNoModuleMsg, ours)
 	}
 	found := filepath.Join(modRoot, "go.mod")
 	a, errEnv := os.Stat(envMod)
@@ -218,16 +243,22 @@ func execEnvModule(getenv func(string) string, dir, modRoot string, wasm []byte)
 	return fmt.Errorf(execEnvModuleMsg, envMod, found)
 }
 
-// shellModfile is the -modfile of GOFLAGS (getenv) when mangosim env made it,
-// a compat directory's with a source.json that records a -modfile
-// (shellCompat), or "": a -modfile of the caller's own, or none.
-func shellModfile(getenv func(string) string) string {
-	f, _ := flagValue(getenv("GOFLAGS"), "modfile")
-	if f == "" {
+// shellCompatFile is the file of GOFLAGS (getenv) that mangosim env made: the
+// -modfile of a compat directory whose source.json records a -modfile, or
+// else its -overlay (shellCompat reads both); "", as "-overlay=<file>" or
+// "-modfile=<file>", whichever is there, or "" for a file of the caller's
+// own, or none.
+func shellCompatFile(getenv func(string) string) string {
+	src, _, ok := shellCompat(getenv)
+	if !ok {
 		return ""
 	}
-	if src, _, ok := shellCompat(getenv); ok && src.MangosimMod != "" {
-		return f
+	g := getenv("GOFLAGS")
+	if f, _ := flagValue(g, "modfile"); f != "" && src.MangosimMod != "" {
+		return "-modfile=" + f
+	}
+	if f, _ := flagValue(g, "overlay"); f != "" {
+		return "-overlay=" + f
 	}
 	return ""
 }
@@ -245,21 +276,77 @@ func envModuleApplies(bi *debug.BuildInfo, ok bool) bool {
 //
 // The staleness check needs the base modfile, which only the shell's mangosim
 // env knows (its source.json, shellCompat): it is made only when the
-// binary's copies are that env's, the same compat-<key> directory (or, in
-// the cache fallback, the same absolute directory) and modules the env
+// binary's copies are that env's, the same compat-<key> directory (or, in the
+// cache fallback, the same absolute directory) and modules the env
 // patched (subsetOf: the env patches the whole graph, the binary records
 // only what it links); otherwise it is skipped rather than guessed. The
 // overlay is stale when the bytes of the base modfile, its .sum, or the
 // go.mod or go.sum of a directory its replace directives name
 // (compatSource.Replaced) differ from the recorded ones.
-func execCompat(wasm []byte, getenv func(string) string) execCompatInfo {
+//
+// The module under test comes from the shell alone (compatSource.MainOverlay
+// when the binary's main module is the one it names), whatever the build info
+// shows of the dependencies: the env patches the whole graph and a binary
+// records only what it links. With none shown, applied is "none" (the env
+// overlaid the module under test alone, or copies the binary does not link)
+// or "unknown" (a vendor tree's env with other entries applied, whose overlay
+// the build info does not show), and a pinned file of the module edited since
+// makes the env stale too.
+//
+// The build info cannot show that the overlay was applied, so the claim is
+// made only where it would not be false (mainOverlayBuilt): the env's
+// overlay must name each of the module's files as this package's go test
+// spelled the module (modRoot, execPackage: under another spelling of the
+// directory go test missed every key), and a binary whose build info shows
+// compat copies must show this env's (built under another env, it was built
+// however that env said). Else mainOverlay is nil and mainOverlayWhy says why.
+func execCompat(wasm []byte, getenv func(string) string, modRoot string) execCompatInfo {
 	bi, ok := wasmBuildInfo(wasm)
 	if !ok {
 		return execCompatInfo{applied: "unknown"}
 	}
 	br := binaryCompat(bi)
 	src, sdir, sok := shellCompat(getenv)
+	var main *compat.MainOverlay
+	var mainWhy string
+	if sok && src.MainOverlay != nil && bi.Main.Path == src.MainOverlay.Path {
+		if why := mainOverlayBuilt(src, modRoot); why != "" {
+			mainWhy = why
+		} else {
+			main = src.MainOverlay
+		}
+	}
+	// the binary's compat copies, when it shows any, must be this env's
+	same := false
+	if sok && len(br.dirs) == 1 && subsetOf(br.applied, src.Applied) {
+		var bdir string
+		for d := range br.dirs {
+			bdir = d
+		}
+		switch {
+		case bdir == "": // a mangosim build guest: its overlays are the build's, not this shell's
+		case filepath.IsAbs(filepath.FromSlash(bdir)):
+			same = filepath.Clean(filepath.FromSlash(bdir)) == sdir
+		default:
+			same = path.Base(bdir) == "compat-"+src.Key
+		}
+	}
+	if len(br.applied) > 0 && !same && main != nil {
+		main, mainWhy = nil, "its build info names compat copies that are not this env's: it was built by another mangosim env, or before an edit of this module's go.mod"
+	}
 	if len(br.applied) == 0 {
+		if main != nil || mainWhy != "" {
+			x := execCompatInfo{applied: "none", mainOverlay: main, mainOverlayWhy: mainWhy}
+			if len(src.Applied) > 1 && src.MangosimMod == "" {
+				// a vendor tree: the entries applied beside the module under
+				// test edited vendor/ in place, which the build info does not show
+				x.applied = "unknown"
+			}
+			if changed := staleChanges(src); len(changed) > 0 {
+				x.stale, x.changed = true, strings.Join(changed, " and ")
+			}
+			return x
+		}
 		if sok && src.MangosimMod == "" {
 			// A vendor tree's overlay edits vendor/ in place, which the
 			// build info does not show: this env may have built it, or not.
@@ -267,26 +354,55 @@ func execCompat(wasm []byte, getenv func(string) string) execCompatInfo {
 		}
 		return execCompatInfo{applied: "none"}
 	}
-	x := execCompatInfo{applied: strings.Join(br.applied, ",")}
-	if !sok || len(br.dirs) != 1 || !subsetOf(br.applied, src.Applied) {
-		return x
-	}
-	var bdir string
-	for d := range br.dirs {
-		bdir = d
-	}
-	same := false
-	switch {
-	case bdir == "":
-	case filepath.IsAbs(filepath.FromSlash(bdir)):
-		same = filepath.Clean(filepath.FromSlash(bdir)) == sdir
-	default:
-		same = path.Base(bdir) == "compat-"+src.Key
-	}
+	x := execCompatInfo{applied: strings.Join(br.applied, ","), mainOverlay: main, mainOverlayWhy: mainWhy}
 	if !same {
 		return x
 	}
-	var changed []string
+	if changed := staleChanges(src); len(changed) > 0 {
+		x.stale, x.changed = true, strings.Join(changed, " and ")
+	}
+	return x
+}
+
+// mainOverlayBuilt is "" when the overlay of the shell's env (src.Overlay,
+// the -overlay of GOFLAGS at the eval: a merged file holds the same entries)
+// names every file of the module under test it overlaid (src.MainOverlay)
+// under modRoot, the module root as this package's go test spelled it; else
+// why it does not. The go command matches an overlay's keys by path spelling,
+// so a key under another spelling of the module's directory (a symlink the
+// eval reached it through, then cd "$(pwd -P)") matches nothing: the package
+// was built without the overlay. An overlay that cannot be read counts as
+// not applied.
+func mainOverlayBuilt(src compatSource, modRoot string) string {
+	if src.MainOverlay == nil {
+		return ""
+	}
+	b, err := os.ReadFile(src.Overlay)
+	if err != nil {
+		return fmt.Sprintf("the overlay of this env, %s, cannot be read: %v", src.Overlay, err)
+	}
+	var o struct {
+		Replace map[string]string // go build -overlay JSON: original file path -> replacement file path
+	}
+	if err := json.Unmarshal(b, &o); err != nil {
+		return fmt.Sprintf("the overlay of this env, %s: %v", src.Overlay, err)
+	}
+	for _, f := range src.MainOverlay.Files {
+		if o.Replace[filepath.Join(modRoot, filepath.FromSlash(f.Path))] == "" {
+			return fmt.Sprintf("the overlay of this env names the module's files under %s, and go test built this package's from %s: another spelling of the directory, a symlink or cd \"$(pwd -P)\", misses every overlay key", filepath.Dir(src.Modfile), modRoot)
+		}
+	}
+	return ""
+}
+
+// staleChanges lists what differs in the module from what the shell's
+// mangosim env recorded in its source.json: the base modfile, its .sum, the
+// go.mod or go.sum of a directory its replace directives name
+// (compatSource.Replaced), and, when the module under test was overlaid, a
+// file of it the structural check pinned (compatSource.MainOverlay.Pins; the
+// paths are relative to the module root). An unreadable file counts as
+// changed.
+func staleChanges(src compatSource) (changed []string) {
 	if mb, err := os.ReadFile(src.Modfile); err != nil || sha256Hex(mb) != src.ModfileSHA256 {
 		changed = append(changed, filepath.Base(src.Modfile))
 	}
@@ -308,10 +424,15 @@ func execCompat(wasm []byte, getenv func(string) string) execCompatInfo {
 			changed = append(changed, path.Join(r.Path, "go.sum"))
 		}
 	}
-	if len(changed) > 0 {
-		x.stale, x.changed = true, strings.Join(changed, " and ")
+	if src.MainOverlay != nil {
+		root := filepath.Dir(src.Modfile)
+		for _, rel := range slices.Sorted(maps.Keys(src.MainOverlay.Pins)) {
+			if have, err := fileSHA256(filepath.Join(root, filepath.FromSlash(rel))); err != nil || have != src.MainOverlay.Pins[rel] {
+				changed = append(changed, rel)
+			}
+		}
 	}
-	return x
+	return changed
 }
 
 // subsetOf says whether every element of a is in b. mangosim env patches

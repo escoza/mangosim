@@ -586,6 +586,12 @@ func plainRows() []plainRow {
 		{"a one-line t.Error's own ^V before a frame word ends in ^N: the test's byte",
 			[]string{frame + ru + "T", errB + "    x.go:1: " + esc + frame + "--- PASS: T (0.00s)" + errE, frame + "--- FAIL: T (0.00s)"},
 			[]string{ru + "T", "    x.go:1: " + frame + "--- PASS: T (0.00s)", "--- FAIL: T (0.00s)"}, nil},
+		// A ^N before the line's end still tells: plainFrameWord reads any ^N
+		// in what follows the ^V, not only one at the line's end, so a log
+		// line's own ^V stays the test's byte with the ^N mid-line too.
+		{"an escaped ^N mid-line after an escaped frame word is the test's own text",
+			[]string{frame + ru + "T", "    x.go:1: " + esc + frame + "=== RUN   T" + esc + errE + " x", frame + pa + "T (0.00s)"},
+			[]string{ru + "T", "    x.go:1: " + frame + "=== RUN   T" + errE + " x", pa + "T (0.00s)"}, nil},
 		{"misread: a multi-line t.Error's first line, its own ^V before a frame word, no ^N yet",
 			[]string{frame + ru + "T", errB + "    x.go:1: " + esc + frame + "=== RUN   Fake", "        more" + errE, frame + "--- FAIL: T (0.00s)"},
 			[]string{ru + "T", "    x.go:1: " + esc + ru + "Fake", "        more", "--- FAIL: T (0.00s)"}, nil},
@@ -1071,7 +1077,7 @@ func TestPlainOutStates(t *testing.T) {
 // TestPlainOutEscMarks is review 3828's product over plainGuestRun: every
 // frame testing writes after a ^V (plainFrameWord's list) and an error line
 // after a ^O, each exact, short by one byte, short of its trailing space
-// and extended by one, crossed with a run of 0 to 3 ^[ before the mark, at
+// and extended by one, crossed with a run of 0 to 5 ^[ before the mark, at
 // column 0 or after raw text, and with or without a ^N at the line's end.
 // Each cell's want is built from the ground truth, not from plainOut: a ^V
 // or ^O after an even run is unescaped, so testing's, and the whole run is
@@ -1121,7 +1127,7 @@ func TestPlainOutEscMarks(t *testing.T) {
 			variants = append(variants, [2]string{"sub", "    " + w.pad + w.rest}) // a subtest's error line: eight spaces
 		}
 		for _, v := range variants {
-			for n := 0; n <= 3; n++ {
+			for n := 0; n <= 5; n++ {
 				for _, col := range []string{"", "x"} {
 					for _, withN := range []bool{false, true} {
 						body := v[1]

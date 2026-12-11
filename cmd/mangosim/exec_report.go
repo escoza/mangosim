@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"go.escoza.com/mangosim/compat"
 	"go.escoza.com/mangosim/diag"
 	"go.escoza.com/mangosim/host"
 	"go.escoza.com/mangosim/internal/diskkeep"
@@ -28,7 +29,7 @@ import (
 func (x *execPlan) report(tests []string, recs [][]execRecord, stdout io.Writer) (int, error) {
 	rep := x.rep
 	if rep.Hint == "" {
-		rep.Hint = execHint(x.imp, x.o, recs)
+		rep.Hint = execHint(x.imp, x.sqliteLockless, x.o, recs)
 	}
 	counts := map[string]int{}
 	for ti, test := range tests {
@@ -75,18 +76,20 @@ func rollTest(test string, recs []execRecord) execTest {
 		t.Tag = faultSurfacedTag(recs)
 	}
 	t.Emulated = emulatedRead(recs)
+	t.Pairs, t.pairsWant = pairUnion(recs)
+	t.PairsMissing = missingPairs(t.pairsWant, t.Pairs)
 	for _, r := range recs {
 		if r.Class == clsFail || r.Class == clsFaultFail {
 			t.Failing = append(t.Failing, r.Seed)
 			if t.Replay == "" {
-				t.Replay = r.Replay
+				t.Replay, t.View, t.knobs = r.Replay, r.view, r.Knobs
 			}
 		}
 	}
 	if t.Replay == "" {
 		for _, r := range recs {
 			if r.Replay != "" {
-				t.Replay = r.Replay
+				t.Replay, t.View, t.knobs = r.Replay, r.view, r.Knobs
 				break
 			}
 		}
@@ -111,6 +114,52 @@ func emulatedRead(recs []execRecord) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// pairUnion is the union of the records' reached pairs and of their declared
+// pairs, each sorted and each once; nil = none. A pair one seed declared and
+// another reached counts as reached: the union is over the whole test, not
+// per seed.
+func pairUnion(recs []execRecord) (seen, want []string) {
+	s, w := map[string]bool{}, map[string]bool{}
+	for _, r := range recs {
+		for _, p := range r.Pairs {
+			s[p] = true
+		}
+		for _, p := range r.pairsWant {
+			w[p] = true
+		}
+	}
+	return pairSet(s), pairSet(w)
+}
+
+// pairSet returns the names of m sorted; nil when m is empty.
+func pairSet(m map[string]bool) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(m))
+	for p := range m {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// missingPairs returns the pairs of want that seen lacks, in want's order (so
+// sorted and each once). nil = none missing.
+func missingPairs(want, seen []string) []string {
+	has := make(map[string]bool, len(seen))
+	for _, p := range seen {
+		has[p] = true
+	}
+	var out []string
+	for _, p := range want {
+		if !has[p] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // shownSeed is the index of the seed whose output mangosim exec prints for a
@@ -152,8 +201,23 @@ func displayName(test string) string {
 // inconclusive and an unsupported seed needs both excuses, and a flaky
 // test's timeout, watchdog, inconclusive or unsupported seed is not excused
 // by MANGOSIM_FLAKY_OK. It takes the report, not roll-up counts, so no caller
-// can judge a run by its roll-ups alone.
-func execExit(rep *execReport, o *execOpts) int { return exitOf(exitCounts(rep), o) }
+// can judge a run by its roll-ups alone. MANGOSIM_PAIRS_REQUIRE=1 makes a
+// test with a missing pair (declared in some seed, reached in none) exit 1,
+// over any class but mangosim's own internal failure (2).
+func execExit(rep *execReport, o *execOpts) int {
+	code := exitOf(exitCounts(rep), o)
+	if code == 2 {
+		return 2 // a failure of mangosim itself: no excuse and no setting applies
+	}
+	if o.pairsReq {
+		for _, t := range rep.Tests {
+			if len(t.PairsMissing) > 0 {
+				return 1
+			}
+		}
+	}
+	return code
+}
 
 // exitCounts is the input of exitOf for a run: one unsupported for a
 // package with no test run, and per test its roll-up plus seedExitClass of
@@ -555,7 +619,9 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 	if filePlan == nil && len(r.OpFaults) > 0 {
 		filePlan = opPlan(o, test, seed, r)
 	}
-	h := host.Header{GuestSHA256: rep.GuestSHA256, Host: host.HostVersion(), Go: goVersion(), Seed: seed, Args: guestArgs, Streams: host.StreamLayout,
+	// The header's host is the report's (execPrepare's one evaluation of
+	// host.HostVersion), never a second one per written trace.
+	h := host.Header{GuestSHA256: rep.GuestSHA256, Host: rep.Host, Go: goVersion(), Seed: seed, Args: guestArgs, Streams: host.StreamLayout,
 		Target: "exec:" + displayName(test), Replay: "mangosim replay " + shellQuote(p), Env: env, Plan: plan,
 		Exec: map[string]string{"wasm": wasmCopy, "dir": rep.Dir, "mount_sha256": rep.MountSHA256, "zoneinfo_src": rep.zoneSrc, "zoneinfo_guest": rep.zoneGuest, "zoneinfo_sha256": rep.ZoneinfoSHA, "virtual_limit": o.vlimit.String(),
 			"timeout": o.timeout.String(), "watchdog": o.watchdog.String(), "faults": o.faults, "test": test},
@@ -572,6 +638,9 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 	h.Exec["compat"] = rep.Compat
 	if rep.CompatStale {
 		h.Exec["compat_stale"] = "true"
+	}
+	if mo := rep.MainOverlay; mo != nil {
+		h.Exec["main_overlay"] = fmt.Sprintf("%s (%s): %s", mo.Path, mo.Matched, strings.Join(mo.Files, ", ")) // metadata; absent when none
 	}
 	if o.tune.Rate != "" {
 		h.Exec["fault_rate"] = o.tune.Rate
@@ -604,7 +673,7 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 		h.Exec["spinyield"] = o.spinYield.String()
 	}
 	if o.sched != "" && o.sched != host.SchedRandom {
-		h.Exec["sched"] = o.sched // only when not the default, so older headers stay as they were
+		h.Exec["sched"] = o.sched // only when not random, so older headers stay as they were
 	}
 	if m := execCrashMode(o); m != host.CrashSeeded {
 		h.Exec["crash"] = m.String() // only when not the default (headerCrashMode), so older headers stay as they were
@@ -613,6 +682,9 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 		return err
 	}
 	rec.Trace, rec.Replay = p, h.Replay
+	// The view line names the same trace path, quoted for a shell, so it
+	// opens the trace the replay runs.
+	rec.view = "mangosim view " + shellQuotePath(p)
 	if filePlan != nil {
 		f, err := writePlanFile(d, filePlan)
 		if err != nil {
@@ -623,7 +695,7 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 		// time zone database: it names the one this run mounted
 		// (replayZoneinfo).
 		rec.PlanReplay = fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s MANGOSIM_OUT=%s%s%s mangosim exec %s %s", shellQuote(rep.Dir), shellQuote(f),
-			shellQuote(filepath.Join(d, "plan-replay")), replayEnvPrefix(h), replayZoneinfo(rep.zoneSrc), shellQuote(wasmCopy), shellJoin(planReplayArgs(guestArgs)))
+			shellQuote(filepath.Join(d, "plan-replay")), replayEnvPrefix(h, filePlan), replayZoneinfo(rep.zoneSrc), shellQuote(wasmCopy), shellJoin(planReplayArgs(guestArgs)))
 	}
 	return nil
 }
@@ -681,8 +753,10 @@ var execReplayKnobs = []struct {
 // execOptions, and the line shows the limits the recorded run had. A
 // duration's µs (time.Duration.String) is printed as us, which
 // time.ParseDuration reads the same, so the line stays ASCII; then the value
-// goes through shellQuote.
-func replayEnvPrefix(h host.Header) string {
+// goes through shellQuote. MANGOSIM_KNOBS is left out when p, the plan the
+// line names, carries its own pins (planKnobsArg): the plan file sets them,
+// and the line would otherwise repeat a value the plan contradicts.
+func replayEnvPrefix(h host.Header, p *host.Plan) string {
 	var b strings.Builder
 	if t, ok := h.Exec["test"]; ok && t == "" {
 		b.WriteString(" MANGOSIM_WHOLE=1")
@@ -692,8 +766,17 @@ func replayEnvPrefix(h host.Header) string {
 			b.WriteString(" " + k.env + "=" + shellQuote(strings.ReplaceAll(v, "µs", "us")))
 		}
 	}
+	// A plan that carries MANGOSIM_KNOBS pins its own values (opPlan): the
+	// line names the plan file, and repeating the recorded environment's
+	// value would contradict the pins. A plan without the argument (one
+	// written before the pins) still needs the recorded value, which is what
+	// K1's replay lines carry.
+	_, planPins := planKnobsArg(p)
 	for _, kv := range h.Env {
 		if k, v, _ := strings.Cut(kv, "="); slices.Contains(execGuestEnv, k) {
+			if k == knobsEnv && planPins {
+				continue
+			}
 			b.WriteString(" " + k + "=" + shellQuote(v))
 		}
 	}
@@ -836,6 +919,9 @@ func writeExecReport(out string, rep *execReport) error {
 	var md strings.Builder
 	fmt.Fprintf(&md, "# mangosim exec: %s\n\nseeds %s, faults %s, wall timeout %s, guest %s, net: %s, exit %d\n\n", rep.Package, rep.Seeds, rep.Faults, rep.Timeout, rep.GuestSHA256[:12], rep.Net, rep.Exit)
 	fmt.Fprintf(&md, "std overlay: %s\n\nsched: %s\n\ncompat overlay: %s\n\n", rep.StdSets, rep.Sched, rep.Compat)
+	if mo := rep.MainOverlay; mo != nil {
+		fmt.Fprintf(&md, "main module overlay: %s\n\n", mo.line())
+	}
 	if rep.CompatStale {
 		fmt.Fprintf(&md, "warning: the mangosim env that built this test binary is stale (its base modfile changed since eval); rerun eval \"$(mangosim env)\" and go test again\n\n")
 	}
@@ -845,7 +931,7 @@ func writeExecReport(out string, rep *execReport) error {
 	if rep.Unsupported != "" {
 		fmt.Fprintf(&md, "unsupported(%s): no test run\n", rep.Unsupported)
 	}
-	fmt.Fprintf(&md, "| test | class | failing seeds | reason | replay |\n|---|---|---|---|---|\n")
+	fmt.Fprintf(&md, "| test | class | failing seeds | reason | replay | view |\n|---|---|---|---|---|---|\n")
 	var surfaced []execTest
 	for _, t := range rep.Tests {
 		if surfacedOnly(&t) {
@@ -856,7 +942,7 @@ func writeExecReport(out string, rep *execReport) error {
 		if t.Tag != "" {
 			cls += " (" + t.Tag + ")"
 		}
-		fmt.Fprintf(&md, "| %s | %s | %s | %s | %s |\n", t.Name, cls, seedList(t.Failing), strings.ReplaceAll(t.Reason, "|", "\\|"), t.Replay)
+		fmt.Fprintf(&md, "| %s | %s | %s | %s | %s | %s |\n", t.Name, cls, seedList(t.Failing), mdCell(t.Reason), mdCell(t.Replay), mdCell(t.View))
 	}
 	if len(surfaced) > 0 {
 		fmt.Fprintf(&md, "\n%s: %s\n", surfacedHead(len(surfaced), surfacedKinds(surfaced)), surfacedNames(surfaced))
@@ -865,6 +951,15 @@ func writeExecReport(out string, rep *execReport) error {
 		return fmt.Errorf("report: %w", err)
 	}
 	return nil
+}
+
+// mdCell escapes s for a GitHub-flavoured Markdown table cell: a raw `|`
+// ends the cell, so each one is written as `\|`. The reason, replay and view
+// cells go through it; a trace path can hold a `|` (MANGOSIM_OUT under a
+// directory whose name does), and an unescaped one would split the row past
+// its six columns.
+func mdCell(s string) string {
+	return strings.ReplaceAll(s, "|", "\\|")
 }
 
 func seedList(s []uint64) string {
@@ -895,6 +990,7 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 		faults += " + crash helper"
 	}
 	fmt.Fprintf(w, "mangosim exec: %s: %d tests x seeds %s (faults %s): %s\n", rep.Package, len(rep.Tests), rep.Seeds, faults, strings.Join(cs, ", "))
+	printMainOverlay(w, rep)
 	if rep.Hint != "" {
 		fmt.Fprintf(w, "mangosim exec: hint: %s\n", rep.Hint)
 	}
@@ -921,7 +1017,7 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 			surfaced = append(surfaced, t)
 			continue
 		}
-		if t.Rollup == rollStablePass && len(t.Emulated) == 0 {
+		if t.Rollup == rollStablePass && len(t.Emulated) == 0 && len(t.Pairs) == 0 && len(t.pairsWant) == 0 {
 			continue
 		}
 		cls := t.Rollup
@@ -941,6 +1037,19 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 		}
 		if t.Replay != "" {
 			fmt.Fprintf(w, "mangosim exec:     replay: %s\n", t.Replay)
+			if t.View != "" {
+				fmt.Fprintf(w, "mangosim exec:     view:   %s\n", t.View)
+			}
+		}
+		if len(t.knobs) > 0 {
+			fmt.Fprintf(w, "mangosim exec:     knobs: %s\n", knobList(t.knobs, ", "))
+		}
+		if len(t.Pairs) > 0 || len(t.pairsWant) > 0 {
+			fmt.Fprintf(w, "mangosim exec:   pairs %s: %d seen, %d of %d declared", t.Name, len(t.Pairs), len(t.pairsWant)-len(t.PairsMissing), len(t.pairsWant))
+			if len(t.PairsMissing) > 0 {
+				fmt.Fprintf(w, "; never overlapped: %s", strings.Join(t.PairsMissing, ", "))
+			}
+			fmt.Fprintln(w)
 		}
 		for _, r := range t.Seeds {
 			if r.Class == clsFaultFail {
@@ -962,6 +1071,7 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 	}
 	printUnreached(w, rep)
 	printSurfaced(w, surfaced, filepath.Join(o.out, "report.md"))
+	printPairsRequired(w, rep, o)
 	var uns []string
 	for _, t := range rep.Tests {
 		if t.Rollup == rollUnsupported {
@@ -970,6 +1080,32 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 	}
 	printUnsupported(w, uns)
 	fmt.Fprintf(w, "mangosim exec: report %s\n", shellQuote(filepath.Join(o.out, "report.md")))
+}
+
+// execMainOverlayOf is mo as the report records it; nil when mo is nil.
+func execMainOverlayOf(mo *compat.MainOverlay) *execMainOverlay {
+	if mo == nil {
+		return nil
+	}
+	r := &execMainOverlay{Path: mo.Path, Matched: mo.Matched}
+	for _, f := range mo.Files {
+		r.Files = append(r.Files, f.Action+" "+f.Path)
+	}
+	return r
+}
+
+// line is the overlay as report.md names it: the module, the entry that
+// matched, and every file built differently.
+func (m *execMainOverlay) line() string {
+	return fmt.Sprintf("%s (matched %s; disk unchanged): %s", m.Path, m.Matched, strings.Join(m.Files, ", "))
+}
+
+// printMainOverlay says on stdout, right after the package's line, that and
+// how the module under test was built differently; nothing when it was not.
+func printMainOverlay(w io.Writer, rep *execReport) {
+	if mo := rep.MainOverlay; mo != nil {
+		fmt.Fprintf(w, "mangosim exec: main module overlay: %s\n", mo.line())
+	}
 }
 
 // printUnreached prints, for each run under MANGOSIM_PLAN that never reached
@@ -1052,6 +1188,20 @@ func printSurfaced(w io.Writer, tests []execTest, report string) {
 		return
 	}
 	fmt.Fprintf(w, "mangosim exec:   %s; list: %s\n", surfacedHead(len(tests), surfacedKinds(tests)), shellQuote(report))
+}
+
+// printPairsRequired prints one line per test with a missing pair under
+// MANGOSIM_PAIRS_REQUIRE=1, the setting that makes that exit 1 (execExit).
+// Off, it prints nothing.
+func printPairsRequired(w io.Writer, rep *execReport, o *execOpts) {
+	if !o.pairsReq {
+		return
+	}
+	for _, t := range rep.Tests {
+		if len(t.PairsMissing) > 0 {
+			fmt.Fprintf(w, "mangosim exec: pairs required: %s: never overlapped: %s\n", t.Name, strings.Join(t.PairsMissing, ", "))
+		}
+	}
 }
 
 // printUnsupported always prints the count of unsupported tests and their

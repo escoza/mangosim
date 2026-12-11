@@ -619,6 +619,64 @@ func judgeSurfaced(t *testing.T, name string, marks errMarks, test string, raw [
 	}
 }
 
+// TestAttributeHang: attribute decides a virtual-time timeout against its
+// faults-off baseline as it decides a failure. A hang on a pass baseline is
+// fault-fail (never fault-surfaced, even when its output holds an injected
+// error block); a baseline that fails leaves the hang a timeout; any other
+// baseline leaves it a timeout with the baseline named. The fail rows are the
+// pre-hang strings, unchanged.
+func TestAttributeHang(t *testing.T) {
+	eio := []host.FaultEvent{{Kind: host.FDiskEIO}}
+	// out is the faulted run's output with an error block that names the
+	// injected EIO: a failure is tagged fault-surfaced, a hang never is.
+	out := []string{"=== RUN   TestA", "    a_test.go:9: fsync: sync /tmp/x: I/O error", "--- FAIL: TestA (0.00s)"}
+	eb := errBlocks{rule: rulePlain}
+	const (
+		hangReason = "-test.timeout fired in virtual time"
+		failReason = "--- FAIL: TestA"
+		baseFail   = "fails with faults off too: " + failReason
+		baseOther  = "fails under faults (1 disk-eio injected); the faults-off baseline was %s (%s), so the failure is not attributed to the faults"
+	)
+	baselines := []outcome{
+		{Class: clsPass},
+		{Class: clsFail, Reason: failReason},
+		{Class: clsTimeout, Reason: "virtual time reached MANGOSIM_VIRTUAL_LIMIT (1h0m0s) with the test still running"},
+		{Class: clsWatchdog, Reason: "a busy loop, or one step that computes longer than MANGOSIM_WATCHDOG=5s without yielding"},
+		{Class: clsInconclusive, Reason: "the guest neither exited nor reached the virtual limit"},
+		{Class: clsInternal, Reason: "host: boom"},
+	}
+	for _, faulted := range []struct {
+		name, class, reason string
+	}{
+		{"fail", clsFail, ""},
+		{"virtual timeout", clsTimeout, hangReason},
+	} {
+		for _, base := range baselines {
+			name := faulted.name + " / " + base.Class
+			rec := execRecord{Test: "TestA", Seed: 1, Class: faulted.class, Reason: faulted.reason, FaultKinds: "1 disk-eio"}
+			attribute(&rec, "TestA", out, eb, eio, base)
+			var wantClass, wantReason, wantTag string
+			switch {
+			case faulted.class == clsTimeout && base.Class == clsPass:
+				wantClass, wantReason = clsFaultFail, "hangs under faults (1 disk-eio injected): "+hangReason+"; passes with faults off at this seed"
+			case faulted.class == clsFail && base.Class == clsPass:
+				wantClass, wantReason, wantTag = clsFaultFail, "fails under faults (1 disk-eio injected), passes with faults off at this seed", tagFaultSurfaced
+			case faulted.class == clsTimeout && base.Class == clsFail:
+				wantClass, wantReason = clsTimeout, "times out under faults; fails with faults off too: "+base.Reason
+			case faulted.class == clsFail && base.Class == clsFail:
+				wantClass, wantReason = clsFail, baseFail
+			default:
+				wantClass = faulted.class
+				wantReason = fmt.Sprintf(baseOther, base.Class, base.Reason)
+			}
+			if rec.Class != wantClass || rec.Reason != wantReason || rec.Tag != wantTag || rec.Baseline != base.Class {
+				t.Errorf("%s: class %q reason %q tag %q baseline %q; want %q %q %q %q",
+					name, rec.Class, rec.Reason, rec.Tag, rec.Baseline, wantClass, wantReason, wantTag, base.Class)
+			}
+		}
+	}
+}
+
 // TestExitFaultSurfacedCountReal: a real go1.27.3 test binary's output
 // under -test.v=test2json -test.count=2 (review 4168, job r4rv-2, its RAW
 // lines verbatim): the first iteration reports the injected EIO, the second

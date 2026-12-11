@@ -1,4 +1,4 @@
-# mangosim-trace-header {"version":2,"streams":3,"guest_sha256":"a7495e33161619a37e550e42151eef55233788076293713c88f68303f4acb93b","host":"exe:23bf02cbaed9","go":"go1.27.3","seed":24,"args":["-wasm","raft.wasm","-seed","24","-stop","12s","-faults","10","-eio","0.25","-restart-on-exit","-mix","powerall=3,kill=3","-trace","raft.txt"],"trace_sha256":"2c1f0ea35842116c67ff3eea4b789bf3dfc269c0ee6aea3383f2223558d81ca8","target":"raft","supervisor":{"delay":"500ms","max":1}}
+# mangosim-trace-header {"version":2,"streams":3,"guest_sha256":"a7495e33161619a37e550e42151eef55233788076293713c88f68303f4acb93b","host":"exe:8d9d596a37e4","go":"go1.27.3","seed":24,"args":["-wasm","raft.wasm","-seed","24","-stop","12s","-faults","10","-eio","0.25","-restart-on-exit","-mix","powerall=3,kill=3","-trace","raft.txt"],"trace_sha256":"b1287ac2cf9078a52d79f0ec3e1bfc7b6ea51111bd49b7269945f6f594affda6","target":"raft","supervisor":{"delay":"500ms","max":1}}
 0.000000000 sim   plan power-loss ALL at 3.849366731s
 0.000000000 sim   plan kill n2 at 9.939200769s restart 11.704750527s
 0.000000000 sim   plan kill n0 at 3.563845289s restart 3.769838988s
@@ -17,7 +17,7 @@
 0.000000000 n1.0  | FATAL mkdir /data/raft: I/O error
 0.000000000 n1.0  exit 1
 0.000000000 sim   SUPERVISOR restart n1 inc=0 after 500ms exit=1
-0.000000000 n2.0  disk: EIO fsync ino=1
+0.000000000 n2.0  disk: EIO fsync ino=1 path=/
 0.000000000 n2.0  | FATAL store: fsync of directory /: sync /: I/O error
 0.000000000 n2.0  exit 1
 0.000000000 sim   SUPERVISOR restart n2 inc=0 after 500ms exit=1
@@ -28,13 +28,13 @@
 0.500000000 n1.1  spawn
 0.500000000 n1.1  | STORE records=0 bytes=0 discarded=0 first=0 last=0
 0.500000000 n1.1  listen n1:7000 fd=9
-0.500000000 n1.1  disk: EIO write ino=4 off=0 len=36 landed=0
+0.500000000 n1.1  disk: EIO write ino=4 off=0 len=36 landed=0 path=data/raft/wal
 0.500000000 n1.1  | store: fail-stop after write error at offset 0: write /data/raft/wal: I/O error
-0.500000000 n1.1  disk: EIO truncate ino=4 size=0
+0.500000000 n1.1  disk: EIO truncate ino=4 size=0 path=data/raft/wal
 0.500000000 n1.1  | FATAL failed to save current term: store: fail-stop after a failed write or fsync, restart to recover: write error at offset 0: write /data/raft/wal: I/O error
 0.500000000 n1.1  exit 1
 0.500000000 n2.1  spawn
-0.500000000 n2.1  disk: EIO fsync ino=1
+0.500000000 n2.1  disk: EIO fsync ino=1 path=/
 0.500000000 n2.1  | FATAL store: fsync of directory /: sync /: I/O error
 0.500000000 n2.1  exit 1
 0.500000000 n0.1  spawn
@@ -1304,9 +1304,9 @@
 3.941969104 n0.3  listen n0:7000 fd=9
 3.941969104 n0.3  | APPEND 1 1 5 a143852e
 3.941969104 n0.3  | BOOTSTRAP
-3.941969104 n0.3  disk: EIO write ino=4 off=191 len=36 landed=0
+3.941969104 n0.3  disk: EIO write ino=4 off=191 len=36 landed=0 path=data/raft/wal
 3.941969104 n0.3  | store: fail-stop after write error at offset 191: write /data/raft/wal: I/O error
-3.941969104 n0.3  disk: EIO truncate ino=4 size=191
+3.941969104 n0.3  disk: EIO truncate ino=4 size=191 path=data/raft/wal
 3.943969104 n0.3  | panic: failed to save current term: store: fail-stop after a failed write or fsync, restart to recover: write error at offset 191: write /data/raft/wal: I/O error
 3.943969104 n0.3  | 
 3.943969104 n0.3  | goroutine 1 [running]:
@@ -1353,7 +1353,7 @@
 4.001000000 n3.0  dial n2:8080 refused
 4.001000000 n3.0  | H fail 427 read 0 Get "http://n2:8080/get?k=k0&mode=log": dial tcp: Connection refused
 4.002019518 n1.2  spawn
-4.002019518 n1.2  disk: EIO fsync ino=3
+4.002019518 n1.2  disk: EIO fsync ino=3 path=data/raft
 4.002019518 n1.2  | FATAL store: fsync of directory /data/raft: sync /data/raft: I/O error
 4.002019518 n1.2  exit 1
 4.004000000 n3.0  | H inv 428 202 get k0 barrier n0
@@ -1384,7 +1384,7 @@
 4.045000000 n3.0  dial n1:8080 refused
 4.045000000 n3.0  | H fail 436 read 0 Get "http://n1:8080/get?k=k0&mode=log": dial tcp: Connection refused
 4.045342083 n0.4  spawn
-4.045342083 n0.4  disk: EIO fsync ino=4
+4.045342083 n0.4  disk: EIO fsync ino=4 path=data/raft/wal
 4.045342083 n0.4  | FATAL sync /data/raft/wal: I/O error
 4.045342083 n0.4  exit 1
 4.052000000 n3.0  | H inv 437 207 put k0 0.74 n2
@@ -1526,7 +1526,7 @@
 4.254000000 n3.0  dial n1:8080 refused
 4.254000000 n3.0  | H fail 482 read 0 Get "http://n1:8080/get?k=k1&mode=barrier": dial tcp: Connection refused
 4.262586623 n2.2  spawn
-4.262586623 n2.2  disk: EIO fsync ino=1
+4.262586623 n2.2  disk: EIO fsync ino=1 path=/
 4.262586623 n2.2  | FATAL store: fsync of directory /: sync /: I/O error
 4.262586623 n2.2  exit 1
 4.263000000 n3.0  | H inv 483 225 put k0 1.79 n2
@@ -2126,7 +2126,7 @@
 5.250000000 n3.0  dial n0:8080 refused
 5.250000000 n3.0  | H info 677 0 Post "http://n0:8080/put?k=k1&v=0.108": dial tcp: Connection refused 
 5.256115957 n0.5  spawn
-5.256115957 n0.5  disk: EIO fsync ino=4
+5.256115957 n0.5  disk: EIO fsync ino=4 path=data/raft/wal
 5.256115957 n0.5  | FATAL store: fsync of the WAL on open: sync /data/raft/wal: I/O error
 5.256115957 n0.5  exit 1
 5.267000000 n3.0  | H inv 678 316 put k1 0.109 n1
@@ -2547,7 +2547,7 @@
 5.909000000 n3.0  dial n0:8080 refused
 5.909000000 n3.0  | H fail 816 read 0 Get "http://n0:8080/get?k=k1&mode=log": dial tcp: Connection refused
 5.913525884 n2.3  spawn
-5.913525884 n2.3  disk: EIO fsync ino=4
+5.913525884 n2.3  disk: EIO fsync ino=4 path=data/raft/wal
 5.913525884 n2.3  | FATAL store: fsync of the WAL on open: sync /data/raft/wal: I/O error
 5.913525884 n2.3  exit 1
 5.922000000 n3.0  | H inv 817 387 put k1 2.131 n0
@@ -3044,7 +3044,7 @@
 6.706000000 n3.0  dial n2:8080 refused
 6.706000000 n3.0  | H fail 975 read 0 Get "http://n2:8080/get?k=k0&mode=barrier": dial tcp: Connection refused
 6.711048312 n0.6  spawn
-6.711048312 n0.6  disk: EIO truncate ino=4 size=191
+6.711048312 n0.6  disk: EIO truncate ino=4 size=191 path=data/raft/wal
 6.711048312 n0.6  | FATAL truncate /data/raft/wal: I/O error
 6.711048312 n0.6  exit 1
 6.713000000 n3.0  | H inv 976 459 get k0 log n0
@@ -4654,7 +4654,7 @@
 9.259000000 n3.0  dial n1:8080 refused
 9.259000000 n3.0  | H fail 1505 read 0 Get "http://n1:8080/get?k=k1&mode=barrier": dial tcp: Connection refused
 9.261669409 n2.5  spawn
-9.261669409 n2.5  disk: EIO fsync ino=4
+9.261669409 n2.5  disk: EIO fsync ino=4 path=data/raft/wal
 9.261669409 n2.5  | FATAL store: fsync of the WAL on open: sync /data/raft/wal: I/O error
 9.261669409 n2.5  exit 1
 9.263000000 n3.0  | H inv 1506 720 put k0 2.245 n2
@@ -4685,7 +4685,7 @@
 9.309000000 n3.0  dial n1:8080 refused
 9.309000000 n3.0  | H fail 1514 read 0 Get "http://n1:8080/get?k=k1&mode=barrier": dial tcp: Connection refused
 9.314145397 n0.8  spawn
-9.314145397 n0.8  disk: EIO fsync ino=2
+9.314145397 n0.8  disk: EIO fsync ino=2 path=data
 9.314145397 n0.8  | FATAL store: fsync of directory /data: sync /data: I/O error
 9.314145397 n0.8  exit 1
 9.320000000 n3.0  | H inv 1515 727 get k0 barrier n1
@@ -4721,7 +4721,7 @@
 9.357018283 n1.6  spawn
 9.357018283 n1.6  | STORE records=0 bytes=0 discarded=0 first=0 last=0
 9.357018283 n1.6  listen n1:7000 fd=9
-9.357018283 n1.6  disk: EIO write ino=4 off=36 len=155 landed=0
+9.357018283 n1.6  disk: EIO write ino=4 off=36 len=155 landed=0 path=data/raft/wal
 9.357018283 n1.6  | store: fail-stop after write error at offset 36: write /data/raft/wal: I/O error
 9.357018283 n1.6  | FATAL failed to append configuration entry to log: store: fail-stop after a failed write or fsync, restart to recover: write error at offset 36: write /data/raft/wal: I/O error
 9.357018283 n1.6  exit 1
@@ -6269,7 +6269,7 @@
 11.839955973 n2.7  spawn
 11.839955973 n2.7  | STORE records=0 bytes=0 discarded=0 first=0 last=0
 11.839955973 n2.7  listen n2:7000 fd=9
-11.839955973 n2.7  disk: EIO fsync ino=4
+11.839955973 n2.7  disk: EIO fsync ino=4 path=data/raft/wal
 11.839955973 n2.7  | store: fail-stop after fsync error at offset 36: sync /data/raft/wal: I/O error
 11.839955973 n2.7  | FATAL failed to append configuration entry to log: store: fail-stop after a failed write or fsync, restart to recover: fsync error at offset 36: sync /data/raft/wal: I/O error
 11.839955973 n2.7  exit 1

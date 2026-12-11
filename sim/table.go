@@ -137,7 +137,7 @@ var Table = []Option{
 		RunID: "spinyield", RunPos: 32, Omit: true, RunVal: func(o RaftOptions) any { return posString(o.SpinYield) },
 		Host: func(o RaftOptions, c *host.Config) { c.SpinYield = o.SpinYield }, scope: scopeRaft,
 		Probe: func(o *RaftOptions) { o.SpinYield = 50 * time.Millisecond }},
-	{Flag: "schedmode", Doc: "run-queue order of a guest built with the stdoverlay sched set: random (default), fifo (Go's own order) or pct:<d> (PCT with d change points, 0..16); -sched is the trace-steps flag",
+	{Flag: "schedmode", Doc: "run-queue order of a guest built with the stdoverlay sched set: random (default), fifo (Go's own order), pct:<d> (PCT with d change points, 0..16) or pct:<d>/<h> (the same, change points spread over the first h picks, 1 <= h < 1048576); -sched is the trace-steps flag",
 		Ptr:   func(o *RaftOptions) any { return &o.Sched },
 		Arg:   func(o RaftOptions) []string { return when(schedNonDefault(o.Sched), "-schedmode", o.Sched) },
 		RunID: "schedmode", RunPos: 23, Omit: true, RunVal: func(o RaftOptions) any { return schedOpt(o.Sched) },

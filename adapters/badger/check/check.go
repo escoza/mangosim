@@ -43,12 +43,17 @@ import (
 	"strings"
 
 	"go.escoza.com/mangosim/checker"
+	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/trace"
 )
 
 // Config names the nodes: 0..Servers-1 are badger servers (the guest uses 1).
 type Config struct {
 	Servers int // number of badger server nodes; the guest uses 1
+	// FsyncErr is the run's failed-fsync model, passed to the kit
+	// (checker.KitConfig.FsyncErr); the zero value (posix) adds no fsync EIO
+	// clause to an ack-without-effect.
+	FsyncErr disk.FsyncErrMode
 }
 
 // Stats summarise the workload, for the run line and the sanity checks.
@@ -214,7 +219,7 @@ func Check(tr []byte, cfg Config) *Report {
 		cfg.Servers = 1
 	}
 	r := &Report{}
-	r.Kit = checker.CheckKit(tr, checker.KitConfig{})
+	r.Kit = checker.CheckKit(tr, checker.KitConfig{FsyncErr: cfg.FsyncErr})
 	r.Violations = append(r.Violations, r.Kit.Violations...)
 	r.Warnings = append(r.Warnings, r.Kit.Warnings...)
 	r.Stats.Effects = bytes.Count(tr, badgerEffect)

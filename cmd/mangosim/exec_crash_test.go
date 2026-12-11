@@ -340,10 +340,10 @@ func TestCrashNote(t *testing.T) {
 // recorded environment.
 func TestReplayEnvPrefixGuestEnv(t *testing.T) {
 	h := host.Header{Env: []string{"PWD=/p", "TMPDIR=/tmp", "MANGOSIM_DEMO_BUG=1"}}
-	if got := replayEnvPrefix(h); got != " MANGOSIM_DEMO_BUG=1" {
+	if got := replayEnvPrefix(h, nil); got != " MANGOSIM_DEMO_BUG=1" {
 		t.Errorf("replayEnvPrefix = %q", got)
 	}
-	if got := replayEnvPrefix(host.Header{Env: []string{"PWD=/p", "TMPDIR=/tmp"}}); got != "" {
+	if got := replayEnvPrefix(host.Header{Env: []string{"PWD=/p", "TMPDIR=/tmp"}}, nil); got != "" {
 		t.Errorf("replayEnvPrefix without the switch = %q", got)
 	}
 }
@@ -434,8 +434,10 @@ func TestExecCrashTwoScopes(t *testing.T) {
 }
 
 // TestExecCrashSeededNoCrashLogs: when write changes nothing on disk under
-// CrashSeeded, crash_end returns -1 (not the plan-mode 0) and the helper
-// keeps its "no crash was injected" log line.
+// CrashSeeded, crash_end answers -2, apart from CrashOff's -1 and from the
+// plan mode's 0 (TestCrashScopeEmptySeeded). CrashRecover itself passes and
+// keeps its "no crash was injected" log line, which now says why: this
+// scope counted no disk operation.
 func TestExecCrashSeededNoCrashLogs(t *testing.T) {
 	wasm := buildTestWasm(t, crashHelperDir)
 	rc, out, rep := runExec(t, crashHelperDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:1"}, "-test.run=^TestNoDiskOps$", "-test.v")
@@ -443,8 +445,8 @@ func TestExecCrashSeededNoCrashLogs(t *testing.T) {
 	if rc != 0 || tt == nil || tt.Rollup != rollStablePass {
 		t.Fatalf("exit %d, %+v, want 0 and stable-pass\n%s", rc, tt, out)
 	}
-	if !strings.Contains(out, "crashtest: no crash was injected") {
-		t.Errorf("seeded no-crash run did not log the no-crash message:\n%s", out)
+	if !strings.Contains(out, "crashtest: no crash was injected (the run crashes at a seeded disk operation, but this scope counted none: write changed nothing on the disk)") {
+		t.Errorf("seeded no-crash run did not log the no-crash message with its cause:\n%s", out)
 	}
 }
 

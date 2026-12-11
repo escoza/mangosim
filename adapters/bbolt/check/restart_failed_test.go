@@ -14,11 +14,13 @@ import (
 // violation), as the store was never read back. The cells below are the input
 // classes of that rule; each excused cell has a twin that stays bad.
 func TestRestartFailedUnderEIO(t *testing.T) {
-	// eioDown is a run whose server exits at its restart after the ack, so the
-	// dump fails and the client reports it.
+	// eioDown is a run whose server restarts as n0.1 and exits at start after
+	// the ack, so the dump fails and the client reports it (n0.0 already served
+	// in started(), so the restart is incarnation 1).
 	eioDown := func(op string, code int) *tb {
 		tr := started()
-		tr.failAt(0, 0, op, code)
+		tr.line(0, 1, "spawn")
+		tr.failAt(0, 1, op, code)
 		failed(tr, 3)
 		return tr.say(1, "CLIENT DONE puts 2 acked 2 gets 0").exit(1, 0)
 	}
@@ -62,7 +64,8 @@ func TestRestartFailedUnderEIO(t *testing.T) {
 	// A dump that ran and lost an acked put stays ack-without-effect even when an
 	// earlier restart failed: the ack excuses a missing dump, not a missing put.
 	lost := started()
-	lost.failAt(0, 0, "sync", 1)
+	lost.line(0, 1, "spawn")
+	lost.failAt(0, 1, "sync", 1)
 	lost.ev(0, "effect", "scope", "bbolt", "id", "c1-0") // c0-0 is gone
 	lost.say(1, "CLIENT dump journal=1").ackAll("c0-0", "c1-0").decided()
 	lost.say(1, "CLIENT DONE puts 2 acked 2 gets 0").exit(1, 0)
@@ -72,20 +75,21 @@ func TestRestartFailedUnderEIO(t *testing.T) {
 	}
 	// the failed incarnation's own exit is still explained by its ack, though a
 	// later incarnation dumped: only the lost put is a violation
-	if hasClass(r, "restart failure") || !strings.Contains(strings.Join(r.Warnings, "\n"), "n0.0 exited with status 1") {
+	if hasClass(r, "restart failure") || !strings.Contains(strings.Join(r.Warnings, "\n"), "n0.1 exited with status 1") {
 		t.Errorf("dump ran after a restart-failed exit: want the exit as a warning only, got %v / %v", r.Violations, r.Warnings)
 	}
 	// an exit 1 of an incarnation without its own ack stays bad when the dump ran
-	// (fail closed): the ack of n0.0 does not cover n0.1
+	// (fail closed): the ack of n0.1 does not cover n0.2
 	foreign := started()
-	foreign.failAt(0, 0, "sync", 1)
-	foreign.line(0, 1, "spawn").line(0, 1, "exit 1")
+	foreign.line(0, 1, "spawn")
+	foreign.failAt(0, 1, "sync", 1)
+	foreign.line(0, 2, "spawn").line(0, 2, "exit 1")
 	foreign.say(1, "CLIENT dump journal=2").ackAll("c0-0", "c1-0").decided()
 	foreign.ev(0, "effect", "scope", "bbolt", "id", "c0-0").ev(0, "effect", "scope", "bbolt", "id", "c1-0")
 	foreign.say(1, "CLIENT DONE puts 2 acked 2 gets 0").exit(1, 0)
 	r = Check(foreign.bytes(), Config{})
-	if !strings.Contains(joined(r), "n0.1 exited with status 1") || strings.Contains(joined(r), "n0.0 exited") {
-		t.Errorf("unacked n0.1 exit after a dump: want a violation for n0.1 only, got %v", r.Violations)
+	if !strings.Contains(joined(r), "n0.2 exited with status 1") || strings.Contains(joined(r), "n0.1 exited") {
+		t.Errorf("unacked n0.2 exit after a dump: want a violation for n0.2 only, got %v", r.Violations)
 	}
 
 	// A bbolt Tx.Check failure is not excused.
@@ -125,22 +129,23 @@ func (t *tb) line(node, inc int, s string) *tb {
 	return t
 }
 
-// The ack covers the incarnation that emitted it. n0.0 hit the EIO, acked and
+// The ack covers the incarnation that emitted it. n0.1 hit the EIO, acked and
 // exited 1; the host respawns any dead node (host/faults.go pushes every
 // scheduled restart, host/sim.go respawns a stDead node), so a later kill or
-// power restart spawns n0.1. If n0.1 fails for another reason (no ack, no EV
+// power restart spawns n0.2. If n0.2 fails for another reason (no ack, no EV
 // line: bolt.Open said "invalid database"), that exit and the missing dump
 // are real, and the run must not read as an EIO-inconclusive one.
 func TestRestartFailedCoversOnlyItsIncarnation(t *testing.T) {
 	later := func(ackLater bool) *tb {
 		tr := started()
-		tr.failAt(0, 0, "sync", 1)
 		tr.line(0, 1, "spawn")
+		tr.failAt(0, 1, "sync", 1)
+		tr.line(0, 2, "spawn")
 		if ackLater {
-			tr.failAt(0, 1, "open", 1)
+			tr.failAt(0, 2, "open", 1)
 		} else {
-			tr.line(0, 1, "| FATAL open: invalid database")
-			tr.line(0, 1, "exit 1")
+			tr.line(0, 2, "| FATAL open: invalid database")
+			tr.line(0, 2, "exit 1")
 		}
 		failed(tr, 3)
 		return tr.say(1, "CLIENT DONE puts 2 acked 2 gets 0").exit(1, 0)
@@ -150,22 +155,22 @@ func TestRestartFailedCoversOnlyItsIncarnation(t *testing.T) {
 	r := Check(later(false).bytes(), Config{})
 	for _, c := range []string{"restart failure", "harness-incomplete", "ack-without-effect"} {
 		if !hasClass(r, c) {
-			t.Errorf("n0.1 failed for another reason: want %s, got %v", c, r.Violations)
+			t.Errorf("n0.2 failed for another reason: want %s, got %v", c, r.Violations)
 		}
 	}
 	vs := strings.Join(checker.Texts(r.Violations), "\n")
-	if !strings.Contains(vs, "n0.1 exited with status 1") {
-		t.Errorf("want the violation to name n0.1, got %v", r.Violations)
+	if !strings.Contains(vs, "n0.2 exited with status 1") {
+		t.Errorf("want the violation to name n0.2, got %v", r.Violations)
 	}
-	// n0.0's own exit is still explained by its own ack
-	if strings.Contains(vs, "n0.0 exited") {
-		t.Errorf("n0.0 exit 1 is covered by its own ack, got %v", r.Violations)
+	// n0.1's own exit is still explained by its own ack
+	if strings.Contains(vs, "n0.1 exited") {
+		t.Errorf("n0.1 exit 1 is covered by its own ack, got %v", r.Violations)
 	}
-	if !strings.Contains(strings.Join(r.Warnings, "\n"), "n0.0 exited with status 1") {
-		t.Errorf("want n0.0's exit as the inconclusive warning, got %v", r.Warnings)
+	if !strings.Contains(strings.Join(r.Warnings, "\n"), "n0.1 exited with status 1") {
+		t.Errorf("want n0.1's exit as the inconclusive warning, got %v", r.Warnings)
 	}
 
-	// the twin: n0.1 hit the EIO too and acked, so it is the last incarnation
+	// the twin: n0.2 hit the EIO too and acked, so it is the last incarnation
 	// and the whole run is inconclusive, as before
 	r = Check(later(true).bytes(), Config{})
 	if !r.OK() || len(r.Warnings) == 0 {

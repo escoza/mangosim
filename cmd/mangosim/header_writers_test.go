@@ -211,7 +211,7 @@ func TestExecReplayRecordedModel(t *testing.T) {
 	if x.model != other || x.prof.Disk.FsyncErr != other.FsyncErr {
 		t.Fatalf("loadExecRun of a header recording %v: model %v, profile fsyncerr %v (the profile table's, not the header's)", other, x.model, x.prof.Disk.FsyncErr)
 	}
-	if c := x.hostConfig(context.Background(), host.CrashSeeded, nil, nil); c.Disk.FS != other.FS {
+	if c := x.hostConfig(context.Background(), host.CrashSeeded, nil, nil, nil); c.Disk.FS != other.FS {
 		t.Fatalf("re-run config FS = %v, want the recorded %v", c.Disk.FS, other.FS)
 	}
 	so.Reset()

@@ -40,7 +40,7 @@ Files, by responsibility:
 
 | Files | Part |
 |---|---|
-| `sim.go` | the package doc, the run loop, `Result`, the trace writer (`tracef`), `newRand`, the finals hash (`fnv`, `finals`) |
+| `sim.go` | the package doc, the run loop, `Result`, the trace writer (`tracef`), `newRand`, the fnv hash (`fnv`) |
 | `config.go` | `Config` and its check (`Config.check`, `checkForkAdjust`, `checkPlan`), `NetConfig`, `CloseMode`, the fault and partition knobs (`Partition`, `Kill`, `Pause`, `ClockStep`, `SlowDisk`, `SlowIO`, `DiskFault`), a run's exit code and errors (`UnsupportedExit`, `Unsupported`, the unimplemented call that ended a guest; `ErrStopped`, `ErrWallLimit`), `File` (one `Config.Files` entry) |
 | `state.go` | the sim state: `Sim`, `nodeState`, `node`, `endpoint`, the sub tags (`subDisk`, `subSpin`, `sub`), `fdEntry`, `listener` |
 | `event.go` | the event queue: `evKind`, `event`, `evHeap`, `Sim.push`, `Sim.repush`, `Sim.fire` |
@@ -54,19 +54,19 @@ Files, by responsibility:
 | `proc.go` | `os/exec` as child guests of the same node |
 | `xsys.go` | the calls of the `golang.org/x/sys/unix` overlay that are not otherwise implemented |
 | `sched.go`, `fastpath.go` | the host halves of the `sched` set and of the SHA-256 / CRC-32 fast paths |
-| `faults.go`, `mix.go`, `plan.go`, `faultkinds.go`, `opkinds.go`, `arm.go`, `probe.go` | random fault drawing and weights (`FaultMix`, `ParseMix`); explicit fault plans (`GeneratePlan`, the timed draw alone; `LiftPlan`, the same plus the legacy draws as events, `Plan.Lifted`); the fault-kind table `faultKinds` (one row per kind the seeded draw picks, in genFaults' append-only draw order: kind, -mix name, weight field, disk flag, gen, apply, validate, describe — `TestFaultKindsTable`); the op-kind table `opKinds` (one row per op fault kind: kind, arm stream (0 disk, 1 TCP data, 2 UDP, 3 SYN, 4 FIN, 5 accept, -1 for none: `crash-point`, which `armInit` does not key), the noun `String` prints, first plan version, an optional own `Validate` rule (`crash-point`: one node, `Op >= 1`); read by `IsOpFault`, `armInit`, `Validate`, `String` and `Config.checkArm` — `TestOpKindsTable`, `TestOpKindConsts`); arming of per-op faults until a window opens; the silent-prober network fault (`Arm.ProbeProb`, `FNetProbe`, `probe.go`) |
+| `faults.go`, `mix.go`, `plan.go`, `faultkinds.go`, `opkinds.go`, `arm.go`, `probe.go` | random fault drawing and weights (`FaultMix`, `ParseMix`); explicit fault plans (`GeneratePlan`, the timed draw alone; `LiftPlan`, the same plus the legacy draws as events, `Plan.Lifted`); the fault-kind table `faultKinds` (one row per kind the seeded draw picks, in genFaults' append-only draw order: kind, -mix name, weight field, disk flag, gen, apply, validate, describe — `TestFaultKindsTable`); the op-kind table `opKinds` (one row per op fault kind: kind, arm stream (0 disk, 1 TCP data, 2 UDP, 3 SYN, 4 FIN, 5 accept, -1 for none: `crash-point`, which `armInit` does not key), the noun `String` prints, first plan version, an optional own `Validate` rule (`crash-point`: one node, `Op >= 1`); read by `IsOpFault`, `armInit`, `Validate`, `String` and `Config.checkArm` — `TestOpKindsTable`, `TestOpKindConsts`); arming of per-op faults until a window opens; the silent-prober network fault (`Arm.ProbeProb`, `FNetProbe`, `probe.go`); the half-open connection fault (`Arm.HalfOpenProb`, `FNetHalfOpen`, `halfopen.go`) |
 | `swarm.go` | per-seed swarm configuration (Q6): fault rates, mix weights |
 | `liveness.go` | the liveness phase (K5, `Config.Liveness`, `Plan.Liveness`): at `At` heal a quorum core (drawn from its own stream `livenessStream`, or pinned) and make every non-core fault permanent; trace lines `LIVENESS core=.. client=.. at .. bound ..` and, only when a core-to-core direction has a partition-imposed arrival floor after `At` (a held segment, or a `-partdrop` resend due), `LIVENESS clear at T (core links clear)` (`LivenessClearLine`, read by the checker as the window start) — never from a FIN hold, a gone endpoint (reset, RST sent, `-partdrop` give-up) or a gone peer (dead, powered off, or its socket left the owner's fd table — a queued unaccepted end counts as live, an accepted one only while its fd is open); off, no event, draw or trace line |
 | `supervisor.go` | the supervisor restart (`Config.Supervisor`, `Plan.Supervisor`, scenario `-restart-on-exit`): a server whose main guest exits by itself with a code other than 0 and 137 restarts `Delay` later, at most `Max` times per server — over the run while `Interval` is 0, else inside one fixed window of `Interval` virtual time opened by the first counted exit, a later exit strictly after `begin+Interval` opening a new one (only the boundary is systemd's, `ratelimit_below`'s — an exit exactly at `begin+Interval` is still inside the old window; the rest deviates from `StartLimitIntervalSec`/`StartLimitBurst`: the first window opens at the first counted exit, not the unit's first start, and `Max` counts restarts, while `StartLimitBurst` counts starts including the first; counted on the `Sim`, copied by a snapshot), only if the incarnation that exited is still the node's latest and dead when the restart fires (`event.supInc`); not a host kill or power loss, a forked child, the client, or a non-core server once a liveness phase started; trace line `SUPERVISOR restart n<id> inc=<inc> after <delay> exit=<code>` (the restart is scheduled, not necessarily spawned: a plan restart inside the delay makes the event a no-op, and the line still counts against `Max`); off, no event, draw or trace line |
 | `pick.go` | disk picks (`Config.DiskPicks`, `-faultpick`, plan kind `disk-pick`): one disk op, numbered on its disk from creation, returns ok, EIO or ENOSPC instead of its drawn outcome, with the draws as without it (`disk.FS.SetPicks`); a pick wins over an `Arm` plan and the forced (Min) fault; `Result.DiskFaults` lists each injected disk error with the pick that names it; nil picks, no change |
-| `nettime.go` | the silent power loss (D11, `NetConfig.PowerLoss`, `NetConfig.KeepAlive`): a powered-off host sends nothing; the peers' Linux/Go TCP timers (keepalive, data retransmit, SYN retransmit) run as chains of `evTimer`/`evSYN` events and end in `ETIMEDOUT`, or in an RST or connect once the host restarted; the timing constants with their claim ids; a host is off when its current incarnation lost power (`stillOff`), whichever incarnation a socket, SYN or timer belongs to; a keepalive probe or data retransmit across a partition cut in either direction is lost, like a SYN retransmit |
+| `nettime.go` | the silent power loss (D11, `NetConfig.PowerLoss`, `NetConfig.KeepAlive`): a powered-off host sends nothing; the peers' Linux/Go TCP timers (keepalive, data retransmit, SYN retransmit) run as chains of `evTimer`/`evSYN` events and end in `ETIMEDOUT`, or in an RST or connect once the host restarted; the timing constants with their claim ids; a host is off when its current incarnation lost power (`stillOff`), whichever incarnation a socket, SYN or timer belongs to; a keepalive probe or data retransmit across a partition cut in either direction is lost, like a SYN retransmit; the same chains run on a half-open connection (`halfopen.go`), where the peer node is up but answers nothing |
 | `netsched.go` | the message-order search (`Config.NetSched`, `SPEC-netsched.md`): per-node-pair latency priorities with d-1 change points; off, no stream, draw or trace line |
 | `streams.go` | the random-stream registry |
 | `clockcharge.go` | validation of `Config.ClockCharge` |
 | `clockphase.go` | `Config.ClockPhase`: the realtime phase, drawn once at init from its own PCG (Seed, `clockPhaseStream`); `Config.Epoch`: the realtime start, the constant `epoch` unless set, whole seconds in [`EpochMin`, `EpochMax`) (`checkEpoch`); `initClockPhase` sets `clk.realEpoch` and the phase once, and `realBase` is the one reader of both (`TestEpochOnlyInRealBase`); both off, no draw and realtime starts at `epoch`; `DefaultEpoch` and `ClockPhaseMax` expose the default start and the phase bound |
 | `spinyield.go` | `Config.SpinYield`: a spin wait after every 1024 host calls without a real block; the host-wait check that defers a branch point (`hostWaiting`, `deferBranch`, `HostWaitError`); off, no wait, draw or trace line |
 | `snapshot.go` | snapshot and fork of a whole simulation (`Config.Fast`) |
-| `compiler.go`, `wasmrw.go` | the compiled-module cache; the rewriter for the fast instantiation path |
+| `compiler.go`, `wasmrw.go` | the compiled-module cache; the rewriter for the fast instantiation path; `ImportFuncNames` (`wasmrw.go`), the strict import-section reader cmd/mangosim's `fastImportNames` uses: it refuses an over-long or over-32-bit LEB, a count past the end and trailing bytes, while at most one import section is enforced by the caller (`fastImportNames`), not the reader |
 | `warm.go` | `Warm(wasm, fast, comp)`: the one-step run that caches the compiled guest before a sweep's workers start (`SPEC-compile.md`) |
 | `header.go` | the trace header and its diff |
 | `prof.go`, `guestprof.go`, `wakes.go`, `cputime_*.go` | wall-time accounting, the guest wasm sampling profiler, wake statistics, process CPU time (all opt-in through `Config`); `prof.go` also holds `wrapProf`, the one wrapper every host import passes and where `Config.SpinYield` counts and `Config.WallLimitCalls` is checked |
@@ -271,9 +271,14 @@ Files, by responsibility:
    cap (`TestMemPagesTraceInvariant`, hashcheck); it marks the
    incarnation, and `Result.MemCapHit` names every capped incarnation in
    exit order (`TestMemCapHitExact`, `TestMemCapRunTotals`, forks:
-   `TestMemCapHitFork`). wazero itself refuses a grow past 65536 pages
-   (a Go module declares no maximum) before the allocator sees it, so at
-   the default cap the hit comes from the watched `runtime.growMemory`
+   `TestMemCapHitFork`). On the compiler engine the cap stops one page
+   under wazero's 65536 (`engineMaxPages`, `memCapBytes`: wazevo reads a
+   local memory's length as 32 bits, so a memory of exactly 4 GiB is
+   empty to it and every access traps; `TestMemCapEngineLimit`), so a Go
+   guest that creeps to the limit is refused there and reports its own out
+   of memory. wazero itself refuses a grow past 65536 pages (a Go module
+   declares no maximum) before the allocator sees it. Either refusal is
+   also seen by the watched `runtime.growMemory`
    (`memgrow.go`): its body moves into a new function that sets an exported
    global when `memory.grow` returns -1, every other function body keeps
    its offset and index, and `exited` reads the global. -1 means refused,
@@ -614,8 +619,12 @@ Files, by responsibility:
     and nothing outside the directory changes
     (`TestCrashScopeOtherFilesUntouched`). It returns k (from 1), 0 when
     the run is `CrashPlan` and the plan has no `crash-point` for a scope
-    that had candidates, -1 for no crash otherwise, or `-(errno+1)` when
-    the graft failed;
+    that had candidates, -2 when the run is `CrashSeeded` and the scope
+    counted no candidate (apart from -1, which `CrashOff` answers too, so a
+    guest tells a write that gave the crash nothing to follow from a run
+    that cannot crash: `crashtest`'s `RunKV` fails it as a vacuous run;
+    `TestCrashScopeEmptySeeded`), -1 for no crash otherwise, or
+    `-(errno+2)` when the graft failed;
   - `crash_arm` refuses the root, a path that is not an absolute
     directory, a directory not strictly below the node's TMPDIR (EACCES:
     the last `TMPDIR` of its environment as the guest gets it, a child's
@@ -703,8 +712,24 @@ Files, by responsibility:
   (preserving the rule that a prober is never a listener's first connection
   and keeping `c.owner` on the triggering incarnation). Closing the window
   (`Off`) before a prober's SYN arrives (`endpoint.synWait`) marks the prober
-  closed without pushing `evFIN`, and `synArrive` drops the cancelled SYN
-  without queuing or refusing it (`TestProbeSynInFlightWindowOff`). Server
+  closed silently without tracing or pushing `evFIN`, and `pruneDeadProbers`
+  pops every dead prober SYN at the head of the event queue (adjacent ones
+  included) before `Sim.loop` reads the next event time, so an untaken prober
+  advances no virtual time, counts no event, and emits no refusal/RST/close
+  line (`TestProbeSynInFlightWindowOff`, `TestProbeUntakenLeavesNoState`).
+  `synArrive` drops a dead prober SYN silently too, as a guard: `Sim.loop`
+  never reaches it with one, since the prune runs first; only tests that
+  drive events directly do. Connection
+  ID (`Sim.connID`), remote port (`probePort`), the drawn `probeRunCap` counter
+  (`armState.probes`), the `FNetProbe` fault in `Result.OpFaults` (along with
+  `armState.minDone` and `OpFaults` order/timestamps), and the
+  `FmtConnProbeOpen` trace line are all allocated and recorded only when the
+  prober's SYN is delivered to the listener's accept queue (`probeArrive` in
+  `synArrive`); a prober cancelled, refused at arrival, capped in drawn mode, or
+  still in flight at run end (`finishProbers`) leaves no simulator or trace
+  state, records no `FNetProbe` fault, and under an explicit plan appends its
+  plan event to `Result.PlanUntaken` (`TestProbeDeliveredAccountingMatrix`,
+  `TestProbeMultiProberSettle`). Server
   writes are discarded on delivery (`FmtConnProbeDiscard` once,
   then silent, so `rbuf` stays empty and close is always FIN); a write in
   flight across `PowerLossSilent` does not arm `timerRetrans` on an inactive
@@ -719,6 +744,59 @@ Files, by responsibility:
   today. New trace lines appear only in probed runs (`FmtConnProbeOpen`,
   `FmtConnProbeDiscard`, `FmtConnProbeClose`). Tests: `probe_test.go`,
   `probe_readers_test.go`.
+
+- **Half-open connection** (`halfopen.go`, `Arm.HalfOpenProb`,
+  `FNetHalfOpen`). `Arm.HalfOpenProb` in `[0, 1]` (0 = off, default;
+  refused outside `[0, 1]` or without `Arm.On` by `Config.checkArm`) draws
+  nothing, counts nothing and writes no trace line while off, and with
+  `Arm.Ops` set to an empty plan its coin moves no other draw
+  (`TestHalfOpenOffIsByteIdentical`, pinned to origin/main's tcponce hash;
+  hashcheck). Armed, each established guest TCP data segment (`Sim.send`,
+  after `armSeg`: not one written before its SYN arrived, not a prober's,
+  not one of a connection already half-open) draws one coin from
+  `netHalfOpenStream` (23) when `HalfOpenProb > 0`; with `Arm.Ops` set the
+  coin still draws and the plan decides (a planned `FNetHalfOpen` on an
+  ineligible op — pre-SYN or a prober's; a half-open end's write takes no
+  op number, and `armHalfOpen` refuses one defensively — is recorded in
+  `Result.PlanUntaken` with its plan ID rather than silently dropped, like
+  `FDiskENOSPC`); without a plan a hit cuts only
+  while fewer than `halfOpenRunCap` (1) connections were cut by the draw.
+  A cut drops its segment with no latency draw, marks both ends
+  (`endpoint.halfOpen`, `halfOpenAt`) and from then on nothing crosses:
+  `send` discards (`FmtConnHalfOpenDiscard` once per end, no op number,
+  no draw; checked before `ep.lost` and `PartitionDrops`), `sendFIN` and
+  `sendRST` update local state only (a FIN sent by a shutdown after the cut
+  stays unacknowledged, so it starts the retransmit chain as a write does;
+  a close sets `closed` first and starts none: `closeFIN`,
+  `TestHalfOpenFINAfterCut`), and `fire` drops every segment, FIN,
+  RST (including local `a == nil` `evRST` from `fireTimer`'s answered-by-RST,
+  which models a wire RST from the peer kernel — intentionally stricter than
+  the plan's line 83 note) and pending `evReset` (both an in-flight
+  `net-reset` and a pending `net-loss` RTO reset: once cut half-open, the
+  silent timer chains supersede the loss reset so neither end gets
+  `ECONNRESET`). The sender starts the tcp_retries2 retransmit chain, and
+  so does a peer the cut leaves with data or a FIN of its own
+  unacknowledged (`unackedGiveUp`: a pending `net-loss` reset, a `net-reset`
+  segment, data or a FIN in flight or held, all counted from the cut; a
+  `PartitionDrops` resend chain keeps its budget from its first drop, also
+  when its resend is due at the cut's instant and still queued), as
+  Linux runs no keepalive while data is unacknowledged; an idle peer starts
+  the keepalive chain (skipped with `KeepAlive < 0`; `fireTimer` answers a
+  half-open endpoint with no RST and loses no probe to a partition), so
+  each fails with `ETIMEDOUT` at 924.6 s (retransmit) or 150 s (keepalive)
+  unless its socket closed first
+  (`TestHalfOpenTimersAndBlackhole`, `TestHalfOpenStateMatrix`,
+  `TestHalfOpenInFlightReset`, `TestHalfOpenPartDrop`). A plain
+  kill, restart or power loss of the peer node sends nothing either
+  (`TestHalfOpenPeerNodeGone`), the window's `Off` heals nothing, and
+  `Config.Arm` with a branch re-seed is refused as for every arm stream.
+  A cut is one recorded op fault (`Result.OpFaults`, stream 1), so a replay
+  reproduces it and removing it shifts no op number by itself (the cut
+  segment keeps its op); writes the cut connection would have made after it
+  are numbered once it is removed
+  (`TestHalfOpenCapAndReplayRemove`). New trace lines appear only in cut
+  runs (`FmtConnHalfOpen`, `FmtConnHalfOpenDiscard`). Tests:
+  `halfopen_test.go`, `halfopen_readers_test.go`.
 
 ## Non-goals
 
@@ -758,4 +836,5 @@ Files, by responsibility:
 - `DiskPick`, `ParsePick`, `PickFlag`, `PickFlagUsage`, `PickArgs`, `FDiskPick`, `InjectedFault`, `DiskFaultLines`
 - `DiskTap`, `DiskSink`, `TapFor`
 - `CrashMode`, `CrashUnset`, `CrashOff`, `CrashSeeded`, `CrashPlan`, `ParseCrashMode`, `FCrashPoint`
-- `FNetProbe`
+- `FNetProbe`, `FNetHalfOpen`
+- `ImportFuncNames`

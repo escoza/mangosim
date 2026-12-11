@@ -123,7 +123,9 @@ func (a *amnesia) hostLine(line string) {
 	if !ok {
 		return
 	}
-	text := strings.Join(f[2:], " ")
+	// Preserve internal spaces in text (e.g. quoted paths with double spaces).
+	afterTime := strings.TrimLeft(strings.TrimPrefix(strings.TrimLeft(line, " \t"), f[0]), " \t")
+	text := strings.TrimRight(strings.TrimLeft(strings.TrimPrefix(afterTime, f[1]), " \t"), " \t\r\n")
 	// The time is only the tag's text: one that does not parse is quoted
 	// raw, so the evidence is kept and no time is guessed.
 	at := f[0]
@@ -131,7 +133,7 @@ func (a *amnesia) hostLine(line string) {
 		at = time.Duration(t).Round(time.Millisecond).String()
 	}
 	switch {
-	case f[2] == "disk:" && f[3] == "fsync" && f[len(f)-1] == "LOST" && disk.IsFaultTrace(text):
+	case len(f) >= 6 && f[2] == "disk:" && f[3] == "fsync" && f[5] == "LOST" && disk.IsFaultTrace(text):
 		if a.lost[node] == "" {
 			a.lost[node] = fmt.Sprintf("n%d %s at %v", node, text, at)
 		}

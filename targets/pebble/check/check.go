@@ -215,15 +215,16 @@ func ackedSeen(trace []byte) int {
 	return n
 }
 
-// faultKind is "eio" or "enospc" for a host disk fault line, else "".
+// faultKind is "eio" or "enospc" for a host disk error line, else "".
 func faultKind(rest string) string {
-	if !disk.IsFaultTrace(rest) {
+	if !disk.IsErrorTrace(rest) {
 		return ""
 	}
+	f := strings.Fields(rest)
 	switch {
-	case strings.Contains(rest, "ENOSPC"):
+	case f[1] == "ENOSPC":
 		return "enospc"
-	case strings.Contains(rest, "EIO"):
+	case f[1] == "EIO" || (f[1] == "fsync" && f[3] == "EIO"):
 		return "eio"
 	}
 	return ""
@@ -527,7 +528,9 @@ func failStops(trace []byte, servers int) map[string]exitVerdict {
 			in.guestLines++
 		}
 		if k := faultKind(rest); k != "" {
-			in.faults = append(in.faults, faultAt{at: at, kind: k, fsync: strings.Contains(rest, " fsync "), opening: in.opening, guest: in.guestLines})
+			f := strings.Fields(rest)
+			isFsync := f[1] == "fsync" || (len(f) > 2 && f[2] == "fsync")
+			in.faults = append(in.faults, faultAt{at: at, kind: k, fsync: isFsync, opening: in.opening, guest: in.guestLines})
 			continue
 		}
 		if strings.HasPrefix(rest, "exit ") {

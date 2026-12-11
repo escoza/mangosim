@@ -1081,6 +1081,14 @@ func dupSectionPayload(id byte, orig []byte) []byte {
 	return append(append([]byte(nil), orig...), 0x00)
 }
 
+// dupWantIDs is the section ids the walk records: every one of them must
+// get at least one duplicated variant, so the corpus keeps its "two of id
+// X" input for each (dupSectionVariants fails the setup when one does not,
+// for example because a hand-built module was dropped or the loop skips
+// the id). Ids outside the list are not an error: the hand-built modules
+// hold other sections too, and their variants keep being built.
+var dupWantIDs = []byte{0, 2, 5, 6, 7, 11, 12}
+
 // dupSectionVariants is the review 2519 B1 corpus transform: for every
 // hand-built module and every section of it, a variant with a second copy
 // of that section, inserted right after the original, whose payload
@@ -1094,6 +1102,7 @@ func dupSectionPayload(id byte, orig []byte) []byte {
 func dupSectionVariants(t *testing.T, hand []rewriteCase) []rewriteCase {
 	t.Helper()
 	var cs []rewriteCase
+	duped := map[byte]bool{}
 	for _, h := range hand {
 		secs := moduleSections(t, h.wasm)
 		for i, s := range secs {
@@ -1107,6 +1116,12 @@ func dupSectionVariants(t *testing.T, hand []rewriteCase) []rewriteCase {
 				fmt.Sprintf("%s: section %d (#%d) duplicated", h.label, s.id, i),
 				assemble(variant),
 			})
+			duped[s.id] = true
+		}
+	}
+	for _, id := range dupWantIDs {
+		if !duped[id] {
+			t.Fatalf("setup: no hand-built module gave a duplicated section %d: the \"two of id %d\" input is gone; add a module with that section or fix the loop", id, id)
 		}
 	}
 	return cs

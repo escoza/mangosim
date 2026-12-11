@@ -96,7 +96,8 @@ func (s *Sim) installFS(def func(string, []api.ValueType, fn)) {
 
 // nosys is a call the host does not implement: a WASI call (prefix "fs: ")
 // or a mangosim.* import behind a name the stdoverlay syscall set adds (prefix
-// "syscall: "). It traces "unsupported <prefix><name> ..." for a human
+// "syscall: ") or a SysProcAttr field the exec set refuses (prefix
+// "exec: ", proc.go). It traces "unsupported <prefix><name> ..." for a human
 // reader (no tool parses it) and returns ENOSYS, or, with
 // Config.StrictUnsupported, ends the guest and records the call
 // (prefix+name) in Result.Unsupported. The name is fixed by the host, one
@@ -381,7 +382,7 @@ func (s *Sim) fdReaddir(ctx context.Context, m api.Module, st []uint64) {
 		return
 	}
 	if de := n.fs.StatErr(); de != disk.OK {
-		st[0] = n.derr(fmt.Sprintf("readdir ino=%d", dir.Ino), de)
+		st[0] = n.derr(fmt.Sprintf("readdir ino=%d path=%s", dir.Ino, trace.FormatPath(n.fs.Path(dir))), de)
 		return
 	}
 	s.callWait(n, n.fs.CallDelay(n.fs.Mode().OpLat, s.slowIOFactor(n.id))) // one draw per readdir (R11)
@@ -425,7 +426,7 @@ func (s *Sim) fdSeek(ctx context.Context, m api.Module, st []uint64) {
 		return
 	}
 	if de := n.fs.StatErr(); de != disk.OK {
-		st[0] = n.derr(fmt.Sprintf("seek ino=%d", f.in.Ino), de)
+		st[0] = n.derr(fmt.Sprintf("seek ino=%d path=%s", f.in.Ino, trace.FormatPath(n.fs.Path(f.in))), de)
 		return
 	}
 	off := int64(st[1])
@@ -489,7 +490,7 @@ func (s *Sim) fileRead(n *node, f *fileFD, bufs [][]byte, off int64, advance boo
 		off += int64(c)
 		total += c
 		if e != disk.OK {
-			return uint32(total), uint32(n.derr(fmt.Sprintf("read ino=%d off=%d", f.in.Ino, off), e))
+			return uint32(total), uint32(n.derr(fmt.Sprintf("read ino=%d off=%d path=%s", f.in.Ino, off, trace.FormatPath(n.fs.Path(f.in))), e))
 		}
 		if c < len(b) {
 			break
@@ -552,7 +553,7 @@ func (s *Sim) fileWrite(n *node, f *fileFD, bufs [][]byte, off int64, advance bo
 			if advance {
 				f.pos = off
 			}
-			return uint32(total), uint32(n.derr(fmt.Sprintf("write ino=%d off=%d len=%d landed=%d", f.in.Ino, off-int64(c), len(b), c), e))
+			return uint32(total), uint32(n.derr(fmt.Sprintf("write ino=%d off=%d len=%d landed=%d path=%s", f.in.Ino, off-int64(c), len(b), c, trace.FormatPath(n.fs.Path(f.in))), e))
 		}
 	}
 	if advance {
@@ -611,7 +612,7 @@ func (s *Sim) fdSync(ctx context.Context, m api.Module, st []uint64) {
 // regular file is reported once per open file: the fsync that fails
 // reports it and marks it seen; a later fsync through a file whose cursor
 // is behind the inode's error sequence returns the pending EIO (traced
-// "disk: fsync ino=N EIO (pending errseq)"), however it went on the disk;
+// "disk: fsync ino=N EIO (pending errseq) path=<p>"), however it went on the disk;
 // then the cursor catches up, so a retry through the same file returns 0
 // (vfs.rst, research claims C18, C21). Nothing here draws randomness.
 //
@@ -646,16 +647,16 @@ func (s *Sim) syncDone(n *node, in *disk.Inode, cur *uint64) uint64 {
 			n.fs.ErrSeen(in, seq)
 			*cur = seq
 		}
-		return n.derr(fmt.Sprintf("fsync ino=%d", in.Ino), e)
+		return n.derr(fmt.Sprintf("fsync ino=%d path=%s", in.Ino, trace.FormatPath(n.fs.Path(in))), e)
 	}
 	if lost {
-		s.tracef(n.name, disk.TraceFsyncLost, in.Ino)
+		s.tracef(n.name, disk.TraceFsyncLost, in.Ino, trace.FormatPath(n.fs.Path(in)))
 	}
 	if fe != disk.FsyncErrPosix && !in.Dir {
 		if seq, _ := n.fs.ErrSeq(in); *cur < seq {
 			*cur = seq
 			n.fs.ErrSeen(in, seq)
-			s.tracef(n.name, disk.TraceFsyncPendingEIO, in.Ino)
+			s.tracef(n.name, disk.TraceFsyncPendingEIO, in.Ino, trace.FormatPath(n.fs.Path(in)))
 			return uint64(disk.EIO)
 		}
 	}
@@ -702,7 +703,10 @@ func (s *Sim) callWait(n *node, d time.Duration) {
 // blocking syscall) for d of virtual time, in a sub with the timed host-wait
 // tag (subDisk, subSpin). It is not a guest clock wait, so clock steps do not
 // shift it, and a branch point waits for it to end (inHostWait,
-// deferBranch). It is a real block, so it resets the spin counter.
+// deferBranch). It is a real block, so it resets the spin counter; a spin
+// wait (subSpin) keeps node.monoReads: it is part of the spin, so the
+// clock-read streak exec's spin-stall hint reads keeps growing across spin
+// waits.
 func (n *node) hostWait(tag uint8, d time.Duration) {
 	n.subs = []sub{{tag: tag, deadline: n.sim.now + int64(d)}}
 	n.state = stBlocked
@@ -714,6 +718,9 @@ func (n *node) hostWait(tag uint8, d time.Duration) {
 	n.state = stRunning
 	n.subs = nil
 	n.spin = 0
+	if tag != subSpin {
+		n.monoReads = 0
+	}
 }
 
 // fdAllocate(fd, off, len) is posix_fallocate (disk.FS.Allocate): the range
@@ -735,7 +742,11 @@ func (s *Sim) fdAllocate(ctx context.Context, m api.Module, st []uint64) {
 	n.pull(f.in)
 	off, ln := int64(st[1]), int64(st[2])
 	old := n.fs.Size(f.in)
-	st[0] = n.derr(fmt.Sprintf("allocate ino=%d off=%d len=%d", f.in.Ino, off, ln), n.fs.Allocate(f.in, off, ln))
+	if de := n.fs.Allocate(f.in, off, ln); de != disk.OK {
+		st[0] = n.derr(fmt.Sprintf("allocate ino=%d off=%d len=%d path=%s", f.in.Ino, off, ln, trace.FormatPath(n.fs.Path(f.in))), de)
+	} else {
+		st[0] = 0
+	}
 	s.crashCandidateIf(n, st[0])
 	if size := n.fs.Size(f.in); len(n.maps) > 0 && size > old {
 		n.push(f.in, old, size)
@@ -756,7 +767,11 @@ func (s *Sim) fdFilestatSetSize(ctx context.Context, m api.Module, st []uint64) 
 	s.callWait(n, n.fs.CallDelay(n.fs.Mode().OpLat, s.slowIOFactor(n.id))) // one draw per truncate (R11)
 	n.pull(f.in)
 	old, size := n.fs.Size(f.in), int64(st[1])
-	st[0] = n.derr(fmt.Sprintf("truncate ino=%d size=%d", f.in.Ino, size), n.fs.Truncate(f.in, size))
+	if de := n.fs.Truncate(f.in, size); de != disk.OK {
+		st[0] = n.derr(fmt.Sprintf("truncate ino=%d size=%d path=%s", f.in.Ino, size, trace.FormatPath(n.fs.Path(f.in))), de)
+	} else {
+		st[0] = 0
+	}
 	s.crashCandidateIf(n, st[0])
 	if len(n.maps) > 0 {
 		n.push(f.in, min(old, size), max(old, size))
@@ -796,7 +811,11 @@ func (s *Sim) pathFilestatSetTimes(ctx context.Context, m api.Module, st []uint6
 		st[0] = uint64(de)
 		return
 	}
-	st[0] = n.setTimesErr("utimes " + guestStr(p))
+	if de := n.setTimesErrno(); de != disk.OK {
+		st[0] = n.derr("utimes "+guestStr(p), de)
+		return
+	}
+	st[0] = 0
 }
 
 // fdFilestatSetTimes is fd_filestat_set_times: see pathFilestatSetTimes.
@@ -807,19 +826,22 @@ func (s *Sim) fdFilestatSetTimes(ctx context.Context, m api.Module, st []uint64)
 		st[0] = errnoBADF
 		return
 	}
-	st[0] = n.setTimesErr(fmt.Sprintf("futimes ino=%d", f.in.Ino))
+	if de := n.setTimesErrno(); de != disk.OK {
+		st[0] = n.derr(fmt.Sprintf("futimes ino=%d path=%s", f.in.Ino, trace.FormatPath(n.fs.Path(f.in))), de)
+		return
+	}
+	st[0] = 0
 }
 
-// setTimesErr is a set-times call's error once its target is found: the
-// write paths' error for the filesystem's state, traced as theirs is. A
-// shut-down filesystem is EIO before a read-only one is EROFS, as in
-// disk's roErr.
-func (n *node) setTimesErr(op string) uint64 {
+// setTimesErrno is a set-times call's error once its target is found: the
+// write paths' error for the filesystem's state. A shut-down filesystem is
+// EIO before a read-only one is EROFS, as in disk's roErr.
+func (n *node) setTimesErrno() disk.Errno {
 	if de := n.fs.StatErr(); de != disk.OK {
-		return n.derr(op, de)
+		return de
 	}
 	if n.fs.Readonly() {
-		return n.derr(op, disk.EROFS)
+		return disk.EROFS
 	}
-	return 0
+	return disk.OK
 }

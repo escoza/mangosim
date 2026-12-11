@@ -31,7 +31,8 @@ import (
 // FaultEvent of an op kind (FDiskEIO, FDiskENOSPC, FNetDrop, FNetReset,
 // FNetLoss) with Op, its index among the eligible ops of its stream. A SYN
 // or FIN the profile drops is one too (FSYNDrop, FFINDrop), numbered apart
-// from the data segments. With
+// from the data segments. A segment that makes its connection half-open is
+// one too (FNetHalfOpen, halfopen.go), numbered among the data segments. With
 // Ops set, the seeded draws are still made, exactly as without (so an
 // unedited plan reproduces its seed's trace byte for byte), but their
 // outcomes are discarded and the faults listed in Ops are injected instead:
@@ -41,10 +42,11 @@ import (
 // A disk pick (Config.DiskPicks, a plan's FDiskPick event) of an armed op
 // wins over Ops and over the forced fault (MinDisk): an =ok pick stays OK.
 type Arm struct {
-	On   string    // stdout prefix that opens the fault window
-	Off  string    // if non-empty, a stdout line starting with it closes the window (it reopens on the next On line)
-	Disk disk.Mode // EIOProb, ENOSPCProb, LostFsyncProb, FsyncLat, FsyncErr (the window's failed-fsync model)
-	Net  NetConfig // MinLat, MaxLat, SlowProb, SlowLat, DropProb, RTO, ResetProb, LossProb
+	On       string                            // stdout line prefix that opens the fault window
+	Off      string                            // if non-empty, a stdout line starting with it is an Off line (with OffMatch nil it closes the window, which reopens on the next On line)
+	OffMatch func(armedLine, line []byte) bool // if non-nil, each On line opens a run and an Off line closes only the runs it returns true for (armedLine: the run's On line, after ^V); the window closes with the last open run. In a framed run (armCheck) every framed line is an Off line.
+	Disk     disk.Mode                         // EIOProb, ENOSPCProb, LostFsyncProb, FsyncLat, FsyncErr (the window's failed-fsync model)
+	Net      NetConfig                         // MinLat, MaxLat, SlowProb, SlowLat, DropProb, RTO, ResetProb, LossProb
 	// Ops, if non-nil, replaces the drawn outcomes with these op faults
 	// (only the op kinds are read).
 	Ops []FaultEvent
@@ -66,6 +68,13 @@ type Arm struct {
 	// window opens one silent-prober TCP connection to that listener (0 to 1;
 	// 0 = off, changes nothing by default). Refused without Arm.On (Config.check).
 	ProbeProb float64
+	// HalfOpenProb is the chance that an established guest TCP data segment
+	// sent inside the window makes its connection half-open: the segment is
+	// dropped and the peer vanishes, so no FIN or RST ever comes back
+	// (halfopen.go; 0 to 1; 0 = off, changes nothing by default). The draw
+	// cuts at most halfOpenRunCap connections per run. Refused without Arm.On
+	// (Config.check).
+	HalfOpenProb float64
 }
 
 // Op fault kinds (plan events with an Op index instead of a time window;
@@ -96,6 +105,11 @@ const (
 	// other op streams and removing a net-probe never shifts later net-probe ops.
 	FNetProbe = "net-probe" // after the Op'th guest accept inside the window, open a silent TCP connection to that listener
 
+	// A half-open connection is cut on a data segment's own op number (stream
+	// 1, armHalfOpen), so removing a net-halfopen never shifts another op
+	// stream; the segment it cuts is not sent.
+	FNetHalfOpen = "net-halfopen" // the Op'th established data segment after arming makes its connection half-open: the peer vanishes with no FIN or RST (halfopen.go)
+
 	// A crash-point is numbered among the crash scope's candidates (the
 	// disk calls that change the model, crashscope.go), counted over the
 	// run, not after arming: the power loss crash_end applies to the image
@@ -110,6 +124,9 @@ func IsOpFault(kind string) bool { return opRow(kind) != nil }
 // armState is the per-run state of Config.Arm.
 type armState struct {
 	armed    bool            // the window is open now
+	runs     []openRun       // the open runs of Arm.OffMatch, in the order their On lines came; nil = none (always without OffMatch)
+	runText  []byte          // the open runs' On lines end to end (after ^V), the armedLine OffMatch reads; reset when the last run closes
+	framed   bool            // a frame (^V) that began a stdout write was seen: -test.v=test2json, where only a line whose frame began its own write moves the window
 	at       int64           // virtual ns the window first opened
 	diskOps  int             // fault-eligible disk ops since arming (all nodes, in op order)
 	segs     int             // segments sent since arming
@@ -117,18 +134,18 @@ type armState struct {
 	syns     int             // SYNs sent since arming (dial)
 	fins     int             // FINs sent since arming (sendFIN)
 	accepts  int             // guest (non-prober) connections accepted inside the window (armAccept, stream 5)
-	probes   int             // silent probers opened in this run (probeRunCap)
+	probes   int             // silent probers delivered in this run (probeRunCap)
 	probers  []*endpoint     // silent-prober client ends opened in this run, in open order; nil = none
 	probeRng *rand.Rand      // stream (Seed, netProbeStream): the prober coin; nil unless Arm.ProbeProb > 0
 	plan     map[armKey]bool // the op faults to inject (Arm.Ops)
 	opened   bool            // the window opened at least once; at is the first time
 	baseNet  NetConfig       // the Config's own net knobs, restored when the window closes
 	baseDisk []disk.Mode     // each disk's own knobs, likewise
-	// injected is the faults taken so far, in op order (Result.OpFaults).
+	// injected is the faults taken so far, in injection order (Result.OpFaults).
 	injected []FaultEvent
-	// untaken: the plan's FDiskENOSPC events whose op could not take
-	// ENOSPC (canSpace false: the -fs profile or the op rules it out), in
-	// op order; Result.PlanUntaken. nil = none.
+	// untaken: plan op-fault events whose op could not take them (FDiskENOSPC when !canSpace; FNetHalfOpen
+	// on a pre-SYN or a prober's segment; FNetProbe whose SYN never reached its listener), in the order they
+	// settle (op order per kind; a prober when cancelled, refused or at run end); Result.PlanUntaken. nil = none.
 	untaken []FaultEvent
 	minDone bool // a fault has been injected (drawn or forced): Min needs nothing more
 	// minKind is the seed-derived bits that pick a forced fault's kind:
@@ -138,6 +155,12 @@ type armState struct {
 	// decides no SYN or FIN: armCtl numbers none, so those drop as drawn,
 	// unrecorded, as in the run that recorded the plan. false without Ops.
 	oldPlan bool
+	// halfOpens counts the connections the draw cut half-open in this run
+	// (halfOpenRunCap); a plan injects what it lists and counts nothing.
+	halfOpens int
+	// halfOpenRng is stream (Seed, netHalfOpenStream): the half-open coin;
+	// nil unless Arm.HalfOpenProb > 0.
+	halfOpenRng *rand.Rand
 }
 
 // armKey names one op fault: a segment can draw a drop and a reset at once,
@@ -162,6 +185,9 @@ func (s *Sim) armInit() error {
 	if a.ProbeProb > 0 {
 		s.arm.probeRng = s.newRand(s.cfg.Seed, netProbeStream)
 	}
+	if a.HalfOpenProb > 0 {
+		s.arm.halfOpenRng = s.newRand(s.cfg.Seed, netHalfOpenStream)
+	}
 	if a.Ops != nil {
 		s.arm.oldPlan = a.OpsVersion < ctlPlanVersion
 		s.arm.plan = map[armKey]bool{}
@@ -174,48 +200,141 @@ func (s *Sim) armInit() error {
 	return nil
 }
 
-// armCheck opens the window on a guest stdout line that starts with On and
-// closes it on one that starts with Off (both after an optional ^V frame).
-// While closed, the knobs are the Config's own again and nothing is counted;
-// op numbers continue when the window reopens.
-func (s *Sim) armCheck(n *node, line []byte) {
+// armCheck reads one line of a node's own stdout and moves the fault window:
+// a line starting with On opens it, and one starting with Off closes it (both
+// after an optional ^V frame), as Arm.OffMatch decides when it is set. Stderr
+// (fd 2) and a child process's inherited stdout (n.proc != nil) never move the
+// window. While closed, the knobs are the Config's own again and nothing is
+// counted; op numbers continue when the window reopens.
+//
+// Under -test.v=test2json the testing package writes each of its lines as one
+// write that begins with the frame ^V, and escapes the marker bytes of the
+// test's own output. Once such a frame was seen (framed), only a line whose
+// frame began its own write moves the window: its text after the last frame is
+// matched, wherever output printed without a newline before it put the frame,
+// and every such line goes to OffMatch. A line with no frame, or with a frame
+// inside a write (a child's stream, echoed or teed by the guest), does not.
+// Before any frame, a leading ^V is stripped and the line is matched as it is.
+// tail is the number of the line's bytes that earlier writes wrote; -1 when the
+// line began after a newline inside this write.
+func (s *Sim) armCheck(n *node, fd int32, tail int, line []byte) {
 	st := s.arm
-	if st == nil {
+	if st == nil || fd != 1 || (n != nil && n.proc != nil) {
 		return
 	}
-	line = bytes.TrimPrefix(line, []byte("\x16"))
 	a := s.cfg.Arm
-	switch {
-	case !st.armed && bytes.HasPrefix(line, []byte(a.On)):
-		if !st.opened {
-			st.opened, st.at, st.baseNet = true, s.now, s.cfg.Net
-			for _, d := range s.disks {
-				st.baseDisk = append(st.baseDisk, d.Mode())
-			}
+	text, framedLine := line, false
+	if j := lastFrame(line); j >= 0 {
+		switch {
+		case j == tail:
+			st.framed, framedLine = true, true
+			text = line[j+1:]
+		case st.framed:
+			return
+		default:
+			text = bytes.TrimPrefix(line, []byte("\x16"))
 		}
-		st.armed = true
-		s.tracef("sim", trace.FmtFaultsArmed)
-		for i, d := range s.disks {
-			d.SetMode(a.Disk)
-			d.Hook = s.diskHook(i)
-		}
-		c := &s.cfg.Net
-		c.MinLat, c.MaxLat, c.SlowProb, c.SlowLat = a.Net.MinLat, a.Net.MaxLat, a.Net.SlowProb, a.Net.SlowLat
-		c.DropProb, c.ResetProb, c.LossProb = a.Net.DropProb, a.Net.ResetProb, a.Net.LossProb
-		c.UDPReorderProb, c.UDPDupProb = a.Net.UDPReorderProb, a.Net.UDPDupProb
-		if a.Net.RTO > 0 {
-			c.RTO = a.Net.RTO
-		}
-	case st.armed && a.Off != "" && bytes.HasPrefix(line, []byte(a.Off)):
-		st.armed = false
-		s.tracef("sim", trace.FmtFaultsDisarmed)
-		for i, d := range s.disks {
-			d.SetMode(st.baseDisk[i])
-			d.Hook = nil
-		}
-		s.cfg.Net = st.baseNet
-		s.closeProbers()
+	} else if st.framed {
+		return
 	}
+	switch {
+	case bytes.HasPrefix(text, []byte(a.On)):
+		if st.armed && a.OffMatch == nil {
+			return
+		}
+		if !st.armed {
+			s.armOn()
+		}
+		if a.OffMatch != nil {
+			st.runs = append(st.runs, openRun{len(st.runText), len(st.runText) + len(text)})
+			st.runText = append(st.runText, text...)
+		}
+	case a.OffMatch != nil && (framedLine || bytes.HasPrefix(text, []byte(a.Off))):
+		s.armOffMatch(text)
+	case st.armed && a.Off != "" && bytes.HasPrefix(text, []byte(a.Off)):
+		s.armOff()
+	}
+}
+
+// lastFrame is the index in line of the last test2json frame (^V) that
+// testing wrote, or -1: a byte right after an unescaped ^[ is the test's own
+// output (testing's escapeMarkers), not a frame.
+func lastFrame(line []byte) int {
+	at := -1
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case 0x1b:
+			i++ // the next byte is escaped
+		case 0x16:
+			at = i
+		}
+	}
+	return at
+}
+
+// armOn opens the window. The first time, it records when it opened and the
+// Config's own knobs, which armOff restores.
+func (s *Sim) armOn() {
+	st, a := s.arm, s.cfg.Arm
+	if !st.opened {
+		st.opened, st.at, st.baseNet = true, s.now, s.cfg.Net
+		for _, d := range s.disks {
+			st.baseDisk = append(st.baseDisk, d.Mode())
+		}
+	}
+	st.armed = true
+	s.tracef("sim", trace.FmtFaultsArmed)
+	for i, d := range s.disks {
+		d.SetMode(a.Disk)
+		d.Hook = s.diskHook(i)
+	}
+	c := &s.cfg.Net
+	c.MinLat, c.MaxLat, c.SlowProb, c.SlowLat = a.Net.MinLat, a.Net.MaxLat, a.Net.SlowProb, a.Net.SlowLat
+	c.DropProb, c.ResetProb, c.LossProb = a.Net.DropProb, a.Net.ResetProb, a.Net.LossProb
+	c.UDPReorderProb, c.UDPDupProb = a.Net.UDPReorderProb, a.Net.UDPDupProb
+	if a.Net.RTO > 0 {
+		c.RTO = a.Net.RTO
+	}
+}
+
+// armOff closes the window: the Config's own knobs again, the silent probers
+// closed and no run left open.
+func (s *Sim) armOff() {
+	st := s.arm
+	st.armed = false
+	st.runs, st.runText = nil, st.runText[:0]
+	s.tracef("sim", trace.FmtFaultsDisarmed)
+	for i, d := range s.disks {
+		d.SetMode(st.baseDisk[i])
+		d.Hook = nil
+	}
+	s.cfg.Net = st.baseNet
+	s.closeProbers()
+}
+
+// armOffMatch closes every open run whose On line line is the verdict of
+// (Arm.OffMatch), and the window with the last of them.
+func (s *Sim) armOffMatch(line []byte) {
+	st := s.arm
+	if len(st.runs) == 0 {
+		return
+	}
+	keep := st.runs[:0]
+	for _, r := range st.runs {
+		if !s.cfg.Arm.OffMatch(st.runText[r.from:r.to], line) {
+			keep = append(keep, r)
+		}
+	}
+	st.runs = keep
+	if len(st.runs) == 0 {
+		s.armOff()
+	}
+}
+
+// openRun is one open run of Arm.OffMatch: an On line whose verdict has not
+// come.
+type openRun struct {
+	from, to int // the run's On line is armState.runText[from:to]
 }
 
 // splitmix is the splitmix64 finalizer: a seed-only hash for the forced fault's kind.
@@ -298,14 +417,24 @@ func (s *Sim) diskHook(node int) func(drawn disk.Errno, canEIO, canSpace bool) d
 	}
 }
 
-// planEvent is Arm.Ops's event of kind at disk op op (its ID kept), or a
-// fresh one on node if none matches (it cannot: diskHook only asks for a
-// planned op).
+// planEvent is Arm.Ops's event of kind at op (its ID kept), preferring one on
+// node, or a fresh one on node if none matches (it cannot on a planned op).
 func (s *Sim) planEvent(op int, kind string, node int) FaultEvent {
-	for _, e := range s.cfg.Arm.Ops {
-		if e.Kind == kind && e.Op == op && len(e.Nodes) > 0 && e.Nodes[0] == node {
-			return e
+	var fallback *FaultEvent
+	for i := range s.cfg.Arm.Ops {
+		e := &s.cfg.Arm.Ops[i]
+		if e.Kind != kind || e.Op != op {
+			continue
 		}
+		if len(e.Nodes) > 0 && e.Nodes[0] == node {
+			return *e
+		}
+		if fallback == nil {
+			fallback = e
+		}
+	}
+	if fallback != nil {
+		return *fallback
 	}
 	return FaultEvent{ID: -1, At: Dur(s.now), Kind: kind, Nodes: []int{node}, Op: op}
 }

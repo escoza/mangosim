@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
+	"slices"
 	"time"
 
 	"github.com/tetratelabs/wazero/api"
@@ -94,8 +96,71 @@ func (s *Sim) installHost() error {
 	s.installProc(g)
 	s.installSched(g)
 	s.installYield(g)
+	// The leak set's two imports (stdoverlay/leak.go), stubs: the settle is 0
+	// (the guest's os.Exit hook then returns at once) and the report is
+	// dropped. Neither draws, traces, reads memory or advances time.
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("leak_settle", s.leakSettle)), []api.ValueType{i32}, []api.ValueType{i64}).Export("leak_settle")
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("leak_report", s.leakReport)), []api.ValueType{i32, i32, i32, i32}, nil).Export("leak_report")
 	_, err := g.Instantiate(s.ctx)
 	return err
+}
+
+// leakTestHook intercepts mangosim.leak_settle and mangosim.leak_report for
+// in-package host tests (Harness.leakHook).
+type leakTestHook struct {
+	settle func(code int32) int64                                            // returns virtual ns to settle; 0 skips report
+	report func(readers []leakReaderRecord, readersPtr uint32, stack []byte) // receives parsed records, guest ptr, and stack dump
+}
+
+// leakReaderRecord is one 16-byte mangosimLeakReader record from guest memory.
+type leakReaderRecord struct {
+	goid     uint64 // goid of the parked reader goroutine
+	fd       int32  // guest file descriptor
+	reserved int32  // reserved word; must be 0
+}
+
+// leak_settle(code) i64: the stub of the stdoverlay leak set's settle
+// (stdoverlay/leak.go). It answers 0, so the guest's os.Exit hook returns
+// without sleeping or reporting and the process exits as if it had no set.
+// An in-package test may set Config.leakHook to drive and capture the hook.
+func (s *Sim) leakSettle(_ context.Context, _ api.Module, st []uint64) {
+	if s.cfg.leakHook != nil && s.cfg.leakHook.settle != nil {
+		st[0] = uint64(s.cfg.leakHook.settle(int32(st[0])))
+		return
+	}
+	st[0] = 0
+}
+
+// leak_report(readers, nreaders, stack, stackLen): the stub of the leak
+// set's report. It reads nothing of the guest's memory unless Config.leakHook
+// is set for an in-package test.
+func (s *Sim) leakReport(_ context.Context, m api.Module, st []uint64) {
+	if s.cfg.leakHook == nil || s.cfg.leakHook.report == nil {
+		return
+	}
+	readersPtr, nreaders := uint32(st[0]), int32(st[1])
+	stackPtr, stackLen := uint32(st[2]), int32(st[3])
+	if nreaders < 0 || stackLen < 0 || uint64(nreaders)*16 > math.MaxUint32 {
+		panic(fmt.Sprintf("%s.leak_report: invalid counts nreaders=%d stackLen=%d", ImportModule, nreaders, stackLen))
+	}
+	var readers []leakReaderRecord
+	if nreaders > 0 {
+		raw := guestBytes(m, readersPtr, uint32(nreaders)*16, "leak_report")
+		readers = make([]leakReaderRecord, nreaders)
+		for i := range readers {
+			off := i * 16
+			readers[i] = leakReaderRecord{
+				goid:     binary.LittleEndian.Uint64(raw[off:]),
+				fd:       int32(binary.LittleEndian.Uint32(raw[off+8:])),
+				reserved: int32(binary.LittleEndian.Uint32(raw[off+12:])),
+			}
+		}
+	}
+	var stack []byte
+	if stackLen > 0 {
+		stack = slices.Clone(guestBytes(m, stackPtr, uint32(stackLen), "leak_report"))
+	}
+	s.cfg.leakHook.report(readers, readersPtr, stack)
 }
 
 func (s *Sim) node(m api.Module) *node { return s.byName[m.Name()] }
@@ -112,6 +177,10 @@ func (s *Sim) clockTimeGet(ctx context.Context, m api.Module, st []uint64) {
 		} else {
 			t += s.clk.monoOff[n.id]
 		}
+		if id == 1 && !n.realRead {
+			n.monoReads++ // the spin-stall streak (node.monoReads)
+		}
+		n.realRead = id == 0
 		t += s.clk.compSkew[n.id]
 	}
 	if s.cfg.WallClockLeak {
@@ -179,7 +248,7 @@ func (s *Sim) pollOneoff(ctx context.Context, m api.Module, st []uint64) {
 	if blocks {
 		n.state = stBlocked
 		n.booted = true
-		n.spin = 0
+		n.spin, n.monoReads = 0, 0
 		n.yield <- struct{}{}
 		if killed := <-n.resume; killed {
 			n.flushOut()
@@ -245,7 +314,7 @@ func (s *Sim) write(n *node, fd int32, bufs [][]byte) (uint32, uint32) {
 	total := uint32(0)
 	if (fd == 1 || fd == 2) && n.fds[fd] == nil {
 		for _, b := range bufs {
-			n.writeOut(b)
+			n.writeOut(fd, b)
 			total += uint32(len(b))
 		}
 		return total, 0
@@ -380,8 +449,7 @@ func (s *Sim) fdClose(ctx context.Context, m api.Module, st []uint64) {
 	} else if s.cfg.Net.Close == CloseLinux {
 		s.closeLinux(e.ep) // RST when unread data is buffered (D10)
 	} else {
-		s.sendFIN(e.ep)
-		e.ep.closed = true
+		s.closeFIN(e.ep)
 	}
 	st[0] = 0
 }
@@ -445,11 +513,12 @@ func (s *Sim) fdFilestatGet(ctx context.Context, m api.Module, st []uint64) {
 	case fd >= 0 && fd <= 2:
 		b[16] = filetypeCHAR
 	case n.file(fd) != nil:
+		f := n.file(fd)
 		if de := n.fs.StatErr(); de != disk.OK {
-			st[0] = n.derr(fmt.Sprintf("fstat ino=%d", n.file(fd).in.Ino), de)
+			st[0] = n.derr(fmt.Sprintf("fstat ino=%d path=%s", f.in.Ino, trace.FormatPath(n.fs.Path(f.in))), de)
 			return
 		}
-		s.writeFilestat(m, uint32(st[1]), n, n.file(fd).in)
+		s.writeFilestat(m, uint32(st[1]), n, f.in)
 		st[0] = 0
 		return
 	case n.fds[fd] != nil:

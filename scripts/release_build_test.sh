@@ -11,8 +11,10 @@
 # arguments (rc 2, a stderr message, nothing written); a failed build, a failing hasher, no hasher,
 # a hasher with empty output, junk output or malformed lines (rc 1, empty OUTDIR, no "wrote" line);
 # a caller's GOAMD64 and GOEXPERIMENT, a GOENV file setting GOEXPERIMENT and an exported GOFIPS140
-# leave the sums unchanged; a go env value that differs from the pin is refused (rc 2); REF as refs/tags/NAME and tags/NAME
-# gives the version NAME; the monorepo layout (module in a subdirectory, $MD/) and the default -C give
+# leave the sums unchanged; a go env value that differs from the pin is refused (rc 2), and so is a
+# `go env` that fails for one of the pinned variables; REF as refs/tags/NAME and tags/NAME gives the
+# version NAME, while a revision expression (NAME^0) is not a tag name and gives the sha; the monorepo
+# layout (module in a subdirectory, $MD/) and the default -C give
 # the same sums, and so do the default -C with the module at the repo root (the export's layout) and a
 # git-less copy of the module directory, named $MD, run with -C at the monorepo. Needs go and git on PATH.
 # Prints "release_build_test: OK" and exits 0, or "release_build_test: FAILED (N)" and exits 1.
@@ -169,6 +171,30 @@ else
     bad "the wrapper go is not the one on PATH"
 fi
 
+# A go whose `go env` fails for one pinned variable (GOEXPERIMENT's pin is empty, so a dropped `|| die`
+# would leave g empty and pass the pin check silently): rc 2, die's whole line, nothing written.
+GB=$scratch/gowrapfail
+mkdir -p "$GB"
+# shellcheck disable=SC2016 # the wrapper's own $1, $2 and $WRAP_FAIL must stay literal
+printf '#!/bin/sh\nif [ "$1" = env ] && [ "$2" = "$WRAP_FAIL" ]; then exit 1; fi\nexec %s "$@"\n' "$(command -v go)" >"$GB/go"
+chmod +x "$GB/go"
+if [ "$(PATH=$GB:$PATH command -v go)" = "$GB/go" ]; then
+    for v in GOEXPERIMENT GOAMD64; do
+        OF2=$scratch/outfail.$v
+        msg=$(WRAP_FAIL=$v PATH=$GB:$PATH bash "$RB" -C "$F" "$T" "$OF2" 2>&1 >/dev/null)
+        rc=$?
+        if [ "$rc" -eq 2 ] && printf '%s\n' "$msg" | grep -qxF "release_build: go env $v failed"; then
+            ok "go env $v fails: rc=2, the die line"
+        else
+            bad "go env $v fails: rc=$rc stderr='${msg:0:80}'"
+        fi
+        if printf '%s\n' "$msg" | grep -q 'wrote'; then bad "go env $v fails: reported 'wrote'"; else ok "go env $v fails: no 'wrote' line"; fi
+        if [ -e "$OF2" ] && [ -n "$(ls -A "$OF2" 2>/dev/null)" ]; then bad "go env $v fails: left files in OUTDIR: $(ls -A "$OF2" | tr '\n' ' ')"; else ok "go env $v fails: OUTDIR is absent or empty"; fi
+    done
+else
+    bad "the failing-env wrapper go is not the one on PATH"
+fi
+
 # ---- a tag as refs/tags/NAME or tags/NAME gives the version NAME ---------------------
 for form in "refs/tags/$T" "tags/$T"; do
     OR=$scratch/outref.$(printf '%s' "$form" | tr / _)
@@ -176,6 +202,16 @@ for form in "refs/tags/$T" "tags/$T"; do
     rc=$?
     if [ "$rc" -eq 0 ] && grep -aqF "$T" "$OR/mangosim_linux_amd64" && ! grep -aqF "$SHA" "$OR/mangosim_linux_amd64"; then ok "REF $form: the version is $T, not the sha"; else bad "REF $form: rc=$rc, version is not $T"; fi
     if cmp -s "$O1/SHA256SUMS" "$OR/SHA256SUMS"; then ok "REF $form: same sums as $T"; else bad "REF $form: sums differ from $T"; fi
+done
+
+# ---- a revision expression is not a tag name: its version is the commit sha -------------
+# rev-parse --verify accepts NAME^0, so a tag lookup that used it stamped the expression; show-ref
+# --verify takes an exact ref name, so these REFs are plain commit-ish and get the full sha.
+for form in "$T^0" "refs/tags/$T^0"; do
+    OR=$scratch/outrev.$(printf '%s' "$form" | tr '/^' '__')
+    bash "$RB" -C "$F" "$form" "$OR" >"$scratch/runrev.log" 2>&1
+    rc=$?
+    if [ "$rc" -eq 0 ] && grep -aqF "$SHA" "$OR/mangosim_linux_amd64" && ! grep -aqF "$T^0" "$OR/mangosim_linux_amd64"; then ok "REF $form: the version is the sha, not the revision expression"; else bad "REF $form: rc=$rc, version is not the sha"; fi
 done
 
 # ---- the monorepo layout (module in a subdirectory) and the default -C -----------------

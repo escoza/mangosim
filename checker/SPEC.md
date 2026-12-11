@@ -528,26 +528,54 @@ Callers may rely on these. The test that enforces each is named.
     `TestSummaryKitOnlyVsRaft`; the nutsdb corpus summaries
     (`testdata/corpus/nutsdb`) are recorded in the kit-only form.
 21. A harness ack whose id starts `restart-failed-` (`RestartFailedPrefix`;
-    the bbolt guest emits it before it exits 1 on an injected EIO at start)
-    is one `inconclusive` warning in `AckHasEffect`, not an
-    `ack-without-effect` violation, and a `dump-failed` harness ack in the
-    same run is excused with it (in either order in the file): the store was
-    never read back. The ack covers the incarnation that emitted it
-    (`RestartFailedIncarnations`): the `dump-failed` excuse holds only when
-    that incarnation is the last of its node, because a later incarnation
-    (the host respawns any dead node) is judged on its own. Every other
-    unmatched ack, including an acked put and a `restart-failed-` id in
-    another scope, stays a violation. Under `CheckKit` only a
-    `restart-failed-` ack the trace backs (`restartBacked`) is excused, and
-    each ack is judged on its own backing: an unbacked ack of an id is one
-    `ack-without-effect` violation even when a backed ack of the same id
+    the bbolt, badger and nutsdb guests emit it before they exit 1 on an
+    injected EIO at start) is one `inconclusive` warning in `AckHasEffect`,
+    not an `ack-without-effect` violation, and a `dump-failed` harness ack
+    in the same run is excused with it (in either order in the file): the
+    store was never read back. The ack covers the incarnation that emitted
+    it (`RestartFailedIncarnations`): the `dump-failed` excuse holds while
+    that incarnation is the last non-cutoff incarnation of its node
+    (`lastNonCutoffIncarnations`), because any other later incarnation (the
+    host respawns a dead node) is judged on its own. A trailing incarnation
+    is a mid-retry cutoff (`legs.isRetryCutoff`) only when the trace shows
+    its whole startup as one unbroken retry chain, so a startup that hung is
+    never read as cut off: it has a `spawn` line, never printed
+    `serverUpLine`, never printed `| FATAL ` or `| FAILSTOP `, never emitted
+    an `EV` line, exited only with status `137` at the trace's end (StopAt)
+    or at a `hostKill` line, each gap of the chain `spawn`, every `| RETRY `
+    line, `exit 137` is at most `retryCutoffWindow` (1 s), every `| RETRY `
+    line has a host injected disk error (`disk.IsErrorTrace`) at or within
+    `restartDiskWindow` (300 ms) before it (at or after `spawn`, strictly
+    after the previous `| RETRY `), and with no `| RETRY ` line such an
+    error lies at or within `restartDiskWindow` before the exit
+    (`TestRetryCutoffLegMatrix` flips each leg alone). Every
+    other unmatched ack, including an acked put and a `restart-failed-` id
+    in another scope, stays a violation. Under `CheckKit` only a
+    `restart-failed-` ack the trace backs (`restartBacked`) is excused: an
+    incarnation that printed `serverUpLine` (except pebble's deliberate
+    `| FAILSTOP `) or had any unbacked exit of a status other than `0` or
+    `137` (or more than one `exit 1`) is never backed; a backed `exit 1` needs
+    a `| FATAL ` or `| FAILSTOP ` line at the exact exit instant and an
+    injected disk error (`disk.IsErrorTrace`) of the same incarnation at or
+    within `restartDiskWindow` (300 ms, covering post-EIO cleanup syscalls
+    such as nutsdb's `Truncate` rollback under `-oplat` or `slow-io`) before
+    the exit, at or after `spawn` and strictly after any prior `| RETRY `
+    line. A disk error strictly before the exit's instant backs it only when
+    the exit's instant has a `| FAILSTOP ` line or a `| FATAL ` line whose
+    text names an injected errno (`carriesInjectedErrno`; `legs.errnoAt`); a
+    disk error at the exit's instant backs any FATAL. So a failure for another
+    reason inside the window (the guest got past the injected error and then
+    failed on its own) is not excused (`TestBackingWindowNeedsErrnoText`).
+    Each ack is judged on its own backing: an unbacked ack of an id is
+    one `ack-without-effect` violation even when a backed ack of the same id
     comes before or after it (the warning and the violation dedupe
     separately, per (scope, id)). The backing records the errno of the
-    injected errors at its instant (`EIO`, `ENOSPC`, `EROFS`; a pending-EIO
-    fsync is `EIO`; two different ones are `+`-joined, `EIO+ENOSPC`); it
-    changes no verdict yet (`TestRestartBackedErrno`).
+    injected errors backing the exit (`EIO`, `ENOSPC`, `EROFS`; a
+    pending-EIO fsync is `EIO`; two different ones are `+`-joined,
+    `EIO+ENOSPC`); it changes no verdict yet (`TestRestartBackedErrno`).
     `TestAckHasEffectRestartFailed`, `TestAckHasEffectRestartFailedLaterIncarnation`,
-    `TestRestartFailedSameIDEachAckOnItsBacking`;
+    `TestRestartFailedSameIDEachAckOnItsBacking`, `TestRestartBackedRollbackWindow`,
+    `TestRestartBackedRejectsServedAndExtraExits`, `TestRestartFailedSupervisedCutoff`;
     `adapters/bbolt` `TestStartupEIO*`, which force the EIO on seeds 288 and
     4287 with `-faultpick`.
     A run with no `restart-failed-` ack at all whose final dump never ran while
@@ -562,8 +590,11 @@ Callers may rely on these. The test that enforces each is named.
     or not) keeps the verdict of the rule above. So does a run with an exit
     line of a status other than 0 and 137 that the trace does not back
     (`unbackedExit`): backed is `restartBacked`'s meaning (`legs.backedAt`: an
-    `exit 1`, a FATAL or FAILSTOP line and an injected disk error of the same
-    incarnation at the exit's instant), and an exit line that does not parse
+    `exit 1`, a FATAL or FAILSTOP line at the exit's instant, and an injected
+    disk error of the same incarnation at the exit's instant, or within
+    `restartDiskWindow` before it when the FATAL names an injected errno or is
+    a FAILSTOP, the rule above; `TestBackingWindowNeedsErrnoText` checks both
+    readers agree), and an exit line that does not parse
     as `<time> n<node>.<inc> exit <digits>` counts as unbacked. Such a server
     stopped on its own, and the adapter's restart failure judges it. And the
     excuse needs every server shown down (`serverNotDown`): the servers are
@@ -945,6 +976,25 @@ Callers may rely on these. The test that enforces each is named.
     pebble and nsq checks drop or move it with the `dump-failed` line
     (`TestHarnessAckExplainedStoreUnreadable`,
     `TestUndecidedMovesOnlyConsumeClasses`).
+26. Fsync EIO clause (`fsyncEIOMark`, `fsynceio.go`). Under
+    `KitConfig.FsyncErr` = `disk.FsyncErrLinux` (the run's `-fsyncerr`,
+    which `raftguest/scenario`, `viewer` (from the header's `disk` key) and
+    the badger adapter pass), an `ack-without-effect` of an ack outside the
+    harness scope ends with `, after an fsync EIO on nN.I at Ts path=P`: the
+    latest host fsync EIO line that names its file (`disk: EIO fsync ino=N
+    path=P` or `disk: fsync ino=N EIO (pending errseq) path=P`, `P` one
+    canonical `trace.FormatPath` token ending the line) on a node other than
+    the acking one, strictly before the ack, where the ack is the first
+    `kv.ok` of the ack's id on the acking node when that is earlier than the
+    ack event (a guest that releases its kit acks at the dump), else the ack
+    event, and whose node has no line of a later incarnation at or before
+    the ack (a restart in between replays the store). With no such line,
+    and always under posix (the zero value) or any other mode, nothing is
+    appended (fail closed: a knownbug row that needs the clause does not
+    match). The clause changes no class and no verdict; it names a file, and
+    which files explain a loss is a knownbug row's choice (`badger-wal-hole`
+    pins badger's `.mem` WAL). Lines `trace.Parse` refuses are skipped.
+    `TestFsyncEIOMark*` in `fsynceio_test.go`.
 
 ## Violation time
 
@@ -1086,7 +1136,7 @@ text keeps its historical prefixes, for example `at-most-once:` and
 - `kvLinearizable`, `storeRules`, `guestFatalRulesWith`, `kvModel`, `dumpCovers`
 - `checkAckedEverywhere`, `accounts`, `anyAccounts`, `ackTerm`, `staleExcused` (shared with checkAckedDumps), `finalDumps`, `dumpRefs`, `dumpText` (the rule "acked write lost everywhere", invariant 8)
 - `checkLeaderCompleteness`, `lNotDecided` (the rule "leader completeness", invariant 8)
-- `vacuousReasons`, `diskFaultFirst`, `UsageExit`, `VacuousNoOps`, `HarnessScope`, `kitClientOps`, `RestartFailedPrefix`, `RestartFailedIncarnations`
+- `vacuousReasons`, `diskFaultFirst`, `UsageExit`, `VacuousNoOps`, `HarnessScope`, `kitClientOps`, `RestartFailedPrefix`, `RestartFailedIncarnations`, `lastNonCutoffIncarnations`, `restartDiskWindow`, `retryCutoffWindow`
 - `storeUnreadable`, `unreadRecord`, `carriesInjectedErrno`, `injectedErrnoTexts`, `openFatal`, `openDumpErr`, `dumpErrLine` (the class "store unreadable", invariant 25)
 - `dumpNeverRanUnacked`, `dumpFailedAck`, `dumpExcuseBlocker`, `serverNotDown`, `traceTime`, `hostKill`, `ackedWrites`, `noAckedPutID`, `unbackedExit`, `isExitLine`, `startupLegs`, `legs`
 - `Verdict`, `VerdictOK`, `VerdictInconclusive`, `VerdictHarnessError`, `VerdictBad`, `Summarize`

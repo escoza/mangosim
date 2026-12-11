@@ -25,6 +25,9 @@
 # sweep` runs only the raft scenario, and hashcheck.sh proves the ./guest kv
 # workload (300 seeds, through the legacy `mangosim -sweep`). A target that gains a
 # row in SWEEP_TARGETS without a file fails check by design: record it first.
+# The converse holds too: a bare check (no target argument) refuses a file whose stem is
+# no base target (its target left SWEEP_TARGETS or became a variant: recorded but compared
+# by nothing, it would read as covered) before any sweep; a named check checks only what it names.
 #
 # Per target: build by sweep_lib.sh's own sweep_build (the same build the sweep
 # and the pre-flight use), then one sweep of seeds 1:N at -j J into a work dir
@@ -37,7 +40,8 @@
 # Exit: 0 all targets equal (record: all files written); 1 any diff, a target
 # without a file, or a run that could not produce a full row set (a host rc
 # that is no result, a missing, malformed or errored row); 2 usage, an unknown
-# target, an empty base-target list, target arguments that name no target, a
+# target, an empty base-target list, a recorded file that is no base target's
+# (bare check), target arguments that name no target, a
 # main sha that is not a full 40-hex commit sha (record), a dirty git tree
 # (record; only scripts/targethash/, the files record rewrites, is
 # exempt), or a build failure, which stops the loop at once (fails closed).
@@ -370,6 +374,10 @@ fi
 # from a cwd holding matching files names the target n* — refused below as not
 # a base target — never those files' names. And a list that names no word (an
 # empty or all-variant SWEEP_TARGETS) fails closed, not checks nothing.
+# Whether the caller named no target argument, remembered before the split
+# below replaces $#: the orphan-file scan of check is that case only.
+NOARG=0
+[ $# -eq 0 ] && NOARG=1
 set -f
 # shellcheck disable=SC2086  # the split is the point; globbing is off above
 set -- $TGS
@@ -381,6 +389,27 @@ for t in "$@"; do
     *) echo "FAIL $t: not a base target (base targets:$BASE_TARGETS)" >&2; exit 2 ;;
   esac
 done
+# A recorded file whose stem is no base target: its target left SWEEP_TARGETS
+# (or became a variant), so nothing compares the file again, while a bare
+# check still prints PASS for the rest — a stale record that reads as
+# covered. Bare check only (a named check checks what it names; record
+# rewrites the files it names and never deletes), and before any sweep. A
+# stem that is empty or holds whitespace is refused before the membership
+# match, which takes 'raft etcdraft' for one word (the two are neighbours in
+# SWEEP_TARGETS). No *.txt here at all is not this check's business: the
+# pattern stays literal and the -f guard skips it (a target without a file
+# keeps failing "record it first" in one, below).
+if [ "$MODE" = check ] && [ "$NOARG" -eq 1 ]; then
+  for hf in "$HERE/targethash/"*.txt; do
+    [ -f "$hf" ] || continue
+    stem=${hf##*/}; stem=${stem%.txt}
+    case $stem in "" | *[[:space:]]*) refuse=1 ;; *) refuse=0 ;; esac
+    case " $BASE_TARGETS " in *" $stem "*) ;; *) refuse=1 ;; esac
+    [ "$refuse" -eq 1 ] || continue
+    echo "FAIL $stem: targethash/$stem.txt is recorded, but $stem is not a base target (base targets:$BASE_TARGETS): delete the file, or restore its row in SWEEP_TARGETS" >&2
+    exit 2
+  done
+fi
 MAINSHA=""
 # A dirty tree would record hashes whose header main= names a main whose code
 # did not produce them, so record refuses it before any sweep (R22), also with

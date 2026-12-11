@@ -33,7 +33,7 @@ refusal 31 "resolve: -liveness-at and -liveness-bound must be >= 0" <- ["-livene
 refusal 32 "resolve: -liveness-at and -liveness-bound need -liveness" <- ["-liveness-at" "-1s"]
 refusal 33 "resolve: -restart-delay, -restart-max and -restart-interval must be >= 0" <- ["-restart-on-exit" "-restart-max" "-1"]
 refusal 34 "resolve: -restart-delay, -restart-max and -restart-interval need -restart-on-exit" <- ["-restart-delay" "-1s"]
-refusal 35 "resolve: -schedmode: sched \"bogus\": want fifo, random or pct:<d> with 0 <= d <= 16" <- ["-schedmode" "bogus"]
+refusal 35 "resolve: -schedmode: sched \"bogus\": want fifo, random, pct:<d> with 0 <= d <= 16, or pct:<d>/<h> with 1 <= d <= 16 and 1 <= h < 1048576" <- ["-schedmode" "bogus"]
 refusal 36 "resolve: -swarm-modes needs -swarm" <- ["-swarm-modes" "bogus"]
 refusal 37 "resolve: -swarm-modes tornprofile needs -torn: with -torn=false no crash tears" <- ["-torn=false" "-swarm" "-swarm-modes" "tornprofile"]
 refusal 38 "resolve: -tornprofile ordered needs -torn: with -torn=false no crash tears" <- ["-torn=false" "-tornprofile" "ordered"]

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -85,13 +86,22 @@ func TestActionStructure(t *testing.T) {
 	if len(a.Runs.Steps) == 0 {
 		t.Fatal("no steps")
 	}
-	for _, name := range []string{"packages", "seeds", "schedmode", "std", "fail-on"} {
+	for _, name := range []string{"packages", "seeds", "schedmode", "std", "faults", "race", "fail-on", "fault-fail"} {
 		if _, ok := a.Inputs[name]; !ok {
 			t.Errorf("missing input %q", name)
 		}
 	}
-	if d := a.Inputs["fail-on"].Default; d == nil || *d != "stable-fail,flaky" {
-		t.Errorf("fail-on default = %v, want stable-fail,flaky", d)
+	if d := a.Inputs["race"].Default; d == nil || *d != "auto" {
+		t.Errorf("race default = %v, want auto", d)
+	}
+	if d := a.Inputs["fail-on"].Default; d == nil || *d != "" {
+		t.Errorf("fail-on default = %v, want empty string", d)
+	}
+	if d := a.Inputs["faults"].Default; d == nil || *d != "" {
+		t.Errorf("faults default = %v, want empty string", d)
+	}
+	if d := a.Inputs["fault-fail"].Default; d == nil || *d != "true" {
+		t.Errorf("fault-fail default = %v, want true", d)
 	}
 	for n, in := range a.Inputs {
 		if in.Description == "" {
@@ -112,7 +122,7 @@ func TestActionStructure(t *testing.T) {
 	}
 
 	ids := map[string]bool{}
-	envNames := map[string]bool{}
+	stepEnv := map[string]map[string]bool{}
 	var scripts []string
 	for i, s := range a.Runs.Steps {
 		where := fmt.Sprintf("step %d (%s)", i, s.Name)
@@ -137,9 +147,6 @@ func TestActionStructure(t *testing.T) {
 			}
 			ids[s.ID] = true
 		}
-		for k := range s.Env {
-			envNames[k] = true
-		}
 		all := s.Run + "\n" + s.If
 		for _, v := range s.Env {
 			all += "\n" + v
@@ -161,6 +168,12 @@ func TestActionStructure(t *testing.T) {
 		}
 		for _, m := range regexp.MustCompile(`/([a-z]+\.sh)"`).FindAllStringSubmatch(s.Run, -1) {
 			scripts = append(scripts, m[1])
+			if stepEnv[m[1]] == nil {
+				stepEnv[m[1]] = map[string]bool{}
+			}
+			for k := range s.Env {
+				stepEnv[m[1]][k] = true
+			}
 		}
 	}
 	if len(scripts) == 0 {
@@ -178,11 +191,56 @@ func TestActionStructure(t *testing.T) {
 		if out, err := exec.Command("bash", "-n", sc).CombinedOutput(); err != nil {
 			t.Errorf("bash -n %s: %v\n%s", sc, err, out)
 		}
-		// Every INPUT_* variable a script reads is wired from an input.
+		// Every INPUT_* variable a script reads is wired in that step's env,
+		// and every INPUT_* wired in that step's env is read by the script.
 		b, _ := os.ReadFile(sc)
+		seen := map[string]bool{}
 		for _, m := range regexp.MustCompile(`INPUT_[A-Z_]+`).FindAllString(string(b), -1) {
-			if !envNames[m] {
-				t.Errorf("script %s reads %s, which no step sets in env", sc, m)
+			seen[m] = true
+			if !stepEnv[sc][m] {
+				t.Errorf("script %s reads %s, which its step does not set in env", sc, m)
+			}
+		}
+		for k := range stepEnv[sc] {
+			if strings.HasPrefix(k, "INPUT_") && !seen[k] {
+				t.Errorf("step running %s sets %s in env, which %s never reads", sc, k, sc)
+			}
+		}
+	}
+
+	// The native race step runs before eval "$(mangosim env)" sets GOOS=wasip1:
+	// it must come after the mangosim install step and before the run step.
+	raceAt, installAt, runAt := -1, -1, -1
+	for i, s := range a.Runs.Steps {
+		switch {
+		case s.ID == "race":
+			raceAt = i
+		case s.ID == "run":
+			runAt = i
+		case strings.Contains(s.Run, "/install.sh"):
+			installAt = i
+		}
+	}
+	switch {
+	case raceAt < 0:
+		t.Error("action.yml has no step with id race")
+	case installAt < 0:
+		t.Error("action.yml has no step running install.sh")
+	case runAt < 0:
+		t.Error("action.yml has no step with id run")
+	case !(installAt < raceAt && raceAt < runAt):
+		t.Errorf("step id race is at %d, want after the install step (%d) and before the run step (%d)", raceAt, installAt, runAt)
+	}
+
+	// The collect step reads the race step's outputs, including the resolved
+	// mode: it must not read INPUT_RACE and parse the input a second time.
+	for _, s := range a.Runs.Steps {
+		if s.ID != "collect" {
+			continue
+		}
+		for _, k := range []string{"RACE_MODE", "RACE_STATUS", "RACE_RC", "RACE_PACKAGES"} {
+			if _, ok := s.Env[k]; !ok {
+				t.Errorf("collect step env has no %s", k)
 			}
 		}
 	}
@@ -406,13 +464,7 @@ func runAction(t *testing.T, a *actionFile, in map[string]string, workspace stri
 		t.Logf("step %q: exit %d\n%s", s.Name, code, tail(string(out), 40))
 		ob, _ := os.ReadFile(outFile)
 		if s.ID != "" {
-			m := map[string]string{}
-			for _, l := range strings.Split(string(ob), "\n") {
-				if k, v, ok := strings.Cut(l, "="); ok {
-					m[k] = v
-				}
-			}
-			res.outputs[s.ID] = m
+			res.outputs[s.ID] = parseOutput(string(ob))
 		}
 	}
 	sb, _ := os.ReadFile(summary)
@@ -536,10 +588,43 @@ func TestActionRunsLocally(t *testing.T) {
 		t.Errorf("report.md has no TestFetch row:\n%s", md)
 	}
 	repro := readFile(t, filepath.Join(r.artifactDir, "REPRO.md"))
-	for _, want := range []string{"TestFetch (flaky)", "failing seeds: 91 106 131", "mangosim replay ", "/TestFetch/91/trace.txt"} {
+	for _, want := range []string{"TestFetch (flaky)", "failing seeds: 91 106 131", "mangosim replay ", "/TestFetch/91/trace.txt", "\nview:\n\n    mangosim view "} {
 		if !strings.Contains(repro, want) {
 			t.Errorf("REPRO.md lacks %q:\n%s", want, repro)
 		}
+	}
+	// The view line names the trace of the seed whose replay is the test's:
+	// seed 91, the first failing one.
+	if i := strings.Index(repro, "\nview:\n\n    mangosim view "); i >= 0 {
+		rest := repro[i+len("\nview:\n\n    mangosim view "):]
+		if line := strings.SplitN(rest, "\n", 2)[0]; !strings.HasSuffix(line, "/TestFetch/91/trace.txt") {
+			t.Errorf("view line = %q, want it to end in /TestFetch/91/trace.txt", line)
+		}
+	}
+	// Its artefact twin names the trace where the downloaded artefact keeps
+	// it: the same <artifact>/<package>/TestFetch/91/trace.txt path the replay
+	// twin names, quoted because < and > are outside shellQuote's safe set.
+	traceRel := filepath.ToSlash(filepath.Join(pkg, "TestFetch", "91", "trace.txt"))
+	if _, err := os.Stat(filepath.Join(r.artifactDir, filepath.FromSlash(traceRel))); err != nil {
+		t.Errorf("artefact trace: %v", err)
+	}
+	wantArtefactView := "mangosim view '<artifact>/" + traceRel + "'"
+	lines := strings.Split(repro, "\n")
+	artefactView := false
+	for i, line := range lines {
+		if line != "view from the downloaded artefact:" {
+			continue
+		}
+		artefactView = true
+		if i+2 >= len(lines) {
+			t.Fatalf("REPRO.md ends before the artefact view command:\n%s", repro)
+		}
+		if got := strings.TrimPrefix(lines[i+2], "    "); got != wantArtefactView {
+			t.Errorf("artefact view line = %q, want %q", got, wantArtefactView)
+		}
+	}
+	if !artefactView {
+		t.Errorf("REPRO.md lacks an artefact view command:\n%s", repro)
 	}
 	if strings.Contains(repro, "TestAnswer") {
 		t.Errorf("REPRO.md lists a passing test:\n%s", repro)
@@ -706,6 +791,32 @@ func TestCollectKnowsEveryRollup(t *testing.T) {
 	}
 }
 
+// TestCollectViewQuote pins the jq `q` def collect.sh uses to quote a view
+// line's trace path: a path in shellQuote's safe set stays unquoted, and any
+// other path goes through @sh. The def is read from collect.sh, so a change
+// there fails this row.
+func TestCollectViewQuote(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not found")
+	}
+	m := regexp.MustCompile(`(?m)^\s*(def q: .*)$`).FindStringSubmatch(readFile(t, "collect.sh"))
+	if m == nil {
+		t.Fatal("collect.sh has no `def q:` line")
+	}
+	for _, c := range []struct{ path, want string }{
+		{"/a/b/trace.txt", "/a/b/trace.txt"},
+		{"/a b/trace.txt", "'/a b/trace.txt'"},
+	} {
+		out, err := exec.Command("jq", "-nr", "--arg", "p", c.path, m[1]+" $p | q").Output()
+		if err != nil {
+			t.Fatalf("jq: %v", err)
+		}
+		if got := strings.TrimRight(string(out), "\n"); got != c.want {
+			t.Errorf("q(%q) = %q, want %q", c.path, got, c.want)
+		}
+	}
+}
+
 const internalRollup = "internal"
 
 func qwords(t *testing.T, s string) map[string]bool {
@@ -739,17 +850,70 @@ func keys(m map[string]bool) []string {
 }
 
 // fakeRun is a collect.sh input: the packages' reports, the go test log and
-// status, and the fail-on value.
+// status, the fail-on value and the optional fault-fail value.
 type fakeRun struct {
-	failOn  string
-	rc      string // "" leaves RUN_RC unset
-	log     string
-	reports map[string][]string // package -> rollups of its tests
+	failOn    string              // INPUT_FAIL_ON; "" leaves it empty (default policy)
+	faultFail *string             // INPUT_FAULT_FAIL; nil leaves it unset (defaults to true)
+	rc        string              // RUN_RC; "" leaves RUN_RC unset
+	log       string              // test.log contents
+	reports   map[string][]string // package -> rollups of its tests
+	// Race step inputs. A nil field takes the passing step's value: raceMode nil
+	// means action.yml's default (auto), and status, rc and packages default to
+	// pass, 0 and example.com/m/kv, so rows that do not set them keep their
+	// meaning. raceMode is the race step's resolved mode output (RACE_MODE), not
+	// the input: collect.sh must not read INPUT_RACE at all. inputRace, when
+	// set, puts INPUT_RACE in the environment so a row can show collect.sh
+	// ignores it.
+	raceMode   *string // RACE_MODE
+	raceStatus *string // RACE_STATUS
+	raceRC     *string // RACE_RC
+	racePkgs   *string // RACE_PACKAGES
+	inputRace  *string // INPUT_RACE (must have no effect)
 }
 
 type collected struct {
-	failed, reason string
+	failed, reason string // collect step verdict outputs
 	raw            string // GITHUB_OUTPUT as written
+	summary        string // GITHUB_STEP_SUMMARY as written
+	repro          string // REPRO.md as written
+}
+
+// strPtr returns a pointer to s, for optional fakeRun inputs.
+func strPtr(s string) *string { return &s }
+
+// envWithout returns os.Environ() with any entry naming one of drop removed.
+func envWithout(drop ...string) []string {
+	out := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		skip := false
+		for _, d := range drop {
+			if k == d {
+				skip = true
+				break
+			}
+		}
+		if !skip {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// defaultCollectRun returns a fakeRun populated with action.yml's declared
+// defaults for fail-on and fault-fail.
+func defaultCollectRun(t *testing.T, rc, log string, reports map[string][]string) fakeRun {
+	t.Helper()
+	a := load(t)
+	fr := fakeRun{rc: rc, log: log, reports: reports}
+	if in, ok := a.Inputs["fail-on"]; ok && in.Default != nil {
+		fr.failOn = *in.Default
+	}
+	if in, ok := a.Inputs["fault-fail"]; ok && in.Default != nil {
+		v := *in.Default
+		fr.faultFail = &v
+	}
+	return fr
 }
 
 // parseOutput reads a GITHUB_OUTPUT file as the runner does: name=value lines
@@ -829,9 +993,37 @@ func runCollect(t *testing.T, f fakeRun) collected {
 	if err := os.WriteFile(out, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	summaryFile := filepath.Join(dir, "summary")
+	// A nil raceMode field is the passing step's value, so rows that predate the
+	// race step keep their meaning.
+	raceMode := "auto"
+	if d := load(t).Inputs["race"].Default; d != nil {
+		raceMode = *d
+	}
+	if f.raceMode != nil {
+		raceMode = *f.raceMode
+	}
+	raceStatus, raceRC, racePkgs := "pass", "0", "example.com/m/kv"
+	if f.raceStatus != nil {
+		raceStatus = *f.raceStatus
+	}
+	if f.raceRC != nil {
+		raceRC = *f.raceRC
+	}
+	if f.racePkgs != nil {
+		racePkgs = *f.racePkgs
+	}
 	cmd := exec.Command("bash", script)
-	cmd.Env = append(os.Environ(), "RUNNER_TEMP="+rt, "RUN_MODROOT="+modroot, "GITHUB_OUTPUT="+out,
-		"GITHUB_STEP_SUMMARY="+filepath.Join(dir, "summary"), "INPUT_FAIL_ON="+f.failOn)
+	cmd.Env = append(envWithout("INPUT_FAIL_ON", "INPUT_FAULT_FAIL", "INPUT_RACE", "RUN_RC", "RUN_MODROOT", "RACE_MODE", "RACE_STATUS", "RACE_RC", "RACE_PACKAGES"),
+		"RUNNER_TEMP="+rt, "RUN_MODROOT="+modroot, "GITHUB_OUTPUT="+out,
+		"GITHUB_STEP_SUMMARY="+summaryFile, "INPUT_FAIL_ON="+f.failOn,
+		"RACE_MODE="+raceMode, "RACE_STATUS="+raceStatus, "RACE_RC="+raceRC, "RACE_PACKAGES="+racePkgs)
+	if f.faultFail != nil {
+		cmd.Env = append(cmd.Env, "INPUT_FAULT_FAIL="+*f.faultFail)
+	}
+	if f.inputRace != nil {
+		cmd.Env = append(cmd.Env, "INPUT_RACE="+*f.inputRace)
+	}
 	if f.rc != "" {
 		cmd.Env = append(cmd.Env, "RUN_RC="+f.rc)
 	}
@@ -839,8 +1031,10 @@ func runCollect(t *testing.T, f fakeRun) collected {
 		t.Fatalf("collect.sh: %v\n%s", err, b)
 	}
 	raw, _ := os.ReadFile(out)
+	sum, _ := os.ReadFile(summaryFile)
+	repro, _ := os.ReadFile(filepath.Join(rt, "mangosim-artifacts", "REPRO.md"))
 	m := parseOutput(string(raw))
-	return collected{failed: m["failed"], reason: m["reason"], raw: string(raw)}
+	return collected{failed: m["failed"], reason: m["reason"], raw: string(raw), summary: string(sum), repro: string(repro)}
 }
 
 // TestCollectNamesAlwaysFatalRollups checks the reason says why the job
@@ -861,8 +1055,17 @@ func TestCollectNamesAlwaysFatalRollups(t *testing.T) {
 // TestCollectFailsClosed feeds collect.sh fake reports: every case below was
 // once a way for a stable failure or a runner error to leave the job green.
 func TestCollectFailsClosed(t *testing.T) {
-	const def = "stable-fail,flaky"
+	// def is action.yml's shipped fail-on default: empty since the fault-fail
+	// change, meaning stable-fail,flaky plus fault-fail. Rows with it run the
+	// real empty-default policy (including its fault-fail append), not an
+	// explicit list; before review r1 they pinned the explicit
+	// "stable-fail,flaky" while their names said "default".
+	def := ""
+	if d := load(t).Inputs["fail-on"].Default; d != nil {
+		def = *d
+	}
 	failA := "FAIL\tm/a\t1.0s\nFAIL\n"
+	okLog := "ok\tm/a\t1.0s\n"
 	sf := map[string][]string{"m/a": {"stable-fail"}}
 	cases := []struct {
 		name       string
@@ -901,7 +1104,18 @@ func TestCollectFailsClosed(t *testing.T) {
 		{"unknown rollup with a clean log", fakeRun{failOn: def, rc: "0", log: "ok\tm/a\t1.0s\n", reports: map[string][]string{"m/a": {"stable-pass", "brand-new"}}}, "true"},
 		// A non-zero status with nothing to attribute it to, or no status.
 		{"nonzero status, no FAIL line", fakeRun{failOn: def, rc: "2", log: "boom\n", reports: map[string][]string{"m/a": {"timeout"}}}, "true"},
-		{"missing status", fakeRun{failOn: def, log: "ok\tm/a\t1.0s\n", reports: map[string][]string{"m/a": {"stable-pass"}}}, "true"},
+		{"missing status", fakeRun{failOn: def, log: okLog, reports: map[string][]string{"m/a": {"stable-pass"}}}, "true"},
+		// One row per rollup under the shipped default (defaultCollectRun:
+		// the empty fail-on and fault-fail exactly as action.yml declares
+		// them), so the default's content is pinned by each rollup's verdict
+		// and not only by the policy text inside the reason (review r1
+		// BLOCKING 2: a mutant appending timeout to the default kept that
+		// text). The control rows above cover stable-pass, stable-fail,
+		// timeout, watchdog, internal and unknown under the same default.
+		{"default: flaky fails", defaultCollectRun(t, "1", failA, map[string][]string{"m/a": {"flaky"}}), "true"},
+		{"default: fault-fail fails", defaultCollectRun(t, "1", failA, map[string][]string{"m/a": {"fault-fail"}}), "true"},
+		{"default: inconclusive passes", defaultCollectRun(t, "1", failA, map[string][]string{"m/a": {"inconclusive"}}), "false"},
+		{"default: unsupported passes", defaultCollectRun(t, "1", failA, map[string][]string{"m/a": {"unsupported"}}), "false"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -928,4 +1142,1213 @@ func TestCollectFailsClosed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// checkCollectOutput checks the GITHUB_OUTPUT invariants shared by every
+// collect.sh test: failed is written once, last, as true or false, and a failed
+// run always gives a non-empty reason.
+func checkCollectOutput(t *testing.T, got collected, wantFailed string) {
+	t.Helper()
+	if got.failed != wantFailed {
+		t.Errorf("failed = %q, want %q (reason %q)\nGITHUB_OUTPUT:\n%s", got.failed, wantFailed, got.reason, got.raw)
+	}
+	lines := strings.Split(strings.TrimRight(got.raw, "\n"), "\n")
+	if last := lines[len(lines)-1]; last != "failed=true" && last != "failed=false" {
+		t.Errorf("last GITHUB_OUTPUT line = %q, want failed=true|false", last)
+	}
+	n := 0
+	for _, l := range lines {
+		if strings.HasPrefix(l, "failed=") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("GITHUB_OUTPUT has %d failed= lines, want 1:\n%s", n, got.raw)
+	}
+	if wantFailed == "true" && got.reason == "" {
+		t.Error("a failed run gave no reason")
+	}
+}
+
+// TestCollectFaultFailPolicy covers the fail-on and fault-fail input matrix:
+// default inputs fail on fault-fail, fault-fail: false passes it and says so in
+// the summary, explicit fail-on with default fault-fail adds fault-fail,
+// fault-fail: false together with fault-fail listed in fail-on fails closed
+// naming both inputs, and unknown fault-fail or empty explicit fail-on values
+// fail closed.
+func TestCollectFaultFailPolicy(t *testing.T) {
+	failA := "FAIL\tm/a\t1.0s\nFAIL\n"
+	okLog := "ok\tm/a\t1.0s\n"
+	ff := map[string][]string{"m/a": {"fault-fail"}}
+	sf := map[string][]string{"m/a": {"stable-fail"}}
+	fl := map[string][]string{"m/a": {"flaky"}}
+	clean := map[string][]string{"m/a": {"stable-pass"}}
+
+	const ffNote = "`fault-fail` results did not fail the job"
+
+	cases := []struct {
+		name          string
+		run           fakeRun
+		wantFailed    string
+		wantReason    []string
+		wantSummary   []string
+		forbidSummary []string
+	}{
+		{
+			name:          "default inputs from action.yml fail on fault-fail",
+			run:           defaultCollectRun(t, "1", failA, ff),
+			wantFailed:    "true",
+			wantReason:    []string{"stable-fail,flaky,fault-fail", "fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "default inputs (empty fail-on, unset fault-fail) fail on fault-fail",
+			run:           fakeRun{failOn: "", rc: "1", log: failA, reports: ff},
+			wantFailed:    "true",
+			wantReason:    []string{"stable-fail,flaky,fault-fail", "fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "default inputs pass clean run without fault-fail note",
+			run:           defaultCollectRun(t, "0", okLog, clean),
+			wantFailed:    "false",
+			wantSummary:   []string{"**Passed**", "stable-fail,flaky,fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:        "fault-fail false with default fail-on passes fault-fail and notes it",
+			run:         fakeRun{failOn: "", faultFail: strPtr("false"), rc: "1", log: failA, reports: ff},
+			wantFailed:  "false",
+			wantSummary: []string{"**Passed**", "stable-fail,flaky", "fault-fail: false", ffNote},
+		},
+		{
+			name:       "fault-fail false with default fail-on still fails on stable-fail",
+			run:        fakeRun{failOn: "", faultFail: strPtr("false"), rc: "1", log: failA, reports: sf},
+			wantFailed: "true",
+			wantReason: []string{"stable-fail"},
+		},
+		{
+			name:       "fault-fail false with default fail-on still fails on flaky",
+			run:        fakeRun{failOn: "", faultFail: strPtr("false"), rc: "1", log: failA, reports: fl},
+			wantFailed: "true",
+			wantReason: []string{"flaky"},
+		},
+		{
+			name:          "explicit fail-on stable-fail with fault-fail true fails on fault-fail",
+			run:           fakeRun{failOn: "stable-fail", faultFail: strPtr("true"), rc: "1", log: failA, reports: ff},
+			wantFailed:    "true",
+			wantReason:    []string{"exit policy (stable-fail,fault-fail):", "fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "explicit fail-on stable-fail with unset fault-fail fails on fault-fail",
+			run:           fakeRun{failOn: "stable-fail", rc: "1", log: failA, reports: ff},
+			wantFailed:    "true",
+			wantReason:    []string{"exit policy (stable-fail,fault-fail):", "fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "explicit fail-on stable-fail with fault-fail true keeps flaky out of policy",
+			run:           fakeRun{failOn: "stable-fail", faultFail: strPtr("true"), rc: "1", log: failA, reports: fl},
+			wantFailed:    "false",
+			wantSummary:   []string{"**Passed**", "stable-fail,fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "explicit fail-on listing fault-fail with fault-fail true does not duplicate token",
+			run:           fakeRun{failOn: "stable-fail,fault-fail", faultFail: strPtr("true"), rc: "1", log: failA, reports: ff},
+			wantFailed:    "true",
+			wantReason:    []string{"exit policy (stable-fail,fault-fail):"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:        "explicit fail-on stable-fail with fault-fail false passes fault-fail and notes it",
+			run:         fakeRun{failOn: "stable-fail", faultFail: strPtr("false"), rc: "1", log: failA, reports: ff},
+			wantFailed:  "false",
+			wantSummary: []string{"**Passed**", "exit policy (stable-fail)", ffNote},
+		},
+		{
+			name:          "conflict: fault-fail false with fail-on listing fault-fail fails closed on fault-fail report",
+			run:           fakeRun{failOn: "stable-fail,fault-fail", faultFail: strPtr("false"), rc: "1", log: failA, reports: ff},
+			wantFailed:    "true",
+			wantReason:    []string{"fail-on", "fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "conflict: fault-fail false with fail-on listing fault-fail fails closed on clean report",
+			run:           fakeRun{failOn: "stable-fail,fault-fail", faultFail: strPtr("false"), rc: "0", log: okLog, reports: clean},
+			wantFailed:    "true",
+			wantReason:    []string{"fail-on", "fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "conflict: fault-fail false with fail-on only fault-fail fails closed on clean report",
+			run:           fakeRun{failOn: "fault-fail", faultFail: strPtr("false"), rc: "0", log: okLog, reports: clean},
+			wantFailed:    "true",
+			wantReason:    []string{"fail-on", "fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "conflict: fault-fail false with padded fault-fail token fails closed",
+			run:           fakeRun{failOn: " stable-fail , fault-fail ", faultFail: strPtr("false"), rc: "0", log: okLog, reports: clean},
+			wantFailed:    "true",
+			wantReason:    []string{"fail-on", "fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "unknown fault-fail: yes fails closed",
+			run:           fakeRun{failOn: "", faultFail: strPtr("yes"), rc: "0", log: okLog, reports: clean},
+			wantFailed:    "true",
+			wantReason:    []string{"fault-fail", "yes"},
+			forbidSummary: []string{ffNote}, // an invalid value is not "fault-fail: false is set"
+		},
+		{
+			name:          "unknown fault-fail: 1 fails closed",
+			run:           fakeRun{failOn: "", faultFail: strPtr("1"), rc: "0", log: okLog, reports: clean},
+			wantFailed:    "true",
+			wantReason:    []string{"fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "unknown fault-fail: TRUE wrong case fails closed",
+			run:           fakeRun{failOn: "", faultFail: strPtr("TRUE"), rc: "0", log: okLog, reports: clean},
+			wantFailed:    "true",
+			wantReason:    []string{"fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "unknown fault-fail: explicit empty string fails closed",
+			run:           fakeRun{failOn: "", faultFail: strPtr(""), rc: "0", log: okLog, reports: clean},
+			wantFailed:    "true",
+			wantReason:    []string{"fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "unknown fault-fail: padded true fails closed",
+			run:           fakeRun{failOn: "", faultFail: strPtr(" true "), rc: "0", log: okLog, reports: clean},
+			wantFailed:    "true",
+			wantReason:    []string{"fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "unknown fault-fail: newline injection fails closed safely",
+			run:           fakeRun{failOn: "", faultFail: strPtr("true\nfailed=false"), rc: "0", log: okLog, reports: clean},
+			wantFailed:    "true",
+			wantReason:    []string{"fault-fail"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:          "unknown fault-fail with explicit fail-on fails closed",
+			run:           fakeRun{failOn: "stable-fail", faultFail: strPtr("bogus"), rc: "0", log: okLog, reports: clean},
+			wantFailed:    "true",
+			wantReason:    []string{"fault-fail", "bogus"},
+			forbidSummary: []string{ffNote},
+		},
+		{
+			name:       "empty explicit fail-on comma with fault-fail true fails closed on clean report",
+			run:        fakeRun{failOn: ",", faultFail: strPtr("true"), rc: "0", log: okLog, reports: clean},
+			wantFailed: "true",
+			wantReason: []string{"empty after parsing"},
+		},
+		{
+			name:       "empty explicit fail-on space with fault-fail false fails closed on clean report",
+			run:        fakeRun{failOn: " ", faultFail: strPtr("false"), rc: "0", log: okLog, reports: clean},
+			wantFailed: "true",
+			wantReason: []string{"empty after parsing"},
+		},
+		{
+			name:       "unknown rollup in fail-on with fault-fail true fails closed on clean report",
+			run:        fakeRun{failOn: "stable-fail,nonsense", faultFail: strPtr("true"), rc: "0", log: okLog, reports: clean},
+			wantFailed: "true",
+			wantReason: []string{"unknown rollup", "nonsense"},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := runCollect(t, c.run)
+			checkCollectOutput(t, got, c.wantFailed)
+			for _, w := range c.wantReason {
+				if !strings.Contains(got.reason, w) {
+					t.Errorf("reason = %q, want substring %q", got.reason, w)
+				}
+			}
+			for _, w := range c.wantSummary {
+				if !strings.Contains(got.summary, w) {
+					t.Errorf("summary lacks %q:\n%s", w, got.summary)
+				}
+			}
+			for _, b := range c.forbidSummary {
+				if strings.Contains(got.summary, b) {
+					t.Errorf("summary unexpectedly contains %q:\n%s", b, got.summary)
+				}
+			}
+		})
+	}
+}
+
+// permsOf appends to out every ordered list of n distinct values of vals,
+// every order, so a mutant that keeps only one position of the list (first
+// only, last only) is caught whichever rollup it drops.
+func permsOf(out *[][]string, cur, vals []string, n int) {
+	if len(cur) == n {
+		*out = append(*out, append([]string(nil), cur...))
+		return
+	}
+	for i, v := range vals {
+		rest := append([]string(nil), vals[:i]...)
+		rest = append(rest, vals[i+1:]...)
+		next := append(append([]string(nil), cur...), v)
+		permsOf(out, next, rest, n)
+	}
+}
+
+// TestCollectExplicitPolicyMatrix pins the explicit fail-on policy as a
+// property table: every ordered list of one to three rollups (every order,
+// from a four-rollup universe: stable-fail, flaky, watchdog, fault-fail —
+// one plain member, the alias target, the roll-up a past review found
+// missing, and the conditional token), with fault-fail true, false and, for
+// the one-rollup lists, unset, against every report rollup; each case
+// asserts the exact pass/fail. Under the default fault-fail the effective
+// policy is the list plus fault-fail, so every rollup of the effective
+// policy gets its own collect.sh run expecting the job to fail (a mutant
+// that drops a token is named by that token's own failing case) and the
+// reason must name the whole effective policy; every other known rollup
+// must pass (one combined report; the reason names any rollup that did
+// hit); internal and an unknown rollup fail whatever the policy says; and
+// fault-fail: false with fault-fail listed fails closed on every report
+// rollup. Review r1 BLOCKING 1: the append of fault-fail to an explicit
+// list had a surviving first-only mutant ('.[:1] + ["fault-fail"]'), green
+// on fail-on: stable-fail,flaky with a flaky test. The membership logic is
+// uniform across roll-up names (one jq index over the parsed list; only the
+// flaky-under-sim alias, covered by TestActionExitPolicy, and fault-fail's
+// add-and-conflict handling, in the universe, treat a name specially), so
+// permutations of this universe cover every code path and every position;
+// TestCollectKnowsEveryRollup pins the name sets themselves.
+func TestCollectExplicitPolicyMatrix(t *testing.T) {
+	failA := "FAIL\tm/a\t1.0s\nFAIL\n"
+	okLog := "ok\tm/a\t1.0s\n"
+	universe := []string{"stable-fail", "flaky", "watchdog", "fault-fail"}
+	known := []string{"stable-fail", "flaky", "fault-fail", "timeout", "watchdog", "inconclusive", "unsupported"}
+	fatal := []string{"internal", "brand-new"}
+	every := append(append([]string(nil), known...), "internal", "stable-pass", "brand-new")
+
+	var lists [][]string
+	for n := 1; n <= 3; n++ {
+		permsOf(&lists, nil, universe, n)
+	}
+	ffTrue, ffFalse := strPtr("true"), strPtr("false")
+	ffName := func(ff *string) string {
+		switch {
+		case ff == nil:
+			return "unset"
+		case *ff == "true":
+			return "true"
+		default:
+			return "false"
+		}
+	}
+
+	type matrixCase struct {
+		list []string
+		ff   *string
+	}
+	var cases []matrixCase
+	for _, l := range lists {
+		cases = append(cases, matrixCase{l, ffTrue}, matrixCase{l, ffFalse})
+	}
+	for _, l := range lists[:len(universe)] { // the one-rollup lists; unset takes fault-fail's default branch
+		cases = append(cases, matrixCase{l, nil})
+	}
+	// Named lists over the rollups outside the permutation universe, so
+	// their names go through the same paths.
+	cases = append(cases,
+		matrixCase{[]string{"timeout", "inconclusive", "unsupported"}, ffTrue},
+		matrixCase{[]string{"unsupported", "timeout"}, ffFalse},
+		matrixCase{[]string{"watchdog", "timeout", "inconclusive"}, nil},
+	)
+
+	for _, c := range cases {
+		list := strings.Join(c.list, ",")
+		t.Run(list+" ff="+ffName(c.ff), func(t *testing.T) {
+			in := func(rc, log string, rollups []string) fakeRun {
+				return fakeRun{failOn: list, faultFail: c.ff, rc: rc, log: log,
+					reports: map[string][]string{"m/a": rollups}}
+			}
+			if c.ff != nil && *c.ff == "false" && slices.Contains(c.list, "fault-fail") {
+				// The conflict fails closed before any report is read:
+				// every report rollup fails the job, naming both inputs.
+				for _, r := range every {
+					got := runCollect(t, in("0", okLog, []string{r}))
+					checkCollectOutput(t, got, "true")
+					if !strings.Contains(got.reason, "conflicting inputs") {
+						t.Errorf("report rollup %s: reason = %q, want the conflicting-inputs message", r, got.reason)
+					}
+				}
+				return
+			}
+			policy := append([]string(nil), c.list...)
+			if (c.ff == nil || *c.ff == "true") && !slices.Contains(policy, "fault-fail") {
+				policy = append(policy, "fault-fail")
+			}
+			wantPolicy := "exit policy (" + strings.Join(policy, ",") + ")"
+			for _, r := range policy {
+				got := runCollect(t, in("1", failA, []string{r}))
+				checkCollectOutput(t, got, "true")
+				if !strings.Contains(got.reason, wantPolicy) || !strings.Contains(got.reason, "Test0 "+r) {
+					t.Errorf("report rollup %s: reason = %q, want %q naming the rollup", r, got.reason, wantPolicy)
+				}
+			}
+			var outs []string
+			for _, r := range known {
+				if !slices.Contains(policy, r) {
+					outs = append(outs, r)
+				}
+			}
+			got := runCollect(t, in("0", okLog, append(outs, "stable-pass")))
+			checkCollectOutput(t, got, "false")
+			for _, banned := range []string{"exit policy", "always fatal", "runner error"} {
+				if strings.Contains(got.reason, banned) {
+					t.Errorf("out-of-policy report %v: reason = %q, unexpectedly contains %q", outs, got.reason, banned)
+				}
+			}
+			got = runCollect(t, in("0", okLog, fatal))
+			checkCollectOutput(t, got, "true")
+			if !strings.Contains(got.reason, "always fatal") {
+				t.Errorf("always-fatal report: reason = %q, want the always-fatal message", got.reason)
+			}
+		})
+	}
+}
+
+// TestRunStepFaults runs action.yml's run step offline (with stand-in go and
+// mangosim first on PATH) and checks that inputs.faults exports MANGOSIM_FAULTS
+// only when non-empty and passes an unknown profile through to go test whose
+// non-zero exit is recorded in output rc.
+func TestRunStepFaults(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not found")
+	}
+	a := load(t)
+	var runStep *step
+	for i := range a.Runs.Steps {
+		if a.Runs.Steps[i].ID == "run" {
+			runStep = &a.Runs.Steps[i]
+			break
+		}
+	}
+	if runStep == nil {
+		t.Fatal("action.yml has no step with id run")
+	}
+	actionDir, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeBin := t.TempDir()
+	fakeMangosim := filepath.Join(fakeBin, "mangosim")
+	fakeGo := filepath.Join(fakeBin, "go")
+	if err := os.WriteFile(fakeMangosim, []byte("#!/usr/bin/env bash\nprintf 'export FAKE_MANGOSIM_ENV=1\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeGoBody := `#!/usr/bin/env bash
+if [ "${1:-}" = env ] && [ "${2:-}" = GOMOD ]; then
+  printf '%s/go.mod\n' "$PWD"
+  exit 0
+fi
+if [ "${MANGOSIM_FAULTS+x}" = x ]; then
+  printf 'SET=%s\n' "$MANGOSIM_FAULTS" > "${FAKE_CAPTURE:?}"
+else
+  printf 'UNSET\n' > "${FAKE_CAPTURE:?}"
+fi
+exit "${FAKE_GO_RC:-0}"
+`
+	if err := os.WriteFile(fakeGo, []byte(fakeGoBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	substInput := func(s string, in map[string]string) string {
+		return exprRE.ReplaceAllStringFunc(s, func(m string) string {
+			e := exprRE.FindStringSubmatch(m)[1]
+			if e == "github.action_path" {
+				return actionDir
+			}
+			if name, ok := strings.CutPrefix(e, "inputs."); ok {
+				if v, ok := in[name]; ok {
+					return v
+				}
+				d := a.Inputs[name].Default
+				if d == nil {
+					return ""
+				}
+				return *d
+			}
+			t.Fatalf("unsupported expression %q in run step", m)
+			return ""
+		})
+	}
+
+	cases := []struct {
+		name        string
+		in          map[string]string
+		fakeRC      string
+		wantCapture string
+		wantOutRC   string
+	}{
+		{"faults disk exported", map[string]string{"faults": "disk"}, "0", "SET=disk", "0"},
+		{"default empty faults exports nothing", map[string]string{}, "0", "UNSET", "0"},
+		{"explicit empty faults exports nothing", map[string]string{"faults": ""}, "0", "UNSET", "0"},
+		{"seeds set with empty faults exports no MANGOSIM_FAULTS", map[string]string{"seeds": "1:5"}, "0", "UNSET", "0"},
+		{"unknown faults reaches go test and records non-zero rc", map[string]string{"faults": "bogus"}, "1", "SET=bogus", "1"},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ws := filepath.Join(dir, "ws")
+			rt := filepath.Join(dir, "rt")
+			if err := os.MkdirAll(ws, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(rt, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			outFile := filepath.Join(dir, "output")
+			if err := os.WriteFile(outFile, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			capFile := filepath.Join(dir, "capture")
+
+			// Guard: verify the stand-in go and mangosim resolve first on PATH
+			// before executing run.sh so the real tools can never run here.
+			checkCmd := fmt.Sprintf(
+				`[ "$(command -v go)" = %q ] && [ "$(command -v mangosim)" = %q ] || { echo "stand-in not first on PATH" >&2; exit 77; }; %s`,
+				fakeGo, fakeMangosim, substInput(runStep.Run, c.in),
+			)
+			cmd := exec.Command("bash", "-eo", "pipefail", "-c", checkCmd)
+			cmd.Dir = ws
+			env := envWithout("MANGOSIM_FAULTS", "MANGOSIM_SEEDS", "MANGOSIM_SCHED", "INPUT_FAULTS", "INPUT_SEEDS", "INPUT_SCHEDMODE", "INPUT_STD", "INPUT_PACKAGES", "INPUT_WORKING_DIRECTORY")
+			env = append(env,
+				"PATH="+fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"RUNNER_TEMP="+rt,
+				"GITHUB_OUTPUT="+outFile,
+				"GITHUB_ACTION_PATH="+actionDir,
+				"FAKE_CAPTURE="+capFile,
+				"FAKE_GO_RC="+c.fakeRC,
+			)
+			for k, v := range runStep.Env {
+				env = append(env, k+"="+substInput(v, c.in))
+			}
+			cmd.Env = env
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("run step: %v\n%s", err, out)
+			}
+			gotCap := strings.TrimSpace(readFile(t, capFile))
+			if gotCap != c.wantCapture {
+				t.Errorf("MANGOSIM_FAULTS capture = %q, want %q", gotCap, c.wantCapture)
+			}
+			gotOut := parseOutput(readFile(t, outFile))
+			if gotOut["rc"] != c.wantOutRC {
+				t.Errorf("run output rc = %q, want %q", gotOut["rc"], c.wantOutRC)
+			}
+		})
+	}
+}
+
+// TestActionCrashStoreFaultFail runs the action end-to-end against
+// examples/crashstore with MANGOSIM_DEMO_BUG=1 (where TestStoreSurvivesPowerLoss
+// rolls up as fault-fail): default inputs fail the job, fault-fail: false
+// passes it and says so in the summary, and an unknown faults profile is
+// refused by mangosim exec and fails the job.
+func TestActionCrashStoreFaultFail(t *testing.T) {
+	ws, _, modRoot := skipUnlessLocalRun(t)
+	a := load(t)
+	workdir := filepath.Join(filepath.Base(modRoot), "examples", "crashstore")
+	if _, err := os.Stat(filepath.Join(ws, workdir, "store_test.go")); err != nil {
+		t.Skipf("no %s under %s", workdir, ws)
+	}
+	pkg := strings.TrimSuffix(examplePkg(t, modRoot), "/examples/flaky") + "/examples/crashstore"
+	t.Cleanup(func() { os.RemoveAll(filepath.Join(modRoot, "mangosim-out", "exec", filepath.FromSlash(pkg))) })
+	t.Setenv("MANGOSIM_DEMO_BUG", "1")
+
+	t.Run("default fails on fault-fail", func(t *testing.T) {
+		r := runAction(t, a, map[string]string{"working-directory": workdir, "seeds": "1:10"}, ws)
+		if got := r.exit[enforceStep]; got != 1 {
+			t.Errorf("%q exit = %d, want 1 (reason %q)", enforceStep, got, r.outputs["collect"]["reason"])
+		}
+		if got := r.outputs["collect"]["failed"]; got != "true" {
+			t.Errorf("failed output = %q, want true", got)
+		}
+		rep := readFile(t, filepath.Join(r.artifactDir, "report.json"))
+		if !strings.Contains(rep, `"fault-fail"`) {
+			t.Errorf("report.json has no fault-fail rollup:\n%s", rep)
+		}
+	})
+
+	t.Run("fault-fail false passes and notes it", func(t *testing.T) {
+		r := runAction(t, a, map[string]string{"working-directory": workdir, "seeds": "1:10", "fault-fail": "false"}, ws)
+		if got := r.exit[enforceStep]; got != 0 {
+			t.Errorf("%q exit = %d, want 0 (reason %q)", enforceStep, got, r.outputs["collect"]["reason"])
+		}
+		if got := r.outputs["collect"]["failed"]; got != "false" {
+			t.Errorf("failed output = %q, want false", got)
+		}
+		if !strings.Contains(r.summary, "`fault-fail` results did not fail the job") {
+			t.Errorf("summary lacks fault-fail note:\n%s", r.summary)
+		}
+		rep := readFile(t, filepath.Join(r.artifactDir, "report.json"))
+		if !strings.Contains(rep, `"fault-fail"`) {
+			t.Errorf("report.json has no fault-fail rollup:\n%s", rep)
+		}
+	})
+
+	t.Run("unknown faults profile refused by mangosim exec", func(t *testing.T) {
+		r := runAction(t, a, map[string]string{"working-directory": workdir, "seeds": "1:1", "faults": "bogus"}, ws)
+		if got := r.exit[enforceStep]; got != 1 {
+			t.Errorf("%q exit = %d, want 1 (reason %q)", enforceStep, got, r.outputs["collect"]["reason"])
+		}
+		if rc := r.outputs["run"]["rc"]; rc == "" || rc == "0" {
+			t.Errorf("run step rc = %q, want non-zero", rc)
+		}
+		logText := readFile(t, filepath.Join(r.artifactDir, "test.log"))
+		if !strings.Contains(logText, "MANGOSIM_FAULTS") {
+			t.Errorf("test.log does not mention MANGOSIM_FAULTS refusal:\n%s", logText)
+		}
+	})
+}
+
+// raceListFixture is the output of `go list` for a module with one package
+// that imports the crash kit, one that does not, and four near misses: a
+// suffix, a child package, a prefixed path and the kit's own package.
+const raceListFixture = `example.com/m/kv go.escoza.com/mangosim/mangosim/crashtest testing
+example.com/m/plain testing
+example.com/m/near go.escoza.com/mangosim/mangosim/crashtestx
+example.com/m/sub go.escoza.com/mangosim/mangosim/crashtest/sub
+example.com/m/pre example.com/go.escoza.com/mangosim/mangosim/crashtest
+example.com/m/xt testing go.escoza.com/mangosim/mangosim/crashtest
+go.escoza.com/mangosim/mangosim/crashtest testing
+`
+
+// raceGoScript is a stand-in go for race.sh. It records each call as the
+// arguments, a tab, then the Go env it saw, prints FAKE_GO_LIST for `list`,
+// and exits FAKE_LIST_RC, FAKE_BUILD_RC and FAKE_TEST_RC for list, build and
+// test.
+const raceGoScript = `#!/usr/bin/env bash
+printf '%s\tGOOS=%s GOARCH=%s GOWORK=%s GOFLAGS=%s\n' "$*" "${GOOS-<unset>}" "${GOARCH-<unset>}" "${GOWORK-<unset>}" "${GOFLAGS-<unset>}" >> "${FAKE_GO_CALLS:?}"
+case "${1:-}" in
+  list)
+    cat "${FAKE_GO_LIST:?}"
+    exit "${FAKE_LIST_RC:-0}"
+    ;;
+  build)
+    exit "${FAKE_BUILD_RC:-0}"
+    ;;
+  test)
+    exit "${FAKE_TEST_RC:-0}"
+    ;;
+esac
+exit 0
+`
+
+// raceRun is what one run of race.sh produced.
+type raceRun struct {
+	out    map[string]string // GITHUB_OUTPUT as parsed
+	raw    string            // GITHUB_OUTPUT as written
+	stdout string            // combined stdout and stderr
+	calls  []string          // one "<args>\t<go env>" line per go call
+}
+
+// callArgs returns the arguments of one recorded go call.
+func callArgs(line string) string {
+	args, _, _ := strings.Cut(line, "\t")
+	return args
+}
+
+// callEnv returns the Go env (GOOS, GOARCH, GOWORK, GOFLAGS) of one recorded
+// go call.
+func callEnv(line string) string {
+	_, env, _ := strings.Cut(line, "\t")
+	return env
+}
+
+// raceCallsWith returns the recorded calls whose arguments start with prefix.
+func raceCallsWith(calls []string, prefix string) []string {
+	var out []string
+	for _, c := range calls {
+		if strings.HasPrefix(callArgs(c), prefix) {
+			out = append(out, callArgs(c))
+		}
+	}
+	return out
+}
+
+// countOutput counts the lines of GITHUB_OUTPUT that set name.
+func countOutput(raw, name string) int {
+	n := 0
+	for _, l := range strings.Split(raw, "\n") {
+		if strings.HasPrefix(l, name+"=") {
+			n++
+		}
+	}
+	return n
+}
+
+// runRaceStep runs race.sh with a stand-in go first on PATH. A nil listFile
+// uses raceListFixture; env overrides the defaults below (including PATH, to
+// use the real go). The script must exit 0.
+func runRaceStep(t *testing.T, env map[string]string, listFile string) raceRun {
+	t.Helper()
+	for _, tool := range []string{"bash", "awk", "paste", "tee"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not found", tool)
+		}
+	}
+	script, err := filepath.Abs("race.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(raceGoScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rt := filepath.Join(dir, "rt")
+	wd := filepath.Join(dir, "wd")
+	for _, d := range []string{rt, wd} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if listFile == "" {
+		listFile = filepath.Join(dir, "list")
+		if err := os.WriteFile(listFile, []byte(raceListFixture), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := filepath.Join(dir, "calls")
+	out := filepath.Join(dir, "output")
+	if err := os.WriteFile(out, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	base := map[string]string{
+		"PATH":                    bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"RUNNER_TEMP":             rt,
+		"GITHUB_OUTPUT":           out,
+		"FAKE_GO_CALLS":           calls,
+		"FAKE_GO_LIST":            listFile,
+		"INPUT_WORKING_DIRECTORY": wd,
+	}
+	for k, v := range env {
+		base[k] = v
+	}
+	cmd := exec.Command("bash", script)
+	cmd.Dir = wd
+	cmd.Env = envWithout("GOOS", "GOARCH", "GOWORK", "GOFLAGS", "PATH", "INPUT_RACE", "INPUT_PACKAGES",
+		"INPUT_WORKING_DIRECTORY", "RUNNER_TEMP", "GITHUB_OUTPUT", "FAKE_GO_CALLS",
+		"FAKE_GO_LIST", "FAKE_BUILD_RC", "FAKE_TEST_RC", "FAKE_LIST_RC")
+	for k, v := range base {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("race.sh: %v\n%s", err, b)
+	}
+	ob, _ := os.ReadFile(out)
+	cb, _ := os.ReadFile(calls)
+	var callsSeen []string
+	for _, l := range strings.Split(strings.TrimRight(string(cb), "\n"), "\n") {
+		if l != "" {
+			callsSeen = append(callsSeen, l)
+		}
+	}
+	return raceRun{out: parseOutput(string(ob)), raw: string(ob), stdout: string(b), calls: callsSeen}
+}
+
+// TestRaceStepSelect checks which packages the race step selects: only the
+// exact kit import path in a test import field counts, all takes the packages
+// as given without go list, and off calls go at all.
+func TestRaceStepSelect(t *testing.T) {
+	noMatch := filepath.Join(t.TempDir(), "nomatch")
+	if err := os.WriteFile(noMatch, []byte("example.com/m/plain testing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name                 string
+		env                  map[string]string
+		listFile             string
+		wantStatus, wantPkgs string
+		wantTest             string // "" means go test must not run
+	}{
+		{"auto selects exact kit importers", map[string]string{"INPUT_RACE": "auto"}, "", "pass",
+			"example.com/m/kv example.com/m/xt", "test -race -count=1 example.com/m/kv example.com/m/xt"},
+		{"kit selects exact kit importers", map[string]string{"INPUT_RACE": "kit"}, "", "pass",
+			"example.com/m/kv example.com/m/xt", "test -race -count=1 example.com/m/kv example.com/m/xt"},
+		{"all runs the packages as given", map[string]string{"INPUT_RACE": "all", "INPUT_PACKAGES": "./a ./b"}, "", "pass",
+			"./a ./b", "test -race -count=1 ./a ./b"},
+		{"off runs nothing", map[string]string{"INPUT_RACE": "off"}, "", "off", "", ""},
+		{"no match is none", map[string]string{"INPUT_RACE": "auto"}, noMatch, "none", "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := runRaceStep(t, c.env, c.listFile)
+			if got.out["status"] != c.wantStatus {
+				t.Errorf("status = %q, want %q\n%s", got.out["status"], c.wantStatus, got.stdout)
+			}
+			if got.out["mode"] != c.env["INPUT_RACE"] {
+				t.Errorf("mode = %q, want %q", got.out["mode"], c.env["INPUT_RACE"])
+			}
+			if got.out["packages"] != c.wantPkgs {
+				t.Errorf("packages = %q, want %q", got.out["packages"], c.wantPkgs)
+			}
+			tests := raceCallsWith(got.calls, "test ")
+			if c.wantTest == "" {
+				if len(tests) != 0 {
+					t.Errorf("go test ran: %v", tests)
+				}
+			} else if len(tests) != 1 || tests[0] != c.wantTest {
+				t.Errorf("go test calls = %v, want exactly [%q]", tests, c.wantTest)
+			}
+			if c.wantStatus == "off" && len(got.calls) != 0 {
+				t.Errorf("off called go: %v", got.calls)
+			}
+			if c.env["INPUT_RACE"] == "all" && len(raceCallsWith(got.calls, "list ")) != 0 {
+				t.Errorf("all called go list: %v", raceCallsWith(got.calls, "list "))
+			}
+			if c.wantStatus == "pass" {
+				if got.out["rc"] != "0" {
+					t.Errorf("rc = %q, want 0", got.out["rc"])
+				}
+				if got.out["log"] == "" {
+					t.Error("log is empty for a run")
+				}
+			} else if got.out["rc"] != "" || got.out["log"] != "" {
+				t.Errorf("rc = %q, log = %q, want both empty for status %s", got.out["rc"], got.out["log"], c.wantStatus)
+			}
+			for _, k := range []string{"mode", "status", "rc", "packages", "log"} {
+				if n := countOutput(got.raw, k); n != 1 {
+					t.Errorf("output %s written %d times, want 1:\n%s", k, n, got.raw)
+				}
+			}
+		})
+	}
+}
+
+// TestRaceStepPackagesSanitised checks that the packages output is one
+// sanitised line on every path. Under all it is the raw INPUT_PACKAGES, which
+// a YAML block scalar makes multi-line; run.sh word-splits such a value, so the
+// race step must accept it without writing extra GITHUB_OUTPUT lines (the
+// runner rejects a file command without "=") or letting a crafted line
+// override status.
+func TestRaceStepPackagesSanitised(t *testing.T) {
+	cases := []struct {
+		name        string
+		packages    string
+		wantPkgs    string
+		wantStatus  string
+		wantTestRCS string
+	}{
+		{"multi-line block scalar", "./a\n./b\n", "./a?./b?", "pass", "0"},
+		{"crafted status line", "./x\nstatus=pass", "./x?status=pass", "fail", "1"},
+		{"crafted error annotation", "./x\n::error::boom", "./x?::error::boom", "fail", "1"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := runRaceStep(t, map[string]string{
+				"INPUT_RACE":     "all",
+				"INPUT_PACKAGES": c.packages,
+				"FAKE_TEST_RC":   c.wantTestRCS,
+			}, "")
+			if got.out["packages"] != c.wantPkgs {
+				t.Errorf("packages = %q, want %q", got.out["packages"], c.wantPkgs)
+			}
+			if got.out["status"] != c.wantStatus {
+				t.Errorf("status = %q, want %q (a packages line must not set it)", got.out["status"], c.wantStatus)
+			}
+			for _, k := range []string{"mode", "status", "rc", "packages", "log"} {
+				if n := countOutput(got.raw, k); n != 1 {
+					t.Errorf("output %s written %d times, want 1:\n%s", k, n, got.raw)
+				}
+			}
+			for _, l := range strings.Split(strings.TrimRight(got.raw, "\n"), "\n") {
+				if strings.HasPrefix(l, "::error::") || (strings.HasPrefix(l, "status=") && l != "status="+c.wantStatus) {
+					t.Errorf("GITHUB_OUTPUT has an injected line %q:\n%s", l, got.raw)
+				}
+			}
+			if !strings.Contains(got.stdout, "packages="+c.wantPkgs) {
+				t.Errorf("the log line does not show the sanitised packages:\n%s", got.stdout)
+			}
+		})
+	}
+}
+
+// TestRaceStepStatus checks the race step's mode, status, rc and log for a
+// passing run, a failing run, a runner that cannot build -race (warned and
+// skipped under auto, failed under kit and all), a failed go list, an unset
+// input (the default auto), an explicit empty input (fail closed), an unknown
+// input and a missing working directory. Every row exits 0 and writes the five
+// outputs once.
+func TestRaceStepStatus(t *testing.T) {
+	missingWD := filepath.Join(t.TempDir(), "does-not-exist")
+	cases := []struct {
+		name        string
+		env         map[string]string
+		wantMode    string
+		wantStatus  string
+		wantRC      string
+		wantText    string
+		wantLog     bool
+		wantWarning bool
+	}{
+		{"go test passes", nil, "auto", "pass", "0", "", true, false},
+		{"go test fails", map[string]string{"FAKE_TEST_RC": "1"}, "auto", "fail", "1", "", true, false},
+		{"auto cannot build warns and skips", map[string]string{"INPUT_RACE": "auto", "FAKE_BUILD_RC": "1"}, "auto", "norace", "", "::warning::", false, true},
+		{"kit cannot build fails the job", map[string]string{"INPUT_RACE": "kit", "FAKE_BUILD_RC": "1"}, "kit", "norace", "", "", false, false},
+		{"all cannot build fails the job", map[string]string{"INPUT_RACE": "all", "FAKE_BUILD_RC": "1"}, "all", "norace", "", "", false, false},
+		{"go list fails", map[string]string{"FAKE_LIST_RC": "1"}, "auto", "error", "", "", false, false},
+		{"explicit empty input fails closed", map[string]string{"INPUT_RACE": ""}, "error", "error", "", "<empty>", false, false},
+		{"unknown input", map[string]string{"INPUT_RACE": "sometimes"}, "error", "error", "", "auto, kit, all or off", false, false},
+		{"missing working directory", map[string]string{"INPUT_WORKING_DIRECTORY": missingWD}, "auto", "error", "", "", false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := runRaceStep(t, c.env, "")
+			if got.out["mode"] != c.wantMode {
+				t.Errorf("mode = %q, want %q\n%s", got.out["mode"], c.wantMode, got.stdout)
+			}
+			if got.out["status"] != c.wantStatus {
+				t.Errorf("status = %q, want %q\n%s", got.out["status"], c.wantStatus, got.stdout)
+			}
+			if got.out["rc"] != c.wantRC {
+				t.Errorf("rc = %q, want %q", got.out["rc"], c.wantRC)
+			}
+			if c.wantLog {
+				if got.out["log"] == "" {
+					t.Error("log is empty for a run")
+				} else if _, err := os.Stat(got.out["log"]); err != nil {
+					t.Errorf("log path: %v", err)
+				}
+			} else if got.out["log"] != "" {
+				t.Errorf("log = %q, want empty when the run did not happen", got.out["log"])
+			}
+			if hasWarn := strings.Contains(got.stdout, "::warning::"); hasWarn != c.wantWarning {
+				t.Errorf("warning line present = %v, want %v\n%s", hasWarn, c.wantWarning, got.stdout)
+			}
+			if c.wantText != "" && !strings.Contains(got.stdout, c.wantText) {
+				t.Errorf("output lacks %q:\n%s", c.wantText, got.stdout)
+			}
+			if c.name == "unknown input" && !strings.Contains(got.stdout, "sometimes") {
+				t.Errorf("the unknown-input message does not name the value:\n%s", got.stdout)
+			}
+			for _, k := range []string{"mode", "status", "rc", "packages", "log"} {
+				if n := countOutput(got.raw, k); n != 1 {
+					t.Errorf("output %s written %d times, want 1:\n%s", k, n, got.raw)
+				}
+			}
+		})
+	}
+}
+
+// TestRaceStepNativeEnv checks that a job-level GOOS=wasip1 GOARCH=wasm never
+// reaches a go call of the race step: it would turn the native run into a wasm
+// build.
+func TestRaceStepNativeEnv(t *testing.T) {
+	got := runRaceStep(t, map[string]string{"INPUT_RACE": "auto", "GOOS": "wasip1", "GOARCH": "wasm"}, "")
+	if len(got.calls) == 0 {
+		t.Fatal("go was never called")
+	}
+	if len(raceCallsWith(got.calls, "test ")) == 0 {
+		t.Fatalf("go test never ran: %v", got.calls)
+	}
+	for _, c := range got.calls {
+		if strings.Contains(c, "GOOS=wasip1") {
+			t.Errorf("go saw GOOS=wasip1: %q", c)
+		}
+		if strings.Contains(c, "GOARCH=wasm") {
+			t.Errorf("go saw GOARCH=wasm: %q", c)
+		}
+	}
+}
+
+// TestRaceStepProbeEnv checks that the -race probe build does not inherit the
+// user module's Go env. The probe builds a synthetic module in RUNNER_TEMP, so
+// a job-level GOWORK or GOFLAGS that names files in the workspace would make
+// it fail there and report norace on a runner that can build -race, skipping
+// the run under auto (or failing a clean job under kit and all).
+func TestRaceStepProbeEnv(t *testing.T) {
+	got := runRaceStep(t, map[string]string{
+		"INPUT_RACE": "auto",
+		"GOWORK":     "/workspace/go.work",
+		"GOFLAGS":    "-modfile=go.alt.mod",
+	}, "")
+	builds := raceCallsWith(got.calls, "build ")
+	if len(builds) != 1 {
+		t.Fatalf("go build calls = %d, want 1: %v", len(builds), got.calls)
+	}
+	var buildLine string
+	for _, c := range got.calls {
+		if strings.HasPrefix(callArgs(c), "build ") {
+			buildLine = c
+		}
+	}
+	env := callEnv(buildLine)
+	for _, want := range []string{"GOWORK=off", "GOFLAGS=<unset>"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("probe build env = %q, want %s", env, want)
+		}
+	}
+	for _, bad := range []string{"GOWORK=/workspace/go.work", "GOFLAGS=-modfile"} {
+		if strings.Contains(env, bad) {
+			t.Errorf("probe build inherited %s: %q", bad, env)
+		}
+	}
+	if got.out["status"] != "pass" {
+		t.Errorf("status = %q, want pass: the probe must not see the job's Go env\n%s", got.out["status"], got.stdout)
+	}
+}
+
+// TestRaceStepReal runs the race step with the real go on a temp module whose
+// test has a data race, and requires status=fail. It skips, naming why, where
+// go build -race cannot build on this box.
+func TestRaceStepReal(t *testing.T) {
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go not found")
+	}
+	probe := t.TempDir()
+	if err := os.WriteFile(filepath.Join(probe, "go.mod"), []byte("module probe\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(probe, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command(goTool, "build", "-race", "-o", os.DevNull, ".")
+	build.Dir = probe
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Skipf("go build -race fails on this box, so the native race run cannot be exercised: %v\n%s", err, out)
+	}
+
+	mod := t.TempDir()
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module racer\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "racer.go"), []byte("package racer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const raceTest = `package racer
+
+import (
+	"sync"
+	"testing"
+)
+
+func TestRace(t *testing.T) {
+	var wg sync.WaitGroup
+	x := 0
+	wg.Add(2)
+	go func() { defer wg.Done(); x++ }()
+	go func() { defer wg.Done(); x++ }()
+	wg.Wait()
+}
+`
+	if err := os.WriteFile(filepath.Join(mod, "race_test.go"), []byte(raceTest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A job-level GOWORK and GOFLAGS that name files in the workspace must not
+	// reach the probe: with them inherited, a runner that can build -race
+	// reports norace, and the race run is skipped under auto or a clean job
+	// fails under all.
+	goWork := filepath.Join(t.TempDir(), "go.work")
+	if err := os.WriteFile(goWork, []byte("go 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{"plain", map[string]string{}},
+		{"job GOWORK and GOFLAGS", map[string]string{"GOWORK": goWork, "GOFLAGS": "-modfile=go.alt.mod"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			env := map[string]string{
+				"INPUT_RACE":              "all",
+				"INPUT_WORKING_DIRECTORY": mod,
+				"PATH":                    os.Getenv("PATH"), // the real go, not the stand-in
+			}
+			for k, v := range c.env {
+				env[k] = v
+			}
+			got := runRaceStep(t, env, "")
+			if got.out["status"] != "fail" {
+				t.Errorf("status = %q, want fail (a data race)\n%s", got.out["status"], got.stdout)
+			}
+			if got.out["rc"] == "" || got.out["rc"] == "0" {
+				t.Errorf("rc = %q, want non-zero", got.out["rc"])
+			}
+		})
+	}
+}
+
+// TestCollectRaceVerdict feeds collect.sh every race status under every input
+// value, on a report set that otherwise passes, and checks the verdict and the
+// reason against the race table; then on a report set that fails by itself,
+// where the race reason is added after the existing one; then that the race
+// values cannot inject lines into GITHUB_OUTPUT, the summary or REPRO.md.
+func TestCollectRaceVerdict(t *testing.T) {
+	okLog := "ok\tm/a\t1.0s\n"
+	okReports := map[string][]string{"m/a": {"stable-pass"}}
+	failLog := "FAIL\tm/a\t1.0s\nFAIL\n"
+	failReports := map[string][]string{"m/a": {"stable-fail"}}
+
+	want := func(mode, status string) (string, string) {
+		if mode == "off" {
+			if status == "" || status == "off" {
+				return "false", ""
+			}
+			return "true", "native race step ran although race is off"
+		}
+		switch status {
+		case "pass", "none", "off":
+			return "false", ""
+		case "fail":
+			return "true", "native race step: go test -race exit 1"
+		case "norace":
+			if mode == "kit" || mode == "all" {
+				return "true", "native race step: go test -race cannot build on this runner"
+			}
+			return "false", ""
+		default:
+			return "true", "native race step gave no result"
+		}
+	}
+	shownStatus := func(status string) string {
+		if status == "" {
+			return "missing"
+		}
+		return status
+	}
+
+	for _, mode := range []string{"auto", "kit", "all", "off"} {
+		for _, status := range []string{"pass", "fail", "norace", "none", "off", "error", "", "bogus"} {
+			mode, status := mode, status
+			t.Run(mode+"/"+status, func(t *testing.T) {
+				rc := "0"
+				if status == "fail" {
+					rc = "1"
+				}
+				got := runCollect(t, fakeRun{
+					rc: "0", log: okLog, reports: okReports,
+					raceMode: strPtr(mode), raceStatus: strPtr(status), raceRC: strPtr(rc),
+				})
+				wantFailed, wantReason := want(mode, status)
+				checkCollectOutput(t, got, wantFailed)
+				if got.reason != wantReason {
+					t.Errorf("reason = %q, want %q", got.reason, wantReason)
+				}
+				for _, body := range []struct{ name, s string }{{"summary", got.summary}, {"REPRO.md", got.repro}} {
+					if !strings.Contains(body.s, "## Native race step") {
+						t.Errorf("%s has no race section:\n%s", body.name, body.s)
+					}
+					if !strings.Contains(body.s, "status: "+shownStatus(status)) {
+						t.Errorf("%s does not show status %q:\n%s", body.name, shownStatus(status), body.s)
+					}
+				}
+				if status == "fail" {
+					for _, body := range []struct{ name, s string }{{"summary", got.summary}, {"REPRO.md", got.repro}} {
+						if !strings.Contains(body.s, "go test -race -count=1") {
+							t.Errorf("%s has no repeat command:\n%s", body.name, body.s)
+						}
+						if !strings.Contains(body.s, "run it in a shell where mangosim env was not evaluated") {
+							t.Errorf("%s lacks the env note:\n%s", body.name, body.s)
+						}
+					}
+				}
+			})
+		}
+	}
+
+	t.Run("existing reason kept and race reason last", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			fr       fakeRun
+			wantRace string
+		}{
+			{"fail", fakeRun{rc: "1", log: failLog, reports: failReports,
+				raceMode: strPtr("auto"), raceStatus: strPtr("fail"), raceRC: strPtr("1")},
+				"native race step: go test -race exit 1"},
+			{"ran although off", fakeRun{rc: "1", log: failLog, reports: failReports,
+				raceMode: strPtr("off"), raceStatus: strPtr("pass")},
+				"native race step ran although race is off"},
+			{"kit cannot build", fakeRun{rc: "1", log: failLog, reports: failReports,
+				raceMode: strPtr("kit"), raceStatus: strPtr("norace")},
+				"native race step: go test -race cannot build on this runner"},
+		}
+		for _, c := range cases {
+			got := runCollect(t, c.fr)
+			checkCollectOutput(t, got, "true")
+			if !strings.Contains(got.reason, "exit policy") {
+				t.Errorf("%s: reason = %q, want the existing exit-policy reason", c.name, got.reason)
+			}
+			if !strings.HasSuffix(got.reason, c.wantRace) {
+				t.Errorf("%s: reason = %q, want it to end with %q", c.name, got.reason, c.wantRace)
+			}
+		}
+	})
+
+	t.Run("race values cannot inject output lines", func(t *testing.T) {
+		got := runCollect(t, fakeRun{
+			rc: "0", log: okLog, reports: okReports,
+			raceMode: strPtr("auto"), raceStatus: strPtr("fail"),
+			raceRC: strPtr("1\n::error::rc"), racePkgs: strPtr("pkg\n::error::boom"),
+		})
+		checkCollectOutput(t, got, "true")
+		for _, body := range []struct{ name, s string }{
+			{"GITHUB_OUTPUT", got.raw}, {"summary", got.summary}, {"REPRO.md", got.repro},
+		} {
+			for _, l := range strings.Split(body.s, "\n") {
+				if strings.HasPrefix(l, "::error::") {
+					t.Errorf("%s has an injected line %q", body.name, l)
+				}
+			}
+		}
+		if !strings.Contains(got.summary, "pkg?::error::boom") {
+			t.Errorf("the packages value is not sanitised in the summary:\n%s", got.summary)
+		}
+	})
+
+	t.Run("collect reads the resolved mode, not INPUT_RACE", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			fr       fakeRun
+			want     string
+			wantFail string
+		}{
+			// RACE_MODE says off; a contradicting INPUT_RACE=auto must not be
+			// parsed (it would report the exit-1 reason instead).
+			{"mode off, input auto", fakeRun{rc: "0", log: okLog, reports: okReports,
+				raceMode: strPtr("off"), raceStatus: strPtr("fail"), raceRC: strPtr("1"),
+				inputRace: strPtr("auto")},
+				"native race step ran although race is off", "true"},
+			// RACE_MODE says auto; a contradicting INPUT_RACE=off must not be
+			// parsed (it would report "ran although race is off").
+			{"mode auto, input off", fakeRun{rc: "0", log: okLog, reports: okReports,
+				raceMode: strPtr("auto"), raceStatus: strPtr("fail"), raceRC: strPtr("1"),
+				inputRace: strPtr("off")},
+				"native race step: go test -race exit 1", "true"},
+			// No resolved mode and no status: the step did not run or died.
+			{"no mode, no status", fakeRun{rc: "0", log: okLog, reports: okReports,
+				raceMode: strPtr(""), raceStatus: strPtr("")},
+				"native race step gave no result", "true"},
+		}
+		for _, c := range cases {
+			got := runCollect(t, c.fr)
+			checkCollectOutput(t, got, c.wantFail)
+			if got.reason != c.want {
+				t.Errorf("%s: reason = %q, want %q", c.name, got.reason, c.want)
+			}
+		}
+	})
 }

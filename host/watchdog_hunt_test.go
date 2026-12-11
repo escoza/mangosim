@@ -36,7 +36,7 @@ func huntNoSampler(t *testing.T) {
 // huntSpinCfg is spinCfg with per-node args and a private compiler warmed on
 // the fast path. It takes the deadline d, not a context: the warm-up below
 // (the spin guest's once-per-process build plus its compile in warmSpin) runs
-// before wdCtx starts the deadline, so the deadline is never spent building
+// before wallCtx starts the deadline, so the deadline is never spent building
 // or compiling — the guest is compiled before the minute starts, as
 // preempt_test.go states for its own runs.
 func huntSpinCfg(t *testing.T, d time.Duration, args func(int) []string) Config {
@@ -53,7 +53,7 @@ func huntSpinCfg(t *testing.T, d time.Duration, args func(int) []string) Config 
 		},
 		Harness: Harness{
 			Fast:     true,
-			Ctx:      wdCtx(t, d),
+			Ctx:      wallCtx(t, d),
 			Compiler: comp,
 		},
 	}
@@ -204,8 +204,12 @@ func TestHuntYieldLongManyNodesNoTrip(t *testing.T) {
 		t0 := time.Now()
 		r, err := Run(yieldlongGuest(t), c)
 		el := time.Since(t0)
-		if err != nil || r == nil || !strings.HasPrefix(r.Final[0], "ok") {
+		if err != nil || r == nil {
 			t.Fatalf("%s: want a finished run, got %v (result %v)", arm.name, err, r != nil)
+		}
+		f, _ := finalsFor(t, r, 3)
+		if !strings.HasPrefix(f[0], "ok") {
+			t.Fatalf("%s: want a finished run ending ok, got n0 FINAL %q", arm.name, f[0])
 		}
 		if el < 2*arm.wd {
 			t.Fatalf("%s: vacuous: the guest ran %v, want over 2x Watchdog (%v)", arm.name, el, arm.wd)
@@ -257,7 +261,7 @@ func TestHuntRunTwiceAndUserCancel(t *testing.T) {
 	// sampler state and both must leave none behind.
 	var hashes []string
 	for i := 0; i < 2; i++ {
-		c := spinCfg("never", wdCtx(t, time.Minute))
+		c := spinCfg("never", wallCtx(t, time.Minute))
 		c.Compiler, c.Watchdog = comp, time.Second
 		r, err := Run(wasm, c)
 		if err != nil {
@@ -324,8 +328,12 @@ func TestHuntFinishWhileSamplerMidRead(t *testing.T) {
 	c.Ctx = warmCtx(t, yieldlongGuest(t), c, time.Minute)
 	t0 := time.Now()
 	r, err := Run(yieldlongGuest(t), c)
-	if err != nil || r == nil || !strings.HasPrefix(r.Final[0], "ok") {
+	if err != nil || r == nil {
 		t.Fatalf("want a finished run despite the slow sampler clock, got %v (result %v)", err, r != nil)
+	}
+	f, _ := finalsFor(t, r, 1)
+	if !strings.HasPrefix(f[0], "ok") {
+		t.Fatalf("want a finished run ending ok, got n0 FINAL %q", f[0])
 	}
 	if el := time.Since(t0); el > 30*time.Second {
 		t.Errorf("Run took %v with a 120ms clock read", el)
@@ -392,12 +400,12 @@ func TestHuntNoGoroutineLeakBatch(t *testing.T) {
 	wasm := spinGuest(t)
 	warmSpin(t, comp, true)
 	// a finishing run and a tripping run
-	fin := spinCfg("never", wdCtx(t, time.Minute))
+	fin := spinCfg("never", wallCtx(t, time.Minute))
 	fin.Compiler, fin.Watchdog = comp, time.Second
 	if _, err := Run(wasm, fin); err != nil {
 		t.Fatal(err)
 	}
-	trip := spinCfg("start", wdCtx(t, 30*time.Second))
+	trip := spinCfg("start", wallCtx(t, 30*time.Second))
 	trip.Compiler, trip.Watchdog, trip.watchdogCPU = comp, time.Second, cpuAt(1)
 	if _, err := Run(wasm, trip); !errors.Is(err, ErrStopped) {
 		t.Fatal(err)

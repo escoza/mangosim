@@ -104,9 +104,38 @@ var reachFixC = []reachEntry{
 }
 
 // reachFixD is the round-2 version lines for modules that already have an
-// overlay: goleveldb at the release seaweedfs pins.
+// overlay: goleveldb at the release seaweedfs pins, and moby/sys/user at
+// v0.4.1, which moby/go-archive v0.3.0 requires.
 var reachFixD = []reachEntry{
 	{"github.com/syndtr/goleveldb", "v1.0.1-0.20190318030020-c3a204f8e965", false},
+	{"github.com/moby/sys/user", "v0.4.1", false},
+}
+
+// reachFixE is the reach fix E entries (syscall coverage round 2): azblob at the four
+// releases the census repos pin (dolt and juicefs v1.6.4, velero v1.7.0,
+// redpanda-connect v1.8.2, keda v1.8.3), which share one overlay directory.
+var reachFixE = []reachEntry{
+	{"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob", "v1.6.4", false},
+	{"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob", "v1.7.0", false},
+	{"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob", "v1.8.2", false},
+	{"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob", "v1.8.3", false},
+}
+
+// reachFixF is the reach fix F entries (syscall coverage round 2, PR 3):
+// go-secure-stdlib/mlock v0.1.3 (openbao), adrg/xdg v0.4.0 (pachyderm) and
+// prometheus/client_golang v1.21.0 (temporal, whose prometheus package the
+// entry patches).
+var reachFixF = []reachEntry{
+	{"github.com/hashicorp/go-secure-stdlib/mlock", "v0.1.3", false},
+	{"github.com/adrg/xdg", "v0.4.0", false},
+	{"github.com/prometheus/client_golang", "v1.21.0", false},
+}
+
+// reachFixG is the reach fix G entries (syscall coverage round 2, PR 7):
+// cloudfoundry/gosigar v1.3.6 (tidb) and Yiling-J/theine-go v0.6.2 (openfga).
+var reachFixG = []reachEntry{
+	{"github.com/cloudfoundry/gosigar", "v1.3.6", false},
+	{"github.com/Yiling-J/theine-go", "v0.6.2", false},
 }
 
 // Each entry applies to a module requiring it, in both layouts, mapping every
@@ -120,6 +149,12 @@ func TestReachFixBEntries(t *testing.T) { reachEntries(t, reachFixB) }
 func TestReachFixCEntries(t *testing.T) { reachEntries(t, reachFixC) }
 
 func TestReachFixDEntries(t *testing.T) { reachEntries(t, reachFixD) }
+
+func TestReachFixEEntries(t *testing.T) { reachEntries(t, reachFixE) }
+
+func TestReachFixFEntries(t *testing.T) { reachEntries(t, reachFixF) }
+
+func TestReachFixGEntries(t *testing.T) { reachEntries(t, reachFixG) }
 
 func reachEntries(t *testing.T, entries []reachEntry) {
 	for _, tc := range entries {

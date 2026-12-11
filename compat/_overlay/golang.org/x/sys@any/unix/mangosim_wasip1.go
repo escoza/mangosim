@@ -293,6 +293,62 @@ func Fstat(fd int, st *Stat_t) error {
 	return nil
 }
 
+// Major, Minor and Mkdev are the Linux 64-bit device number layout, the bit
+// arithmetic of x/sys's dev_linux.go (glibc's MMMM Mmmm mmmM MMmm encoding:
+// the major's low 12 bits at 8-19 and its high 20 at 44-63, the minor's low
+// 8 at 0-7 and its high 24 at 20-43: four fields that tile the number, so
+// Mkdev(Major(dev), Minor(dev)) is dev again). They touch no file and make no
+// host call: Stat_t.Rdev is zero on every file of the simulated disk, which
+// holds no device nodes, and the callers (moby/go-archive's tarheader_unix.go
+// and archive_unix.go) only convert the numbers a tar header carries.
+func Major(dev uint64) uint32 {
+	major := uint32((dev & 0x00000000000fff00) >> 8)
+	major |= uint32((dev & 0xfffff00000000000) >> 32)
+	return major
+}
+
+// Minor is the minor number of dev: its low 8 bits and its high 24, Linux's
+// layout as x/sys's dev_linux.go extracts it.
+func Minor(dev uint64) uint32 {
+	minor := uint32((dev & 0x00000000000000ff) >> 0)
+	minor |= uint32((dev & 0x00000ffffff00000) >> 12)
+	return minor
+}
+
+// Mkdev is the device number of a major and minor pair, the inverse of
+// Major and Minor: the four fields it lays down tile the 64-bit number, so
+// Mkdev(Major(dev), Minor(dev)) is dev again.
+func Mkdev(major, minor uint32) uint64 {
+	dev := (uint64(major) & 0x00000fff) << 8
+	dev |= (uint64(major) & 0xfffff000) << 32
+	dev |= (uint64(minor) & 0x000000ff) << 0
+	dev |= (uint64(minor) & 0xffffff00) << 12
+	return dev
+}
+
+// umask is the process file mode creation mask this overlay tracks. The
+// wasip1 syscall package has no umask and the simulated host keeps no
+// per-process one, so the value lives in guest memory; it starts at 022, a
+// stock Linux process's.
+var umask = 022 // no 0o prefix: the overlay builds under x/sys go.mod files older than go1.13
+
+// Umask sets the process file mode creation mask to newmask and returns the
+// old one, as umask(2) does. The kernel keeps only the permission bits
+// (S_IRWXUGO) of the mask — its SYSCALL_DEFINE1(umask) stores
+// mask & S_IRWXUGO — so the stored mask is newmask & 0777: Umask(0o7777)
+// followed by Umask(0o022) returns 0o777, as on Linux. Nothing applies it to
+// a mode: a file's mode on
+// the simulated disk is the perm its creator passed, whichever package opened
+// it (the syscall package of a wasip1 guest, which os goes through, has no
+// umask either), and the census callers that need this (kubectl's
+// pkg/util.Umask, through argo-cd) set it once at startup and read nothing
+// back but the old value.
+func Umask(newmask int) (old int) {
+	old = umask
+	umask = newmask & 0777
+	return old
+}
+
 // Fsid and Statfs_t are the linux/amd64 types.
 type Fsid struct {
 	Val [2]int32

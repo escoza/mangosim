@@ -574,3 +574,24 @@ func shift(trace []byte, d time.Duration) []byte {
 	}
 	return []byte(out.String())
 }
+
+func TestFaultKindAndFsyncWithPath(t *testing.T) {
+	cases := []struct {
+		rest string // host trace text
+		want string // expected faultKind
+	}{
+		{"disk: EIO fsync ino=4", "eio"},
+		{"disk: EIO fsync ino=4 path=data/ENOSPC.log", "eio"},
+		{"disk: ENOSPC write ino=5 off=0 len=9 path=data/EIO.sst", "enospc"},
+		{"disk: fsync ino=7 LOST path=data/EIO.sst", ""},
+		{"disk: EROFS write ino=5 off=0 len=9 path=data/ENOSPC", ""},
+		{"disk: fsync ino=4 EIO (pending errseq)", "eio"},
+		{"disk: fsync ino=4 EIO (pending errseq) path=data/ENOSPC.log", "eio"},
+		{`disk: EIO write ino=5 off=0 len=8 landed=0 path="tmp/a fsync b"`, "eio"},
+	}
+	for _, tc := range cases {
+		if got := faultKind(tc.rest); got != tc.want {
+			t.Errorf("faultKind(%q) = %q, want %q", tc.rest, got, tc.want)
+		}
+	}
+}

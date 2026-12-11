@@ -1,6 +1,7 @@
 package compat
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,11 @@ type Prep struct {
 	// applied.
 	Workspace string
 	Warn      []string // lines for the user: an entry not applied that may matter, or the go.work set aside; nil = none
+	// MainOverlay is the compat overlay applied to the module under test (the
+	// module whose packages are built), through -overlay only: no file of it
+	// is changed on disk. nil = none applied, because compat has no entry for
+	// the module or its structural check failed (Skipped says why).
+	MainOverlay *MainOverlay
 }
 
 // Env is the environment the go command needs with Flags: GOWORK=off when
@@ -50,7 +56,7 @@ func (p Prep) Flags() []string {
 	// without us.
 	// The price: an untidy go.mod can resolve versions that -compat=false
 	// would refuse.
-	if p.Build.Modfile == "" { // a vendor tree: the overlay edits its files in place
+	if p.Build.Modfile == "" { // a vendor tree, or only the module under test: the overlay edits files in place
 		return []string{"-overlay=" + p.Build.Overlay}
 	}
 	return []string{"-modfile=" + p.Build.Modfile, "-overlay=" + p.Build.Overlay, "-mod=mod"}
@@ -86,7 +92,18 @@ func (s Scope) Prepare(goCmd, dir, modfile, out string) Prep {
 	return prepare(goCmd, dir, modfile, Place{Out: out}, copies, s)
 }
 
-// PrepareAt is Prepare writing where at says, for a caller that renames
+// tags is the -tags of the build s is: its own when it has any (the go
+// command's command line wins over GOFLAGS), else the -tags of the caller's
+// GOFLAGS as the go command reads them there.
+func (s Scope) tags(goflags string) string {
+	if s.Tags != "" {
+		return s.Tags
+	}
+	tags, _ := flagValue(goflags, "tags")
+	return tags
+}
+
+// PrepareAt is s's Prepare writing where at says, for a caller that renames
 // at.Out to at.Final and at.ModOut to at.ModFinal once it returns: the Prep's
 // flags, its overlay and its modfile name the final paths. With at.ModOut
 // set and at.ModFinal under dir (the module root), the modfile's replace
@@ -96,9 +113,11 @@ func (s Scope) Prepare(goCmd, dir, modfile, out string) Prep {
 // is spelled, and the overlay's paths are not recorded, so a test binary
 // built with these flags is the same for every checkout path and every
 // at.Out, as long as ModFinal is the same path relative to dir. Otherwise
-// the replaces are absolute, as Prepare's.
-func PrepareAt(goCmd, dir, modfile string, at Place) Prep {
-	return prepare(goCmd, dir, modfile, at, copies, Scope{})
+// the replaces are absolute, as Prepare's. mangosim env builds every overlay
+// through it, and mangosim check passes its -tags here, as mangosim build
+// passes its Scope to Prepare.
+func (s Scope) PrepareAt(goCmd, dir, modfile string, at Place) Prep {
+	return prepare(goCmd, dir, modfile, at, copies, s)
 }
 
 // PrepareGuest is Prepare for a guest's `go build -trimpath` (mangosim build
@@ -130,10 +149,16 @@ func prepare(goCmd, dir, modfile string, at Place, l layout, sc Scope) Prep {
 		modfile = filepath.Join(dir, modfile)
 	}
 	goflags, gowork := goEnv(goCmd, dir)
-	if vendorMode(dir, goflags) {
-		return prepareVendor(goCmd, dir, at)
-	}
 	work := gowork != "" && gowork != "off"
+	mod, _ := flagValue(goflags, "mod")
+	settings := Settings{Tags: sc.tags(goflags), Mod: mod, GOFLAGS: goflags}
+	// Vendor mode first, as the go command decides it, and never in workspace
+	// mode: there `go list -m` names the workspace's modules, not the one in
+	// dir, so a fork beside a go.work got the entry of the workspace's
+	// upstream module, and a module of the workspace its silence.
+	if vendorMode(dir, goflags, work) {
+		return prepareVendor(goCmd, dir, at, settings)
+	}
 	if work {
 		p.Note = "workspace mode (" + gowork + "), which -modfile cannot be combined with"
 	}
@@ -166,9 +191,10 @@ func prepare(goCmd, dir, modfile string, at Place, l layout, sc Scope) Prep {
 		}
 		env = []string{"GOWORK=off"}
 	}
-	found, skipped, dirs, err := resolve(goCmd, dir, base, false, env...)
+	found, skipped, dirs, err := resolve(goCmd, dir, base, false, settings, env...)
 	p.Skipped = skipped
 	p.Warn = append(p.Warn, replaceWarnings(skipped)...)
+	p.Warn = append(p.Warn, mainWarnings(p)...) // skipped here; the applied line follows writeFound
 	if err != nil {
 		p.Note = err.Error()
 		return p
@@ -177,6 +203,9 @@ func prepare(goCmd, dir, modfile string, at Place, l layout, sc Scope) Prep {
 	// guest overlay: its path would otherwise be in the binary (see
 	// VirtualRoot). The copies layout leaves it as it is.
 	if len(found) == 0 && (l != virtual || len(dirs) == 0) {
+		if env != nil { // the go.work was set aside: the stale refusal is false
+			p.Note, p.Workspace = "", gowork
+		}
 		return p
 	}
 	bd, err := writeFound(goCmd, dir, base, at, false, found, dirs, l)
@@ -187,6 +216,12 @@ func prepare(goCmd, dir, modfile string, at Place, l layout, sc Scope) Prep {
 	p.Build = bd
 	for m := range found {
 		p.Applied = append(p.Applied, m)
+		if m.main {
+			p.MainOverlay = mainOverlay(m)
+		}
+	}
+	if p.MainOverlay != nil { // the applied line; a refusal was said above, once
+		p.Warn = append(p.Warn, mainWarnings(p)...)
 	}
 	sort.Slice(p.Applied, func(i, j int) bool { return p.Applied[i].Path < p.Applied[j].Path })
 	if env != nil {
@@ -235,10 +270,11 @@ func replaceWarnings(skipped []Skipped) []string {
 // an entry for, so that a refusal that costs nothing need not be shown.
 func workOff(goCmd, dir, modfile, goflags string, sc Scope) (why string, known bool, err error) {
 	var wsFlags []string
-	for _, f := range strings.Fields(goflags) {
-		if f != "-mod=mod" && f != "--mod=mod" {
-			wsFlags = append(wsFlags, f)
+	for _, f := range goflagsFields(goflags) {
+		if _, v, _ := strings.Cut(flagField(f), "="); flagName(f) == "mod" && v == "mod" {
+			continue // workspace mode refuses -mod=mod, in any spelling
 		}
+		wsFlags = append(wsFlags, f)
 	}
 	wsEnv := []string{"GOFLAGS=" + strings.Join(wsFlags, " ")}
 	offEnv, offArgs := []string{"GOWORK=off"}, []string{"-mod=mod", "-modfile=" + modfile}
@@ -324,10 +360,17 @@ func workOff(goCmd, dir, modfile, goflags string, sc Scope) (why string, known b
 	if err := uses(offDebug, offEnv, offArgs...); err != nil {
 		return "", known, err
 	}
+	viaOverlay, err := markOverlayImports(used, ws, off)
+	if err != nil {
+		return "", known, err
+	}
 	for _, p := range slices.Sorted(maps.Keys(used)) {
 		// a module absent from one list has the source "nothing", which no
 		// listed module has
 		if o, w := off[p], ws[p]; source(o) != source(w) {
+			if viaOverlay[p] {
+				return fmt.Sprintf("%s would be %s instead of %s (an overlay file imports it)", p, source(o), source(w)), known, nil
+			}
 			return fmt.Sprintf("%s would be %s instead of %s", p, source(o), source(w)), known, nil
 		}
 	}
@@ -361,6 +404,39 @@ func workOff(goCmd, dir, modfile, goflags string, sc Scope) (why string, known b
 		return fmt.Sprintf("the toolchain would be %s instead of %s", vs[1], vs[0]), known, nil
 	}
 	return "", known, nil
+}
+
+// markOverlayImports is viaOverlay: the modules of used that only an overlay
+// file imports. An overlay adds imports of its own (mmap-go's file imports
+// golang.org/x/sys/unix, which upstream's mmap_wasm.go does not), so every
+// module that the overlay of any entry of a used module imports counts as
+// used too, in each mode at the version and source that mode selects (a
+// go.work that replaces it must not be set aside); again while that makes
+// another module used. Only a module of either build list (ws, off) counts.
+// An entry's overlay file that cannot be read is an error.
+func markOverlayImports(used map[string]bool, ws, off map[string]listed) (viaOverlay map[string]bool, err error) {
+	viaOverlay = map[string]bool{}
+	for more := true; more; {
+		more = false
+		for p := range used {
+			for i := range Modules {
+				e := &Modules[i]
+				if e.Path != p {
+					continue
+				}
+				imps, err := overlayImports(e)
+				if err != nil {
+					return nil, fmt.Errorf("%s@%s: %v", e.Path, e.Version, err)
+				}
+				for _, need := range imps {
+					if (ws[need].Path != "" || off[need].Path != "") && !used[need] {
+						used[need], viaOverlay[need], more = true, true, true
+					}
+				}
+			}
+		}
+	}
+	return viaOverlay, nil
 }
 
 // onlyIn names a package of ws (the workspace listing) or off (the GOWORK=off
@@ -427,14 +503,17 @@ func (p Prep) Explain(pkg string) string {
 		}
 	}
 	for _, s := range p.Skipped {
+		if under(pkg, s.Path) && s.Main {
+			if s.Note != "" {
+				return fmt.Sprintf("compat: %s is the module being built; its overlay entries (%s) did not match: %s", s.Path, s.Supported, s.Note)
+			}
+			return fmt.Sprintf("compat: %s is the module being built, not a dependency; its overlay entries (%s) patch it only as a dependency of another module", s.Path, s.Supported)
+		}
 		if under(pkg, s.Path) && s.Target != "" {
 			return fmt.Sprintf("compat: %s is replaced by %s in go.mod; overlay not applied", s.Path, s.Target)
 		}
 		if under(pkg, s.Path) && s.Note != "" {
 			return fmt.Sprintf("compat: the overlay for %s does not apply to the %s this build uses; overlay not applied: %s", s.Path, s.Version, s.Note)
-		}
-		if under(pkg, s.Path) && s.Main {
-			return fmt.Sprintf("compat: %s is the module being built, not a dependency; its overlay entries (%s) patch it only as a dependency of another module", s.Path, s.Supported)
 		}
 		if under(pkg, s.Path) {
 			return fmt.Sprintf("compat: %s has an overlay entry for %s only, not for the %s this build uses; add the entry for that version (go.escoza.com/mangosim/compat/X7.md)", s.Path, s.Supported, s.Version)
@@ -503,17 +582,21 @@ func goEnv(goCmd, dir string) (goflags, gowork string) {
 }
 
 // vendorMode reports whether the go command builds dir from its vendor
-// directory: it has one, and -mod says nothing else (the default) or vendor.
-func vendorMode(dir, goflags string) bool {
+// directory: it has one, the build is not in workspace mode (work: there the
+// go command reads no vendor directory, and refuses -mod=vendor), and -mod
+// says nothing else: unset, or vendor, in either dash spelling and quoted or
+// not, as the go command reads GOFLAGS (goflagsFields). An explicit
+// -mod=mod or -mod=readonly builds from the module graph and ignores the
+// vendor tree, and -modfile with it; an overlay that edited the vendor tree
+// in place would then change nothing.
+func vendorMode(dir, goflags string, work bool) bool {
+	if work {
+		return false
+	}
 	if _, err := os.Stat(filepath.Join(dir, "vendor", "modules.txt")); err != nil {
 		return false
 	}
-	mod := ""
-	for _, f := range strings.Fields(goflags) {
-		if strings.HasPrefix(f, "-mod=") {
-			mod = strings.TrimPrefix(f, "-mod=")
-		}
-	}
+	mod, _ := flagValue(goflags, "mod")
 	return mod == "" || mod == "vendor"
 }
 
@@ -522,8 +605,9 @@ func vendorMode(dir, goflags string) bool {
 // the module cache. The versions come from vendor/modules.txt, and the
 // pins are checked against the vendored bytes as against the cache's. An
 // entry's files in a package directory the vendor tree lacks are dropped
-// (vendoredPart), and an entry left with none is Skipped.
-func prepareVendor(goCmd, dir string, at Place) Prep {
+// (vendoredPart), and an entry left with none is Skipped. The module under
+// test gets its entry as in any other tree (mainMatch, on the module root).
+func prepareVendor(goCmd, dir string, at Place, s Settings) Prep {
 	var p Prep
 	out := at.Out
 	b, err := os.ReadFile(filepath.Join(dir, "vendor", "modules.txt"))
@@ -572,7 +656,7 @@ func prepareVendor(goCmd, dir string, at Place) Prep {
 		switch {
 		case m != nil:
 			md := filepath.Join(dir, "vendor", filepath.FromSlash(m.Path))
-			if why := m.guard(md); why != "" {
+			if why := m.guard(md, s); why != "" {
 				p.Skipped = append(p.Skipped, Skipped{Path: f[1], Version: f[2], Supported: supported(f[1]), Note: why})
 				continue
 			}
@@ -585,7 +669,19 @@ func prepareVendor(goCmd, dir string, at Place) Prep {
 			p.Skipped = append(p.Skipped, Skipped{Path: f[1], Version: f[2], Supported: supported(f[1])})
 		}
 	}
-	p.Warn = replaceWarnings(p.Skipped)
+	if err := withoutUnmet(found, &p.Skipped, false, func(path string) string {
+		for _, s := range p.Skipped {
+			if s.Path == path && s.Note != "" {
+				return s.Note
+			}
+		}
+		return "not in the vendor tree"
+	}); err != nil {
+		p.Note = err.Error()
+		return p
+	}
+	ov := mainVendor(goCmd, dir, &p, found, s)
+	p.Warn = append(replaceWarnings(p.Skipped), mainWarnings(p)...) // the main module's skip line; its applied one follows writeFound
 	if len(found) == 0 {
 		return p
 	}
@@ -598,12 +694,65 @@ func prepareVendor(goCmd, dir string, at Place) Prep {
 		p.Note = err.Error()
 		return p
 	}
-	p.Build = bd
+	p.Build, p.MainOverlay = bd, ov
 	for m := range found {
 		p.Applied = append(p.Applied, m)
 	}
+	if p.MainOverlay != nil { // the applied line; a refusal was said above, once
+		p.Warn = append(p.Warn, mainWarnings(p)...)
+	}
 	sort.Slice(p.Applied, func(i, j int) bool { return p.Applied[i].Path < p.Applied[j].Path })
 	return p
+}
+
+// mainVendor adds to found the overlay for the module under test of a vendor
+// tree (prepareVendor) and returns its MainOverlay (nil = none applied): its
+// module path is the main module's (go list -m), and mainMatch applies the
+// entry for it to the module root as to any tree, a refusal going to
+// p.Skipped. A path that cannot be read applies nothing and is said in
+// p.Warn: the module may be one compat has an entry for.
+func mainVendor(goCmd, dir string, p *Prep, found map[*Module]string, s Settings) *MainOverlay {
+	mp, err := mainModulePath(goCmd, dir)
+	if err != nil {
+		p.Warn = append(p.Warn, "compat: WARNING: the overlay for the module under test, if compat has one, is not applied: "+err.Error())
+		return nil
+	}
+	if !Known(mp) {
+		return nil
+	}
+	m, ov, why := mainMatch(mp, dir, s)
+	if m == nil {
+		p.Skipped = append(p.Skipped, Skipped{Path: mp, Supported: supported(mp), Main: true, Note: why})
+		return nil
+	}
+	// The entry is in found before its imports are checked: a self-import (an
+	// overlay file of the module under test importing one of its own packages,
+	// as bbolt's bolt_wasip1.go imports go.etcd.io/bbolt/errors) is always met
+	// by the overlay being applied, and an entry not yet in found would make
+	// it look unmet.
+	found[m] = dir
+	if unmet := unmetImports(m, found); len(unmet) > 0 {
+		delete(found, m)
+		p.Skipped = append(p.Skipped, Skipped{Path: mp, Supported: supported(mp), Main: true, Note: "its overlay imports " + strings.Join(unmet, ", ") + ", whose overlay is not in the vendor tree"})
+		return nil
+	}
+	return ov
+}
+
+// mainModulePath is the module path of the module in dir, as `go list -m`
+// names the main module outside workspace mode (prepare takes the vendor
+// layout only there: in workspace mode go list -m names every module of the
+// go.work, whatever directory it runs in).
+func mainModulePath(goCmd, dir string) (string, error) {
+	c := exec.Command(goCmd, "list", "-m", "-f", "{{.Path}}")
+	c.Dir = dir
+	var se bytes.Buffer
+	c.Stderr = &se
+	b, err := c.Output()
+	if err != nil {
+		return "", fmt.Errorf("go list -m in %s: %v: %s", dir, err, strings.TrimSpace(se.String()))
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 // vendoredPart is m without the files whose directory is absent from md, the

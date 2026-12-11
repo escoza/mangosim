@@ -36,7 +36,7 @@ var kitRules = []kitRule{
 		Name: "ack-has-effect",
 		Doc:  "every acknowledged (scope, id) has an effect event somewhere in the run",
 		Check: func(evs []KitEvent, _ KitConfig, r *KitReport) ([]Violation, []string) {
-			return ackHasEffect(evs, r.lastInc, r.backed, r.serversDown, r.unreadable)
+			return ackHasEffect(evs, r.lastInc, r.backed, r.serversDown, r.unreadable, r.eioMark)
 		},
 	},
 	{

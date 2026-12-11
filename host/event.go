@@ -140,7 +140,17 @@ func (s *Sim) behindDropped(e *event, id int) bool {
 
 func (s *Sim) fire(e *event) {
 	switch e.kind {
-	case evSYN, evDeliver, evFIN, evRST:
+	case evSYN, evDeliver, evFIN, evRST, evReset:
+		// A half-open connection delivers nothing (halfopen.go): a segment
+		// in flight when the peer vanished never arrives, and no FIN, RST
+		// or pending fault reset (evReset from net-reset or net-loss) crosses
+		// or resets the cut (a local evRST, a = nil, has no sender to check).
+		if (e.a != nil && e.a.halfOpen) || (e.b != nil && e.b.halfOpen) {
+			return
+		}
+		if e.kind == evReset {
+			break
+		}
 		if s.heldAtArrival(e) {
 			return
 		}

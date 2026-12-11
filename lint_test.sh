@@ -8,7 +8,19 @@
 # "18 script:" pattern (scripts/sweep12h_test.sh): real trim18.sh and trim18_lib.sh copies, a
 # sweep_lib.sh that only names the guest OS word (in scope, nothing to judge) and a comment-only
 # allow file, so a green row means the copied script really ran green.
+# Rows run LINT_TEST_J at a time (default 4). Each row's fixture build, lint run and verdict
+# run in one background subshell; rows_drain, called before the comment-only replay, prints the
+# verdicts in launch order, sums the row time and fails if more than J rows overlapped.
+# LINT_TEST_J=1 is serial, in launch order. A row name may launch only once (a repeat is refused
+# with rc 2), and a row that dies before writing its verdict, its rc or its timing fails the run.
 set -u
+# LINT_TEST_J: the number of rows running at once, parsed once here (R3). Unset means 4; any
+# other value than a positive integer without a leading zero is refused before any row runs.
+J=${LINT_TEST_J-4}
+if ! [[ $J =~ ^[1-9][0-9]*$ ]]; then
+	printf "lint_test: LINT_TEST_J must be a positive integer without a leading zero, got '%s'\n" "$J" >&2
+	exit 2
+fi
 cd "$(dirname "$0")"
 . "$PWD/scripts/trim18_lib.sh" # $W18 (the guest OS word, assembled) and the trim18_* functions
 . "$PWD/scripts/quickstart_docs_lib.sh" # quickstart_docs_check: the rule of lint.sh's quickstart-docs section (its table is at the end)
@@ -22,6 +34,10 @@ W18A="GOOS=$W18"               # a guest build line's GOOS prefix, spelled the s
 lint=${LINT_SH_UNDER_TEST:-$PWD/lint.sh}
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/verdict" # one verdict, .fail, .rc and .t file per row, named by its launch seq
+rowseq=0                # the launch counter: rows_drain prints the verdicts in this order
+row_names=()            # row_names[seq]: the name rows_drain reports for a row that wrote no verdict
+declare -A row_seen=()  # the names launched in this run: a repeat would share $work/<name>
 
 # Fake go: only the three invocations lint.sh makes (never a build); anything else exits 9.
 fake_bin=$work/bin
@@ -81,6 +97,21 @@ export PATH
 [ "$(command -v go)" = "$fake_bin/go" ] || { echo "harness: real go first on PATH: $(command -v go)"; exit 1; }
 
 failed=0
+# row_throttle: before each fork, wait until fewer than J row subshells are running. The
+# intervals rows_drain measures start inside each subshell, so at most J ever overlap.
+row_throttle() {
+	while [ "$(jobs -rp | wc -l)" -ge "$J" ]; do wait -n; done
+}
+# row_claim NAME: record a launched row's name, or refuse a name launched before in this run.
+# Every call shape reaches here (a ROW_RE=/ROW_ALT= prefix, a loop-built name, a future prefix),
+# so two rows can never share $work/<name> and read each other's staged files or output.
+row_claim() {
+	if [ -n "${row_seen[$1]:-}" ]; then
+		printf "lint_test: duplicate row name '%s'\n" "$1" >&2
+		exit 2
+	fi
+	row_seen[$1]=1
+}
 # row <name> <want_rc> <want last line, or -> <setup> [VAR=value]...: a temp git repo with
 # the lint.sh copy and sample.go; <setup> stages the files the row wants, then lint.sh runs.
 row() {
@@ -89,69 +120,81 @@ row() {
 	[ -z "${LINT_OK_ONLY:-}" ] || [ "$want_last" = 'lint: OK' ] || { ROW_RE=''; ROW_ALT=''; return 0; } # the nested replay runs the green rows only
 	[ -z "${LINT_ROW_RE:-}" ] || [[ $name =~ $LINT_ROW_RE ]] || { ROW_RE=''; ROW_ALT=''; return 0; } # a mutant run's row subset
 	ROW_RE= ROW_ALT= # one-shot: the grep the row's output must contain (the ERROR rows' exact rc and message); the next row starts clean
-	local d=$work/$name rc last reason=""
-	mkdir -p "$d"
-	# Minimal helpcodes fixture, so the helpcodes section passes unless a row breaks
-	# it on purpose: a clean help golden file and an empty (row-less) baseline. The
-	# trim18 fixture is minimal the same way (top comment): the copied scripts/trim18.sh
-	# runs green over it unless a row breaks it on purpose.
-	mkdir -p "$d/$M/scripts" "$d/$M/cmd/mangosim/testdata/golden/help"
-	cp "$lint" "$d/$M/lint.sh"
-	cp "$PWD/scripts/helpcodes.sh" "$d/$M/scripts/helpcodes.sh"
-	: >"$d/$M/scripts/helpcodes-baseline.txt"
-	cp "$PWD/scripts/trim18.sh" "$PWD/scripts/trim18_lib.sh" "$d/$M/scripts/"
-	cp "$PWD/scripts/raftsim16.sh" "$PWD/scripts/raftsim16_lib.sh" "$d/$M/scripts/"
-	# The rename18 fixture: the classify scan and the post-rename lint over an internal tree (go.mod
-	# names the old module $old_mod, so the post-rename lint prints "not armed"); the r18p rows arm it.
-	cp "$PWD/scripts/rename18.sh" "$PWD/scripts/rename18_post.sh" "$d/$M/scripts/"
-	printf '# comment\n' >"$d/$M/scripts/rename18_post-allow.tsv"
-	printf 'module %s\n' "$old_mod" >"$d/$M/go.mod"
-	printf '%s\n' "# builds the $W18 guest" >"$d/$M/scripts/sweep_lib.sh"
-	printf '%s\n' '# comment' >"$d/$M/scripts/trim18-allow.tsv"
-	# The raftsim16 fixture allow file: the witness row only, so the copied guard runs green unless
-	# the row's setup breaks it on purpose.
-	{
-		printf '%s\n' '# comment'
-		printf 'scripts/raftsim16.sh\t%s\n' "$R16WIT"
-	} >"$d/$M/scripts/raftsim16-allow.tsv"
-	# The export fixture: the copied closure test (with the export_fx_*.md READMEs its copy rows
-	# plant), a catch-all allow rule and a comment-only deny file, so every staged path is
-	# classified once and the section runs green unless the row breaks it on purpose (a row that
-	# stages nothing leaves the catch-all stale).
-	cp "$PWD/scripts/export_test.sh" "$PWD/scripts/export_lib.sh" "$PWD/scripts/export.sh" "$PWD"/scripts/export_fx_*.md "$d/$M/scripts/"
-	printf '*\tfixture: every path\n' >"$d/$M/scripts/export-allow.txt"
-	# The quickstart-docs fixture: the real scripts/ci.sh and the real docs it is held to, so the
-	# section passes unless a row breaks them on purpose (the qd rows).
-	mkdir -p "$d/$M/docs"
-	cp "$PWD/scripts/ci.sh" "$PWD/scripts/quickstart_docs.sh" "$PWD/scripts/quickstart_docs_lib.sh" "$d/$M/scripts/"
-	cp "$PWD/docs/quickstart.md" "$PWD/docs/exec.md" "$d/$M/docs/"
-	fx_gomod_scrub "$d/$M"
-	printf '# comment\n' >"$d/$M/scripts/export-deny.txt"
-	printf 'safe help text\n' >"$d/$M/cmd/mangosim/testdata/golden/help/a.txt"
-	printf 'package main\n' >"$d/$M/sample.go"
-	(cd "$d" && git init -q . && fx_exclude "$M/" && "$setup" "$d" && fx_rules "$d/$M" &&
-		env FAKE_GOROOT="$work/goroot" MANGOSIM_SCRUB_WORDS="$d/nowords" "$@" bash "$M/lint.sh") >"$d/out" 2>&1
-	rc=$?
-	last=$(tail -n 1 "$d/out")
-	[ "$rc" = "$want_rc" ] || reason="rc=$rc want $want_rc;"
-	[ "$last" = "$want_last" ] || { [ -n "$want_alt" ] && [ "$last" = "$want_alt" ]; } || reason="$reason last='$last' want '$want_last';"
-	if [ -n "$want_re" ] && ! grep -qF -- "$want_re" "$d/out"; then
-		reason="${reason} no '$want_re' line;"
-	fi
-	if [ "$name" = clean ] && grep -q 'lint: FAILED' "$d/out"; then
-		reason="${reason} FAILED in clean output;"
-	fi
-	# The stat-failure row must show the row actually reached that branch, not just failed.
-	if [ "$name" = size-stat ] && ! grep -q 'FAIL size check: stat victim.bin' "$d/out"; then
-		reason="${reason} no 'FAIL size check: stat victim.bin' line;"
-	fi
-	if [ -n "$reason" ]; then
-		echo "FAIL $name: $reason"
-		sed 's/^/    /' "$d/out"
-		failed=1
-	else
-		echo "ok   $name"
-	fi
+	row_claim "$name"
+	local d=$work/$name seq rc last reason="" st
+	rowseq=$((rowseq + 1)); seq=$(printf '%08d' "$rowseq") # launch order rows_drain prints in
+	row_names[rowseq]=$name
+	row_throttle
+	(
+		# The path is expanded now: a set -u death pops this function's locals before the trap runs.
+		trap "printf '%s\n' \"\$?\" >'$work/verdict/$seq.rc'" EXIT # the row's own status, even when it dies before its verdict
+		st=$EPOCHREALTIME # the row's interval, first value in; the .t write below is the last
+		mkdir -p "$d"
+		# Minimal helpcodes fixture, so the helpcodes section passes unless a row breaks
+		# it on purpose: a clean help golden file and an empty (row-less) baseline. The
+		# trim18 fixture is minimal the same way (top comment): the copied scripts/trim18.sh
+		# runs green over it unless a row breaks it on purpose.
+		mkdir -p "$d/$M/scripts" "$d/$M/cmd/mangosim/testdata/golden/help"
+		cp "$lint" "$d/$M/lint.sh"
+		cp "$PWD/scripts/helpcodes.sh" "$d/$M/scripts/helpcodes.sh"
+		: >"$d/$M/scripts/helpcodes-baseline.txt"
+		cp "$PWD/scripts/trim18.sh" "$PWD/scripts/trim18_lib.sh" "$d/$M/scripts/"
+		cp "$PWD/scripts/raftsim16.sh" "$PWD/scripts/raftsim16_lib.sh" "$d/$M/scripts/"
+		# The rename18 fixture: the classify scan and the post-rename lint over an internal tree (go.mod
+		# names the old module $old_mod, so the post-rename lint prints "not armed"); the r18p rows arm it.
+		cp "$PWD/scripts/rename18.sh" "$PWD/scripts/rename18_post.sh" "$d/$M/scripts/"
+		printf '# comment\n' >"$d/$M/scripts/rename18_post-allow.tsv"
+		printf 'module %s\n' "$old_mod" >"$d/$M/go.mod"
+		printf '%s\n' "# builds the $W18 guest" >"$d/$M/scripts/sweep_lib.sh"
+		printf '%s\n' '# comment' >"$d/$M/scripts/trim18-allow.tsv"
+		# The raftsim16 fixture allow file: the witness row only, so the copied guard runs green unless
+		# the row's setup breaks it on purpose.
+		{
+			printf '%s\n' '# comment'
+			printf 'scripts/raftsim16.sh\t%s\n' "$R16WIT"
+		} >"$d/$M/scripts/raftsim16-allow.tsv"
+		# The export fixture: the copied closure test (with the export_fx_*.md READMEs its copy rows
+		# plant), a catch-all allow rule and a comment-only deny file, so every staged path is
+		# classified once and the section runs green unless the row breaks it on purpose (a row that
+		# stages nothing leaves the catch-all stale).
+		cp "$PWD/scripts/export_test.sh" "$PWD/scripts/export_lib.sh" "$PWD/scripts/export.sh" "$PWD"/scripts/export_fx_*.md "$d/$M/scripts/"
+		printf '*\tfixture: every path\n' >"$d/$M/scripts/export-allow.txt"
+		# The quickstart-docs fixture: the real scripts/ci.sh and the real docs it is held to, so the
+		# section passes unless a row breaks them on purpose (the qd rows).
+		mkdir -p "$d/$M/docs"
+		cp "$PWD/scripts/ci.sh" "$PWD/scripts/quickstart_docs.sh" "$PWD/scripts/quickstart_docs_lib.sh" "$d/$M/scripts/"
+		cp "$PWD/docs/quickstart.md" "$PWD/docs/exec.md" "$d/$M/docs/"
+		fx_gomod_scrub "$d/$M"
+		printf '# comment\n' >"$d/$M/scripts/export-deny.txt"
+		printf 'safe help text\n' >"$d/$M/cmd/mangosim/testdata/golden/help/a.txt"
+		printf 'package main\n' >"$d/$M/sample.go"
+		(cd "$d" && git init -q . && fx_exclude "$M/" && "$setup" "$d" && fx_rules "$d/$M" &&
+			env FAKE_GOROOT="$work/goroot" MANGOSIM_SCRUB_WORDS="$d/nowords" "$@" bash "$M/lint.sh") >"$d/out" 2>&1
+		rc=$?
+		last=$(tail -n 1 "$d/out")
+		[ "$rc" = "$want_rc" ] || reason="rc=$rc want $want_rc;"
+		[ "$last" = "$want_last" ] || { [ -n "$want_alt" ] && [ "$last" = "$want_alt" ]; } || reason="$reason last='$last' want '$want_last';"
+		if [ -n "$want_re" ] && ! grep -qF -- "$want_re" "$d/out"; then
+			reason="${reason} no '$want_re' line;"
+		fi
+		if [ "$name" = clean ] && grep -q 'lint: FAILED' "$d/out"; then
+			reason="${reason} FAILED in clean output;"
+		fi
+		# The stat-failure row must show the row actually reached that branch, not just failed.
+		if [ "$name" = size-stat ] && ! grep -q 'FAIL size check: stat victim.bin' "$d/out"; then
+			reason="${reason} no 'FAIL size check: stat victim.bin' line;"
+		fi
+		if [ -n "$reason" ]; then
+			{
+				printf 'FAIL %s: %s\n' "$name" "$reason"
+				sed 's/^/    /' "$d/out"
+			} >"$work/verdict/$seq"
+			: >"$work/verdict/$seq.fail"
+		else
+			printf 'ok   %s\n' "$name" >"$work/verdict/$seq"
+		fi
+		printf '%s %s\n' "$st" "$EPOCHREALTIME" >"$work/verdict/$seq.t"
+	) &
 }
 stage_all() { git -C "$1" add -A; }                                        # lint.sh + sample.go
 stage_none() { :; }                                                        # nothing tracked: the empty-list size branch
@@ -545,44 +588,101 @@ rowf() {
 	shift 4
 	[ -z "${LINT_OK_ONLY:-}" ] || [ "$want_last" = 'lint: OK' ] || return 0
 	[ -z "${LINT_ROW_RE:-}" ] || [[ $name =~ $LINT_ROW_RE ]] || return 0
-	local d=$work/$name rc last reason="" fout=$work/fout-$name
-	mkdir -p "$d"
-	mkdir -p "$d/scripts" "$d/cmd/mangosim/testdata/golden/help"
-	cp "$lint" "$d/lint.sh"
-	cp "$PWD/scripts/helpcodes.sh" "$d/scripts/helpcodes.sh"
-	: >"$d/scripts/helpcodes-baseline.txt"
-	cp "$PWD/scripts/trim18.sh" "$PWD/scripts/trim18_lib.sh" "$d/scripts/"
-	cp "$PWD/scripts/raftsim16.sh" "$PWD/scripts/raftsim16_lib.sh" "$d/scripts/"
-	cp "$PWD/scripts/rename18.sh" "$PWD/scripts/rename18_post.sh" "$d/scripts/"
-	printf '# comment\n' >"$d/scripts/rename18_post-allow.tsv"
-	printf 'module %s\n' "$old_mod" >"$d/go.mod"
-	printf '%s\n' "# builds the $W18 guest" >"$d/scripts/sweep_lib.sh"
-	printf '%s\n' '# comment' >"$d/scripts/trim18-allow.tsv"
-	{
-		printf '%s\n' '# comment'
-		printf 'scripts/raftsim16.sh\t%s\n' "$R16WIT"
-	} >"$d/scripts/raftsim16-allow.tsv"
-	fx_gomod_scrub "$d"
-	cp "$PWD/scripts/export_test.sh" "$PWD/scripts/export_lib.sh" "$PWD/scripts/export.sh" "$PWD"/scripts/export_fx_*.md "$d/scripts/"
-	printf '*\tfixture: every path\n' >"$d/scripts/export-allow.txt"
-	printf '# comment\n' >"$d/scripts/export-deny.txt"
-	# the quickstart-docs fixture (row above), in the flat layout
-	cp "$PWD/scripts/ci.sh" "$PWD/scripts/quickstart_docs.sh" "$PWD/scripts/quickstart_docs_lib.sh" "$d/scripts/"
-	mkdir -p "$d/docs" && cp "$PWD/docs/quickstart.md" "$PWD/docs/exec.md" "$d/docs/"
-	printf 'safe help text\n' >"$d/cmd/mangosim/testdata/golden/help/a.txt"
-	printf 'package main\n' >"$d/sample.go"
-	(cd "$d" && git init -q . && fx_exclude "" && "$setup" "$d" && fx_rules "$d" &&
-		env FAKE_GOROOT="$work/goroot" MANGOSIM_SCRUB_WORDS="$work/nowords-$name" "$@" bash lint.sh) >"$fout" 2>&1
-	rc=$?
-	last=$(tail -n 1 "$fout")
-	[ "$rc" = "$want_rc" ] || reason="rc=$rc want $want_rc;"
-	[ "$last" = "$want_last" ] || reason="$reason last='$last' want '$want_last';"
-	if [ -n "$reason" ]; then
-		echo "FAIL $name: $reason"
-		sed 's/^/    /' "$fout"
-		failed=1
+	row_claim "$name"
+	local d=$work/$name seq rc last reason="" fout=$work/fout-$name st
+	rowseq=$((rowseq + 1)); seq=$(printf '%08d' "$rowseq") # launch order rows_drain prints in
+	row_names[rowseq]=$name
+	row_throttle
+	(
+		# The path is expanded now: a set -u death pops this function's locals before the trap runs.
+		trap "printf '%s\n' \"\$?\" >'$work/verdict/$seq.rc'" EXIT # the row's own status, even when it dies before its verdict
+		st=$EPOCHREALTIME # the row's interval, first value in; the .t write below is the last
+		mkdir -p "$d"
+		mkdir -p "$d/scripts" "$d/cmd/mangosim/testdata/golden/help"
+		cp "$lint" "$d/lint.sh"
+		cp "$PWD/scripts/helpcodes.sh" "$d/scripts/helpcodes.sh"
+		: >"$d/scripts/helpcodes-baseline.txt"
+		cp "$PWD/scripts/trim18.sh" "$PWD/scripts/trim18_lib.sh" "$d/scripts/"
+		cp "$PWD/scripts/raftsim16.sh" "$PWD/scripts/raftsim16_lib.sh" "$d/scripts/"
+		cp "$PWD/scripts/rename18.sh" "$PWD/scripts/rename18_post.sh" "$d/scripts/"
+		printf '# comment\n' >"$d/scripts/rename18_post-allow.tsv"
+		printf 'module %s\n' "$old_mod" >"$d/go.mod"
+		printf '%s\n' "# builds the $W18 guest" >"$d/scripts/sweep_lib.sh"
+		printf '%s\n' '# comment' >"$d/scripts/trim18-allow.tsv"
+		{
+			printf '%s\n' '# comment'
+			printf 'scripts/raftsim16.sh\t%s\n' "$R16WIT"
+		} >"$d/scripts/raftsim16-allow.tsv"
+		fx_gomod_scrub "$d"
+		cp "$PWD/scripts/export_test.sh" "$PWD/scripts/export_lib.sh" "$PWD/scripts/export.sh" "$PWD"/scripts/export_fx_*.md "$d/scripts/"
+		printf '*\tfixture: every path\n' >"$d/scripts/export-allow.txt"
+		printf '# comment\n' >"$d/scripts/export-deny.txt"
+		# the quickstart-docs fixture (row above), in the flat layout
+		cp "$PWD/scripts/ci.sh" "$PWD/scripts/quickstart_docs.sh" "$PWD/scripts/quickstart_docs_lib.sh" "$d/scripts/"
+		mkdir -p "$d/docs" && cp "$PWD/docs/quickstart.md" "$PWD/docs/exec.md" "$d/docs/"
+		printf 'safe help text\n' >"$d/cmd/mangosim/testdata/golden/help/a.txt"
+		printf 'package main\n' >"$d/sample.go"
+		(cd "$d" && git init -q . && fx_exclude "" && "$setup" "$d" && fx_rules "$d" &&
+			env FAKE_GOROOT="$work/goroot" MANGOSIM_SCRUB_WORDS="$work/nowords-$name" "$@" bash lint.sh) >"$fout" 2>&1
+		rc=$?
+		last=$(tail -n 1 "$fout")
+		[ "$rc" = "$want_rc" ] || reason="rc=$rc want $want_rc;"
+		[ "$last" = "$want_last" ] || reason="$reason last='$last' want '$want_last';"
+		if [ -n "$reason" ]; then
+			{
+				printf 'FAIL %s: %s\n' "$name" "$reason"
+				sed 's/^/    /' "$fout"
+			} >"$work/verdict/$seq"
+			: >"$work/verdict/$seq.fail"
+		else
+			printf 'ok   %s\n' "$name" >"$work/verdict/$seq"
+		fi
+		printf '%s %s\n' "$st" "$EPOCHREALTIME" >"$work/verdict/$seq.t"
+	) &
+}
+
+# rows_drain: wait for every row subshell, then print the verdicts in launch order, set failed
+# when any row wrote a .fail marker, and print the row-time summary. A row is also a failure when
+# it wrote no verdict, no rc or no timing: a subshell that dies first must never vanish from the
+# output (a red row or a LINT_ROW_RE subset has no other guard). K is the largest number of row
+# intervals sharing a point (starts count before ends at the same instant); K > J is a bug in the
+# throttle, so it fails the run.
+rows_drain() {
+	wait # every row's subshell has written its verdict, .fail, .rc and .t files (or died trying)
+	local dend=$EPOCHREALTIME f i seq nm n=$rowseq S W K rc
+	for ((i = 1; i <= rowseq; i++)); do
+		seq=$(printf '%08d' "$i")
+		nm=${row_names[i]:-?}
+		if [ -e "$work/verdict/$seq" ]; then
+			cat "$work/verdict/$seq"
+		else
+			printf 'FAIL rows: row %s (%s) wrote no verdict\n' "$seq" "$nm"
+			failed=1
+		fi
+		if [ -e "$work/verdict/$seq.rc" ]; then
+			read -r rc <"$work/verdict/$seq.rc" || rc=no-rc
+			[ "$rc" = 0 ] || { printf 'FAIL rows: row %s (%s) exited rc=%s\n' "$seq" "$nm" "$rc"; failed=1; }
+		else
+			printf 'FAIL rows: row %s (%s) wrote no rc\n' "$seq" "$nm"
+			failed=1
+		fi
+		[ -e "$work/verdict/$seq.t" ] || { printf 'FAIL rows: row %s (%s) wrote no timing\n' "$seq" "$nm"; failed=1; }
+	done
+	local -a tf=("$work"/verdict/*.t)
+	for f in "$work"/verdict/*.fail; do [ -e "$f" ] && failed=1; done
+	if [ -e "${tf[0]}" ]; then
+		read -r S W < <(LC_ALL=C awk -v dend="$dend" '
+			{ sum += $2 - $1; if (NR == 1 || $1 < first) first = $1 }
+			END { printf "%.2f %.2f\n", sum, dend - first }' "${tf[@]}")
+		K=$(LC_ALL=C awk '{ print $1, 1; print $2, -1 }' "${tf[@]}" |
+			LC_ALL=C sort -k1,1n -k2,2nr | LC_ALL=C awk '{ c += $2; if (c > m) m = c } END { print m + 0 }')
 	else
-		echo "ok   $name"
+		S=0 W=0 K=0
+	fi
+	printf 'rows: %d run, row-seconds %s, wall %s, J=%d, max overlap %d\n' "$n" "$S" "$W" "$J" "$K"
+	if [ "$K" -gt "$J" ]; then
+		echo "FAIL rows: $K rows overlapped, cap J=$J"
+		failed=1
 	fi
 }
 
@@ -753,7 +853,7 @@ row r16-miss    1 'lint: FAILED (raftsim16)' r16gone
 # file are tool errors — the guard's exact ERROR line and rc 2 are pinned, not just lint's FAILED.
 ROW_RE='raftsim16: ERROR the scan failed (rc 2)' row r16-notab 1 'lint: FAILED (raftsim16)' r16notab
 ROW_RE='raftsim16: ERROR the scan failed (rc 2)' row r16-allowfile 1 'lint: FAILED (raftsim16)' r16allowfile
-ROW_RE='raftsim16: ERROR the scan failed (rc 2)' row r16-err 1 'lint: FAILED (raftsim16)' r16err
+ROW_RE='raftsim16: ERROR the scan failed (rc 2)' row r16-err-msg 1 'lint: FAILED (raftsim16)' r16err
 row r16-crlf    1 'lint: FAILED (raftsim16)' r16crlf
 row r16-twotab  1 'lint: FAILED (raftsim16)' r16twotab
 row clean      0 'lint: OK'                  stage_all
@@ -791,6 +891,10 @@ ROW_RE='quickstart-docs: ERROR cannot source' row qd-lib-gone 1 'lint: FAILED (q
 # the unit-gate tree shape (rowf): judged, never skipped
 rowf flat-qd-ok 0 'lint: OK' stage_all
 ROW_RE='docs/exec.md: no doccheck fence holds an eval line' rowf flat-qd-exec-eval-gone 1 'lint: FAILED (quickstart-docs)' qd_exec_eval_gonef
+
+# Every row has been launched; print their verdicts in launch order before the replay and the
+# lib rows, so a run's output keeps today's order whatever LINT_TEST_J was.
+rows_drain
 
 # A different lint.sh under test (LINT_SH_UNDER_TEST, how a lint.sh mutant is judged) must leave every
 # green row green: the fixtures derive their wants from the file they copy ($lint), so a comment-only
@@ -830,6 +934,75 @@ libchk() { # libchk NAME GOT WANT
 		echo "FAIL lib: $1: got '$2' want '$3'"; libfail=1; failed=1
 	fi
 }
+# row_name_dups FILE: the names used by more than one row/rowf line, one per line, for the common
+# row shapes. Two rows of one name would share $work/<name> (and rowf's $work/fout-<name>); this
+# pre-flight cannot see every prefix (ROW_ALT= included), so row_claim at launch is the guard.
+row_name_dups() {
+	grep -oE "^(ROW_RE=.* )?rowf? +[^ ]+" "$1" | awk '{ print $NF }' | sort | uniq -d
+}
+libchk "row names unique" "$(row_name_dups "$PWD/lint_test.sh")" ""
+printf '%s\n' "row a 0 'lint: OK' stage_all" "rowf b 0 'lint: OK' stage_all" "row a 0 'lint: OK' stage_all" >"$work/row-dup"
+libchk "row names unique: a duplicate is reported" "$(row_name_dups "$work/row-dup")" "a"
+# The launch-time guards, run end to end on a copy of this script: the copy sits in a farm of
+# symlinks to the real scripts/ and docs/ (never in the checkout) and each row plants one shape
+# that must fail the run. A row that dies before its verdict must print a FAIL line and exit
+# nonzero (the drain's fail-closed check); a repeated name must be refused at launch, rc 2,
+# whatever prefix its row line carries (the ROW_ALT rows the static check above cannot see). Each
+# nested run is wrapped in timeout 300: a guard that never lets the run finish reads as a FAIL
+# (rc 124), not a hang.
+lint_test_plant() { # lint_test_plant DIR AWK-PROGRAM: a copy of this script, its rows planted
+	local d=$1
+	mkdir -p "$d/tmp" && ln -s "$PWD/scripts" "$d/scripts" && ln -s "$PWD/docs" "$d/docs"
+	awk "$2" "$PWD/lint_test.sh" >"$d/lint_test.sh"
+	printf '#!/usr/bin/env bash\necho "lint: OK"\n' >"$d/okl.sh"
+}
+d=$work/self-die
+lint_test_plant "$d" '/^\t\tst=\$EPOCHREALTIME/ { print "\t\t[ \"$name\" = clean ] && exit 0" } { print }'
+o=$(env TMPDIR="$d/tmp" LINT_ROW_RE='^clean$' LINT_OK_ONLY=1 LINT_SH_UNDER_TEST="$d/okl.sh" LINT_TEST_J=2 timeout 300 \
+	bash "$d/lint_test.sh" 2>&1); rc=$?
+libchk "drain: a row subshell that exits before its verdict fails the run" \
+	"$(grep -c 'FAIL rows: row 00000001 (clean) wrote no verdict' <<< "$o") rc=$rc" "1 rc=1"
+d=$work/self-unset
+lint_test_plant "$d" '/^\t\tst=\$EPOCHREALTIME/ { print "\t\t[ \"$name\" = clean ] && : \"$LINT_TEST_DRAIN_UNSET\"" } { print }'
+o=$(env TMPDIR="$d/tmp" LINT_ROW_RE='^clean$' LINT_OK_ONLY=1 LINT_SH_UNDER_TEST="$d/okl.sh" LINT_TEST_J=2 timeout 300 \
+	bash "$d/lint_test.sh" 2>&1); rc=$?
+libchk "drain: a row subshell killed by set -u before its verdict fails the run" \
+	"$(grep -c 'FAIL rows: row 00000001 (clean) wrote no verdict' <<< "$o") rc=$rc" "1 rc=1"
+# The drain's per-branch guards, each planted one branch past the green path: the plant lands right
+# after the .t write (row()'s last write, first match only -- rowf() ends the same way, and its rows
+# are skipped in these LINT_ROW_RE runs), so the verdict, the rc and the timing all exist when the
+# planted line runs and exactly one drain branch may fire. Each want's second count pins that only
+# that one branch fired, never one of the other three.
+d=$work/self-exit
+lint_test_plant "$d" '{ print } /^\t\tprintf '"'"'%s %s\\n'"'"' "\$st" "\$EPOCHREALTIME" >"\$work\/verdict\/\$seq\.t"/ && !p { print "\t\t[ \"$name\" = clean ] && exit 3"; p=1 }'
+o=$(env TMPDIR="$d/tmp" LINT_ROW_RE='^clean$' LINT_OK_ONLY=1 LINT_SH_UNDER_TEST="$d/okl.sh" LINT_TEST_J=2 timeout 300 \
+	bash "$d/lint_test.sh" 2>&1); rc=$?
+libchk "drain: a row that exits nonzero after its verdict and timing fails the run" \
+	"$(grep -c 'FAIL rows: row 00000001 (clean) exited rc=3' <<< "$o") $(grep -c 'wrote no' <<< "$o") rc=$rc" "1 0 rc=1"
+d=$work/self-norc
+lint_test_plant "$d" '{ print } /^\t\tprintf '"'"'%s %s\\n'"'"' "\$st" "\$EPOCHREALTIME" >"\$work\/verdict\/\$seq\.t"/ && !p { print "\t\t[ \"$name\" = clean ] && trap - EXIT"; p=1 }'
+o=$(env TMPDIR="$d/tmp" LINT_ROW_RE='^clean$' LINT_OK_ONLY=1 LINT_SH_UNDER_TEST="$d/okl.sh" LINT_TEST_J=2 timeout 300 \
+	bash "$d/lint_test.sh" 2>&1); rc=$?
+libchk "drain: a row that wrote no rc fails the run" \
+	"$(grep -c 'FAIL rows: row 00000001 (clean) wrote no rc' <<< "$o") $(grep -cE 'wrote no verdict|wrote no timing|exited rc=' <<< "$o") rc=$rc" "1 0 rc=1"
+d=$work/self-notime
+lint_test_plant "$d" '{ print } /^\t\tprintf '"'"'%s %s\\n'"'"' "\$st" "\$EPOCHREALTIME" >"\$work\/verdict\/\$seq\.t"/ && !p { print "\t\t[ \"$name\" = clean ] && rm -f \"$work/verdict/$seq.t\""; p=1 }'
+o=$(env TMPDIR="$d/tmp" LINT_ROW_RE='^clean$' LINT_OK_ONLY=1 LINT_SH_UNDER_TEST="$d/okl.sh" LINT_TEST_J=2 timeout 300 \
+	bash "$d/lint_test.sh" 2>&1); rc=$?
+libchk "drain: a row that wrote no timing fails the run" \
+	"$(grep -c 'FAIL rows: row 00000001 (clean) wrote no timing' <<< "$o") $(grep -cE 'wrote no verdict|wrote no rc|exited rc=' <<< "$o") rc=$rc" "1 0 rc=1"
+d=$work/self-noverdict
+lint_test_plant "$d" '{ print } /^\t\tprintf '"'"'%s %s\\n'"'"' "\$st" "\$EPOCHREALTIME" >"\$work\/verdict\/\$seq\.t"/ && !p { print "\t\t[ \"$name\" = clean ] && rm -f \"$work/verdict/$seq\""; p=1 }'
+o=$(env TMPDIR="$d/tmp" LINT_ROW_RE='^clean$' LINT_OK_ONLY=1 LINT_SH_UNDER_TEST="$d/okl.sh" LINT_TEST_J=2 timeout 300 \
+	bash "$d/lint_test.sh" 2>&1); rc=$?
+libchk "drain: a row whose verdict vanished fails the run" \
+	"$(grep -c 'FAIL rows: row 00000001 (clean) wrote no verdict' <<< "$o") $(grep -cE 'wrote no rc|wrote no timing|exited rc=' <<< "$o") rc=$rc" "1 0 rc=1"
+d=$work/self-dup
+lint_test_plant "$d" '/^ROW_ALT=.* row fmt-mangosim-xpre / { sub(/ row fmt-mangosim-xpre /, " row fmt-mangosim-x ") } { print }'
+o=$(env TMPDIR="$d/tmp" LINT_ROW_RE='^fmt-mangosim-x$' LINT_SH_UNDER_TEST="$d/okl.sh" LINT_TEST_J=2 timeout 300 \
+	bash "$d/lint_test.sh" 2>&1); rc=$?
+libchk "launch: a repeated ROW_ALT row name is refused with rc 2" \
+	"$(grep -c "lint_test: duplicate row name 'fmt-mangosim-x'" <<< "$o") rc=$rc" "1 rc=2"
 d=$work/lib-flat; mkdir -p "$d/scripts"
 printf '%s\n' "# builds the $W18 guest" >"$d/scripts/sweep_lib.sh"
 printf '%s\n' "# builds the $W18 guest" "$W18A GOARCH=wasm go build -o x.wasm ./x" >"$d/scripts/one.sh"
@@ -883,6 +1056,7 @@ d=$work/r16-blind; mkdir -p "$d/$M/scripts"
 grep -v 'Blind-check witness' "$PWD/scripts/raftsim16.sh" >"$d/$M/scripts/raftsim16.sh"
 cp "$PWD/scripts/raftsim16_lib.sh" "$PWD/scripts/trim18_lib.sh" "$d/$M/scripts/"
 : >"$d/$M/scripts/sweep_lib.sh"
+for s in $T18INTERNAL; do : >"$d/$M/$s"; done # the private copy: a git-less parent whose module holds none is the export (xcopy rows)
 printf '%s\n' '# comment' >"$d/$M/scripts/raftsim16-allow.tsv"
 o=$(bash "$d/$M/scripts/raftsim16.sh" 2>&1); rc=$?
 libchk "r16-blind: a root whose every file is token-free is a blind scan, rc 1" "$o rc=$rc" \
@@ -947,13 +1121,66 @@ libchk "internal: real tree holds all three" "$(trim18_internal "$PWD")" "3"
 # A job tree copied without .git (the remote test boxes) has nothing to track against; the rows above
 # and below hold there too.
 if git -C "$PWD" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-	xr=$(git -C "$PWD" ls-files --error-unmatch -- $T18INTERNAL 2>&1 | tr '\n' ' ')
-	libchk "internal: real tree tracks all three" "$xr" "$(printf '%s ' $T18INTERNAL)"
+	# ls-files prints tracked paths sorted, so both sides sort before the compare: the want side
+	# lists $T18INTERNAL in its own order, which is not the sorted one. An --error-unmatch error
+	# line sorts to a string the sorted want never says, so a missing file still fails the row.
+	xr=$(git -C "$PWD" ls-files --error-unmatch -- $T18INTERNAL 2>&1 | LC_ALL=C sort | tr '\n' ' ')
+	libchk "internal: real tree tracks all three" "$xr" "$(printf '%s\n' $T18INTERNAL | LC_ALL=C sort | tr '\n' ' ')"
 fi
 printf '%s\n' $T18INTERNAL >"$work/xint-paths"
 xr=$( . "$PWD/scripts/export_lib.sh" && export_classify "$work/xint-paths" "$PWD/scripts/export-allow.txt" "$PWD/scripts/export-deny.txt" |
 	awk -F'\t' '$1 == "path" { printf "%s %s ", $2, $3 }')
 libchk "internal: real tree's export lists deny all three" "$xr" "$(printf 'deny %s ' $T18INTERNAL)"
+
+# The export copied into a plain directory (release checklist step 4: `export.sh --copy <dir>/<name>`,
+# then each ci.sh job inside it, no .git anywhere). 0.3.1's run read <dir> as a checkout whose module
+# is <name>, so the scans took the checkout shape and printed every allow entry for a file the export
+# denies as stale: lint failed on the shipped tree. The class: an allow entry naming an export-denied
+# path must never fail the copy, in a plain parent and in a parent nested in a foreign checkout; a
+# real violation in the copy (an unused entry for a file it ships, a bare guest build) still fails;
+# and the same tree holding the three internal scripts (the private tree's git-less copy, a dispatch
+# job) keeps the checkout shape, so its absent-file entry stays stale. export_test.sh's copy-real row
+# runs both copied guards over a real --copy of this tree.
+xcopy() { # xcopy DIR: the export's guard files at DIR (no internal script), each allow file holding an
+          # entry for a file the export does not ship
+	mkdir -p "$1/scripts" &&
+		cp "$PWD/scripts/trim18.sh" "$PWD/scripts/trim18_lib.sh" "$PWD/scripts/raftsim16.sh" "$PWD/scripts/raftsim16_lib.sh" "$1/scripts/" &&
+		printf '%s\n' "# builds the $W18 guest" >"$1/scripts/sweep_lib.sh" &&
+		printf '%s\n' '# comment' $'lab/gone.sh\tgo build -o x ./x' >"$1/scripts/trim18-allow.tsv" &&
+		printf '%s\n' '# comment' "$(printf 'scripts/raftsim16.sh\t%s' "$R16WIT")" \
+			"$(printf 'lab/gone.sh\tgo build -o x ./%s' "$R16W")" >"$1/scripts/raftsim16-allow.tsv"
+}
+xguards() { # xguards DIR: "<trim18 verdict> rc=<n> | <raftsim16 verdict> rc=<n>" of the copied guards (the
+            # last line's first two words), then how many stale and unshipped lines the two printed
+	local o1 r1 o2 r2
+	o1=$(bash "$1/scripts/trim18.sh" 2>&1); r1=$?
+	o2=$(bash "$1/scripts/raftsim16.sh" 2>&1); r2=$?
+	printf '%s rc=%s | %s rc=%s | stale=%s' "$(tail -n 1 <<<"$o1" | cut -d' ' -f1-2)" "$r1" \
+		"$(tail -n 1 <<<"$o2" | cut -d' ' -f1-2)" "$r2" "$(printf '%s\n%s\n' "$o1" "$o2" | grep -c $'^    stale\t')"
+}
+# Each copy is named after the module directory ($T18MOD), so the sourced trim18_root (which reads that
+# name) judges the same parent the copied guards do.
+xc=$work/xcopy-plain; xd=$xc/$T18MOD; xcopy "$xd"
+o=$(trim18_root "$xc"); rc=$?
+libchk "xcopy: a plain parent of an export copy is refused (never the checkout shape), rc 1" "rc=$rc" "rc=1"
+libchk "xcopy: the export copy itself is the root" "$(trim18_root "$xd")" "$xd"
+libchk "xcopy: both guards pass on the copy, nothing stale (the denied file's entries unshipped)" "$(xguards "$xd")" \
+	"trim18: OK rc=0 | raftsim16: OK rc=0 | stale=0"
+printf '%s\n' "$W18A GOARCH=wasm go build -o x.wasm ./x" >>"$xd/scripts/sweep_lib.sh"
+libchk "xcopy: a bare guest build in the copy still fails trim18" "$(xguards "$xd" | cut -d'|' -f1)" "trim18: FAILED rc=1 "
+xd=$work/xcopy-stale/$T18MOD; xcopy "$xd"
+printf 'scripts/sweep_lib.sh\tgo build -o /nowhere ./x\n' >>"$xd/scripts/trim18-allow.tsv"
+printf 'scripts/sweep_lib.sh\tgo build -o /nowhere ./%s\n' "$R16W" >>"$xd/scripts/raftsim16-allow.tsv"
+libchk "xcopy: an unused entry for a file the copy ships is still stale in both guards" "$(xguards "$xd")" \
+	"trim18: FAILED rc=1 | raftsim16: FAILED rc=1 | stale=2"
+xc=$work/xcopy-private; xd=$xc/$T18MOD; xcopy "$xd"
+for s in $T18INTERNAL; do : >"$xd/$s"; done
+libchk "xcopy: the private tree's git-less copy keeps the checkout shape" "$(trim18_root "$xc")" "$xc"
+libchk "xcopy: there the absent file's entry stays stale in both guards" "$(xguards "$xd")" \
+	"trim18: FAILED rc=1 | raftsim16: FAILED rc=1 | stale=2"
+xn=$work/xcopy-outer; mkdir -p "$xn" && git -C "$xn" init -q && xd=$xn/nest/$T18MOD && xcopy "$xd"
+libchk "xcopy: an export copy nested in a foreign checkout's subdirectory: both guards pass" "$(xguards "$xd")" \
+	"trim18: OK rc=0 | raftsim16: OK rc=0 | stale=0"
 
 o=$(bash "$PWD/scripts/rename18_post_test.sh" 2>&1); rc=$?
 libchk "rename18_post_test.sh: the post-rename lint table passes" "$(tail -n 1 <<< "$o" | cut -d' ' -f1-2) rc=$rc" "ALL PASS rc=0"

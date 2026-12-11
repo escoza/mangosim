@@ -27,8 +27,8 @@ import (
 // go1.26.10, go1.27.0 = go1.27.3): one P on wasm, no stealer, runnext
 // unused. A new pin needs that re-read, not just the hash.
 //
-// mangosim.sched_seed is the set's only import and nothing else calls it, so it
-// identifies the set.
+// mangosim.sched_seed is the import nothing else calls, so it identifies the
+// set; mangosim.sched_span is the second, added with pct:<d>/<h>.
 var Sched = Set{
 	Name: "sched",
 	Desc: schedDesc,
@@ -42,7 +42,7 @@ var Sched = Set{
 		{Rel: "runtime/mangosim_sched_wasip1.go"}, // added
 		{Rel: "runtime/mangosim_sched_other.go"},  // added
 	},
-	Imports: []string{"mangosim.sched_seed"},
+	Imports: []string{"mangosim.sched_seed", "mangosim.sched_span"},
 	Detect:  []string{"mangosim.sched_seed"},
 	Fix:     fixSched,
 }

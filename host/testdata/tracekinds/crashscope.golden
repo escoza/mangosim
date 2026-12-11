@@ -26,7 +26,7 @@
 0.000000000 n0.0  crash scope: power loss after disk op 2 of 4
 0.000000000 n0.0  disk crash: sectors kept 0/1, journal ops kept 1/1, files 1 profile=ordered
 0.000000000 n0.0  crash scope: graft of /tmp/s failed: errno 44
-0.000000000 n0.0  | RESULT k=-45
+0.000000000 n0.0  | RESULT k=-46
 0.000000000 n0.0  exit 0
 0.000000000 sim   quiescent: nothing left to do
 == crash scope kill

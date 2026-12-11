@@ -70,7 +70,7 @@ var (
 	// derr): the fault the guest's read syscall hit, with the inode and the
 	// offset of the first faulting byte, logged before the error the guest
 	// then prints. Groups: time, node, incarnation, inode, offset.
-	eioReadRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.(\d+)\s+disk: EIO read ino=(\d+) off=(\d+)$`)
+	eioReadRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.(\d+)\s+disk: EIO read ino=(\d+) off=(\d+)(?: path=((?:"(?:[^"\\]|\\.)*"|[^\s"]+)))?$`)
 	// go-diskqueue's ioLoop failing to read a record of a queue's data file
 	// (diskqueue.go readOne): the read returned an input/output error, and
 	// handleReadError then abandons the file. Groups: time, node,
@@ -84,7 +84,7 @@ var (
 	// The host's trace of an injected EIO on a fsync (host/fs.go fsync,
 	// disk.TraceEIO with op "fsync ino=N"), logged before the error the
 	// guest then prints. Groups: time, node, incarnation.
-	eioFsyncRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.(\d+)\s+disk: EIO fsync ino=\d+$`)
+	eioFsyncRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.(\d+)\s+disk: EIO fsync ino=\d+(?: path=((?:"(?:[^"\\]|\\.)*"|[^\s"]+)))?$`)
 	// go-diskqueue's sync of its write file failing (diskqueue.go sync,
 	// logged by writeOne and ioLoop as "failed to sync - <err>"): os.File.Sync's
 	// error spells the op "sync" and the data file's path. The metadata file's

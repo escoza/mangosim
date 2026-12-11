@@ -77,7 +77,7 @@ Usage of sweep:
   -restart-on-exit
     	supervisor restart: a server whose guest exits by itself with a failure code (not 0, not 137) restarts -restart-delay later, at most -restart-max times per server, as systemd Restart=on-failure would
   -schedmode string
-    	run-queue order of a guest built with the stdoverlay sched set: random (default), fifo (Go's own order) or pct:<d> (PCT with d change points, 0..16); -sched is the trace-steps flag
+    	run-queue order of a guest built with the stdoverlay sched set: random (default), fifo (Go's own order), pct:<d> (PCT with d change points, 0..16) or pct:<d>/<h> (the same, change points spread over the first h picks, 1 <= h < 1048576); -sched is the trace-steps flag
   -seed-timeout duration
     	wall time one seed may run before it is stopped and recorded as an errored seed ("wall limit:"); checked at scheduler steps, so a guest that does not yield is not bounded by it (see -seed-timeout-preempt); 0 = no limit (default 10m0s)
   -seed-timeout-preempt

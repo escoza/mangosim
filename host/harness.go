@@ -93,4 +93,8 @@ type Harness struct {
 	// It does not go with a branched run (Config.Branch), which Run,
 	// TakeSnapshot and a fork's adjust all refuse.
 	DiskTap DiskTap
+	// leakHook, when non-nil, intercepts mangosim.leak_settle and
+	// mangosim.leak_report for in-package host tests (wasi.go). Nil (the
+	// default) uses the no-op stubs.
+	leakHook *leakTestHook
 }

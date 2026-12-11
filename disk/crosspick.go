@@ -104,6 +104,25 @@ func (fs *FS) livePaths() []livePath {
 	return out
 }
 
+// Path returns the live path of inode in from the root ("/" for the root
+// directory), or its last live path before unlink or rename overwrite, or ""
+// if in is nil or unreachable with no recorded path. It draws nothing and
+// mutates nothing.
+func (fs *FS) Path(in *Inode) string {
+	if in == nil {
+		return ""
+	}
+	if in.Ino == fs.root {
+		return "/"
+	}
+	for _, p := range fs.livePaths() {
+		if p.ino == in.Ino {
+			return p.path
+		}
+	}
+	return in.unlinkedPath
+}
+
 // entPath is the live path of entry name in directory dir, "" if dir is
 // not reachable from the root.
 func (fs *FS) entPath(dir uint64, name string) string {

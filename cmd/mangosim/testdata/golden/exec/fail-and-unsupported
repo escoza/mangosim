@@ -7,8 +7,10 @@ exit 1
 mangosim exec: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict: 2 tests x seeds 1:2 (faults none): 1 stable-fail, 1 unsupported
 mangosim exec:   unsupported   TestSymlink: fs: path_symlink is not implemented (the host ended the guest)
 mangosim exec:     replay: mangosim replay $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestSymlink/1/trace.txt
+mangosim exec:     view:   mangosim view $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestSymlink/1/trace.txt
 mangosim exec:   stable-fail   TestFail failing seeds [1 2]
 mangosim exec:     replay: mangosim replay $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestFail/1/trace.txt
+mangosim exec:     view:   mangosim view $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestFail/1/trace.txt
 mangosim exec: unsupported: 1 (TestSymlink)
 mangosim exec: report $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/report.md
 FAIL

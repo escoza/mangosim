@@ -12,9 +12,10 @@ Nothing here is an upstream claim.
   `effect id=` for each journal entry, then n1 reads both keys.
 - `check/check.go`: `check.Check(trace, Config{Servers: 1})`. The kit (K2: at-most-once, ack-has-effect,
   kv linearizability) judges the trace; `Check` adds vacuity ("vacuous run: ...": no `CLIENT DONE` or nothing
-  acked) and exit checks ("restart failure": a server exit other than 0 or 137; "client crash"). Sweep verdicts
-  (`mangosim sweep`, `Outcome.Bad()`) come from the kit; the vacuity and exit checks are in `check.Check` and in
-  the scenario tests.
+  acked) and exit checks ("restart failure": a server exit other than 0 or 137; "client crash"). A startup `Open` failure on an injected EIO is attempted up to 4 tries (3 retries, 500 ms apart) by `s.open()`; the `/dump` reopen calls `s.openOnce()` once per request so the client's 250 ms retry loop within its 900 ms `dumpWindow` handles transient EIOs without holding `s.mu.Lock()` across 500 ms sleeps, and checks `ctx.Err()` before emitting effects. Every `openOnce()` error (including `ensureBuckets()`, `-bug failreopen`, and close-after-buckets-EIO) carries the `open <dir>: ` prefix so `checker.storeUnreadable` catches non-EIO open failures. If startup retries exhaust on EIO (or fail close after buckets EIO), the guest emits `restart-failed-open` and `Check` excuses that incarnation's sole `exit 1` (and the missing dump while no non-cutoff later incarnation exists) as inconclusive only when that incarnation never printed `| SERVER up `, had no other non-0/137 exit, and the trace backs it with a host EIO line (`disk: EIO ...` or Linux `disk: fsync ino=N EIO (pending errseq)`) within 300 ms before `exit 1` (covering post-EIO `Truncate` rollback under `-oplat` / `slow-io`, at or after `spawn` and strictly after any prior `| RETRY `), `| FATAL ... I/O error` (or `input/output error`) at the exit instant, and `exit 1` on that node and incarnation. A failed `Open` with no injected EIO stays a violation (`-bug failreopen` plants one once the journal is non-empty, alongside `-bug nosync`). `scripts/sweep_lib.sh`
+  runs `nutsdb` with `-restart-on-exit -restart-max 3` so a failed start is restarted by the host and the
+  store is read back and judged. Sweep verdicts (`mangosim sweep`, `Outcome.Bad()`) come from the kit; the
+  vacuity and exit checks are in `check.Check` and in the scenario tests.
 - `flockstub/`: see below.
 - Seam: the disk only (sim-disk faults). No network seam is used beyond the client link, which is not faulted.
 
@@ -71,9 +72,10 @@ ext4+linux, and D the sweep target's default args on that default.
 | E, S plus `-ext4` | 2/200 | 2 ack-without-effect (seeds 107, 149) |
 | D, the target's default args (ext4+linux) | 3/200 | 3 ack-without-effect (seeds 74, 104, 126) |
 
-Seeds 107 and 149 are the two bad seeds of both S and E. Read under E's options (`TestDumpNeverRunsIsOneNamedViolation`): the reopen
-after the faults fails on an injected EIO, so the dump never runs, and the kit's one `ack-without-effect` is the harness `dump-failed`
-ack; no acked put is shown lost. The three seeds of D (74, 104, 126) are not read. Not classified here.
+Seeds 107 and 149 were the two bad seeds of both S and E (reopen failed on an injected EIO, so the dump never ran
+and the kit's one `ack-without-effect` was the harness `dump-failed` ack). With the startup-EIO retry and
+`-restart-on-exit -restart-max 3`, both seeds now recover (`TestStartupEIORecovers`); `TestDumpNeverRunsIsOneNamedViolation`
+covers a failed reopen with no injected disk error before it. The three seeds of D (74, 104, 126) are not read. Not classified here.
 
 Liveness window: not measured.
 

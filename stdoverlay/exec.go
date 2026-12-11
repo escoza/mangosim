@@ -18,7 +18,9 @@ import (
 //
 //   - syscall/syscall_wasip1.go: StartProcess, Wait4 and Kill call
 //     mangosim.proc_spawn, proc_wait and proc_kill; WaitStatus decodes the
-//     host's status. internal/strconv.Itoa (go1.24.4: internal/itoa) is a
+//     host's status. SysProcAttr declares Setsid, Setpgid and Pgid, and
+//     StartProcess refuses a spawn that sets any of them through
+//     mangosim.sysprocattr (a host-visible stub, as the syscall set's Statfs). internal/strconv.Itoa (go1.24.4: internal/itoa) is a
 //     local itoa, so the one copy builds on both; nothing else changes.
 //   - os/pipe_wasm.go: Pipe over mangosim.pipe (upstream returns ENOSYS).
 //   - os/wait_unimp.go: on wasip1, Process.blockUntilWaitable waits for the
@@ -69,7 +71,7 @@ var Exec = Set{
 		}},
 		{Rel: "os/pidfd_other.go", Pins: []Pin{pin("fad483ca74092ba62abc53c236e2b19f553e6dd3bbe5be11dd50c52d3f1fe751", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
 	},
-	Imports: []string{"mangosim.pipe", "mangosim.proc_spawn", "mangosim.proc_wait", "mangosim.proc_waitfd", "mangosim.proc_kill"},
+	Imports: []string{"mangosim.pipe", "mangosim.proc_spawn", "mangosim.proc_wait", "mangosim.proc_waitfd", "mangosim.proc_kill", "mangosim.sysprocattr"},
 	// proc_kill is also imported by the test guest host/testdata/callspin, built without this set.
 	Detect: []string{"mangosim.pipe", "mangosim.proc_spawn", "mangosim.proc_wait", "mangosim.proc_waitfd"},
 	Fix:    fixExec,

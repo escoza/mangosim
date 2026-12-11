@@ -65,6 +65,7 @@ var commands = []command{
 	{"guide", "coverage-guided search over raft fault plans, or a random sweep at equal cost (-mode random)", guideCmd, false},
 	{"hashes", "merge shard summaries into sorted 'seed trace_sha256' lines (-verdict: the targethash.sh four-column form)", hashesCmd, false},
 	{"knownbug", "print the known-bug registry: -masks TARGET (mask names, one per line) or -json", knownbugCmd, false},
+	{"init", "write a crash test for your store into a package (crash_test.go), with the store calls left as blanks", initCmd, false},
 	{"targets", "print the target registry: one name per line or -json", targetsCmd, false},
 	{"bench", "scenario benchmarks, slowdown vs native, guest profile", benchCmd, false},
 	{"version", "print the version: module version, vcs revision, go version, platform (also: mangosim -version)", versionCmd, true},
@@ -200,7 +201,7 @@ func kvFlags(fs *flag.FlagSet) *kvOpts {
 	fs.DurationVar(&o.stop, "stop", 10*time.Second, "virtual stop time")
 	fs.StringVar(&o.tracePath, "trace", "", "write trace here")
 	fs.BoolVar(&o.sched, "sched", false, "trace every scheduler step")
-	fs.StringVar(&o.schedMode, "schedmode", "", "guest run-queue order: fifo, random or pct:<d> (d 0-16); default: the guest's own (random when it has the sched overlay)")
+	fs.StringVar(&o.schedMode, "schedmode", "", "guest run-queue order: fifo, random, pct:<d> (d 0-16) or pct:<d>/<h> (h 1..1048575); default: the guest's own (random when it has the sched overlay)")
 	fs.Func("yield", yieldUsage, func(v string) (err error) { o.yieldPct, err = host.ParseYield(v); return err })
 	fs.StringVar(&o.mode, "mode", "kv", "kv | bench | cpu")
 	fs.IntVar(&o.bench, "bench", 2000, "bench requests")

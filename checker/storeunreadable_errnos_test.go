@@ -23,8 +23,11 @@ import (
 // suFaultLine is the host line of the fault format f, with a sample op or
 // inode.
 func suFaultLine(f string) string {
+	if strings.Contains(f, "%d") && strings.Contains(f, "%s") {
+		return fmt.Sprintf(f, 5, "data/MANIFEST")
+	}
 	if strings.Contains(f, "%s") {
-		return fmt.Sprintf(f, "write ino=5 off=0 len=8 landed=0")
+		return fmt.Sprintf(f, "write ino=5 off=0 len=8 landed=0 path=data/MANIFEST")
 	}
 	return fmt.Sprintf(f, 5)
 }

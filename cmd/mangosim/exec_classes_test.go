@@ -323,7 +323,7 @@ func TestExecHeaderWatchdogForms(t *testing.T) {
 	}
 	trace := tt.Seeds[0].Trace
 	for _, wd := range []string{"fast", "-1s"} {
-		p := traceWithWatchdog(t, trace, wd)
+		p := traceWithWatchdog(t, trace, func(h *host.Header) { h.Exec["watchdog"] = wd })
 		h, _, err := host.ReadTraceFile(readTraceBytes(t, p), host.TraceForView)
 		if err != nil {
 			t.Fatal(err)
@@ -333,7 +333,7 @@ func TestExecHeaderWatchdogForms(t *testing.T) {
 		}
 	}
 	// The pre-PR2 form: the header has no watchdog key.
-	p := traceWithWatchdog(t, trace, "")
+	p := traceWithWatchdog(t, trace, func(h *host.Header) { delete(h.Exec, "watchdog") })
 	h, _, err := host.ReadTraceFile(readTraceBytes(t, p), host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
@@ -347,22 +347,18 @@ func TestExecHeaderWatchdogForms(t *testing.T) {
 	}
 }
 
-// traceWithWatchdog rewrites the watchdog key of a recorded trace through the
-// host's own header marshal (the same writer mangosim uses), so a test can feed
-// the replay and shrink paths a run recorded with a different knob value. wd
-// "" removes the key (the pre-PR2 header shape).
-func traceWithWatchdog(t *testing.T, trace, wd string) string {
+// traceWithWatchdog rewrites a recorded trace's header through the host's own
+// header marshal (the same writer mangosim uses) after applying edit, so a
+// test can feed the replay and shrink paths a run with modified header fields
+// or knob values.
+func traceWithWatchdog(t *testing.T, trace string, edit func(*host.Header)) string {
 	t.Helper()
 	b := readTraceBytes(t, trace)
-	h, body, err := host.ReadTraceFile(b, host.TraceForView)
+	h, body, err := host.ReadTraceFile(b, host.TraceForRerun)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wd == "" {
-		delete(h.Exec, "watchdog")
-	} else {
-		h.Exec["watchdog"] = wd
-	}
+	edit(&h)
 	p := filepath.Join(t.TempDir(), "trace.txt")
 	if err := os.WriteFile(p, h.Marshal(body), 0o644); err != nil {
 		t.Fatal(err)

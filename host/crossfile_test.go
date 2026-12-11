@@ -193,8 +193,12 @@ func wmHits(tr []byte) (hits, states int) {
 	return hits, states
 }
 
+// wmRun is one walmarker Run with a wall deadline of its own: a ctx made
+// once for a test's several runs gives the later ones what the earlier ones
+// left of it.
 func wmRun(t *testing.T, c Config) []byte {
 	t.Helper()
+	c.Ctx = wallCtx(t, 30*time.Second)
 	r, err := Run(walMarkerWasm(t), c)
 	if err != nil {
 		t.Fatal(err)
@@ -222,11 +226,9 @@ func wmPlan(evs ...FaultEvent) *Plan {
 // fires, traced, and changes nothing.
 func TestCrossFileFireResolves(t *testing.T) {
 	walMarkerWasm(t) // build before the deadline starts (a once-only build)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	power := FaultEvent{At: Dur(1500 * time.Millisecond), Kind: FPowerLoss, Nodes: []int{0}, Dur: Dur(300 * time.Millisecond)}
 	xf := FaultEvent{At: Dur(1200 * time.Millisecond), Kind: FCrossFile, Nodes: []int{0}} // round 2: record 2 and marker-2 pending
-	c, _ := wmConfig(ctx, 3, "", wmPlan(xf, power))
+	c, _ := wmConfig(context.Background(), 3, "", wmPlan(xf, power))
 	tr := string(wmRun(t, c))
 	armed := regexp.MustCompile(`n0\.0 +CROSS-FILE "data/a","data/marker-([0-9]+)" armed\n`).FindStringSubmatch(tr)
 	if armed == nil {
@@ -248,7 +250,7 @@ func TestCrossFileFireResolves(t *testing.T) {
 	if len(xl) != 2 || !strings.HasSuffix(xl[0], " armed") || !strings.Contains(xl[1], ": keep ") {
 		t.Fatalf("FaultLines' cross-file lines %q, want the armed and the applied line", xl)
 	}
-	c, _ = wmConfig(ctx, 3, "", wmPlan(power))
+	c, _ = wmConfig(context.Background(), 3, "", wmPlan(power))
 	bare := string(wmRun(t, c))
 	if strings.Contains(bare, trace.CrossFileWord) {
 		t.Fatalf("a run without the event traces a cross-file line\n%s", bare)
@@ -260,7 +262,7 @@ func TestCrossFileFireResolves(t *testing.T) {
 	// resolves to nothing, refused when the event fires.
 	down := xf
 	down.At = Dur(1600 * time.Millisecond)
-	c, _ = wmConfig(ctx, 3, "", wmPlan(down, power))
+	c, _ = wmConfig(context.Background(), 3, "", wmPlan(down, power))
 	tr = string(wmRun(t, c))
 	if !regexp.MustCompile(`1\.600000000 n0\.0 +CROSS-FILE "","": ` + trace.CrossANothing + ", ignored\n").MatchString(tr) {
 		t.Fatalf("an event with nothing unsynced is not refused at fire time\n%s", tr)
@@ -272,7 +274,7 @@ func TestCrossFileFireResolves(t *testing.T) {
 	// an a that names no file.
 	named := xf
 	named.Path, named.Path2 = "data/nosuch", "data/marker-1" // not the latest op's file (marker-2)
-	c, _ = wmConfig(ctx, 3, "", wmPlan(named, power))
+	c, _ = wmConfig(context.Background(), 3, "", wmPlan(named, power))
 	tr = string(wmRun(t, c))
 	if !strings.Contains(tr, `CROSS-FILE "data/nosuch","data/marker-1" armed`+"\n") ||
 		!regexp.MustCompile(`CROSS-FILE "data/nosuch","data/marker-1": `+trace.CrossANothing+", ignored\n[^\n]* disk crash:").MatchString(tr) {
@@ -285,9 +287,7 @@ func TestCrossFileFireResolves(t *testing.T) {
 // and that crash's cross-file line comes before its "disk crash:" line too.
 func TestCrossFileDeadNodePowerLoss(t *testing.T) {
 	walMarkerWasm(t) // build before the deadline starts (a once-only build)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	c, _ := wmConfig(ctx, 3, "", wmPlan(FaultEvent{At: Dur(1200 * time.Millisecond), Kind: FCrossFile, Nodes: []int{0}},
+	c, _ := wmConfig(context.Background(), 3, "", wmPlan(FaultEvent{At: Dur(1200 * time.Millisecond), Kind: FCrossFile, Nodes: []int{0}},
 		FaultEvent{At: Dur(1300 * time.Millisecond), Kind: FKill, Nodes: []int{0}},
 		FaultEvent{At: Dur(1500 * time.Millisecond), Kind: FPowerLoss, Nodes: []int{0}, Dur: Dur(300 * time.Millisecond)}))
 	tr := string(wmRun(t, c))
@@ -359,9 +359,7 @@ func TestFireCrossFileBare(t *testing.T) {
 // the pick survives the disk clone.
 func TestCrossFileForkAfterFault(t *testing.T) {
 	walMarkerWasm(t) // build before the deadline starts (a once-only build)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	c, _ := wmConfig(ctx, 3, "", wmPlan(FaultEvent{At: Dur(1200 * time.Millisecond), Kind: FCrossFile, Nodes: []int{0}},
+	c, _ := wmConfig(context.Background(), 3, "", wmPlan(FaultEvent{At: Dur(1200 * time.Millisecond), Kind: FCrossFile, Nodes: []int{0}},
 		FaultEvent{At: Dur(1500 * time.Millisecond), Kind: FPowerLoss, Nodes: []int{0}, Dur: Dur(300 * time.Millisecond)}))
 	want := wmRun(t, c)
 	if !strings.Contains(string(want), ": keep ") {
@@ -369,11 +367,12 @@ func TestCrossFileForkAfterFault(t *testing.T) {
 	}
 	for _, at := range []time.Duration{1100 * time.Millisecond, 1300 * time.Millisecond} {
 		c.Branch = &Branch{At: at, Keep: true}
+		c.Ctx = wallCtx(t, 30*time.Second)
 		sn, err := TakeSnapshot(walMarkerWasm(t), c)
 		if err != nil {
 			t.Fatalf("snapshot at %v: %v", at, err)
 		}
-		got, err := sn.Fork(0, nil)
+		got, err := sn.ForkWith(0, nil, func(c *Config) { c.Ctx = wallCtx(t, 30*time.Second) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -394,13 +393,11 @@ func TestCrossFilePositiveControl(t *testing.T) {
 	count := func(mix string) (seedsHit, crossLines int) {
 		walMarkerWasm(t) // build before the deadline starts (a once-only build)
 		for k := uint64(1); k <= seeds; k++ {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			c, err := wmConfig(ctx, k, mix, nil)
+			c, err := wmConfig(context.Background(), k, mix, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			tr := wmRun(t, c)
-			cancel()
 			if h, _ := wmHits(tr); h > 0 {
 				seedsHit++
 			}

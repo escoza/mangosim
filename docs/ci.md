@@ -89,6 +89,7 @@ Otherwise the log ends with the `mangosim exec:` summary and `go test`'s `FAIL`.
 mangosim exec: go.escoza.com/mangosim/examples/flaky: 3 tests x seeds 1:200 (faults none): 1 flaky, 2 stable-pass
 mangosim exec:   flaky         TestFetch failing seeds [91 106 131]: 3 of 200 seeds fail
 mangosim exec:     replay: mangosim replay .../mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetch/91/trace.txt
+mangosim exec:     view:   mangosim view .../mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetch/91/trace.txt
 mangosim exec: unsupported: 0
 mangosim exec: report .../mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/report.md
 FAIL

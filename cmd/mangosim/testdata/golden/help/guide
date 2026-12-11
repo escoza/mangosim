@@ -95,7 +95,7 @@ Usage of guide:
   -runs int
     	stop after this many runs
   -schedmode string
-    	run-queue order of a guest built with the stdoverlay sched set: random (default), fifo (Go's own order) or pct:<d> (PCT with d change points, 0..16); -sched is the trace-steps flag
+    	run-queue order of a guest built with the stdoverlay sched set: random (default), fifo (Go's own order), pct:<d> (PCT with d change points, 0..16) or pct:<d>/<h> (the same, change points spread over the first h picks, 1 <= h < 1048576); -sched is the trace-steps flag
   -servers int
     	raft servers (3 or 5) (default 3)
   -spinyield duration

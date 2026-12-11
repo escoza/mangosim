@@ -299,18 +299,18 @@ func TestProbeCapKey(t *testing.T) {
 			s.arm = &armState{armed: true, probeRng: s.newRand(1, netProbeStream)}
 			l0 := &listener{key: "n0:9000", port: 9000, owner: s.nodes[0]}
 			s.armAccept(l0)
-			if s.arm.probes != 1 || !s.arm.hasLiveProber(l0) {
-				t.Fatalf("setup: probes=%d hasLiveProber(l0)=%v, want 1/true", s.arm.probes, s.arm.hasLiveProber(l0))
+			if len(s.arm.probers) != 1 || !s.arm.hasLiveProber(l0) {
+				t.Fatalf("setup: probers=%d hasLiveProber(l0)=%v, want 1/true", len(s.arm.probers), s.arm.hasLiveProber(l0))
 			}
 			cand := tc.cand(l0, s.nodes[1])
 			if got := s.arm.hasLiveProber(cand); got == tc.wantArm {
 				t.Fatalf("hasLiveProber(%s) = %v, want %v", tc.name, got, !tc.wantArm)
 			}
-			before := s.arm.probes
+			before := len(s.arm.probers)
 			s.armAccept(cand)
-			armed := s.arm.probes == before+1
+			armed := len(s.arm.probers) == before+1
 			if armed != tc.wantArm {
-				t.Fatalf("armAccept(%s): armed=%v (probes %d->%d), want %v", tc.name, armed, before, s.arm.probes, tc.wantArm)
+				t.Fatalf("armAccept(%s): armed=%v (probers %d->%d), want %v", tc.name, armed, before, len(s.arm.probers), tc.wantArm)
 			}
 			if tc.wantArm {
 				if !s.arm.hasLiveProber(cand) || s.arm.probers[len(s.arm.probers)-1].peer.listening != cand {
@@ -340,12 +340,12 @@ func TestProbeDrawPosition(t *testing.T) {
 		for op := range 12 {
 			wantHit := ref.Float64() < 0.5
 			wasLive := s.arm.hasLiveProber(l)
-			before := s.arm.probes
+			before := len(s.arm.probers)
 			s.armAccept(l)
 			if s.arm.accepts != op+1 {
 				t.Fatalf("op %d: accepts = %d, want %d", op, s.arm.accepts, op+1)
 			}
-			opened := s.arm.probes == before+1
+			opened := len(s.arm.probers) == before+1
 			if wasLive {
 				if opened {
 					t.Fatalf("op %d: opened while prober live", op)
@@ -354,7 +354,7 @@ func TestProbeDrawPosition(t *testing.T) {
 				if suppressed == 2 {
 					s.probeClose(s.arm.probers[len(s.arm.probers)-1], "test")
 				}
-			} else if before < probeRunCap {
+			} else if s.arm.probes < probeRunCap {
 				if opened != wantHit {
 					t.Fatalf("op %d: opened=%v, want %v (stream draw shifted)", op, opened, wantHit)
 				}
@@ -372,11 +372,13 @@ func TestProbeDrawPosition(t *testing.T) {
 	})
 	t.Run("per-run cap", func(t *testing.T) {
 		s, l, ref := newDrawSim(1, 1, nil)
+		s.lis = map[string]*listener{l.key: l}
 		for range probeRunCap + 4 {
 			_ = ref.Float64()
-			before := s.arm.probes
+			before := len(s.arm.probers)
 			s.armAccept(l)
-			if s.arm.probes > before {
+			if len(s.arm.probers) > before {
+				pfLoop(s, s.now+int64(2*time.Millisecond))
 				s.probeClose(s.arm.probers[len(s.arm.probers)-1], "test")
 			}
 		}
@@ -393,8 +395,8 @@ func TestProbeDrawPosition(t *testing.T) {
 			_ = ref.Float64()
 			s.armAccept(l)
 		}
-		if s.arm.probes != 0 {
-			t.Fatalf("empty plan opened %d probers", s.arm.probes)
+		if len(s.arm.probers) != 0 || s.arm.probes != 0 {
+			t.Fatalf("empty plan opened %d probers (delivered %d)", len(s.arm.probers), s.arm.probes)
 		}
 		if got, want := s.arm.probeRng.Uint64(), ref.Uint64(); got != want {
 			t.Fatalf("probeRng under plan = %#x, want %#x (skipped draws under plan)", got, want)
@@ -490,7 +492,7 @@ func probeQueuedSim() (*Sim, *listener, *endpoint, *endpoint) {
 	s.lis = map[string]*listener{l.key: l}
 	s.cfg.Arm = &Arm{On: "READY"}
 	s.arm = &armState{armed: true}
-	s.openProber(l)
+	s.openProber(l, 0)
 	pfLoop(s, int64(5*time.Millisecond))
 	return s, l, l.queue[0], l.queue[0].peer
 }
@@ -710,8 +712,8 @@ func testProbeMatrixLifecycle(t *testing.T) {
 
 func testProbeMatrixSynInFlight(t *testing.T) {
 	t.Run("syn-in-flight/listener closed", func(t *testing.T) {
-		// Unchanged from origin/main: an uncancelled prober SYN arriving at a
-		// closed listener is refused at arrival and closed with server RST.
+		// An uncancelled prober SYN whose listener closed before arrival is
+		// dropped silently as untaken (no connID/probes bump, no orphan trace).
 		s, _, _ := pfSim()
 		s.cfg.Net.MinLat = 20 * time.Millisecond
 		s.cfg.Net.MaxLat = 20 * time.Millisecond
@@ -719,23 +721,25 @@ func testProbeMatrixSynInFlight(t *testing.T) {
 		s.lis = map[string]*listener{l.key: l}
 		s.cfg.Arm = &Arm{On: "READY"}
 		s.arm = &armState{armed: true}
-		s.openProber(l)
+		s.openProber(l, 0)
 		p := s.arm.probers[0]
 		pfLoop(s, int64(5*time.Millisecond))
 		s.closeListener(l)
 		pfLoop(s, int64(25*time.Millisecond))
 		tr := s.trace.String()
-		if !p.closed || !p.reset || p.synWait || len(s.evq) != 0 {
-			t.Fatalf("syn-in-flight/listener closed: closed=%v reset=%v synWait=%v evq=%d\n%s", p.closed, p.reset, p.synWait, len(s.evq), tr)
+		if !p.closed || !p.proberSettled || p.synWait || p.conn != 0 || s.connID != 0 || s.arm.probes != 0 || len(s.evq) != 0 {
+			t.Fatalf("syn-in-flight/listener closed: closed=%v settled=%v synWait=%v conn=%d connID=%d probes=%d evq=%d\n%s",
+				p.closed, p.proberSettled, p.synWait, p.conn, s.connID, s.arm.probes, len(s.evq), tr)
 		}
-		if !strings.Contains(tr, "refused at arrival") || !strings.Contains(tr, "probe close (server RST)") {
-			t.Fatalf("syn-in-flight/listener closed trace:\n%s", tr)
+		if tr != "" {
+			t.Fatalf("syn-in-flight/listener closed left orphan trace:\n%s", tr)
 		}
 	})
 	t.Run("syn-in-flight/owner killed and restarted", func(t *testing.T) {
 		// Kill and restart n0 inside MinLat while the prober's SYN is in flight:
-		// n0.1 re-listens on n0:9000 before the SYN arrives, yet the prober's SYN
-		// does not rebind to n0.1 (refused at arrival + server RST, no SYN arrived).
+		// n0.1 re-listens on n0:9000 before the SYN would arrive, yet the prober's
+		// SYN does not rebind to n0.1 and is dropped silently (no SYN arrived,
+		// no refused at arrival, no probe open/close, no FNetProbe fault).
 		net20 := probeNet(ClosePosixSim)
 		net20.MinLat, net20.MaxLat = 20*time.Millisecond, 20*time.Millisecond
 		a := &Arm{On: "READY", Off: "DONE", Net: net20, ProbeProb: 1}
@@ -743,22 +747,22 @@ func testProbeMatrixSynInFlight(t *testing.T) {
 		c.Net = net20
 		c.Kills = []Kill{{Node: 0, At: 75 * time.Millisecond, RestartAt: 80 * time.Millisecond}}
 		r := runProbe(t, c)
-		relist := bytes.Index(r.Trace, []byte("n0.1  listen n0:9000"))
-		refused := bytes.Index(r.Trace, []byte("conn=2 refused at arrival"))
-		if relist < 0 || refused < 0 || relist >= refused {
-			t.Fatalf("want n0.1 listen before conn=2 refused at arrival:\n%s", r.Trace)
+		if !bytes.Contains(r.Trace, []byte("n0.1  listen n0:9000")) {
+			t.Fatalf("missing n0.1 listen:\n%s", r.Trace)
 		}
-		if !bytes.Contains(r.Trace, []byte("conn=2 probe close (server RST)")) {
-			t.Fatalf("missing probe close (server RST):\n%s", r.Trace)
+		if len(probeFaultsOf(r.OpFaults, FNetProbe)) != 0 {
+			t.Fatalf("unexpected FNetProbe fault: %v", r.OpFaults)
 		}
-		if bytes.Contains(r.Trace, []byte("conn=2 SYN arrived")) {
-			t.Fatalf("prober SYN rebound onto restarted listener:\n%s", r.Trace)
+		for _, bad := range []string{"probe open", "probe close", "conn=2 SYN arrived", "conn=2 refused at arrival", "conn=2 RST to"} {
+			if bytes.Contains(r.Trace, []byte(bad)) {
+				t.Fatalf("prober SYN rebound or left orphan trace (%q):\n%s", bad, r.Trace)
+			}
 		}
 	})
 	t.Run("syn-in-flight/owner power-silent kill", func(t *testing.T) {
 		// Power-silent kill of n0 inside MinLat while the prober's SYN is in
-		// flight: synArrive must skip synLost (no powered-off lost-SYN line,
-		// no SYN retry, and the prober is marked closed via server RST).
+		// flight: prober skips synLost and is dropped silently as untaken (no
+		// powered-off lost-SYN line, no SYN retry, no orphan refusal/RST lines).
 		net20 := probeNet(ClosePosixSim)
 		net20.MinLat, net20.MaxLat = 20*time.Millisecond, 20*time.Millisecond
 		net20.PowerLoss = PowerLossSilent
@@ -767,21 +771,19 @@ func testProbeMatrixSynInFlight(t *testing.T) {
 		c.Net = net20
 		c.Kills = []Kill{{Node: 0, At: 75 * time.Millisecond, PowerLoss: true}}
 		r := runProbe(t, c)
-		killAt := bytes.Index(r.Trace, []byte("KILL (power loss)\n"))
-		refused := bytes.Index(r.Trace, []byte("conn=2 refused at arrival"))
-		if killAt < 0 || refused <= killAt {
-			t.Fatalf("want KILL (power loss) before conn=2 refused at arrival:\n%s", r.Trace)
+		if !bytes.Contains(r.Trace, []byte("KILL (power loss)\n")) {
+			t.Fatalf("missing KILL (power loss):\n%s", r.Trace)
 		}
-		if !bytes.Contains(r.Trace, []byte("conn=2 probe close (server RST)")) {
-			t.Fatalf("missing probe close (server RST):\n%s", r.Trace)
+		if len(probeFaultsOf(r.OpFaults, FNetProbe)) != 0 {
+			t.Fatalf("unexpected FNetProbe fault: %v", r.OpFaults)
 		}
-		for _, bad := range []string{"conn=2 SYN to powered-off", "conn=2 SYN retransmit", "conn=2 SYN lost", "conn=2 SYN-ACK lost"} {
+		for _, bad := range []string{"probe open", "probe close", "conn=2 refused at arrival", "conn=2 RST to", "conn=2 SYN to powered-off", "conn=2 SYN retransmit", "conn=2 SYN lost", "conn=2 SYN-ACK lost"} {
 			if bytes.Contains(r.Trace, []byte(bad)) {
-				t.Fatalf("prober SYN hit synLost (%q):\n%s", bad, r.Trace)
+				t.Fatalf("prober SYN hit synLost or left orphan trace (%q):\n%s", bad, r.Trace)
 			}
 		}
-		// Direct state check: c.closed is set, c.syn stays 0, and no retry
-		// event remains in s.evq when a prober SYN arrives at a powered-off host.
+		// Direct state check: c.closed/proberSettled are set, c.syn stays 0,
+		// connID/probes stay 0, and no retry event remains in s.evq.
 		s, _, _ := pfSim()
 		s.cfg.Net.MinLat = 20 * time.Millisecond
 		s.cfg.Net.MaxLat = 20 * time.Millisecond
@@ -790,7 +792,7 @@ func testProbeMatrixSynInFlight(t *testing.T) {
 		s.lis = map[string]*listener{l.key: l}
 		s.cfg.Arm = &Arm{On: "READY"}
 		s.arm = &armState{armed: true}
-		s.openProber(l)
+		s.openProber(l, 0)
 		p := s.arm.probers[0]
 		pfLoop(s, int64(5*time.Millisecond))
 		l.dead = true
@@ -799,11 +801,12 @@ func testProbeMatrixSynInFlight(t *testing.T) {
 		delete(s.lis, l.key)
 		pfLoop(s, int64(25*time.Millisecond))
 		tr := s.trace.String()
-		if !p.closed || p.syn != 0 || len(s.evq) != 0 {
-			t.Fatalf("power-silent syn-in-flight: closed=%v syn=%d evq=%d, want true/0/0\n%s", p.closed, p.syn, len(s.evq), tr)
+		if !p.closed || !p.proberSettled || p.syn != 0 || p.conn != 0 || s.connID != 0 || s.arm.probes != 0 || len(s.evq) != 0 {
+			t.Fatalf("power-silent syn-in-flight: closed=%v settled=%v syn=%d conn=%d connID=%d probes=%d evq=%d\n%s",
+				p.closed, p.proberSettled, p.syn, p.conn, s.connID, s.arm.probes, len(s.evq), tr)
 		}
-		if !strings.Contains(tr, "probe close (server RST)") || strings.Contains(tr, "SYN to powered-off") || strings.Contains(tr, "SYN retransmit") {
-			t.Fatalf("power-silent syn-in-flight trace:\n%s", tr)
+		if tr != "" {
+			t.Fatalf("power-silent syn-in-flight left orphan trace:\n%s", tr)
 		}
 	})
 	t.Run("syn-in-flight/partition cut with SYNReturn on", func(t *testing.T) {
@@ -821,14 +824,18 @@ func testProbeMatrixSynInFlight(t *testing.T) {
 		c.Net = net20
 		c.Net.Partitions = []Partition{{From: from, To: to, Side: []int{0}}}
 		r := runProbe(t, c)
+		accept1 := lineTime(r.Trace, "accept conn=1")
 		opened, arrived := lineTime(r.Trace, "conn=2 probe open to"), lineTime(r.Trace, "conn=2 SYN arrived at n0:9000")
-		if opened < 0 || opened >= int64(from) || arrived <= opened || arrived >= int64(to) {
-			t.Fatalf("want the prober's SYN open before %v and arrived inside the cut [%v, %v): open %v, arrived %v\n%s",
-				from, from, to, time.Duration(opened), time.Duration(arrived), r.Trace)
+		if accept1 < 0 || accept1 >= int64(from) || arrived <= accept1 || arrived >= int64(to) {
+			t.Fatalf("want conn=1 accept before %v and prober SYN arrived inside the cut [%v, %v): accept1 %v, arrived %v\n%s",
+				from, from, to, time.Duration(accept1), time.Duration(arrived), r.Trace)
 		}
-		// Not held: one MinLat from the open to the arrival, inside the cut.
-		if d := time.Duration(arrived - opened); d != net20.MinLat {
-			t.Fatalf("prober's SYN arrived %v after its open, want %v:\n%s", d, net20.MinLat, r.Trace)
+		// Not held: one MinLat from the triggering accept to the arrival, inside the cut.
+		if d := time.Duration(arrived - accept1); d != net20.MinLat {
+			t.Fatalf("prober's SYN arrived %v after conn=1 accept, want %v:\n%s", d, net20.MinLat, r.Trace)
+		}
+		if opened != arrived {
+			t.Fatalf("probe open at %v, want SYN arrival time %v:\n%s", time.Duration(opened), time.Duration(arrived), r.Trace)
 		}
 		if !bytes.Contains(r.Trace, []byte("| ACCEPTED 2\n")) {
 			t.Fatalf("prober did not connect inside the cut:\n%s", r.Trace)
@@ -849,7 +856,7 @@ func testProbeMatrixSynInFlight(t *testing.T) {
 		s.lis = map[string]*listener{l.key: l}
 		s.cfg.Arm = &Arm{On: "READY"}
 		s.arm = &armState{armed: true}
-		s.openProber(l)
+		s.openProber(l, 0)
 		p := s.arm.probers[0]
 		pfLoop(s, int64(25*time.Millisecond))
 		tr := s.trace.String()
@@ -864,8 +871,8 @@ func testProbeMatrixSynInFlight(t *testing.T) {
 	t.Run("syn-in-flight/owner power-silent kill with SYNReturn on", func(t *testing.T) {
 		// The power-silent cell with NetConfig.SYNReturn on, so the return-path
 		// cause of synLost is armed beside the powered-off host: the prober
-		// still skips synLost. Its SYN is refused at arrival and the prober
-		// closes with server RST: no lost-SYN line, no retry.
+		// still skips synLost and is dropped silently as untaken (no lost-SYN
+		// line, no retry, no orphan refusal/RST lines).
 		net20 := probeNet(ClosePosixSim)
 		net20.MinLat, net20.MaxLat = 20*time.Millisecond, 20*time.Millisecond
 		net20.PowerLoss = PowerLossSilent
@@ -875,14 +882,15 @@ func testProbeMatrixSynInFlight(t *testing.T) {
 		c.Net = net20
 		c.Kills = []Kill{{Node: 0, At: 75 * time.Millisecond, PowerLoss: true}}
 		r := runProbe(t, c)
-		killAt := bytes.Index(r.Trace, []byte("KILL (power loss)\n"))
-		refused := bytes.Index(r.Trace, []byte("conn=2 refused at arrival"))
-		if killAt < 0 || refused <= killAt || !bytes.Contains(r.Trace, []byte("conn=2 probe close (server RST)")) {
-			t.Fatalf("want KILL (power loss), then conn=2 refused at arrival and probe close (server RST):\n%s", r.Trace)
+		if !bytes.Contains(r.Trace, []byte("KILL (power loss)\n")) {
+			t.Fatalf("missing KILL (power loss):\n%s", r.Trace)
 		}
-		for _, bad := range []string{"conn=2 SYN to powered-off", "conn=2 SYN retransmit", "conn=2 SYN lost", "conn=2 SYN-ACK lost"} {
+		if len(probeFaultsOf(r.OpFaults, FNetProbe)) != 0 {
+			t.Fatalf("unexpected FNetProbe fault: %v", r.OpFaults)
+		}
+		for _, bad := range []string{"probe open", "probe close", "conn=2 refused at arrival", "conn=2 RST to", "conn=2 SYN to powered-off", "conn=2 SYN retransmit", "conn=2 SYN lost", "conn=2 SYN-ACK lost"} {
 			if bytes.Contains(r.Trace, []byte(bad)) {
-				t.Fatalf("prober SYN hit synLost under SYNReturn (%q):\n%s", bad, r.Trace)
+				t.Fatalf("prober SYN hit synLost or left orphan trace under SYNReturn (%q):\n%s", bad, r.Trace)
 			}
 		}
 	})
@@ -964,10 +972,13 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		c := probeCfg(1, 300*time.Millisecond, a, "-off", "55")
 		c.Net = net20
 		r := runProbe(t, c)
-		if !bytes.Contains(r.Trace, []byte("conn=2 probe close (window off)")) {
-			t.Fatalf("missing probe close (window off):\n%s", r.Trace)
+		if !bytes.Contains(r.Trace, []byte("sim   faults disarmed\n")) {
+			t.Fatalf("missing faults disarmed:\n%s", r.Trace)
 		}
-		for _, bad := range []string{"conn=2 SYN arrived", "accept conn=2", "conn=2 FIN to"} {
+		if len(probeFaultsOf(r.OpFaults, FNetProbe)) != 0 {
+			t.Fatalf("unexpected FNetProbe fault: %v", r.OpFaults)
+		}
+		for _, bad := range []string{"probe open", "probe close", "conn=2 SYN arrived", "accept conn=2", "conn=2 FIN to"} {
 			if bytes.Contains(r.Trace, []byte(bad)) {
 				t.Fatalf("cancelled syn-in-flight prober emitted %q:\n%s", bad, r.Trace)
 			}
@@ -980,7 +991,7 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		c := probeCfg(1, 300*time.Millisecond, a, "-off", "55", "-writes", "1")
 		c.Net = net20
 		r := runProbe(t, c)
-		for _, bad := range []string{"conn=2 SYN arrived", "accept conn=2", "conn=2 data after close", "conn=2 RST to", "conn=2 FIN to"} {
+		for _, bad := range []string{"probe open", "probe close", "conn=2 SYN arrived", "accept conn=2", "conn=2 data after close", "conn=2 RST to", "conn=2 FIN to"} {
 			if bytes.Contains(r.Trace, []byte(bad)) {
 				t.Fatalf("CloseLinux syn-in-flight off emitted %q:\n%s", bad, r.Trace)
 			}
@@ -993,16 +1004,17 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		s.lis = map[string]*listener{l.key: l}
 		s.cfg.Arm = &Arm{On: "READY", Off: "DONE"}
 		s.arm = &armState{armed: true}
-		s.openProber(l)
+		s.openProber(l, 0)
 		c := s.arm.probers[0]
 		s.closeProbers()
 		pfLoop(s, int64(5*time.Millisecond))
 		tr := s.trace.String()
-		if len(l.queue) != 0 || len(s.evq) != 0 || c.synWait {
-			t.Fatalf("MinLat=0 off: len(queue)=%d len(evq)=%d synWait=%v, want 0/0/false\n%s", len(l.queue), len(s.evq), c.synWait, tr)
+		if len(l.queue) != 0 || len(s.evq) != 0 || c.synWait || !c.closed || !c.proberSettled || s.connID != 0 || s.arm.probes != 0 {
+			t.Fatalf("MinLat=0 off: len(queue)=%d len(evq)=%d synWait=%v closed=%v settled=%v connID=%d probes=%d\n%s",
+				len(l.queue), len(s.evq), c.synWait, c.closed, c.proberSettled, s.connID, s.arm.probes, tr)
 		}
-		if strings.Count(tr, "probe close (window off)") != 1 || strings.Contains(tr, "SYN arrived") || strings.Contains(tr, "FIN to") {
-			t.Fatalf("MinLat=0 off trace:\n%s", tr)
+		if tr != "" {
+			t.Fatalf("MinLat=0 off left orphan trace:\n%s", tr)
 		}
 	})
 	t.Run("window_off_then_listener_close_no_orphaned_fin", func(t *testing.T) {
@@ -1013,20 +1025,15 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		s.lis = map[string]*listener{l.key: l}
 		s.cfg.Arm = &Arm{On: "READY", Off: "DONE"}
 		s.arm = &armState{armed: true}
-		s.openProber(l)
+		s.openProber(l, 0)
 		pfLoop(s, int64(5*time.Millisecond))
 		s.closeProbers()
 		pfLoop(s, int64(10*time.Millisecond))
 		s.closeListener(l)
 		pfLoop(s, int64(35*time.Millisecond))
 		tr := s.trace.String()
-		if strings.Count(tr, "probe close (window off)") != 1 || len(s.evq) != 0 {
-			t.Fatalf("off then listener close: closeCount=%d len(evq)=%d\n%s", strings.Count(tr, "probe close (window off)"), len(s.evq), tr)
-		}
-		for _, bad := range []string{"FIN to", "SYN arrived", "refused at arrival"} {
-			if strings.Contains(tr, bad) {
-				t.Fatalf("off then listener close emitted %q:\n%s", bad, tr)
-			}
+		if tr != "" || len(s.evq) != 0 || s.connID != 0 || s.arm.probes != 0 {
+			t.Fatalf("off then listener close: len(evq)=%d connID=%d probes=%d trace=%q", len(s.evq), s.connID, s.arm.probes, tr)
 		}
 	})
 	t.Run("window_off_then_kill_no_orphaned_fin", func(t *testing.T) {
@@ -1037,10 +1044,10 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		c.Net = net20
 		c.Kills = []Kill{{Node: 0, At: 80 * time.Millisecond}}
 		r := runProbe(t, c)
-		if countSub(r.Trace, "conn=2 probe close (window off)") != 1 || !bytes.Contains(r.Trace, []byte("n0.0  KILL")) {
-			t.Fatalf("want probe close (window off) and KILL:\n%s", r.Trace)
+		if !bytes.Contains(r.Trace, []byte("sim   faults disarmed\n")) || !bytes.Contains(r.Trace, []byte("n0.0  KILL")) {
+			t.Fatalf("want faults disarmed and KILL:\n%s", r.Trace)
 		}
-		for _, bad := range []string{"conn=2 FIN to", "conn=2 SYN arrived", "conn=2 refused at arrival"} {
+		for _, bad := range []string{"probe open", "probe close", "conn=2 FIN to", "conn=2 SYN arrived", "conn=2 refused at arrival"} {
 			if bytes.Contains(r.Trace, []byte(bad)) {
 				t.Fatalf("off then kill emitted %q:\n%s", bad, r.Trace)
 			}
@@ -1048,10 +1055,8 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 	})
 	t.Run("window_off_then_power_loss", func(t *testing.T) {
 		// Group (a): a cancelled SYN followed by PowerLossSilent or
-		// PowerLossReset is silent on arrival (previously traced "refused at
-		// arrival"). Silence is right because the prober was already cancelled
-		// at window Off before its SYN reached any listener, so a post-disarm
-		// arrival must not emit refusal, RST, FIN, or powered-off SYN lines.
+		// PowerLossReset is completely silent (no probe close, refusal, RST,
+		// FIN, or powered-off SYN lines).
 		for _, pm := range []PowerLossMode{PowerLossSilent, PowerLossReset} {
 			t.Run(pm.String(), func(t *testing.T) {
 				net20 := probeNet(ClosePosixSim)
@@ -1062,12 +1067,14 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 				c.Net = net20
 				c.Kills = []Kill{{Node: 0, At: 80 * time.Millisecond, PowerLoss: true}}
 				r := runProbe(t, c)
-				offIdx := bytes.Index(r.Trace, []byte("conn=2 probe close (window off)"))
+				offIdx := bytes.Index(r.Trace, []byte("sim   faults disarmed\n"))
 				killIdx := bytes.Index(r.Trace, []byte("n0.0  KILL (power loss)\n"))
 				if offIdx < 0 || killIdx <= offIdx {
-					t.Fatalf("want probe close (window off) before KILL (power loss):\n%s", r.Trace)
+					t.Fatalf("want faults disarmed before KILL (power loss):\n%s", r.Trace)
 				}
 				for _, bad := range []string{
+					"probe open",
+					"probe close",
 					"conn=2 FIN to",
 					"conn=2 SYN arrived",
 					"conn=2 refused at arrival",
@@ -1091,7 +1098,7 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		s.lis = map[string]*listener{l.key: l}
 		s.cfg.Arm = &Arm{On: "READY", Off: "DONE"}
 		s.arm = &armState{armed: true}
-		s.openProber(l)
+		s.openProber(l, 0)
 		p := s.arm.probers[0]
 		pfLoop(s, int64(5*time.Millisecond))
 		s.closeProbers()
@@ -1102,17 +1109,18 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		delete(s.lis, l.key)
 		pfLoop(s, int64(30*time.Millisecond))
 		tr := s.trace.String()
-		if !p.closed || p.synWait || p.syn != 0 || len(s.evq) != 0 {
-			t.Fatalf("off then power-silent state: closed=%v synWait=%v syn=%d evq=%d\n%s", p.closed, p.synWait, p.syn, len(s.evq), tr)
+		if !p.closed || p.synWait || p.syn != 0 || s.connID != 0 || s.arm.probes != 0 || len(s.evq) != 0 {
+			t.Fatalf("off then power-silent state: closed=%v synWait=%v syn=%d connID=%d probes=%d evq=%d\n%s",
+				p.closed, p.synWait, p.syn, s.connID, s.arm.probes, len(s.evq), tr)
 		}
-		if strings.Contains(tr, "refused at arrival") || strings.Contains(tr, "FIN to") || strings.Contains(tr, "SYN to powered-off") {
+		if tr != "" {
 			t.Fatalf("off then power-silent trace:\n%s", tr)
 		}
 	})
 	t.Run("window_off_then_kill_and_restart", func(t *testing.T) {
 		// Group (b): a cancelled SYN arriving after the owner died, restarted,
 		// and re-listened on the same port must neither rebind to n0.1 nor
-		// emit "refused at arrival" or an orphaned FIN.
+		// emit any probe, refusal, RST, or FIN lines.
 		net30 := probeNet(ClosePosixSim)
 		net30.MinLat, net30.MaxLat = 30*time.Millisecond, 30*time.Millisecond
 		a := &Arm{On: "READY", Off: "DONE", Net: net30, ProbeProb: 1}
@@ -1120,13 +1128,15 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		c.Net = net30
 		c.Kills = []Kill{{Node: 0, At: 90 * time.Millisecond, RestartAt: 95 * time.Millisecond}}
 		r := runProbe(t, c)
-		offIdx := bytes.Index(r.Trace, []byte("conn=2 probe close (window off)"))
+		offIdx := bytes.Index(r.Trace, []byte("sim   faults disarmed\n"))
 		killIdx := bytes.Index(r.Trace, []byte("n0.0  KILL\n"))
 		relistIdx := bytes.Index(r.Trace, []byte("n0.1  listen n0:9000"))
 		if offIdx < 0 || killIdx <= offIdx || relistIdx <= killIdx {
 			t.Fatalf("want window off < KILL < n0.1 listen (off=%d kill=%d relist=%d):\n%s", offIdx, killIdx, relistIdx, r.Trace)
 		}
 		for _, bad := range []string{
+			"probe open",
+			"probe close",
 			"conn=2 FIN to",
 			"conn=2 SYN arrived",
 			"conn=2 refused at arrival",
@@ -1146,7 +1156,7 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		s.lis = map[string]*listener{l0.key: l0}
 		s.cfg.Arm = &Arm{On: "READY", Off: "DONE"}
 		s.arm = &armState{armed: true}
-		s.openProber(l0)
+		s.openProber(l0, 0)
 		p := s.arm.probers[0]
 		pfLoop(s, int64(5*time.Millisecond))
 		s.closeProbers()
@@ -1159,18 +1169,20 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		s.lis[l1.key] = l1
 		pfLoop(s, int64(30*time.Millisecond))
 		tr := s.trace.String()
-		if !p.closed || p.synWait || len(l1.queue) != 0 || len(s.evq) != 0 {
-			t.Fatalf("off then restart state: closed=%v synWait=%v l1.queue=%d evq=%d\n%s", p.closed, p.synWait, len(l1.queue), len(s.evq), tr)
+		if !p.closed || p.synWait || len(l1.queue) != 0 || s.connID != 0 || s.arm.probes != 0 || len(s.evq) != 0 {
+			t.Fatalf("off then restart state: closed=%v synWait=%v l1.queue=%d connID=%d probes=%d evq=%d\n%s",
+				p.closed, p.synWait, len(l1.queue), s.connID, s.arm.probes, len(s.evq), tr)
 		}
-		if strings.Contains(tr, "refused at arrival") || strings.Contains(tr, "SYN arrived") || strings.Contains(tr, "FIN to") {
+		if tr != "" {
 			t.Fatalf("off then restart trace:\n%s", tr)
 		}
 	})
 	t.Run("off_reopen_second_prober_before_syn_arrives", func(t *testing.T) {
 		// SYN_IN_FLIGHT x Off -> On (adopted from review #1913 r1): window
-		// closes while conn=1's SYN is in flight, reopens, and conn=2 opens
-		// before conn=1's cancelled SYN would land. conn=1's SYN is dropped
-		// silently and conn=2 queues cleanly with no FIN and an empty evq.
+		// closes while prober 1's SYN is in flight, reopens, and prober 2 opens
+		// before prober 1's cancelled SYN would land. Prober 1 is dropped
+		// silently without allocating connID/port, and prober 2 arrives as
+		// conn=1 / probePort(0) with no FIN and an empty evq.
 		s, _, _ := pfSim()
 		s.cfg.Net.MinLat = 20 * time.Millisecond
 		s.cfg.Net.MaxLat = 20 * time.Millisecond
@@ -1178,7 +1190,7 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		s.lis = map[string]*listener{l.key: l}
 		s.cfg.Arm = &Arm{On: "READY", Off: "DONE"}
 		s.arm = &armState{armed: true}
-		s.openProber(l)
+		s.openProber(l, 0)
 		c1 := s.arm.probers[0]
 		pfLoop(s, int64(5*time.Millisecond))
 		s.closeProbers()
@@ -1188,20 +1200,21 @@ func TestProbeSynInFlightWindowOff(t *testing.T) {
 		if s.arm.hasLiveProber(l) {
 			t.Fatal("cancelled syn-in-flight prober still reported live")
 		}
-		s.openProber(l)
+		s.openProber(l, 0)
 		c2 := s.arm.probers[1]
 		pfLoop(s, int64(40*time.Millisecond))
 		tr := s.trace.String()
-		if len(l.queue) != 1 || l.queue[0].conn != c2.conn || len(s.evq) != 0 {
-			t.Fatalf("off->on reopen: queue=%d evq=%d\n%s", len(l.queue), len(s.evq), tr)
+		if len(l.queue) != 1 || l.queue[0].conn != 1 || c2.conn != 1 || c2.lport != probePort(0) || s.connID != 1 || s.arm.probes != 1 || len(s.evq) != 0 {
+			t.Fatalf("off->on reopen: queue=%d c2.conn=%d c2.lport=%d connID=%d probes=%d evq=%d\n%s",
+				len(l.queue), c2.conn, c2.lport, s.connID, s.arm.probes, len(s.evq), tr)
 		}
-		if c1.synWait || !c1.closed || c2.synWait || c2.closed {
-			t.Fatalf("off->on reopen flags: c1=(synWait=%v closed=%v) c2=(synWait=%v closed=%v)", c1.synWait, c1.closed, c2.synWait, c2.closed)
+		if c1.synWait || !c1.closed || c1.conn != 0 || c2.synWait || c2.closed {
+			t.Fatalf("off->on reopen flags: c1=(synWait=%v closed=%v conn=%d) c2=(synWait=%v closed=%v)", c1.synWait, c1.closed, c1.conn, c2.synWait, c2.closed)
 		}
-		if !strings.Contains(tr, "conn=1 probe close (window off)") || !strings.Contains(tr, "conn=2 SYN arrived") {
+		if !strings.Contains(tr, "conn=1 probe open to") || !strings.Contains(tr, "conn=1 SYN arrived") {
 			t.Fatalf("off->on reopen missing expected trace lines:\n%s", tr)
 		}
-		for _, bad := range []string{"conn=1 SYN arrived", "conn=1 FIN to", "conn=1 refused at arrival"} {
+		for _, bad := range []string{"probe close", "FIN to", "refused at arrival", "conn=2"} {
 			if strings.Contains(tr, bad) {
 				t.Fatalf("off->on reopen emitted %q:\n%s", bad, tr)
 			}
@@ -1347,6 +1360,490 @@ func TestProbeCloseLinuxKillNoReplyFIN(t *testing.T) {
 		}
 		if got := countSub(r.Trace, "conn=2 FIN to n0.0"); got != 1 {
 			t.Fatalf("conn=2 FIN lines = %d, want 1 (no reply FIN after PowerLossReset):\n%s", got, r.Trace)
+		}
+	})
+}
+
+// TestProbeDeliveredAccountingMatrix verifies that FNetProbe (and its
+// FmtConnProbeOpen trace line) is recorded only once the prober's SYN is
+// delivered to the listener's accept queue, across MinLat (0 vs 1ms) x server
+// close timing (before vs after SYN, via window Off, listener close, and run
+// end) x drawn vs explicit plan (taken vs Result.PlanUntaken).
+func TestProbeDeliveredAccountingMatrix(t *testing.T) {
+	planOp0 := []FaultEvent{{ID: 7, Kind: FNetProbe, Nodes: []int{0}, Op: 0}}
+	for _, minLat := range []time.Duration{0, time.Millisecond} {
+		for _, planned := range []bool{false, true} {
+			for _, tc := range []struct {
+				name      string                    // close/cancel timing scenario
+				wantTaken bool                      // true = SYN reaches listener before close/cancel
+				run       func(s *Sim, l *listener) // drives the sim to close/cancel/end
+			}{
+				{
+					name:      "close_after_syn",
+					wantTaken: true,
+					run: func(s *Sim, l *listener) {
+						pfLoop(s, int64(minLat+time.Millisecond))
+						s.closeListener(l)
+						s.closeProbers()
+						pfLoop(s, int64(minLat+5*time.Millisecond))
+					},
+				},
+				{
+					name:      "window_off_before_syn",
+					wantTaken: false,
+					run: func(s *Sim, l *listener) {
+						s.closeListener(l)
+						s.closeProbers()
+						pfLoop(s, int64(minLat+5*time.Millisecond))
+					},
+				},
+				{
+					name:      "listener_close_before_syn",
+					wantTaken: false,
+					run: func(s *Sim, l *listener) {
+						s.closeListener(l)
+						pfLoop(s, int64(minLat+5*time.Millisecond))
+					},
+				},
+				{
+					name:      "sim_end_before_syn",
+					wantTaken: false,
+					run: func(s *Sim, _ *listener) {
+						// Simulation finishes before evSYN pops (no window Off, no listener close).
+						for _, n := range s.nodes {
+							n.state = stDead
+						}
+						s.finish(time.Now(), 0)
+					},
+				},
+			} {
+				mode := "drawn"
+				if planned {
+					mode = "planned"
+				}
+				sub := fmt.Sprintf("minlat=%v/%s/%s", minLat, tc.name, mode)
+				t.Run(sub, func(t *testing.T) {
+					s, _, _ := pfSim()
+					s.pcg = map[*rand.Rand]*rand.PCG{}
+					s.cfg.Seed = 1
+					s.cfg.Net = NetConfig{MinLat: minLat, MaxLat: minLat}
+					arm := &Arm{On: "READY", Off: "DONE", Net: s.cfg.Net, ProbeProb: 1}
+					if planned {
+						arm.Ops = planOp0
+						arm.OpsVersion = PlanVersion
+					}
+					s.cfg.Arm = arm
+					if err := s.armInit(); err != nil {
+						t.Fatal(err)
+					}
+					s.arm.armed = true
+					l := &listener{key: "n0:9000", port: 9000, owner: s.nodes[0]}
+					s.lis = map[string]*listener{l.key: l}
+
+					s.armAccept(l)
+					// Immediately after armAccept, before evSYN pops, the prober must NOT be counted yet.
+					if len(s.arm.injected) != 0 {
+						t.Fatalf("recorded FNetProbe before SYN arrived: injected=%v", s.arm.injected)
+					}
+					if strings.Contains(s.trace.String(), "probe open") {
+						t.Fatalf("traced probe open before SYN arrived:\n%s", s.trace.String())
+					}
+
+					tc.run(s, l)
+					tr := s.trace.String()
+					injected := probeFaultsOf(s.arm.injected, FNetProbe)
+					if tc.wantTaken {
+						if len(injected) != 1 || injected[0].Op != 0 || !slices.Equal(injected[0].Nodes, []int{0}) {
+							t.Fatalf("taken: injected=%v, want 1 net-probe op 0 on n0\n%s", injected, tr)
+						}
+						if len(s.arm.untaken) != 0 {
+							t.Fatalf("taken: untaken=%v, want empty\n%s", s.arm.untaken, tr)
+						}
+						if !s.arm.minDone {
+							t.Fatalf("taken: minDone=false, want true")
+						}
+						if strings.Count(tr, "probe open to n0:9000") != 1 || strings.Count(tr, "SYN arrived at n0:9000") != 1 {
+							t.Fatalf("taken: want 1 probe open and 1 SYN arrived:\n%s", tr)
+						}
+						openAt := lineTime([]byte(tr), "probe open to n0:9000")
+						arrAt := lineTime([]byte(tr), "SYN arrived at n0:9000")
+						if openAt != arrAt || openAt != int64(minLat) {
+							t.Fatalf("taken: probe open at %v, SYN arrived at %v, want both %v:\n%s", time.Duration(openAt), time.Duration(arrAt), minLat, tr)
+						}
+					} else {
+						if len(injected) != 0 {
+							t.Fatalf("untaken: injected=%v, want empty\n%s", injected, tr)
+						}
+						if s.arm.minDone {
+							t.Fatalf("untaken: minDone=true, want false")
+						}
+						if s.connID != 0 || s.arm.probes != 0 {
+							t.Fatalf("untaken: connID=%d probes=%d, want 0/0\n%s", s.connID, s.arm.probes, tr)
+						}
+						if tr != "" {
+							t.Fatalf("untaken: unexpected trace lines:\n%s", tr)
+						}
+						if planned {
+							if len(s.arm.untaken) != 1 || s.arm.untaken[0].ID != 7 || s.arm.untaken[0].Kind != FNetProbe || s.arm.untaken[0].Op != 0 {
+								t.Fatalf("planned untaken: untaken=%+v, want [ID:7 net-probe op 0]\n%s", s.arm.untaken, tr)
+							}
+						} else if len(s.arm.untaken) != 0 {
+							t.Fatalf("drawn untaken: untaken=%+v, want empty\n%s", s.arm.untaken, tr)
+						}
+					}
+				})
+			}
+		}
+	}
+	// Hand-crafted plan event without Nodes still keeps its ID in PlanUntaken.
+	t.Run("plan_without_nodes_keeps_id", func(t *testing.T) {
+		s, _, _ := pfSim()
+		s.pcg = map[*rand.Rand]*rand.PCG{}
+		s.cfg.Seed = 1
+		s.cfg.Net = NetConfig{}
+		s.cfg.Arm = &Arm{
+			On:         "READY",
+			Off:        "DONE",
+			Ops:        []FaultEvent{{ID: 11, Kind: FNetProbe, Op: 0}},
+			OpsVersion: PlanVersion,
+		}
+		if err := s.armInit(); err != nil {
+			t.Fatal(err)
+		}
+		s.arm.armed = true
+		l := &listener{key: "n0:9000", port: 9000, owner: s.nodes[0]}
+		s.lis = map[string]*listener{l.key: l}
+		s.armAccept(l)
+		s.closeProbers()
+		if len(s.arm.untaken) != 1 || s.arm.untaken[0].ID != 11 || s.arm.untaken[0].Kind != FNetProbe || s.arm.untaken[0].Op != 0 {
+			t.Fatalf("untaken = %+v, want [ID:11 net-probe op 0]", s.arm.untaken)
+		}
+	})
+}
+
+// TestProbeMultiProberSettle exercises finishProbers and closeProbers with two
+// probers where one SYN has already been delivered and the other is still in
+// flight (both first-settled/second-in-flight and first-in-flight/second-settled),
+// catching both first-only and last-only loop truncations.
+func TestProbeMultiProberSettle(t *testing.T) {
+	ops := []FaultEvent{
+		{ID: 7, Kind: FNetProbe, Nodes: []int{0}, Op: 0},
+		{ID: 8, Kind: FNetProbe, Nodes: []int{0}, Op: 1},
+	}
+	newTwo := func() (*Sim, *listener, *listener) {
+		s, _, _ := pfSim()
+		s.pcg = map[*rand.Rand]*rand.PCG{}
+		s.cfg.Seed = 1
+		s.cfg.Net = NetConfig{MinLat: time.Millisecond, MaxLat: time.Millisecond}
+		s.cfg.Arm = &Arm{On: "READY", Off: "DONE", Net: s.cfg.Net, ProbeProb: 1, Ops: ops, OpsVersion: PlanVersion}
+		if err := s.armInit(); err != nil {
+			t.Fatal(err)
+		}
+		s.arm.armed = true
+		l0 := &listener{key: "n0:9000", port: 9000, owner: s.nodes[0]}
+		l1 := &listener{key: "n0:9001", port: 9001, owner: s.nodes[0]}
+		s.lis = map[string]*listener{l0.key: l0, l1.key: l1}
+		return s, l0, l1
+	}
+
+	t.Run("finish_second_in_flight", func(t *testing.T) {
+		s, l0, l1 := newTwo()
+		s.armAccept(l0)
+		pfLoop(s, int64(2*time.Millisecond))
+		s.armAccept(l1) // SYN due at 3ms, still in flight at finish
+		for _, n := range s.nodes {
+			n.state = stDead
+		}
+		res := s.finish(time.Now(), 0)
+		if len(res.OpFaults) != 1 || res.OpFaults[0].Op != 0 {
+			t.Fatalf("OpFaults = %+v, want [op 0]", res.OpFaults)
+		}
+		if len(res.PlanUntaken) != 1 || res.PlanUntaken[0].ID != 8 || res.PlanUntaken[0].Op != 1 {
+			t.Fatalf("PlanUntaken = %+v, want [ID:8 net-probe op 1]", res.PlanUntaken)
+		}
+	})
+
+	t.Run("finish_first_in_flight", func(t *testing.T) {
+		s, l0, l1 := newTwo()
+		s.cfg.Net.MinLat = 20 * time.Millisecond
+		s.armAccept(l0) // SYN due at 20ms
+		s.cfg.Net.MinLat = time.Millisecond
+		s.armAccept(l1) // SYN due at 1ms
+		pfLoop(s, int64(5*time.Millisecond))
+		for _, n := range s.nodes {
+			n.state = stDead
+		}
+		res := s.finish(time.Now(), 0)
+		if len(res.OpFaults) != 1 || res.OpFaults[0].Op != 1 {
+			t.Fatalf("OpFaults = %+v, want [op 1]", res.OpFaults)
+		}
+		if len(res.PlanUntaken) != 1 || res.PlanUntaken[0].ID != 7 || res.PlanUntaken[0].Op != 0 {
+			t.Fatalf("PlanUntaken = %+v, want [ID:7 net-probe op 0]", res.PlanUntaken)
+		}
+	})
+
+	t.Run("close_second_in_flight", func(t *testing.T) {
+		s, l0, l1 := newTwo()
+		s.armAccept(l0)
+		pfLoop(s, int64(2*time.Millisecond))
+		s.armAccept(l1)
+		s.closeProbers()
+		if len(s.arm.untaken) != 1 || s.arm.untaken[0].ID != 8 || s.arm.untaken[0].Op != 1 {
+			t.Fatalf("untaken = %+v, want [ID:8 net-probe op 1]", s.arm.untaken)
+		}
+	})
+
+	t.Run("close_first_in_flight", func(t *testing.T) {
+		s, l0, l1 := newTwo()
+		s.cfg.Net.MinLat = 20 * time.Millisecond
+		s.armAccept(l0)
+		s.cfg.Net.MinLat = time.Millisecond
+		s.armAccept(l1)
+		pfLoop(s, int64(5*time.Millisecond))
+		s.closeProbers()
+		if len(s.arm.untaken) != 1 || s.arm.untaken[0].ID != 7 || s.arm.untaken[0].Op != 0 {
+			t.Fatalf("untaken = %+v, want [ID:7 net-probe op 0]", s.arm.untaken)
+		}
+	})
+}
+
+// TestProbeUntakenLeavesNoState verifies Bug 2040-1: an untaken prober leaves
+// no simulator or trace side effects (connID, armState.probes / probePort,
+// trace lines, event count, or virtual clock advance), so replaying a recorded
+// run without the untaken op produces a byte-identical trace.
+func TestProbeUntakenLeavesNoState(t *testing.T) {
+	t.Run("no_connid_port_or_trace_on_untaken", func(t *testing.T) {
+		for _, why := range []string{"window_off", "listener_closed", "owner_dead"} {
+			t.Run(why, func(t *testing.T) {
+				s, _, _ := pfSim()
+				s.pcg = map[*rand.Rand]*rand.PCG{}
+				s.cfg.Seed = 1
+				s.cfg.Net = NetConfig{MinLat: 20 * time.Millisecond, MaxLat: 20 * time.Millisecond}
+				s.cfg.Arm = &Arm{On: "READY", Off: "DONE", Net: s.cfg.Net, ProbeProb: 1}
+				if err := s.armInit(); err != nil {
+					t.Fatal(err)
+				}
+				s.arm.armed = true
+				l := &listener{key: "n0:9000", port: 9000, owner: s.nodes[0]}
+				s.lis = map[string]*listener{l.key: l}
+				s.armAccept(l)
+				if s.connID != 0 || s.arm.probes != 0 {
+					t.Fatalf("after openProber: connID=%d probes=%d, want 0/0", s.connID, s.arm.probes)
+				}
+				switch why {
+				case "window_off":
+					s.closeProbers()
+				case "listener_closed":
+					s.closeListener(l)
+				case "owner_dead":
+					s.nodes[0].state = stDead
+				}
+				pfLoop(s, int64(25*time.Millisecond))
+				if s.connID != 0 || s.arm.probes != 0 || s.trace.Len() != 0 {
+					t.Fatalf("%s: connID=%d probes=%d trace=%q, want 0/0/empty", why, s.connID, s.arm.probes, s.trace.String())
+				}
+				c := s.arm.probers[0]
+				if !c.closed || c.synWait || !c.proberSettled || c.conn != 0 {
+					t.Fatalf("%s: prober state closed=%v synWait=%v settled=%v conn=%d", why, c.closed, c.synWait, c.proberSettled, c.conn)
+				}
+			})
+		}
+	})
+
+	t.Run("untaken_does_not_shift_subsequent_connid_port_or_cap", func(t *testing.T) {
+		s, _, _ := pfSim()
+		s.pcg = map[*rand.Rand]*rand.PCG{}
+		s.cfg.Seed = 1
+		s.cfg.Net = NetConfig{MinLat: time.Millisecond, MaxLat: time.Millisecond}
+		s.cfg.Arm = &Arm{On: "READY", Off: "DONE", Net: s.cfg.Net, ProbeProb: 1}
+		if err := s.armInit(); err != nil {
+			t.Fatal(err)
+		}
+		s.arm.armed = true
+		lClosed := &listener{key: "n0:9000", port: 9000, owner: s.nodes[0]}
+		s.lis = map[string]*listener{lClosed.key: lClosed}
+		s.armAccept(lClosed)
+		s.closeListener(lClosed)
+		// Deliver probeRunCap (4) more probers on open listeners: none may lose
+		// a cap slot, a connID, or a probePort to the untaken prober on lClosed.
+		for i := range probeRunCap {
+			l := &listener{key: fmt.Sprintf("n0:%d", 9001+i), port: 9001 + i, owner: s.nodes[0]}
+			s.lis[l.key] = l
+			s.armAccept(l)
+		}
+		pfLoop(s, int64(5*time.Millisecond))
+		if s.connID != probeRunCap || s.arm.probes != probeRunCap {
+			t.Fatalf("connID=%d probes=%d, want %d/%d", s.connID, s.arm.probes, probeRunCap, probeRunCap)
+		}
+		for i := range probeRunCap {
+			c := s.arm.probers[i+1]
+			if c.conn != i+1 || c.lport != probePort(i) {
+				t.Fatalf("prober %d: conn=%d lport=%d, want %d/%d", i, c.conn, c.lport, i+1, probePort(i))
+			}
+		}
+	})
+
+	t.Run("drawn_concurrent_cap_enforced_at_arrival", func(t *testing.T) {
+		s, _, _ := pfSim()
+		s.pcg = map[*rand.Rand]*rand.PCG{}
+		s.cfg.Seed = 1
+		s.cfg.Net = NetConfig{MinLat: time.Millisecond, MaxLat: time.Millisecond}
+		s.cfg.Arm = &Arm{On: "READY", Off: "DONE", Net: s.cfg.Net, ProbeProb: 1}
+		if err := s.armInit(); err != nil {
+			t.Fatal(err)
+		}
+		s.arm.armed = true
+		s.lis = map[string]*listener{}
+		// Queue probeRunCap+1 probers concurrently before any SYN arrives.
+		for i := range probeRunCap + 1 {
+			l := &listener{key: fmt.Sprintf("n0:%d", 9000+i), port: 9000 + i, owner: s.nodes[0]}
+			s.lis[l.key] = l
+			s.armAccept(l)
+		}
+		pfLoop(s, int64(5*time.Millisecond))
+		if s.arm.probes != probeRunCap || s.connID != probeRunCap || len(s.arm.injected) != probeRunCap {
+			t.Fatalf("probes=%d connID=%d injected=%d, want all %d", s.arm.probes, s.connID, len(s.arm.injected), probeRunCap)
+		}
+		extra := s.arm.probers[probeRunCap]
+		if !extra.closed || extra.synWait || !extra.proberSettled || extra.conn != 0 {
+			t.Fatalf("capped prober state: closed=%v synWait=%v settled=%v conn=%d", extra.closed, extra.synWait, extra.proberSettled, extra.conn)
+		}
+	})
+
+	t.Run("past_stop_evsyn_pruned", func(t *testing.T) {
+		s, _, _ := pfSim()
+		s.pcg = map[*rand.Rand]*rand.PCG{}
+		s.cfg.Seed = 1
+		s.cfg.Net = NetConfig{MinLat: 20 * time.Millisecond, MaxLat: 20 * time.Millisecond}
+		s.cfg.Arm = &Arm{
+			On: "READY", Off: "DONE", Net: s.cfg.Net, ProbeProb: 1,
+			Ops: []FaultEvent{{ID: 9, Kind: FNetProbe, Nodes: []int{0}, Op: 0}}, OpsVersion: PlanVersion,
+		}
+		if err := s.armInit(); err != nil {
+			t.Fatal(err)
+		}
+		s.arm.armed = true
+		l := &listener{key: "n0:9000", port: 9000, owner: s.nodes[0]}
+		s.lis = map[string]*listener{l.key: l}
+		s.armAccept(l) // evSYN due at 20ms, past stop=10ms
+		s.pruneDeadProbers(int64(10 * time.Millisecond))
+		if len(s.evq) != 0 || s.now != 0 || s.connID != 0 || s.arm.probes != 0 {
+			t.Fatalf("after pruneDeadProbers(10ms): evq=%d now=%v connID=%d probes=%d, want all 0", len(s.evq), time.Duration(s.now), s.connID, s.arm.probes)
+		}
+		if len(s.arm.untaken) != 1 || s.arm.untaken[0].ID != 9 {
+			t.Fatalf("untaken = %+v, want [ID:9]", s.arm.untaken)
+		}
+	})
+
+	t.Run("sim_loop_untaken_matches_empty_plan_byte_for_byte", func(t *testing.T) {
+		// Client accepts at ~50ms -> prober SYN queued at +20ms (~70ms). Window
+		// closes at 55ms and guest exits at 60ms before SYN would arrive: drawn
+		// run must match empty-plan run byte-for-byte (same quiescent time, no
+		// connID shift, no orphan probe close line).
+		net20 := probeNet(ClosePosixSim)
+		net20.MinLat, net20.MaxLat = 20*time.Millisecond, 20*time.Millisecond
+		drawnCfg := probeCfg(1, 300*time.Millisecond, &Arm{On: "READY", Off: "DONE", Net: net20, ProbeProb: 1}, "-off", "55", "-exit", "60")
+		drawnCfg.Net = net20
+		drawn := runProbe(t, drawnCfg)
+
+		emptyCfg := probeCfg(1, 300*time.Millisecond, &Arm{On: "READY", Off: "DONE", Net: net20, ProbeProb: 1, Ops: []FaultEvent{}, OpsVersion: PlanVersion}, "-off", "55", "-exit", "60")
+		emptyCfg.Net = net20
+		empty := runProbe(t, emptyCfg)
+
+		if len(drawn.OpFaults) != 0 {
+			t.Fatalf("drawn OpFaults = %v, want empty", drawn.OpFaults)
+		}
+		if !bytes.Equal(drawn.Trace, empty.Trace) {
+			t.Fatalf("untaken prober trace differs from empty-plan trace:\n--- drawn ---\n%s\n--- empty ---\n%s", drawn.Trace, empty.Trace)
+		}
+		if drawn.Events != empty.Events || drawn.VirtEnd != empty.VirtEnd {
+			t.Fatalf("drawn Events=%d VirtEnd=%v != empty Events=%d VirtEnd=%v", drawn.Events, drawn.VirtEnd, empty.Events, empty.VirtEnd)
+		}
+	})
+
+	t.Run("prune_pops_every_adjacent_dead_syn", func(t *testing.T) {
+		// Two probers on two listeners, opened at one instant: their SYNs
+		// sit next to each other at the head of s.evq. Window Off cancels
+		// both, so one prune call must pop both (a first-only prune leaves
+		// the second for Sim.loop to advance the clock to).
+		s, _, _ := pfSim()
+		s.pcg = map[*rand.Rand]*rand.PCG{}
+		s.cfg.Seed = 1
+		s.cfg.Net = NetConfig{MinLat: 20 * time.Millisecond, MaxLat: 20 * time.Millisecond}
+		s.cfg.Arm = &Arm{
+			On: "READY", Off: "DONE", Net: s.cfg.Net, ProbeProb: 1,
+			Ops: []FaultEvent{{ID: 4, Kind: FNetProbe, Nodes: []int{0}, Op: 0}, {ID: 6, Kind: FNetProbe, Nodes: []int{0}, Op: 1}}, OpsVersion: PlanVersion,
+		}
+		if err := s.armInit(); err != nil {
+			t.Fatal(err)
+		}
+		s.arm.armed = true
+		s.lis = map[string]*listener{}
+		for i := range 2 {
+			l := &listener{key: fmt.Sprintf("n0:%d", 9000+i), port: 9000 + i, owner: s.nodes[0]}
+			s.lis[l.key] = l
+			s.armAccept(l)
+		}
+		if len(s.evq) != 2 {
+			t.Fatalf("evq = %d events, want the 2 prober SYNs", len(s.evq))
+		}
+		s.closeProbers()
+		s.pruneDeadProbers(int64(time.Second))
+		if len(s.evq) != 0 || s.now != 0 || s.events != 0 || s.connID != 0 || s.arm.probes != 0 {
+			t.Fatalf("after one prune: evq=%d now=%v events=%d connID=%d probes=%d, want all 0", len(s.evq), time.Duration(s.now), s.events, s.connID, s.arm.probes)
+		}
+		if len(s.arm.untaken) != 2 || s.arm.untaken[0].ID != 4 || s.arm.untaken[1].ID != 6 {
+			t.Fatalf("untaken = %+v, want [ID:4 ID:6]", s.arm.untaken)
+		}
+	})
+
+	t.Run("sim_loop_two_adjacent_untaken_match_empty_plan_byte_for_byte", func(t *testing.T) {
+		// Server n0 listens on 9000 and 9001 and starts accepting at 180ms
+		// (-accept-start 160 after READY at 20ms), after both client dials
+		// sit in the backlogs: both accepts run at one instant, so both
+		// prober SYNs are due at 200ms, next to each other in s.evq. Window
+		// Off at 190ms (-off 170) cancels both before they arrive. Drawn and
+		// planned runs must match the empty-plan run byte for byte, with the
+		// same Events and VirtEnd: neither dead SYN moves the clock or
+		// counts an event.
+		net20 := probeNet(ClosePosixSim)
+		net20.MinLat, net20.MaxLat = 20*time.Millisecond, 20*time.Millisecond
+		runOff := func(off string, ops []FaultEvent) *Result {
+			arm := &Arm{On: "READY", Off: "DONE", Net: net20, ProbeProb: 1}
+			if ops != nil {
+				arm.Ops, arm.OpsVersion = ops, PlanVersion
+			}
+			c := probeCfg(1, 300*time.Millisecond, arm, "-listeners", "2", "-accept-start", "160", "-off", off)
+			c.Net = net20
+			return runProbe(t, c)
+		}
+		run := func(ops []FaultEvent) *Result { return runOff("170", ops) }
+		// Positive control: with Off at 220ms both drawn probers open,
+		// at one instant, so the dead-SYN rows below are not vacuous.
+		live := runOff("200", nil)
+		if !bytes.Contains(live.Trace, []byte("probe open to n0:9000 syn@200ms")) || !bytes.Contains(live.Trace, []byte("probe open to n0:9001 syn@200ms")) {
+			t.Fatalf("control: want both probers open at 200ms, trace:\n%s", live.Trace)
+		}
+		empty := run([]FaultEvent{})
+		if bytes.Count(empty.Trace, []byte("| ACCEPTED 1\n")) != 2 {
+			t.Fatalf("empty-plan run: want both listeners' first accept, trace:\n%s", empty.Trace)
+		}
+		planned := []FaultEvent{{ID: 2, Kind: FNetProbe, Nodes: []int{0}, Op: 0}, {ID: 3, Kind: FNetProbe, Nodes: []int{0}, Op: 1}}
+		for _, c := range []struct {
+			name    string
+			ops     []FaultEvent
+			untaken int
+		}{{"drawn", nil, 0}, {"planned", planned, 2}} {
+			r := run(c.ops)
+			if len(r.OpFaults) != 0 || len(r.PlanUntaken) != c.untaken {
+				t.Fatalf("%s: OpFaults=%v PlanUntaken=%v, want none and %d", c.name, r.OpFaults, r.PlanUntaken, c.untaken)
+			}
+			if !bytes.Equal(r.Trace, empty.Trace) {
+				t.Fatalf("%s: trace differs from empty-plan trace:\n--- %s ---\n%s\n--- empty ---\n%s", c.name, c.name, r.Trace, empty.Trace)
+			}
+			if r.Events != empty.Events || r.VirtEnd != empty.VirtEnd {
+				t.Fatalf("%s: Events=%d VirtEnd=%v, want empty's Events=%d VirtEnd=%v", c.name, r.Events, r.VirtEnd, empty.Events, empty.VirtEnd)
+			}
 		}
 	})
 }

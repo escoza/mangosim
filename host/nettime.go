@@ -157,7 +157,7 @@ func checkNet(c NetConfig) error {
 
 // Timer kinds of an evTimer event (event.idx).
 const (
-	timerKeepAlive = iota // a keepalive tick of the peer of a powered-off host
+	timerKeepAlive = iota // a keepalive tick of an idle socket whose peer is powered off or half-open
 	timerRetrans          // a retransmit tick of data sent to a powered-off host
 	timerSYN              // the give-up after the last SYN retransmit
 )
@@ -253,10 +253,17 @@ func (s *Sim) silentDeliver(from, to *endpoint) bool {
 // The sim has no ACKs and a powered-off host never answers, so nothing
 // clears pending: the chain ends in an RST (restart) or the give-up.
 func (s *Sim) armRetrans(ep *endpoint) {
+	s.armRetransUntil(ep, s.now+int64(tcpRetransTimeout))
+}
+
+// armRetransUntil is armRetrans with the give-up deadline giveUp, virtual
+// ns: a chain whose budget counts from before now (cutHalfOpen) gives up at
+// its first tick at or past giveUp.
+func (s *Sim) armRetransUntil(ep *endpoint, giveUp int64) {
 	if ep.pending != 0 || ep.timedOut || ep.closed || ep.reset || ep.owner.state == stDead {
 		return
 	}
-	ep.pending = s.now + int64(tcpRetransTimeout)
+	ep.pending = giveUp
 	s.push(s.now+int64(retransWait(0)), &event{kind: evTimer, b: ep, idx: timerRetrans, cid: 1})
 }
 
@@ -290,7 +297,10 @@ func (s *Sim) fireTimer(e *event) {
 		s.tracef("net", trace.FmtConnTimeout, ep.conn, what, ep.owner.name)
 		return
 	}
-	if !s.stillOff(ep.peer.owner) {
+	// A half-open endpoint's peer node is up but its connection state is
+	// gone for good (halfopen.go): no kernel answers the probe, so the chain
+	// runs on, across a partition too.
+	if !ep.halfOpen && !s.stillOff(ep.peer.owner) {
 		if s.cutEither(ep.owner.id, ep.peer.owner.id) {
 			// Like a SYN retransmit (synLost), a probe or
 			// retransmit across a partition is lost: the restarted

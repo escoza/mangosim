@@ -324,7 +324,7 @@ func TestWatchdogArmedForkTrips(t *testing.T) {
 	skipNoThreadClock(t)
 	comp := privateCompiler(t)
 	warmSpin(t, comp, true)
-	c := spinCfg("100ms", wdCtx(t, 30*time.Second))
+	c := spinCfg("100ms", wallCtx(t, 30*time.Second))
 	c.Compiler = comp
 	c.Branch = &Branch{At: 50 * time.Millisecond, Keep: true}
 	sn, err := TakeSnapshot(spinGuest(t), c)
@@ -356,7 +356,7 @@ func clockRefusedAtStart(t *testing.T) {
 	// the build.
 	wasm := spinGuest(t)
 	broken := func(int32) (time.Duration, error) { return 0, syscall.EINVAL }
-	c := spinCfg("start", wdCtx(t, time.Minute))
+	c := spinCfg("start", wallCtx(t, time.Minute))
 	c.Watchdog, c.watchdogCPU = time.Second, broken
 	if _, err := Run(wasm, c); !errors.Is(err, ErrWatchdogClock) || errors.Is(err, ErrStopped) {
 		t.Fatalf("Run: want a refusal with ErrWatchdogClock, got %v", err)
@@ -397,7 +397,7 @@ func clockFailsMidRun(t *testing.T) {
 	// The spin guest's compile is not spent from this run's minute (review
 	// 1240): warm it on c's Compiler, then start the deadline.
 	warmSpin(t, c.Compiler, c.Fast)
-	c.Ctx = wdCtx(t, time.Minute)
+	c.Ctx = wallCtx(t, time.Minute)
 	_, err := Run(spinGuest(t), c)
 	if !errors.Is(err, ErrStopped) || !errors.Is(err, ErrWatchdogClock) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("mid-run clock failure: want a stop with ErrWatchdogClock, got %v", err)

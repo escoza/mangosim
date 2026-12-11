@@ -46,6 +46,7 @@ const (
 	crashPickStream   = 20 // simCrash.pick: the crash scope's reservoir draw, one per candidate under CrashSeeded; only once a guest opens a scope
 	crashImageStream  = 21 // reserved, never reused: every crash-scope image's one stream until each image got its own (crashImageAt); the base of crashImageTag
 	netProbeStream    = 22 // armState.probeRng: the silent-prober coin (armAccept); draws only when Arm.ProbeProb > 0
+	netHalfOpenStream = 23 // armState.halfOpenRng: the half-open connection coin (armHalfOpen); draws only when Arm.HalfOpenProb > 0
 
 	nodeStreamBase   = 1000 // node.rng of node id, incarnation inc: base + id*stride + inc
 	nodeStreamStride = 100  // node streams per node id: incarnations 0..99 stay in the node's slot

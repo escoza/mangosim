@@ -27,7 +27,7 @@ jobs:
 2. Builds `mangosim` from `mangosim-path` (default: the mangosim module that contains
    this action) and puts it on `PATH`.
 3. Runs `eval "$(mangosim env)"` then `go test -count=1 -exec "mangosim exec" <packages>`
-   with `MANGOSIM_SEEDS` and `MANGOSIM_SCHED` taken from the inputs. The exit status of
+   with `MANGOSIM_SEEDS`, `MANGOSIM_SCHED` and `MANGOSIM_FAULTS` taken from the inputs. The exit status of
    `go test` is recorded, not returned, so the later steps always run.
 4. Collects this run's `mangosim exec` reports into one directory, writes
    `REPRO.md`, appends the report to `$GITHUB_STEP_SUMMARY`, and uploads the
@@ -43,7 +43,10 @@ jobs:
 | `seeds` | mangosim's `1:5` | seed range per test, `lo:hi` (`MANGOSIM_SEEDS`) |
 | `schedmode` | mangosim's `random` | goroutine order: `random`, `fifo` or `pct:D` (`MANGOSIM_SCHED`). A non-empty value adds the `sched` set to `std` |
 | `std` | mangosim's default | overlay sets for `mangosim env -std`, comma separated |
-| `fail-on` | `stable-fail,flaky` | exit policy, see below |
+| `faults` | mangosim's `none` | fault injection profile (`MANGOSIM_FAULTS`), e.g. `disk`, `net` or `all`; exported only when non-empty. An unknown profile is refused by `mangosim exec` and fails the job |
+| `race` | `auto` | native `go test -race` before `mangosim env`: `auto` (the default) runs it on the packages whose tests import the crash kit and warns-and-skips where `-race` cannot build, `kit` fails the job there instead, `all` runs every package in `packages`, `off` runs nothing. Any other value, an empty one included, fails the job. A race found here fails the job whatever `fail-on` says |
+| `fail-on` | empty (`stable-fail,flaky,fault-fail`, or `stable-fail,flaky` with `fault-fail: false`) | exit policy, see below |
+| `fault-fail` | `true` | whether `fault-fail` fails the job (`true` or `false`), see below |
 | `working-directory` | `.` | module under test, relative to the workspace |
 | `go-version-file` | `go.mod` in `working-directory` | file that names the Go version |
 | `mangosim-path` | the mangosim module above this action | module to build `mangosim` from |
@@ -53,13 +56,33 @@ jobs:
 Outputs: `failed` (`"true"` when the policy failed the job) and `artifact-dir`
 (the directory that was uploaded).
 
+The `race` step runs `go test -race -count=1` natively, before the step that
+evaluates `mangosim env` (which sets `GOOS=wasip1`), so the race detector sees a
+normal native build. `auto` (the default) selects the packages among `packages`
+whose tests import the crash kit, and on a runner where `-race` cannot build
+(it needs cgo and a C compiler) prints a warning and skips instead of failing;
+`kit` is the same but fails the job on such a runner; `all` runs every package
+in `packages`; `off` runs nothing. Any other value fails the job, and so does
+an explicit empty one. `auto` and `kit` look at the package's own test imports
+(`TestImports` and `XTestImports`); a test that reaches the crash kit through a
+helper package is not selected, so use `all` when that matters. A data race the
+step finds fails the job whatever `fail-on` and `fault-fail` say.
+
 ## Exit policy
 
 `fail-on` is a comma-separated list of per-test rollups. The job fails when any
 test in any report has one of them. The rollups are `stable-fail`, `flaky`
 (alias `flaky-under-sim`), `fault-fail`, `timeout`, `watchdog`,
-`inconclusive` and `unsupported`. The default `stable-fail,flaky` fails on a test that fails on
-every seed and on one that fails on only some.
+`inconclusive` and `unsupported`.
+
+When `fail-on` is empty (the default), the policy is `stable-fail,flaky`, plus
+`fault-fail` unless `fault-fail` is `false`. With an explicit `fail-on`,
+`fault-fail: true` (the default) adds `fault-fail` to the list; set
+`fault-fail: false` to pass `fault-fail` results (the job summary then notes
+that `fault-fail` results did not fail the job). Setting `fault-fail: false`
+together with a `fail-on` that lists `fault-fail` fails closed with a message
+naming both inputs, and any `fault-fail` value other than `true` or `false`
+fails closed.
 
 Always fatal, whatever `fail-on` says:
 
@@ -75,14 +98,16 @@ Always fatal, whatever `fail-on` says:
 - `go test` exited non-zero with no failing package in `test.log`, or its
   status is missing;
 - a package printed `[build failed]` or `[setup failed]`;
-- `fail-on` names an unknown rollup or is empty after parsing.
+- `fail-on` names an unknown rollup or is empty after parsing (for example `,`
+  or whitespace), `fault-fail` is neither `true` nor `false`, or `fault-fail:
+  false` conflicts with `fault-fail` listed in `fail-on`.
 
 ## Artefact layout
 
 ```
 report.json            JSON array: one mangosim exec report per package
 report.md              the packages' report.md files, concatenated
-REPRO.md               each non-passing test's replay command
+REPRO.md               each non-passing test's replay and view commands
 summary.md             what went to the job summary
 test.log               go test output
 <package>/report.json  per-package report (as mangosim exec wrote it)
@@ -94,9 +119,10 @@ The wasm test binary copy is left out.
 
 ## Reproducing a failure
 
-`REPRO.md` has, for each failing test, the replay command mangosim printed and the
-same command with the trace path pointing into the downloaded artefact. Check
-out the same commit, install mangosim, and in the module directory run:
+`REPRO.md` has, for each failing test, the replay and view commands mangosim
+printed and the same commands with the trace path pointing into the downloaded
+artefact. Check out the same commit, install mangosim, and in the module
+directory run:
 
 ```sh
 eval "$(mangosim env)"

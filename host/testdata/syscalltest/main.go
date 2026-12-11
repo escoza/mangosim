@@ -18,6 +18,8 @@
 //	            character devices: fd 1 (File.Stat and syscall.Fstat) and
 //	            an opened /dev/null; os.Symlink fails (the disk has no
 //	            symlinks)
+//	rdevpipe    os.Pipe (needs the exec set's syscall_pipe), then a pipe's
+//	            File.Stat and syscall.Fstat: no character device, Rdev 0
 //	link        os.Link (path_link) cases, and a Pebble-style LinkOrCopy
 //	errno       Errno.Error() text and errors.Is of a few errnos, then a
 //	            write that the host fails with ENOSPC (run it with
@@ -63,6 +65,8 @@ func main() {
 		rusage()
 	case "rdev":
 		rdev()
+	case "rdevpipe":
+		rdevPipe()
 	case "link":
 		link()
 	case "errno":
@@ -110,16 +114,6 @@ func rdev() {
 	// /l is never one: Symlink fails with ENOSYS and Lstat finds nothing.
 	err := os.Symlink("/f", "/l")
 	res("rdev symlink err=%v enosys=%v", err, errors.Is(err, syscall.ENOSYS))
-	of := func(fi os.FileInfo, err error) string {
-		if err != nil {
-			return err.Error()
-		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		if !ok {
-			return fmt.Sprintf("sys %T", fi.Sys())
-		}
-		return fmt.Sprintf("%#x", st.Rdev)
-	}
 	for _, p := range []string{"/f", "/d", "/l"} {
 		res("rdev %s stat=%s lstat=%s", p, of(os.Stat(p)), of(os.Lstat(p)))
 	}
@@ -143,6 +137,36 @@ func rdev() {
 	res("rdev devnull chardev=%v rdev=%s", err == nil && fi.Mode()&os.ModeCharDevice != 0, of(fi, err))
 	n.Close()
 	res("rdev devnull path stat=%s", of(os.Stat("/dev/null")))
+}
+
+// of formats a file's Stat_t.Rdev as %#x, or the error text.
+func of(fi os.FileInfo, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Sprintf("sys %T", fi.Sys())
+	}
+	return fmt.Sprintf("%#x", st.Rdev)
+}
+
+// rdevPipe: os.Pipe needs the exec set (syscall_pipe); a pipe is no
+// character device, so File.Stat reports Rdev 0, and Fstat overwrites the
+// caller's Rdev (0x801) with 0, as Linux always writes st_rdev.
+func rdevPipe() {
+	pr, pw, err := os.Pipe()
+	res("rdevpipe pipe err=%v", err)
+	if err != nil {
+		return
+	}
+	defer pr.Close()
+	defer pw.Close()
+	fi, err := pr.Stat()
+	res("rdevpipe stat chardev=%v rdev=%s", err == nil && fi.Mode()&os.ModeCharDevice != 0, of(fi, err))
+	st := syscall.Stat_t{Rdev: 0x801}
+	err = syscall.Fstat(int(pr.Fd()), &st)
+	res("rdevpipe fstat err=%v rdev=%#x", err, st.Rdev)
 }
 
 func flock() {

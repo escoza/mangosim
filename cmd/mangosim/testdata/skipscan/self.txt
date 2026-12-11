@@ -1,0 +1,18 @@
+func skipViolations() {
+	skipAllow := []string{
+		`t.Skip("builds a guest")`, // reason
+	}
+	producers := []string{"stdEnvPairs("}
+	_ = skipAllow
+	_ = producers
+	t.Skip("builds a guest")
+}
+
+func notScanner() {
+	skipAllow := []string{
+		`t.Skip("builds a guest")`, // reason
+	}
+	producers := []string{"stdEnvPairs("}
+	_ = skipAllow
+	_ = producers
+}

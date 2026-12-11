@@ -37,6 +37,29 @@ func TestPlanUntakenErr(t *testing.T) {
 	if err := planUntakenErr(r); err == nil || !strings.Contains(err.Error(), "-fs ?") {
 		t.Fatalf("node without a disk: %v", err)
 	}
+	// A negative node (malformed input) names no profile, never panics.
+	r.PlanUntaken[0].Nodes = []int{-1}
+	if err := planUntakenErr(r); err == nil || !strings.Contains(err.Error(), "-fs ?") {
+		t.Fatalf("negative node: %v", err)
+	}
+	r.PlanUntaken = []host.FaultEvent{{ID: 3, Kind: host.FNetProbe, Op: 0, Nodes: []int{0}}}
+	err = planUntakenErr(r)
+	wantProbe := "plan event 3 (net-probe at accept op 0) was not delivered to the listener (cancelled or closed before SYN arrived); re-record the plan"
+	if err == nil || err.Error() != wantProbe {
+		t.Fatalf("net-probe: got %v\nwant %s", err, wantProbe)
+	}
+	// Unknown and empty kinds must fail closed (untakenOtherErr's
+	// kind-neutral text).
+	r.PlanUntaken = []host.FaultEvent{{ID: 5, Kind: host.FDiskEIO, Op: 4, Nodes: []int{0}}}
+	err = planUntakenErr(r)
+	wantOther := "plan event 5 (disk-eio at op 4) cannot be taken by that op; re-record the plan"
+	if err == nil || err.Error() != wantOther {
+		t.Fatalf("unknown kind: got %v\nwant %s", err, wantOther)
+	}
+	r.PlanUntaken = []host.FaultEvent{{ID: 6, Kind: "", Op: 1}}
+	if err := planUntakenErr(r); err == nil {
+		t.Fatalf("empty kind: got nil, want error")
+	}
 }
 
 // untakenPlan is a MANGOSIM_FAULTS=disk plan at seed with one disk-enospc
@@ -159,7 +182,7 @@ func TestShrinkDropsUntaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Faults) != 1 || p.Faults[0].Kind != host.FDiskEIO || p.Faults[0].Op != 5 || !strings.Contains(p.Note, "1 untaken disk-enospc events dropped") {
+	if len(p.Faults) != 1 || p.Faults[0].Kind != host.FDiskEIO || p.Faults[0].Op != 5 || !strings.Contains(p.Note, "1 untaken event dropped") {
 		t.Fatalf("written plan: %+v (note %q), want only A (disk-eio at op 5), B dropped", p.Faults, p.Note)
 	}
 	// The replay line's plan through mangosim exec: accepted, the same
@@ -193,6 +216,7 @@ func TestShrinkFinalErr(t *testing.T) {
 		{ok, "fail (x_test.go:3; panic: eof)", "fail (x_test.go:3; panic: EOF)", `did NOT reproduce "fail (x_test.go:3; panic: EOF)" on its final check (got "fail (x_test.go:3; panic: eof)")`},
 		{nil, "fail (x_test.go:3)", "fail (x_test.go:3)", "did NOT reproduce"},
 		{untaken, "fail (x_test.go:3)", "fail (x_test.go:3)", "did NOT pass its final check: plan event 4 (disk-enospc at disk op 9) cannot be taken"},
+		{&host.Result{PlanUntaken: []host.FaultEvent{{ID: 2, Kind: host.FNetProbe, Op: 0}}}, "fail (x_test.go:3)", "fail (x_test.go:3)", "did NOT pass its final check: plan event 2 (net-probe at accept op 0) was not delivered"},
 	} {
 		got := shrinkFinalErr(c.r, c.got, c.want)
 		if (c.frag == "") != (got == "") || !strings.Contains(got, c.frag) {
@@ -221,6 +245,21 @@ func TestDropUntaken(t *testing.T) {
 	}
 	if n != 2 || fmt.Sprint(ids) != "[0 1 3]" {
 		t.Fatalf("dropped %d, left %v, want 2 and [0 1 3]", n, ids)
+	}
+	// Kind isolation: untaken net-probe at op 0 drops net-probe op 0 only,
+	// never disk-enospc at op 0 or net-probe at op 1.
+	p2 := &host.Plan{Faults: []host.FaultEvent{
+		{ID: 0, Kind: host.FDiskENOSPC, Op: 0},
+		{ID: 1, Kind: host.FNetProbe, Op: 0},
+		{ID: 2, Kind: host.FNetProbe, Op: 1},
+	}}
+	n2 := dropUntaken(p2, []host.FaultEvent{{ID: 1, Kind: host.FNetProbe, Op: 0}})
+	var ids2 []int
+	for _, f := range p2.Faults {
+		ids2 = append(ids2, f.ID)
+	}
+	if n2 != 1 || fmt.Sprint(ids2) != "[0 2]" {
+		t.Fatalf("net-probe dropUntaken: dropped %d, left %v, want 1 and [0 2]", n2, ids2)
 	}
 }
 
@@ -260,7 +299,8 @@ func TestWriteShrunkPlan(t *testing.T) {
 		note    string
 	}{
 		{"plain", "", nil, nil, 2, "shrunk from tr.txt: 2 of 5 faults, 9 runs"},
-		{"untaken", "", nil, []host.FaultEvent{{Kind: host.FDiskENOSPC, Op: 7}}, 1, "shrunk from tr.txt: 1 of 5 faults, 9 runs; 1 untaken disk-enospc events dropped"},
+		{"untaken", "", nil, []host.FaultEvent{{Kind: host.FDiskENOSPC, Op: 7}}, 1, "shrunk from tr.txt: 1 of 5 faults, 9 runs; 1 untaken event dropped"},
+		{"mixed untaken", "", nil, []host.FaultEvent{{Kind: host.FDiskEIO, Op: 4}, {Kind: host.FDiskENOSPC, Op: 7}}, 0, "shrunk from tr.txt: 0 of 5 faults, 9 runs; 2 untaken events dropped"},
 		{"derived", "", []string{"merge 0+2"}, nil, 2, "shrunk from tr.txt: 2 of 5 faults, 9 runs; derived: merge 0+2"},
 		// The untaken row's event, under a key that is exact but for letter
 		// case: not the best plan's, so fault 1 stays and the note says none.
@@ -462,5 +502,58 @@ func TestShrinkExecOutUnderFile(t *testing.T) {
 	}
 	if b, err := os.ReadFile(file); err != nil || string(b) != string(before) {
 		t.Errorf("%s after the refused shrink: %q, %v; want it as it was, %q", file, b, err, before)
+	}
+}
+
+// An untaken net-halfopen event (host Result.PlanUntaken: a planned cut on a
+// pre-SYN or prober's segment) is refused by mangosim exec with its own kind
+// and reason, never the disk-enospc text (no disk op, no -fs, no ENOSPC
+// rule); a kind with no rule gets the kind-neutral text; the shrink's final
+// check fails on it; and dropUntaken drops it by kind and op: not a
+// disk-enospc at the same op number (another count), not a net-halfopen at
+// another op, not another kind at that op.
+func TestPlanUntakenHalfOpen(t *testing.T) {
+	r := &host.Result{PlanUntaken: []host.FaultEvent{{ID: 3, Kind: host.FNetHalfOpen, Op: 0, Nodes: []int{0}}}}
+	want := "plan event 3 (net-halfopen at segment op 0) cannot be taken by that op: the segment is not on an established guest connection (sent before its SYN arrived, or a prober's); re-record the plan"
+	if err := planUntakenErr(r); err == nil || err.Error() != want {
+		t.Fatalf("net-halfopen untaken: got %v\nwant %s", err, want)
+	}
+	r.PlanUntaken[0].Kind = "net-other"
+	want = "plan event 3 (net-other at op 0) cannot be taken by that op; re-record the plan"
+	if err := planUntakenErr(r); err == nil || err.Error() != want {
+		t.Fatalf("other kind untaken: got %v\nwant %s", err, want)
+	}
+	r.PlanUntaken[0].Kind = host.FNetHalfOpen
+	if got := shrinkFinalErr(r, "fail (x_test.go:3)", "fail (x_test.go:3)"); !strings.HasPrefix(got, "did NOT pass its final check: plan event 3 (net-halfopen at segment op 0)") {
+		t.Fatalf("shrinkFinalErr with an untaken net-halfopen: %q", got)
+	}
+	plan := func() *host.Plan {
+		return &host.Plan{Faults: []host.FaultEvent{
+			{ID: 0, Kind: host.FNetHalfOpen, Op: 0},
+			{ID: 1, Kind: host.FDiskENOSPC, Op: 0},
+			{ID: 2, Kind: host.FNetHalfOpen, Op: 2},
+			{ID: 3, Kind: host.FNetDrop, Op: 0},
+			{ID: 4, Kind: host.FDiskENOSPC, Op: 2},
+		}}
+	}
+	for _, c := range []struct {
+		ev   []host.FaultEvent
+		n    int
+		left string
+	}{
+		{[]host.FaultEvent{{Kind: host.FNetHalfOpen, Op: 0}}, 1, "[1 2 3 4]"},
+		{[]host.FaultEvent{{Kind: host.FNetHalfOpen, Op: 2}}, 1, "[0 1 3 4]"},
+		{[]host.FaultEvent{{Kind: host.FDiskENOSPC, Op: 0}, {Kind: host.FNetHalfOpen, Op: 2}}, 2, "[0 3 4]"},
+		{[]host.FaultEvent{{Kind: host.FNetHalfOpen, Op: 0}, {Kind: host.FNetHalfOpen, Op: 2}}, 2, "[1 3 4]"},
+	} {
+		p := plan()
+		n := dropUntaken(p, c.ev)
+		var ids []int
+		for _, f := range p.Faults {
+			ids = append(ids, f.ID)
+		}
+		if n != c.n || fmt.Sprint(ids) != c.left {
+			t.Errorf("dropUntaken(%v): dropped %d, left %v; want %d, %s", c.ev, n, ids, c.n, c.left)
+		}
 	}
 }

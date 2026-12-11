@@ -28,6 +28,8 @@ const (
 	FmtConnDataAfterClose       = "conn=%d data after close: RST to %s"
 	FmtConnDeliver              = "conn=%d deliver %dB %08x to %s"
 	FmtConnFIN                  = "conn=%d FIN to %s"
+	FmtConnHalfOpen             = "conn=%d HALF-OPEN %dB n%d->n%d (op %d)"
+	FmtConnHalfOpenDiscard      = "conn=%d half-open discard (%dB from %s)"
 	FmtConnLOSTReset            = "conn=%d LOST %dB n%d->n%d (reset after %v)"
 	FmtConnLostToPartition      = "conn=%d %s lost to partition (tick %d)"
 	FmtConnProbeClose           = "conn=%d probe close (%s)"
@@ -62,8 +64,8 @@ const (
 	FmtDiskEIO                  = "disk: EIO %s"
 	FmtDiskENOSPC               = "disk: ENOSPC %s"
 	FmtDiskEROFS                = "disk: EROFS %s"
-	FmtDiskFsyncLost            = "disk: fsync ino=%d LOST"
-	FmtDiskFsyncPendingEIO      = "disk: fsync ino=%d EIO (pending errseq)"
+	FmtDiskFsyncLost            = "disk: fsync ino=%d LOST path=%s"
+	FmtDiskFsyncPendingEIO      = "disk: fsync ino=%d EIO (pending errseq) path=%s"
 	FmtDiskFullCleared          = "DISK FULL cleared"
 	FmtDiskFullUntil            = "DISK FULL until %s"
 	FmtDropRetransmit           = "drop %s n%d->n%d (retransmit after %v)"
@@ -195,6 +197,8 @@ var Kinds = []HostKind{
 	{Name: "ConnDataAfterClose", Format: FmtConnDataAfterClose, Doc: "Data arrives on a socket the guest has closed and the host answers RST."},
 	{Name: "ConnDeliver", Format: FmtConnDeliver, Doc: "The host delivers a connection's segment to the peer socket."},
 	{Name: "ConnFIN", Format: FmtConnFIN, Doc: "The host delivers a connection's FIN to the peer socket."},
+	{Name: "ConnHalfOpen", Format: FmtConnHalfOpen, Doc: "The host injects a half-open connection fault: the segment is dropped and the peer of the sending node vanishes."},
+	{Name: "ConnHalfOpenDiscard", Format: FmtConnHalfOpenDiscard, Doc: "The host discards the first data a guest writes to a half-open connection and drops later writes silently."},
 	{Name: "ConnLOSTReset", Format: FmtConnLOSTReset, Doc: "A segment is lost for good and the host resets the connection after the RTO."},
 	{Name: "ConnLostToPartition", Format: FmtConnLostToPartition, Doc: "A connection's probe or retransmit is lost to a partition at its tick."},
 	{Name: "ConnProbeClose", Format: FmtConnProbeClose, Doc: "A silent-prober connection closes or ends for the reason it names."},

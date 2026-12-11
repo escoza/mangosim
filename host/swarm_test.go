@@ -142,7 +142,7 @@ func TestSwarmModesOn(t *testing.T) {
 		t.Fatalf("sched values drawn: %v, want all of %v", scheds, SwarmScheds)
 	}
 	for v, n := range scheds {
-		if _, _, err := ParseSched(v); err != nil {
+		if _, err := ParseSched(v); err != nil {
 			t.Errorf("drawn sched %q: %v", v, err)
 		}
 		if n < 350 {

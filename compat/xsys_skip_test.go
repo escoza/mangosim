@@ -34,8 +34,10 @@ func TestXsysGuestsSkipBeforeOnce(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-test.run", "^("+strings.Join(xsysOnceTests, "|")+")$",
 		"-test.shuffle=on", "-test.count=1", "-test.v", "-test.timeout=2m")
-	// GOMODCACHE comes last, so it wins over one the environment has.
-	cmd.Env = append(os.Environ(), "GOMODCACHE=/nonexistent")
+	// GOMODCACHE and MANGOSIM_GATE come last, so they win over the parent's:
+	// the child must skip at the cache check even under a gate, which fails
+	// (cacheMiss) instead of skipping; an empty MANGOSIM_GATE is not "1".
+	cmd.Env = append(os.Environ(), "GOMODCACHE=/nonexistent", "MANGOSIM_GATE=")
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		t.Fatalf("the probe did not finish within 3m (killed):\n%s", out)

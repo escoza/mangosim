@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/host"
@@ -26,15 +28,11 @@ func goTestExecProbe(t *testing.T, bin, envOut string, extraEnv map[string]strin
 	t.Helper()
 	dir := filepath.Join(testWd, probeFixtureDir)
 	outDir := t.TempDir()
-	script := "eval \"$MANGOSIM_ENV\"\nexec go test -count=1 -exec \"$MANGOSIM_BIN exec\" \"$@\"\n"
-	c := exec.Command("sh", append([]string{"-c", script, "sh"}, args...)...)
-	c.Dir = dir
-	env := append(os.Environ(), "MANGOSIM_ENV="+envOut, "MANGOSIM_BIN="+bin, "MANGOSIM_OUT="+outDir)
-	for k, v := range extraEnv {
-		env = append(env, k+"="+v)
+	env := []string{"MANGOSIM_OUT=" + outDir}
+	for _, k := range slices.Sorted(maps.Keys(extraEnv)) {
+		env = append(env, k+"="+extraEnv[k])
 	}
-	c.Env = env
-	b, err := c.CombinedOutput()
+	b, err := evalGoTestCmd(dir, envOut, bin, env, args...).CombinedOutput()
 	rc := 0
 	if ee, ok := err.(*exec.ExitError); ok {
 		rc = ee.ExitCode()
@@ -345,4 +343,354 @@ func TestExecProbeUntagged(t *testing.T) {
 	if opts.arm.MinDisk || opts.arm.MinNet || opts.arm.ProbeProb != 0.5 {
 		t.Errorf("probe + MIN=1: MinDisk=%v MinNet=%v ProbeProb=%v, want false/false/0.5", opts.arm.MinDisk, opts.arm.MinNet, opts.arm.ProbeProb)
 	}
+}
+
+// TestExecProbePushCloseBeforeSYN is the regression test for the MinLat=0
+// one-way push server whose listener closes before the prober's SYN pops:
+// under MANGOSIM_FAULTS=probe it must count 0 injected faults (not 1
+// net-probe), under MANGOSIM_PLAN with net-probe at op 0 mangosim exec must
+// exit 2 (untaken), and the wait-before-close twin must be fault-fail with 1
+// net-probe under both MinLat=0 and MinLat=1ms.
+func TestExecProbePushCloseBeforeSYN(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a guest")
+	}
+	wasm := buildStdWasm(t, filepath.Join(testWd, probeFixtureDir), "net")
+
+	// 1. MANGOSIM_FAULTS=probe (MinLat=0): TestPushCloseBeforeSYN must inject 0
+	// faults across all seeds, while TestPushCloseAfterSYN is fault-fail.
+	rc, out, rep := runExec(t, probeFixtureDir, wasm,
+		map[string]string{"MANGOSIM_FAULTS": "probe", "MANGOSIM_SEEDS": "1:12", "MANGOSIM_J": "4"},
+		"-test.run=^TestPushClose(Before|After)SYN$")
+	if rc != 1 {
+		t.Fatalf("probe sweep rc=%d, want 1\n%s", rc, out)
+	}
+	before := testByName(rep, "TestPushCloseBeforeSYN")
+	if before == nil || len(before.Seeds) != 12 {
+		t.Fatalf("TestPushCloseBeforeSYN = %+v, want 12 seeds\n%s", before, out)
+	}
+	for _, s := range before.Seeds {
+		if s.FaultsInjected != 0 || s.FaultKinds != "" {
+			t.Errorf("TestPushCloseBeforeSYN seed %d: FaultsInjected=%d FaultKinds=%q, want 0/\"\" (SYN never delivered)", s.Seed, s.FaultsInjected, s.FaultKinds)
+		}
+	}
+	if !strings.Contains(out, "faults: 1 of 2 tests had no fault injected at any seed") {
+		t.Errorf("summary did not report TestPushCloseBeforeSYN as 0-fault:\n%s", out)
+	}
+	after := testByName(rep, "TestPushCloseAfterSYN")
+	if after == nil || after.Rollup != rollFaultFail {
+		t.Fatalf("TestPushCloseAfterSYN = %+v, want fault-fail\n%s", after, out)
+	}
+	ff := firstSeed(after, clsFaultFail)
+	if ff == nil || ff.FaultsInjected != 1 || ff.FaultKinds != "1 net-probe" || ff.Baseline != clsPass {
+		t.Fatalf("TestPushCloseAfterSYN fault-fail seed = %+v, want 1 net-probe and pass baseline", ff)
+	}
+
+	// 2. MANGOSIM_PLAN with net-probe at accept op 0:
+	//    - TestPushCloseBeforeSYN -> exit 2 (plan event untaken).
+	//    - TestPushCloseAfterSYN  -> exit 1 (fault-fail, 1 net-probe taken).
+	plan := &host.Plan{
+		Format:  host.PlanFormat,
+		Version: host.PlanVersion,
+		Seed:    ff.Seed,
+		Args:    []string{"MANGOSIM_FAULTS=probe"},
+		Faults:  []host.FaultEvent{{ID: 0, Kind: host.FNetProbe, Nodes: []int{0}, Op: 0}},
+	}
+	planFile := filepath.Join(t.TempDir(), "probe-op0.json")
+	if err := os.WriteFile(planFile, plan.Marshal(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Join(testWd, probeFixtureDir))
+	env := map[string]string{"MANGOSIM_PLAN": planFile, "MANGOSIM_OUT": t.TempDir()}
+	var eo, ee bytes.Buffer
+	prc := execMain([]string{wasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.run=^TestPushCloseBeforeSYN$"}, func(k string) string { return env[k] }, &eo, &ee)
+	if prc != 2 || !strings.Contains(ee.String(), "plan event 0 (net-probe at accept op 0)") {
+		t.Fatalf("MANGOSIM_PLAN on TestPushCloseBeforeSYN: rc=%d, want 2 and untaken net-probe error\nstdout:\n%s\nstderr:\n%s", prc, eo.String(), ee.String())
+	}
+	if prc2, pr2 := replayExecProbePlan(t, wasm, planFile, "probe", "TestPushCloseAfterSYN"); prc2 != 1 || pr2.Class != clsFaultFail || pr2.FaultsInjected != 1 || pr2.FaultKinds != "1 net-probe" {
+		t.Fatalf("MANGOSIM_PLAN on TestPushCloseAfterSYN: rc=%d %+v, want 1 / fault-fail / 1 net-probe", prc2, pr2)
+	}
+
+	// 3. Direct host.Run matrix on the compiled guest: MinLat 0 vs 1ms x
+	//    TestPushCloseBeforeSYN vs TestPushCloseAfterSYN x drawn vs planned.
+	wb, err := os.ReadFile(wasm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, minLat := range []time.Duration{0, time.Millisecond} {
+		for _, tc := range []struct {
+			test      string // guest test name
+			wantTaken bool   // true = prober SYN reaches listener
+		}{
+			{"TestPushCloseBeforeSYN", false},
+			{"TestPushCloseAfterSYN", true},
+		} {
+			for _, planned := range []bool{false, true} {
+				arm := &host.Arm{
+					On:        "=== RUN ",
+					Off:       "--- ",
+					Net:       host.NetConfig{MinLat: minLat, MaxLat: minLat},
+					ProbeProb: 1,
+				}
+				if planned {
+					arm.Ops = []host.FaultEvent{{ID: 3, Kind: host.FNetProbe, Nodes: []int{0}, Op: 0}}
+					arm.OpsVersion = host.PlanVersion
+				}
+				r, err := host.Run(wb, host.Config{
+					RunSpec: host.RunSpec{
+						Seed:   1,
+						Nodes:  1,
+						StopAt: 30 * time.Second,
+						Arm:    arm,
+						Args:   func(int) []string { return []string{"-test.v=true", "-test.run=^" + tc.test + "$"} },
+					},
+				})
+				if err != nil {
+					t.Fatalf("minLat=%v %s planned=%v: %v", minLat, tc.test, planned, err)
+				}
+				if tc.wantTaken {
+					if len(r.OpFaults) != 1 || r.OpFaults[0].Kind != host.FNetProbe || len(r.PlanUntaken) != 0 {
+						t.Errorf("minLat=%v %s planned=%v: OpFaults=%v PlanUntaken=%v, want 1 net-probe / 0 untaken", minLat, tc.test, planned, r.OpFaults, r.PlanUntaken)
+					}
+					if !bytes.Contains(r.Trace, []byte("probe open to ")) || !bytes.Contains(r.Trace, []byte("server Close hung waiting for handlers")) {
+						t.Errorf("minLat=%v %s planned=%v: missing probe open or hang:\n%s", minLat, tc.test, planned, r.Trace)
+					}
+				} else {
+					if len(r.OpFaults) != 0 || bytes.Contains(r.Trace, []byte("probe open")) {
+						t.Errorf("minLat=%v %s planned=%v: OpFaults=%v or probe open traced (want none):\n%s", minLat, tc.test, planned, r.OpFaults, r.Trace)
+					}
+					if planned && (len(r.PlanUntaken) != 1 || r.PlanUntaken[0].ID != 3 || r.PlanUntaken[0].Kind != host.FNetProbe) {
+						t.Errorf("minLat=%v %s planned=true: PlanUntaken=%+v, want [ID:3 net-probe]", minLat, tc.test, r.PlanUntaken)
+					}
+					if !planned && len(r.PlanUntaken) != 0 {
+						t.Errorf("minLat=%v %s planned=false: PlanUntaken=%+v, want empty", minLat, tc.test, r.PlanUntaken)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestExecProbeSecondInFlightUntaken verifies that under an explicit
+// MANGOSIM_PLAN with two net-probe events where prober 0 is delivered and
+// prober 1 is still in flight when its listener/test ends, mangosim exec exits
+// 2 (never 0) and names plan event 1.
+func TestExecProbeSecondInFlightUntaken(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a guest")
+	}
+	wasm := buildStdWasm(t, filepath.Join(testWd, probeFixtureDir), "net")
+	plan := &host.Plan{
+		Format:  host.PlanFormat,
+		Version: host.PlanVersion,
+		Seed:    5,
+		Args:    []string{"MANGOSIM_FAULTS=probe"},
+		Faults: []host.FaultEvent{
+			{ID: 0, Kind: host.FNetProbe, Nodes: []int{0}, Op: 0},
+			{ID: 1, Kind: host.FNetProbe, Nodes: []int{0}, Op: 1},
+		},
+	}
+	planFile := filepath.Join(t.TempDir(), "probe-op0-op1.json")
+	if err := os.WriteFile(planFile, plan.Marshal(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Join(testWd, probeFixtureDir))
+	env := map[string]string{"MANGOSIM_PLAN": planFile, "MANGOSIM_OUT": t.TempDir()}
+	var eo, ee bytes.Buffer
+	rc := execMain([]string{wasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.run=^TestTwoListenersSecondPushBeforeSYN$"}, func(k string) string { return env[k] }, &eo, &ee)
+	if rc != 2 || !strings.Contains(ee.String(), "plan event 1 (net-probe at accept op 1)") {
+		t.Fatalf("MANGOSIM_PLAN with 2nd prober untaken: rc=%d, want 2 naming plan event 1\nstdout:\n%s\nstderr:\n%s", rc, eo.String(), ee.String())
+	}
+}
+
+// TestExecProbeUntakenReplay verifies Bug 2040-1 path 1 (mangosim replay): when
+// an earlier prober is untaken (listener closed, subtest window-off, or
+// stable-fail assertion), the recorded trace has no orphan prober lines and
+// replays byte-identically under both mangosim replay (rc=1) and MANGOSIM_PLAN.
+func TestExecProbeUntakenReplay(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a guest")
+	}
+	wasm := buildStdWasm(t, filepath.Join(testWd, probeFixtureDir), "net")
+	for _, tc := range []struct {
+		name      string // fixture test name
+		seeds     string // MANGOSIM_SEEDS range
+		wantClass string // expected failing seed class
+	}{
+		// Seeds 5..6 draw net-probe on both op 0 (untaken) and op 1 (taken).
+		{"TestPushThenHang", "5:6", clsFaultFail},
+		{"TestSubtestPushThenHang", "5:6", clsFaultFail},
+		{"TestPushThenAssertionFail", "5:5", clsFail},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc, out, rep := runExec(t, probeFixtureDir, wasm,
+				map[string]string{"MANGOSIM_FAULTS": "probe", "MANGOSIM_SEEDS": tc.seeds, "MANGOSIM_J": "4"},
+				"-test.run=^"+tc.name+"$")
+			if rc != 1 {
+				t.Fatalf("%s sweep rc=%d, want 1\n%s", tc.name, rc, out)
+			}
+			tt := testByName(rep, tc.name)
+			if tt == nil {
+				t.Fatalf("%s missing from report\n%s", tc.name, out)
+			}
+			checked := 0
+			for i := range tt.Seeds {
+				s := &tt.Seeds[i]
+				if s.Class != tc.wantClass || s.Trace == "" {
+					continue
+				}
+				checked++
+				raw, err := os.ReadFile(s.Trace)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if bytes.Contains(raw, []byte("refused at arrival")) {
+					t.Errorf("%s seed %d: untaken prober left orphan 'refused at arrival' in trace", tc.name, s.Seed)
+				}
+				var so, se bytes.Buffer
+				rrc, _ := replayFile(s.Trace, "", "", &so, &se)
+				if rrc != 1 || !strings.Contains(so.String(), "identical trace "+s.TraceSHA256) {
+					t.Fatalf("%s seed %d: mangosim replay rc=%d, want 1 + identical trace %s\nstdout: %s\nstderr: %s",
+						tc.name, s.Seed, rrc, s.TraceSHA256, so.String(), se.String())
+				}
+				if s.FaultPlan != "" {
+					prc, pr := replayExecProbePlan(t, wasm, s.FaultPlan, "probe", tc.name)
+					if prc != 1 || pr.TraceSHA256 != s.TraceSHA256 {
+						t.Fatalf("%s seed %d: MANGOSIM_PLAN replay rc=%d sha=%s, want 1 / %s",
+							tc.name, s.Seed, prc, pr.TraceSHA256, s.TraceSHA256)
+					}
+				}
+			}
+			if checked == 0 {
+				t.Fatalf("%s: no %s seed found\n%s", tc.name, tc.wantClass, out)
+			}
+		})
+	}
+}
+
+// TestExecProbeUntakenPlanPort verifies Bug 2040-1 path 2 (MANGOSIM_PLAN on
+// port-sensitive guests): an untaken prober must not increment armState.probes
+// or shift probePort for subsequent delivered probers.
+func TestExecProbeUntakenPlanPort(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a guest")
+	}
+	wasm := buildStdWasm(t, filepath.Join(testWd, probeFixtureDir), "net")
+
+	// Even-port bug on listener 2 after untaken listener 1: without port shift,
+	// listener 2's prober gets port 65535 (odd) and passes consistently; no seed
+	// may fail in sweep while passing under MANGOSIM_PLAN (fail-open).
+	rc, out, rep := runExec(t, probeFixtureDir, wasm,
+		map[string]string{"MANGOSIM_FAULTS": "probe", "MANGOSIM_SEEDS": "5:8", "MANGOSIM_J": "4"},
+		"-test.run=^TestPushThenPortShardedHang$")
+	if tt := testByName(rep, "TestPushThenPortShardedHang"); tt != nil {
+		for i := range tt.Seeds {
+			s := &tt.Seeds[i]
+			if s.Class == clsFaultFail && s.FaultPlan != "" {
+				prc, pr := replayExecProbePlan(t, wasm, s.FaultPlan, "probe", "TestPushThenPortShardedHang")
+				if prc != 1 || pr.Class != clsFaultFail {
+					t.Fatalf("TestPushThenPortShardedHang seed %d: MANGOSIM_PLAN fail-open rc=%d class=%s (sweep was fault-fail)", s.Seed, prc, pr.Class)
+				}
+			}
+		}
+	}
+	if rc != 0 {
+		t.Fatalf("TestPushThenPortShardedHang: untaken prober shifted L2 remote port to even (rc=%d, want 0)\n%s", rc, out)
+	}
+
+	// Odd-port bug on listener 2 after untaken listener 1 (seed 5 draws both op 0
+	// and op 1): sweep must fail with port 65535, and MANGOSIM_PLAN + mangosim
+	// replay must reproduce identically.
+	rcOdd, outOdd, repOdd := runExec(t, probeFixtureDir, wasm,
+		map[string]string{"MANGOSIM_FAULTS": "probe", "MANGOSIM_SEEDS": "5:5", "MANGOSIM_J": "4"},
+		"-test.run=^TestPushThenOddPortHang$")
+	if rcOdd != 1 {
+		t.Fatalf("TestPushThenOddPortHang sweep rc=%d, want 1\n%s", rcOdd, outOdd)
+	}
+	odd := firstSeed(testByName(repOdd, "TestPushThenOddPortHang"), clsFaultFail)
+	if odd == nil {
+		t.Fatalf("TestPushThenOddPortHang: no fault-fail seed\n%s", outOdd)
+	}
+	if prc, pr := replayExecProbePlan(t, wasm, odd.FaultPlan, "probe", "TestPushThenOddPortHang"); prc != 1 || pr.Class != clsFaultFail || pr.TraceSHA256 != odd.TraceSHA256 {
+		t.Fatalf("TestPushThenOddPortHang MANGOSIM_PLAN: rc=%d %+v, want 1 / fault-fail / sha %s", prc, pr, odd.TraceSHA256)
+	}
+	var so, se bytes.Buffer
+	if rrc, _ := replayFile(odd.Trace, "", "", &so, &se); rrc != 1 || !strings.Contains(so.String(), "identical trace "+odd.TraceSHA256) {
+		t.Fatalf("TestPushThenOddPortHang replay: rc=%d\n%s%s", rrc, so.String(), se.String())
+	}
+}
+
+// TestExecProbeUntakenShrink verifies Bug 2040-1 path 3 (mangosim shrink -exec):
+// both when a sweep had an untaken prober before a port-sensitive failure and
+// when shrinking makes an earlier prober untaken (TestCrashAndTwoProbersPanicAddr),
+// shrink -exec exits 0 and its shrunk plan passes final verification.
+func TestExecProbeUntakenShrink(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a guest")
+	}
+	wasm := buildStdWasm(t, filepath.Join(testWd, probeFixtureDir), "net")
+
+	t.Run("untaken_before_port_panic", func(t *testing.T) {
+		rc, out, rep := runExec(t, probeFixtureDir, wasm,
+			map[string]string{"MANGOSIM_FAULTS": "probe", "MANGOSIM_SEEDS": "5:5", "MANGOSIM_J": "4"},
+			"-test.run=^TestPushThenPortPeerHang$")
+		if rc != 1 {
+			t.Fatalf("sweep rc=%d, want 1\n%s", rc, out)
+		}
+		ff := firstSeed(testByName(rep, "TestPushThenPortPeerHang"), clsFaultFail)
+		if ff == nil {
+			t.Fatalf("no fault-fail seed\n%s", out)
+		}
+		shrunk := filepath.Join(t.TempDir(), "shrunk.json")
+		var so, se bytes.Buffer
+		if src := shrinkCmd([]string{"-exec", ff.Trace, "-o", shrunk, "-budget", "20", "-q"}, &so, &se); src != 0 {
+			t.Fatalf("mangosim shrink -exec rc=%d, want 0\nstdout:\n%s\nstderr:\n%s", src, so.String(), se.String())
+		}
+		if prc, pr := replayExecProbePlan(t, wasm, shrunk, "probe", "TestPushThenPortPeerHang"); prc != 1 || pr.Class != clsFaultFail {
+			t.Fatalf("shrunk replay rc=%d %+v, want 1 / fault-fail", prc, pr)
+		}
+	})
+
+	t.Run("shrink_makes_prober_untaken", func(t *testing.T) {
+		const crashDir = "testdata/exec/probe_crash"
+		crashWasm := buildStdWasm(t, filepath.Join(testWd, crashDir), "net")
+		rc, out, rep := runExec(t, crashDir, crashWasm,
+			map[string]string{"MANGOSIM_FAULTS": "probe", "MANGOSIM_SEEDS": "1:30", "MANGOSIM_J": "4"},
+			"-test.run=^TestCrashAndTwoProbersPanicAddr$")
+		if rc != 1 {
+			t.Fatalf("sweep rc=%d, want 1\n%s", rc, out)
+		}
+		tt := testByName(rep, "TestCrashAndTwoProbersPanicAddr")
+		if tt == nil {
+			t.Fatalf("missing test in report\n%s", out)
+		}
+		var rec *execRecord
+		for i := range tt.Seeds {
+			s := &tt.Seeds[i]
+			if s.Class == clsFaultFail && strings.Contains(s.FaultKinds, "2 net-probe") && strings.Contains(s.FaultKinds, "crash-point") {
+				rec = s
+				break
+			}
+		}
+		if rec == nil {
+			t.Fatalf("no fault-fail seed with crash-point and 2 net-probe\n%s", out)
+		}
+		var so, se bytes.Buffer
+		if rrc, _ := replayFile(rec.Trace, "", "", &so, &se); rrc != 1 || !strings.Contains(so.String(), "identical trace "+rec.TraceSHA256) {
+			t.Fatalf("replay rc=%d, want 1 + identical trace\n%s%s", rrc, so.String(), se.String())
+		}
+		shrunk := filepath.Join(t.TempDir(), "shrunk.json")
+		so.Reset()
+		se.Reset()
+		if src := shrinkCmd([]string{"-exec", rec.Trace, "-o", shrunk, "-budget", "20", "-q"}, &so, &se); src != 0 {
+			t.Fatalf("mangosim shrink -exec rc=%d, want 0\nstdout:\n%s\nstderr:\n%s", src, so.String(), se.String())
+		}
+		prc, pout, prep := runExec(t, crashDir, crashWasm,
+			map[string]string{"MANGOSIM_PLAN": shrunk, "MANGOSIM_FAULTS": "probe"},
+			"-test.run=^TestCrashAndTwoProbersPanicAddr$")
+		ptt := testByName(prep, "TestCrashAndTwoProbersPanicAddr")
+		if prc != 1 || ptt == nil || len(ptt.Seeds) != 1 || ptt.Seeds[0].Class != clsFaultFail {
+			t.Fatalf("shrunk replay rc=%d tt=%+v, want 1 / fault-fail\n%s", prc, ptt, pout)
+		}
+	})
 }

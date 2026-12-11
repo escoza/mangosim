@@ -141,16 +141,23 @@ func buildMangosim(t *testing.T) string {
 	return bin
 }
 
+// evalGoTestCmd builds the command a user runs: envOut evaluated by the shell,
+// then `go test -count=1 -exec "<bin> exec" args` in dir. env is appended to
+// the test process's environment after MANGOSIM_BIN.
+func evalGoTestCmd(dir, envOut, bin string, env []string, args ...string) *exec.Cmd {
+	script := envOut + "\nexec go test -count=1 -exec \"$MANGOSIM_BIN exec\" \"$@\"\n"
+	c := exec.Command("sh", append([]string{"-c", script, "sh"}, args...)...)
+	c.Dir = dir
+	c.Env = append(append(os.Environ(), "MANGOSIM_BIN="+bin), env...)
+	return c
+}
+
 // evalGoTest runs `eval "$envOut"; go test -count=1 -exec "<bin> exec" args`
 // in dir in a shell, as a user would, and returns the combined output and
 // whether it succeeded.
 func evalGoTest(t *testing.T, dir, envOut, bin, out string, args ...string) (string, bool) {
 	t.Helper()
-	script := envOut + "\nexec go test -count=1 -exec \"$MANGOSIM_BIN exec\" \"$@\"\n"
-	c := exec.Command("sh", append([]string{"-c", script, "sh"}, args...)...)
-	c.Dir = dir
-	c.Env = append(os.Environ(), "MANGOSIM_BIN="+bin, "MANGOSIM_OUT="+out, "MANGOSIM_SEEDS=1:2", "MANGOSIM_J=2")
-	b, err := c.CombinedOutput()
+	b, err := evalGoTestCmd(dir, envOut, bin, []string{"MANGOSIM_OUT=" + out, "MANGOSIM_SEEDS=1:2", "MANGOSIM_J=2"}, args...).CombinedOutput()
 	return string(b), err == nil
 }
 
@@ -177,7 +184,7 @@ func TestEnvGoflags(t *testing.T) {
 		{"user trimpath=false kept", "-trimpath=false", std, prep, merged, "-trimpath=false -modfile=/m/.mangosim/compat-k/mangosim.mod -overlay=" + merged + " -mod=mod"},
 		{"vendor tree: no modfile, user's kept", "-modfile=alt.mod", std, vend, merged, "-modfile=alt.mod -overlay=" + merged + " -trimpath"},
 	} {
-		if got := envGoflags(c.user, c.std, c.prep, c.merged); got != c.want {
+		if got := envGoflags(c.user, c.std, c.prep, c.merged, ""); got != c.want {
 			t.Errorf("%s: envGoflags(%q) =\n %q, want\n %q", c.name, c.user, got, c.want)
 		}
 	}
@@ -211,22 +218,24 @@ func TestEnvDropHasFlag(t *testing.T) {
 
 // The compat key covers every input of compat.Prepare and no absolute path.
 func TestEnvCompatKey(t *testing.T) {
-	base := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), "", nil, nil)
+	base := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "")
 	if len(base) != 16 {
 		t.Fatalf("key %q", base)
 	}
-	if again := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), "", nil, nil); again != base {
+	if again := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, ""); again != base {
 		t.Errorf("key not stable: %s %s", base, again)
 	}
 	for name, k := range map[string]string{
-		"go.mod":       compatKey("go1.27.3", "go.mod", []byte("module m\n// x\n"), []byte("sum\n"), "", nil, nil),
-		"go.sum":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum2\n"), "", nil, nil),
-		"no go.sum":    compatKey("go1.27.3", "go.mod", []byte("module m\n"), nil, "", nil, nil),
-		"go version":   compatKey("go1.27.4", "go.mod", []byte("module m\n"), []byte("sum\n"), "", nil, nil),
-		"modfile path": compatKey("go1.27.3", "alt.mod", []byte("module m\n"), []byte("sum\n"), "", nil, nil),
-		"-mod":         compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), "readonly", nil, nil),
-		"vendor":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), "", []byte("# x v1\n"), nil),
-		"bytes moved":  compatKey("go1.27.3", "go.mod", []byte("module m\nsum"), []byte("\n"), "", nil, nil),
+		"go.mod":       compatKey("go1.27.3", "go.mod", []byte("module m\n// x\n"), []byte("sum\n"), compat.Settings{}, nil, nil, ""),
+		"go.sum":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum2\n"), compat.Settings{}, nil, nil, ""),
+		"no go.sum":    compatKey("go1.27.3", "go.mod", []byte("module m\n"), nil, compat.Settings{}, nil, nil, ""),
+		"go version":   compatKey("go1.27.4", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, ""),
+		"modfile path": compatKey("go1.27.3", "alt.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, ""),
+		"-mod":         compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{Mod: "readonly"}, nil, nil, ""),
+		"-tags":        compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{Tags: "gccgo"}, nil, nil, ""),
+		"vendor":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, []byte("# x v1\n"), nil, ""),
+		"bytes moved":  compatKey("go1.27.3", "go.mod", []byte("module m\nsum"), []byte("\n"), compat.Settings{}, nil, nil, ""),
+		"main files":   compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "abc"),
 	} {
 		if k == base {
 			t.Errorf("key does not change with %s", name)
@@ -236,7 +245,7 @@ func TestEnvCompatKey(t *testing.T) {
 	// The go.mod and go.sum of each directory a replace directive names; its
 	// absolute directory (Dir) is not in the key, its Path as written is.
 	key := func(r ...replacedDir) string {
-		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), "", nil, r)
+		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, r, "")
 	}
 	lib := replacedDir{Path: "../lib", Dir: "/a/lib", ModSHA256: "m1", SumSHA256: "s1"}
 	two := replacedDir{Path: "../two", Dir: "/a/two", ModSHA256: "m2"}
@@ -269,6 +278,44 @@ func TestEnvCompatKey(t *testing.T) {
 	}
 }
 
+// The compat key covers the build's -tags even when the module under test has
+// no compat entry: an AnyVersion guard of a dependency reads them (mmap-go
+// with GOFLAGS=-tags=gccgo applies only where the x/sys guard holds, which the
+// tags change). Warm and cold runs with the same tags share the key; a
+// different tag is a different compat directory.
+func TestEnvCompatKeyReadsGOFLAGSTags(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/plain\n\ngo 1.24\n"), 0o644)
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOSUMDB", "off")
+	key := func(goflags string) string {
+		t.Helper()
+		t.Setenv("GOFLAGS", goflags)
+		b, err := compatEnvBaseOf("go", dir, "", compat.Settings{})
+		if err != nil {
+			t.Fatalf("compatEnvBaseOf(GOFLAGS=%q): %v", goflags, err)
+		}
+		return b.key
+	}
+	none := key("")
+	gccgo := key("-tags=gccgo")
+	if gccgo == none {
+		t.Fatalf("GOFLAGS -tags=gccgo and no tags share key %s: the tags are not in the key", gccgo)
+	}
+	// both GOFLAGS spellings of the same value read as the go command does
+	if quoted := key("'-tags=gccgo'"); quoted != gccgo {
+		t.Errorf("quoted and unquoted -tags: %s vs %s", quoted, gccgo)
+	}
+	// warm and cold runs with the same tags agree
+	if again := key("-tags=gccgo"); again != gccgo {
+		t.Errorf("warm and cold runs with the same tags: %s vs %s", gccgo, again)
+	}
+	// a different tag is a different directory
+	if other := key("-tags=customlock"); other == gccgo || other == none {
+		t.Errorf("-tags=customlock key %s: want another than -tags=gccgo %s and none %s", other, gccgo, none)
+	}
+}
+
 // replacedDirs lists the directory replaces of the base modfile, sorted,
 // once per directory, relative ones as written (cleaned) and resolved
 // against the module root, not against the -modfile's directory; module
@@ -286,7 +333,7 @@ func TestEnvReplacedDirs(t *testing.T) {
 	mf := "module m\n\ngo 1.24\n\nreplace (\n\texample.com/zed => ./../zed/\n\texample.com/lib v1.0.0 => ../lib\n\texample.com/lib v1.1.0 => ../lib\n\texample.com/abs => " + abs + "\n\texample.com/mod => example.com/fork v1.2.3\n)\n"
 	alt := filepath.Join(m, "alt", "x.mod")
 	os.WriteFile(alt, []byte(mf), 0o644)
-	got, err := replacedDirs("go", m, alt)
+	got, _, err := replacedDirs("go", m, alt)
 	if err != nil {
 		t.Fatalf("replacedDirs: %v", err)
 	}
@@ -301,11 +348,11 @@ func TestEnvReplacedDirs(t *testing.T) {
 	}
 	os.WriteFile(alt, []byte("module m\n\nreplace (\n"), 0o644)
 	// Fail closed: an unparsable modfile is an error, not an empty list.
-	if got, err := replacedDirs("go", m, alt); err == nil || got != nil || !strings.Contains(err.Error(), "go mod edit") {
+	if got, _, err := replacedDirs("go", m, alt); err == nil || got != nil || !strings.Contains(err.Error(), "go mod edit") {
 		t.Errorf("unparsable modfile: %v %v, want nil and a go mod edit error", got, err)
 	}
 	// So is a go command that does not run.
-	if got, err := replacedDirs(filepath.Join(root, "no-such-go"), m, alt); err == nil || got != nil {
+	if got, _, err := replacedDirs(filepath.Join(root, "no-such-go"), m, alt); err == nil || got != nil {
 		t.Errorf("missing go command: %v %v, want nil and an error", got, err)
 	}
 }

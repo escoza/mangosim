@@ -236,20 +236,31 @@ func (s *Sim) synArrive(e *event) {
 	// No aborted client here: only a resend (partDrop, under !synWait)
 	// aborts a socket, so c cannot be aborted before this line.
 	c.synWait = false
-	if c.prober && c.closed {
-		return
+	if c.prober {
+		if s.deadProberSYN(e, 0) {
+			s.dropProberSYN(c)
+			return
+		}
+		l.queue = append(l.queue, srv)
+		s.probeArrive(c, l)
+		cid = c.conn
+	} else {
+		if l == nil || l.dead || l.owner.state == stDead {
+			s.tracef("net", trace.FmtConnRefusedAtArrival, cid)
+			s.deliverRST(c)
+			return
+		}
+		l.queue = append(l.queue, srv)
 	}
-	if l == nil || l.dead || l.owner.state == stDead {
-		s.tracef("net", trace.FmtConnRefusedAtArrival, cid)
-		s.deliverRST(c)
-		return
-	}
-	l.queue = append(l.queue, srv)
 	s.tracef("net", trace.FmtConnSYNArrived, cid, l.key)
 }
 
 func (s *Sim) send(ep *endpoint, data []byte) {
 	p := ep.peer
+	if ep.halfOpen {
+		s.halfOpenWrite(ep, len(data)) // the peer vanished: nothing is sent
+		return
+	}
 	if ep.lost {
 		// A segment of this direction was dropped: TCP delivers in order,
 		// so nothing after the hole reaches the peer, only the reset does.
@@ -264,6 +275,10 @@ func (s *Sim) send(ep *endpoint, data []byte) {
 		}
 	}
 	op := s.armSeg()
+	if op >= 0 && s.armHalfOpen(ep, op) {
+		s.cutHalfOpen(ep, op, len(data))
+		return
+	}
 	if s.armNet(op, FNetLoss, s.cfg.Net.LossProb > 0 && s.netLossRng.Float64() < s.cfg.Net.LossProb, ep.owner.id) {
 		s.tracef("net", trace.FmtConnLOSTReset, ep.conn, len(data), ep.owner.id, p.owner.id, s.cfg.Net.RTO)
 		ep.lost = true
@@ -291,7 +306,19 @@ func (s *Sim) send(ep *endpoint, data []byte) {
 }
 
 func (s *Sim) sendFIN(ep *endpoint) {
-	if ep.wrShut || ep.lost {
+	if ep.wrShut {
+		return
+	}
+	if ep.halfOpen {
+		// The peer vanished: the FIN crosses no live path and draws nothing,
+		// yet it stays unacknowledged, so the retransmit chain starts as it
+		// would at the cut (FIN_WAIT_1 runs tcp_retries2, no keepalive). A
+		// close sets closed first (closeFIN, closeLinux): no chain for it.
+		ep.wrShut = true
+		s.armRetrans(ep)
+		return
+	}
+	if ep.lost {
 		return
 	}
 	ep.wrShut = true
@@ -308,6 +335,9 @@ func (s *Sim) sendFIN(ep *endpoint) {
 
 func (s *Sim) sendRST(ep *endpoint) {
 	ep.closed, ep.rstSent = true, true
+	if ep.halfOpen {
+		return // the peer vanished: the RST crosses no live path
+	}
 	p := ep.peer
 	at := s.now + int64(s.cfg.Net.MinLat)
 	if at < ep.lastAt {
@@ -327,9 +357,17 @@ func (s *Sim) closeLinux(ep *endpoint) {
 		s.sendRST(ep)
 	default:
 		s.tracef("net", trace.FmtConnCloseFIN, ep.conn, ep.owner.name)
-		s.sendFIN(ep)
+		s.closeFIN(ep)
 	}
 	ep.closed = true
+}
+
+// closeFIN closes ep with a FIN (the default close). closed is set before
+// sendFIN, so a half-open end's FIN arms no retransmit chain: the socket is
+// gone, and a chain ends at a close.
+func (s *Sim) closeFIN(ep *endpoint) {
+	ep.closed = true
+	s.sendFIN(ep)
 }
 
 // rstDataAfterClose answers a segment from to that reached the closed

@@ -33,8 +33,9 @@ user-facing test API.
 - `Scenario` (`sim.go:87`: `Name`, `Guest`, `Nodes`, `Servers`, `Args`, `Stop`,
   `Timeout`, `Faults`, `Partitions`, `Kills`, `Tune`, `Check`, `Kit`,
   `AllowUDP`), `TB` (`sim.go:79`), `Options`.
-- Checks: `Check func(*Result) []string`, `Result`, `Line`, `Result.Lines`,
-  `Converge`, `AtMostOnce`.
+- Checks: `Check func(*Result) []string`, `Result` (`Seed`, the embedded
+  `*host.Result`, `Final`, `Diverged`), `Line`, `Result.Lines`, `Converge`,
+  `AtMostOnce`.
 - `Build(guest)` (`sim.go:389`), `CacheDir()` (`sim.go:359`).
 - `ReplayStatus` and its constants `ReplayClean`, `ReplayViolates`,
   `ReplayDiffers`, `ReplayRefused`, `ReplayInconclusive`; `ExitCode`, `String`
@@ -48,7 +49,7 @@ user-facing test API.
   capture `MANGOSIM_KEEP_DISK` and `MANGOSIM_KEEP_DISK_MAX_MB` (experimental,
   `internal/diskkeep`), which only the `MANGOSIM_REPLAY` row takes (its
   `kept` column).
-- Internal: `runTarget` (the `shard.Target` of `Run`/`Sweep`, `sim.go`; renamed from `target` by refactor step 5 so `sim.Target` is unambiguous) and `flat`
+- Internal: `runTarget` (the `shard.Target` of `Run`/`Sweep`, `runtarget.go`; renamed from `target` by refactor step 5 so `sim.Target` is unambiguous) and `flat`
   (`flat.go:15`, a `shard.Backend` that drops the first three key elements).
 - Targets (refactor step 5, `target.go`): `Target` (one simulated system:
   name, summary, guest build, default wasm, `Flags` and `Seed`), `SeedSpec`
@@ -223,8 +224,8 @@ user-facing test API.
 
 ## Covers
 
-- `TB`, `Scenario`, `Check`, `Result`, `Line`, `Result.Lines`, `Converge`,
-  `AtMostOnce`
+- `TB`, `Scenario`, `Check`, `Result`, `Result.Final`, `Result.Diverged`,
+  `Line`, `Result.Lines`, `Converge`, `AtMostOnce`
 - `Options`, `EnvOptions`, `CacheDir`, `Build`
 - `Failure`, `SeedError`, `Report`, `Sweep`, `Run`
 - `ReplayStatus`, `ReplayClean`, `ReplayViolates`, `ReplayInconclusive`,

@@ -105,7 +105,8 @@ func TestCloseOffUnchanged(t *testing.T) {
 			}
 			fmt.Fprintf(&b, "%s %d %s\n", c.name, seed, r.TraceHash)
 			if seed == 1 {
-				t.Logf("%s seed 1: n0 %q n1 %q", c.name, r.Final[0], r.Final[1])
+				f, _ := finalsFor(t, r, 2)
+				t.Logf("%s seed 1: n0 %q n1 %q", c.name, f[0], f[1])
 			}
 		}
 	}
@@ -176,7 +177,8 @@ func TestRSTNeverOvertakesFINLinux(t *testing.T) {
 		if strings.Contains(tr, "data after close: RST to n1.0") {
 			rsts++
 		}
-		if got := r.Final[1]; got != "eof n=5" {
+		f, _ := finalsFor(t, r, 2)
+		if got := f[1]; got != "eof n=5" {
 			t.Errorf("seed %d delay %v: n1 FINAL %q, want %q\n%s", seed, delay, got, "eof n=5", tail(r.Trace, 30))
 		}
 	}
@@ -188,7 +190,8 @@ func TestRSTNeverOvertakesFINLinux(t *testing.T) {
 
 func wantFinal(t *testing.T, what string, r *Result, node int, want string) {
 	t.Helper()
-	if got := r.Final[node]; got != want {
+	f, _ := finalsFor(t, r, 2)
+	if got := f[node]; got != want {
 		t.Errorf("%s: n%d FINAL %q, want %q\n%s", what, node, got, want, tail(r.Trace, 30))
 	}
 }

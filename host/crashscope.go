@@ -141,14 +141,22 @@ func errnoName(e disk.Errno) string { return fmt.Sprintf("errno %d", e) }
 // noCrash is crash_end's -1 ("no crash") as the bits of its i64 result.
 const noCrash = ^uint64(0)
 
+// noCrashEmpty is crash_end's -2: no crash because the run is CrashSeeded
+// and the scope counted no candidate, so the guest's write changed nothing
+// on the disk. It is apart from noCrash, which CrashOff answers too, so a
+// guest tells a write that gave the crash nothing to follow from a run that
+// cannot crash (crashtest's RunKV fails the first as a vacuous run).
+const noCrashEmpty = ^uint64(1)
+
 // noCrashPlan is crash_end's 0: no crash because the run is CrashPlan and
 // the plan has no crash-point for this scope (which had candidates).
 // Candidate numbers are 1-based, so 0 is never a crash point.
 const noCrashPlan = 0
 
 // crashErr is crash_end's return for a graft that failed with WASI errno
-// e: below -1, so it is neither a candidate number nor "no crash".
-func crashErr(e uint64) int64 { return -int64(e) - 1 }
+// e (never OK: crashEnd calls it after e != disk.OK): -3 or below, so it is
+// neither a candidate number, noCrash (-1) nor noCrashEmpty (-2).
+func crashErr(e uint64) int64 { return -int64(e) - 2 }
 
 // crashArm is mangosim.crash_arm(dirPtr, dirLen) -> errno: it opens a crash
 // scope on the directory dir of the calling node's disk and makes dir's
@@ -317,10 +325,11 @@ func (s *Sim) crashPlanned(op, id int) bool {
 // crash-point, replaces the scope's directory on the live disk with the
 // image's (graft) and returns k (from 1), the candidate the image followed.
 // It returns 0 (noCrashPlan) when the run is CrashPlan and the plan has no
-// crash-point for a scope that had candidates, -1 (noCrash) for no crash
-// otherwise (CrashOff, no scope open, a caller on another disk, whose call
-// leaves the scope open, or a scope with no candidates), and crashErr(errno)
-// when the graft failed.
+// crash-point for a scope that had candidates, -2 (noCrashEmpty) when the
+// run is CrashSeeded and the scope counted no candidate, -1 (noCrash) for
+// no crash otherwise (CrashOff, no scope open, a caller on another disk,
+// whose call leaves the scope open, or a CrashPlan scope with no
+// candidates), and crashErr(errno) when the graft failed.
 func (s *Sim) crashEnd(ctx context.Context, m api.Module, st []uint64) {
 	c := s.crash
 	if c == nil || !c.open {
@@ -338,11 +347,14 @@ func (s *Sim) crashEnd(ctx context.Context, m api.Module, st []uint64) {
 	c.img, c.k = nil, 0
 	if img == nil {
 		s.tracef(n.name, trace.FmtCrashScopeNoCrash, c.ops-c.first)
-		if s.cfg.Crash == CrashPlan && c.ops > c.first {
+		switch {
+		case s.cfg.Crash == CrashPlan && c.ops > c.first:
 			st[0] = noCrashPlan
-			return
+		case s.cfg.Crash == CrashSeeded && c.ops == c.first:
+			st[0] = noCrashEmpty // the guest's write gave the crash nothing to follow
+		default:
+			st[0] = noCrash
 		}
-		st[0] = noCrash
 		return
 	}
 	id := n.root().id

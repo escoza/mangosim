@@ -32,6 +32,7 @@ func TestEnvUserGoflags(t *testing.T) {
 		{"cleared after eval", "", "-modfile=my.mod", "-modfile=" + own + "/compat-k/mangosim.mod -overlay=" + own + "/compat-k/merged-1.json -mod=mod -trimpath", ""},
 		{"replaced after eval", "-v", "-overlay=u.json -tags=a", "-tags=a -overlay=" + own + "/compat-k/merged-1.json -trimpath", "-v"},
 		{"appended after eval", "-tags=a -overlay=" + own + "/compat-k/merged-1.json -trimpath -v", "-overlay=u.json -tags=a", "-tags=a -overlay=" + own + "/compat-k/merged-1.json -trimpath", "-overlay=u.json -tags=a -v"},
+		{"-tags appended after eval (the documented re-eval)", "-mod=mod -modfile=" + own + "/compat-k/mangosim.mod -overlay=" + own + "/compat-k/merged-1.json -trimpath -tags=sqlite3_dotlk", "-mod=mod", "-mod=mod -modfile=" + own + "/compat-k/mangosim.mod -overlay=" + own + "/compat-k/merged-1.json -trimpath", "-mod=mod -tags=sqlite3_dotlk"},
 		{"mangosim modfile kept, overlay removed", "-mod=readonly -modfile=" + own + "/compat-k/mangosim.mod -trimpath", "-mod=readonly -modfile=alt.mod -overlay=u.json", ours, "-modfile=alt.mod -mod=readonly"},
 		{"user overlay outside the cache kept", "-overlay=/elsewhere/mangosim/o.json", "", "", "-overlay=/elsewhere/mangosim/o.json"},
 	} {

@@ -100,7 +100,10 @@ func analyzeFields(tr []byte) Set {
 				n.inc, n.role = inc, "init"
 				state(name, n)
 			}
-			guestLine(s, name, n, f[3:], state)
+			// The same stale test as Analyze, so the two readers differ only
+			// in how they read a line and parse a who, as this guard states.
+			stale := inc < n.inc
+			guestLine(s, name, n, f[3:], stale, state)
 			continue
 		}
 		msg := strings.Join(f[2:], " ")

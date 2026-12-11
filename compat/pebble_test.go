@@ -199,9 +199,10 @@ func (g *pebbleProg) build(t *testing.T) []byte {
 		// pebble's build list holds logrus v1.9.0 and go-kit/log v0.2.1 too,
 		// whose own entries apply.
 		got := pebbleApplied(p)
-		if want := []string{pebblePath + "@" + pebbleVer, procfsPath + "@" + procfsVer}; p.Note != "" || !slices.Equal(got, want) || len(p.Skipped) != 0 {
+		if want := []string{pebblePath + "@" + pebbleVer, procfsPath + "@" + procfsVer}; p.Note != "" || !slices.Equal(got, want) {
 			t.Fatalf("PrepareGuest: applied %v, want %v; note %q, skipped %+v", got, want, p.Note, p.Skipped)
 		}
+		cgSkipped(t, p)
 		g.wasm = trimBuild(t, dir, p.Flags(), ".")
 	})
 	if g.wasm == nil {
@@ -220,6 +221,29 @@ func pebbleApplied(p compat.Prep) []string {
 	}
 	slices.Sort(got)
 	return got
+}
+
+// cgSkipped fails unless p's only skip is client_golang, at pebble's version
+// against the reach fix F entry's: pebble/v2's build list holds client_golang
+// v1.16.0, the entry serves v1.21.0, so Prepare reports the version as
+// unsupported and goes on. Any other skip is a finding.
+func cgSkipped(t *testing.T, p compat.Prep) {
+	t.Helper()
+	n := 0
+	for _, s := range p.Skipped {
+		if s.Path != cgPath {
+			t.Errorf("unexpected skip %+v", s)
+			continue
+		}
+		if s.Version != "v1.16.0" || s.Supported != "v1.21.0" {
+			t.Errorf("client_golang skip %+v, want v1.16.0 against v1.21.0", s)
+			continue
+		}
+		n++
+	}
+	if n != 1 {
+		t.Errorf("client_golang skipped %d times, want once: %+v", n, p.Skipped)
+	}
 }
 
 func pebbleRun(t *testing.T, wasm []byte, seed uint64, kills ...host.Kill) *host.Result {
@@ -292,9 +316,10 @@ func TestPebblePinMismatchRefused(t *testing.T) {
 	dir := x7Module(t, pebblePath, pebbleVer, pebblePath)
 	for name, prep := range map[string]func(string, string, string, string) compat.Prep{"Prepare": compat.Prepare, "PrepareGuest": compat.PrepareGuest} {
 		p := prep(goCmd, dir, "", t.TempDir())
-		if got := pebbleApplied(p); p.Note != "" || len(got) != 2 || len(p.Skipped) != 0 {
+		if got := pebbleApplied(p); p.Note != "" || len(got) != 2 {
 			t.Fatalf("%s: %+v", name, p)
 		}
+		cgSkipped(t, p)
 		b, err := os.ReadFile(p.Build.Overlay)
 		if err != nil {
 			t.Fatal(err)

@@ -8,7 +8,13 @@
 # passes after record; a one-hex-digit hash change fails check on either side
 # (the file or this tree); a verdict-word change fails; a missing file fails;
 # # lines are ignored; unknown targets, non-base targets and broken runs fail
-# closed (kv among them: hashcheck.sh proves it); the driver rows; rows that prove no trace (a sha not
+# closed (kv among them: hashcheck.sh proves it); bare check refuses a recorded
+# file whose stem is no base target — a target that left SWEEP_TARGETS or became
+# a variant (an extra file, a variant's file, a stem of two base targets and a
+# space) — before any sweep, and a check with a target argument ignores such a
+# file, while a bare record leaves the orphan alone and rewrites its files; a
+# bare check on a hash dir with no *.txt fails "no hash file" with rc 1, never
+# scanning the unexpanded pattern; the driver rows; rows that prove no trace (a sha not
 # 64 hex, an errored seed) fail for both kinds; every rc guard; a build
 # failure stops the loop; several targets with the failing one first or last;
 # a classes-only and a whitespace-only change on either side; a good row whose
@@ -58,7 +64,9 @@
 # outer subshell that dies with no status file fails closed, named; a
 # malformed status file (empty, two words, a non-number) fails closed, named;
 # 200 rounds of a clean TH_PAR=5 check are rc 0 (the status write is atomic);
-# and the runner refuses a bash older than 5.1 before any target runs.
+# the runner refuses a bash older than 5.1 before any target runs; and the
+# script beside this test is executable (a copy that lost the bit fails rc 126
+# on the direct run the target SPEC gates name).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/targethash-test.XXXXXX") || exit 1
@@ -368,6 +376,14 @@ th() {
 
 shaof() { local s=$1; printf 'targethash %s' "$s" | sha256sum | cut -d' ' -f1; }
 
+# ---- 0. the script beside this test is executable. The target SPEC gates name
+# it as a bare command (./scripts/targethash.sh check <target>), and a copy
+# that lost the bit fails rc 126 before any check runs. The row reads the
+# script's own path, not the $T copy (whose mode follows this file's cp), so it
+# also holds in a shipped copy, which is not a git checkout.
+eq "scripts/targethash.sh beside this test is executable (a direct ./scripts/targethash.sh run of a copy without the bit fails rc 126; fix: git update-index --chmod=+x scripts/targethash.sh)" \
+  "$([ -x "$HERE/targethash.sh" ] && echo y || echo n)" y
+
 # ---- 1. record: the file, its header, its rows, the sweep's argv
 th record raft
 eq "record raft: rc" "$RC" 0
@@ -460,6 +476,106 @@ OUT=$(bash "$SCRIPT" 2>&1)
 GOT=$(sed -n 's/^usage: .*base targets:\(.*\))$/\1/p' <<<"$OUT")
 eq "the base-target list" "$(echo $GOT)" "$(echo $LIST)"
 for tg in $LIST; do has "base list names $tg" " $GOT " " $tg "; done
+
+# ---- 9b. a recorded file whose stem is no base target: bare check (no target
+# argument) refuses it before any sweep — its target left SWEEP_TARGETS or
+# became a variant, so nothing compares the file again, while check still
+# prints PASS for the rest and the stale record reads as covered. A check with
+# a target argument checks only what it names (the file is ignored), and
+# record never deletes a file. The refusal is one line, the shape of the
+# not-a-base-target refusal above; the stub sweep not running is pinned
+# through the empty log.
+printf 'stale\n' > "$T/scripts/targethash/gone.txt" # an orphan; the body is never read
+: > "$FAKE_LOG"
+th check
+eq "bare check with recorded gone.txt: rc" "$RC" 2
+eq "bare check with recorded gone.txt: exactly one line" "$OUT" \
+  "FAIL gone: targethash/gone.txt is recorded, but gone is not a base target (base targets:$LIST): delete the file, or restore its row in SWEEP_TARGETS"
+eq "bare check with recorded gone.txt: no sweep ran" "$(wc -c < "$FAKE_LOG")" 0
+rm -f "$T/scripts/targethash/gone.txt"
+# a variant's file is the same refusal (raft-main is in SWEEP_TARGETS, not a
+# base target): comparing with SWEEP_TARGETS instead of BASE_TARGETS takes it
+: > "$T/scripts/targethash/raft-main.txt"
+: > "$FAKE_LOG"
+th check
+eq "bare check with recorded raft-main.txt: rc" "$RC" 2
+eq "bare check with recorded raft-main.txt: exactly one line" "$OUT" \
+  "FAIL raft-main: targethash/raft-main.txt is recorded, but raft-main is not a base target (base targets:$LIST): delete the file, or restore its row in SWEEP_TARGETS"
+eq "bare check with recorded raft-main.txt: no sweep ran" "$(wc -c < "$FAKE_LOG")" 0
+rm -f "$T/scripts/targethash/raft-main.txt"
+# a stem of two base targets and a space is refused before the membership
+# match, which takes 'raft etcdraft' for one word (the two are neighbours in
+# SWEEP_TARGETS, so the " $t " match accepts it)
+printf 'stale\n' > "$T/scripts/targethash/raft etcdraft.txt"
+: > "$FAKE_LOG"
+th check
+eq "bare check with recorded 'raft etcdraft.txt': rc" "$RC" 2
+eq "bare check with recorded 'raft etcdraft.txt': exactly one line" "$OUT" \
+  "FAIL raft etcdraft: targethash/raft etcdraft.txt is recorded, but raft etcdraft is not a base target (base targets:$LIST): delete the file, or restore its row in SWEEP_TARGETS"
+rm -f "$T/scripts/targethash/raft etcdraft.txt"
+# a check with a target argument ignores the extra file: the same rc and the
+# same bytes as the run without it (nats, whose file this point of the fixture
+# holds: section 5 removed raft.txt and the re-record comes later)
+th check nats; O3OUT=$OUT; O3RC=$RC
+printf 'stale\n' > "$T/scripts/targethash/gone.txt"
+th check nats
+eq "check nats with recorded gone.txt: rc (and without it)" "${O3RC}${RC}" "00"
+eq "check nats with recorded gone.txt: the bytes of the run without it" "$OUT" "$O3OUT"
+rm -f "$T/scripts/targethash/gone.txt"
+# the unchanged set is as before: a file for every base target and no extra
+# file, bare check passes and prints one PASS per base target. The set comes
+# from a copy with SWEEP_TARGETS narrowed to the base targets this suite can
+# record with its fakes (paxi's paxisim has no fake in mkbin), the section 15
+# override, so record writes a file for each and the scan then finds nothing
+# to refuse.
+BS="raft etcdraft nats nutsdb bbolt"
+E9=$T/bareset; rm -rf "$E9"; mkdir -p "$E9/scripts/targethash"
+cp "$SCRIPT" "$E9/scripts/targethash.sh"
+{ cat "$T/scripts/sweep_lib.sh"; printf 'SWEEP_TARGETS="%s"\n' "$BS"; } > "$E9/scripts/sweep_lib.sh"
+OUT=$(env FAKE_MODE=good TARGETHASH_BIN="$T/bin" TARGETHASH_ROOT="$T/sweeproot" TH_MAIN_SHA=$TSHA \
+  TH_GOVER=go9.9.9 J=2 timeout 120 bash "$E9/scripts/targethash.sh" record $BS 2>&1); RC=$?
+eq "bare check setup: record the narrowed set: rc" "$RC" 0
+OUT=$(env FAKE_MODE=good TARGETHASH_BIN="$T/bin" TARGETHASH_ROOT="$T/sweeproot" TH_MAIN_SHA=$TSHA \
+  TH_GOVER=go9.9.9 J=2 timeout 120 bash "$E9/scripts/targethash.sh" check 2>&1); RC=$?
+eq "bare check on the unchanged set: rc" "$RC" 0
+eq "bare check on the unchanged set: one PASS per base target" \
+  "$(printf '%s\n' "$OUT" | grep -c '^PASS ')" "$(echo $BS | wc -w)"
+
+# A bare record never scans: the orphan stays in place and record rewrites its
+# base targets' files (the refusal is the check arm's; a target that left
+# SWEEP_TARGETS is re-recorded, not refused, and the stale file is the
+# follow-up's to delete). The rewritten file is removed first, so its return
+# shows the sweeps ran; the log pins that too.
+rm -f "$E9/scripts/targethash/raft.txt"
+: > "$FAKE_LOG"
+printf 'stale\n' > "$E9/scripts/targethash/gone.txt"
+OUT=$(env FAKE_MODE=good TARGETHASH_BIN="$T/bin" TARGETHASH_ROOT="$T/sweeproot" TH_MAIN_SHA=$TSHA \
+  TH_GOVER=go9.9.9 J=2 timeout 120 bash "$E9/scripts/targethash.sh" record 2>&1); RC=$?
+eq "bare record with recorded gone.txt: rc" "$RC" 0
+eq "bare record with recorded gone.txt: the sweep ran" \
+  "$([ -s "$FAKE_LOG" ] && echo ran || echo idle)" ran
+eq "bare record with recorded gone.txt: every base file written" \
+  "$([ -f "$E9/scripts/targethash/raft.txt" ] && echo yes || echo no)" yes
+eq "bare record with recorded gone.txt: the orphan is untouched" \
+  "$(cat "$E9/scripts/targethash/gone.txt")" stale
+lacks "bare record with recorded gone.txt: no refusal" "$OUT" 'FAIL gone'
+rm -f "$E9/scripts/targethash/gone.txt"
+
+# A bare check on a hash dir with no *.txt at all: the pattern stays literal,
+# is no file, and the scan skips it — each base target then fails "record it
+# first" with rc 1, never a FAIL *: line and never the scan's rc 2. (The
+# section 15 rows cannot stand in: they exit earlier, at the no-base-target
+# refusal, before the scan.)
+E8=$T/nofiles; rm -rf "$E8"; mkdir -p "$E8/scripts/targethash"
+cp "$SCRIPT" "$E8/scripts/targethash.sh"
+cp "$T/scripts/sweep_lib.sh" "$E8/scripts/sweep_lib.sh"
+: > "$FAKE_LOG"
+OUT=$(env FAKE_MODE=good TARGETHASH_BIN="$T/bin" TARGETHASH_ROOT="$T/sweeproot" TH_MAIN_SHA=$TSHA \
+  TH_GOVER=go9.9.9 J=2 timeout 120 bash "$E8/scripts/targethash.sh" check 2>&1); RC=$?
+eq "bare check on an empty hash dir: rc" "$RC" 1
+has "bare check on an empty hash dir: no hash file" "$OUT" '^FAIL [a-z]+: no hash file \('
+lacks "bare check on an empty hash dir: no scan of the unexpanded pattern" "$OUT" 'targethash/\*\.txt|^FAIL \*'
+eq "bare check on an empty hash dir: no sweep ran" "$(wc -c < "$FAKE_LOG")" 0
 
 # Fresh good files for the sections below.
 th record raft; eq "re-record raft: rc" "$RC" 0

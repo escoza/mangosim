@@ -9,11 +9,21 @@ import (
 )
 
 // gomodPaired is the pairing of mangosim env's output, as envVars reads it:
-// MANGOSIM_ENV_GOMOD is set exactly when GOFLAGS has the -modfile of one of
-// mangosim env's compat-* directories (the module copies, or the cache).
+// MANGOSIM_ENV_GOMOD is set exactly when GOFLAGS has a file of one of mangosim
+// env's compat-* directories (the module copies, or the cache): the -modfile
+// it wrote, or, when it wrote none, its -overlay (the module under test
+// alone, a vendor tree), or its -overlay beside a -modfile of the caller's
+// that the env kept (mangosim env -modfile F, compat writing no modfile).
 func gomodPaired(goflags, gomod string) bool {
-	modfile, _ := flagValue(goflags, "modfile")
-	return (gomod != "") == strings.HasPrefix(filepath.Base(filepath.Dir(modfile)), "compat-")
+	compat := func(f string) bool { return strings.HasPrefix(filepath.Base(filepath.Dir(f)), "compat-") }
+	paired := false
+	if f, _ := flagValue(goflags, "modfile"); compat(f) {
+		paired = true
+	}
+	if o, _ := flagValue(goflags, "overlay"); compat(o) {
+		paired = true
+	}
+	return (gomod != "") == paired
 }
 
 // TestEnvVarsGomodPairing: gomodPaired reads GOFLAGS as the go command does
@@ -39,6 +49,10 @@ func TestEnvVarsGomodPairing(t *testing.T) {
 		{"double-dash spelling", "--modfile=" + ours, "/m/go.mod", true},
 		{"the last -modfile wins: ours", "-modfile=alt.mod -modfile=" + ours, "/m/go.mod", true},
 		{"the last -modfile wins: the caller's", "-modfile=" + ours + " -modfile=alt.mod", "/m/go.mod", false},
+		{"set with the env's -overlay alone", "-mod=vendor -overlay=./.mangosim/compat-k/overlay.json -trimpath", "/m/go.mod", true},
+		{"unset without the env's -overlay", "-mod=vendor -overlay=/c/std-1/overlay.json", "", true},
+		{"set with the caller's -modfile beside the env's -overlay", "-mod=mod -modfile=alt.mod -overlay=./.mangosim/compat-k/overlay.json", "/m/go.mod", true},
+		{"unset with the caller's -modfile beside another overlay", "-mod=mod -modfile=alt.mod -overlay=/c/std-1/overlay.json", "", true},
 		{"a later flag on the same line", "-modfile=" + ours + " -overlay=/c/std-1/overlay.json", "/m/go.mod", true},
 		{"another flag in between", "-modfile=" + ours + " -mod=mod", "/m/go.mod", true},
 
@@ -109,7 +123,7 @@ func TestEnvExportsGomod(t *testing.T) {
 		{"a module with nothing to patch", plainModule(t), "", nil, ""},
 		{"-compat none", a, "", []string{"-compat", "none"}, ""},
 		{"workspace mode", w, "", nil, ""},
-		{"a vendor tree: compat's -overlay, no -modfile", v, "-mod=vendor", nil, ""},
+		{"a vendor tree: compat's -overlay, no -modfile", v, "-mod=vendor", nil, filepath.Join(v, "go.mod")},
 	} {
 		t.Setenv("GOFLAGS", "-mod=mod")
 		if c.goflags != "" {

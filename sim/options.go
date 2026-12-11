@@ -99,8 +99,9 @@ type RaftOptions struct {
 	Watchdog time.Duration
 	// Sched is the run-queue order of a guest built with the stdoverlay
 	// sched set (host.Config.Sched; ParseSched): "" or "random" (the
-	// default, every seed's trace), "fifo" or "pct:<d>". Flag -schedmode;
-	// the trace-steps bool -sched is TraceSched.
+	// default, every seed's trace), "fifo", "pct:<d>" or "pct:<d>/<h>"
+	// (h, the span the change points spread over). Flag -schedmode; the
+	// trace-steps bool -sched is TraceSched.
 	Sched string
 	// Yield is host.Config.Yield (-yield): the percent chance that a guest
 	// built with the stdoverlay yield set yields at each yield point (Q5,

@@ -471,19 +471,27 @@ func TestGoldenCleanForms(t *testing.T) {
 // fresh checkout would not have: git-ignored ones (a pattern matches them,
 // tracked or not; the root .gitignore's build/ hid three goldens once) and
 // untracked ones. It returns nil, and logs why, when git or a work tree is
-// not available (a source tarball, say).
+// not available (a source tarball, say). Its git calls keep only
+// GIT_CEILING_DIRECTORIES of the process's GIT_* variables (a test sets it).
 func goldenGitProblems(t *testing.T, dir string, rels []string) []string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Logf("golden git check skipped: %v", err)
 		return nil
 	}
-	if out, err := exec.Command("git", "-C", dir, "rev-parse", "--is-inside-work-tree").CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "true" {
+	env := scratchGitEnv()
+	if v, ok := os.LookupEnv("GIT_CEILING_DIRECTORIES"); ok {
+		env = append(env, "GIT_CEILING_DIRECTORIES="+v)
+	}
+	inside := exec.Command("git", "-C", dir, "rev-parse", "--is-inside-work-tree")
+	inside.Env = env
+	if out, err := inside.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "true" {
 		t.Logf("golden git check skipped: %s is not in a git work tree (%v: %s)", dir, err, bytes.TrimSpace(out))
 		return nil
 	}
 	var probs []string
 	ci := exec.Command("git", "-C", dir, "check-ignore", "--no-index", "--stdin")
+	ci.Env = env
 	ci.Stdin = strings.NewReader(strings.Join(rels, "\n") + "\n")
 	out, err := ci.Output()
 	var ee *exec.ExitError
@@ -497,6 +505,7 @@ func goldenGitProblems(t *testing.T, dir string, rels []string) []string {
 		t.Fatalf("git check-ignore in %s: %v", dir, err)
 	}
 	ls := exec.Command("git", "-C", dir, "ls-files", "-z", "--", ".")
+	ls.Env = env
 	out, err = ls.Output()
 	if err != nil {
 		t.Fatalf("git ls-files in %s: %v", dir, err)

@@ -169,37 +169,39 @@ func TestExecEnvModule(t *testing.T) {
 		}
 	}
 
-	// The variable unset or empty under GOFLAGS with a -modfile (an older
-	// mangosim's eval, or GOFLAGS copied without the variable), in B with A's
-	// binary: refused when mangosim env made that -modfile (its compat
-	// directory's, next to a source.json that records it); run with a
-	// -modfile of the caller's own, a vendor tree's source.json (no
-	// -modfile in it), a relative -modfile, mangosim env's -overlay without
-	// its -modfile (the graph is then the working directory's), or none. The
-	// go command reads the last -modfile, and so does the check.
+	// The variable unset or empty under GOFLAGS with a file mangosim env
+	// made (an older mangosim's eval, or GOFLAGS copied without the
+	// variable), in B with A's binary: refused when that file is a compat
+	// directory's with a source.json (its -modfile when the source.json
+	// records one, else its -overlay: a vendor tree's, or the module under
+	// test alone, whose keys another module's go test would miss); run with
+	// a -modfile of the caller's own, a relative -modfile, or none. The go
+	// command reads the last -modfile, and so does the check.
 	cdir := filepath.Join(parent, "cache", "compat-k")
 	ours := filepath.Join(cdir, "mangosim.mod")
 	envWrite(t, cdir, "source.json", `{"key":"k","modfile":"`+amod+`","overlay":"`+filepath.Join(cdir, "overlay.json")+`","mangosim_mod":"`+ours+`"}`)
 	vdir := filepath.Join(parent, "cache", "compat-v")
 	envWrite(t, vdir, "source.json", `{"key":"v","modfile":"`+amod+`","overlay":"`+filepath.Join(vdir, "overlay.json")+`"}`)
 	user := filepath.Join(a, "alt.mod")
+	modfileOf := "-modfile=" + ours
 	for _, c := range []struct {
-		name    string
-		set     bool   // the variable is exported empty (else unset)
-		goflags string // GOFLAGS of mangosim exec
-		refuse  bool
+		name     string
+		set      bool   // the variable is exported empty (else unset)
+		goflags  string // GOFLAGS of mangosim exec
+		refuse   bool
+		artifact string // what the refusal names: the file of mangosim env's that GOFLAGS carry
 	}{
-		{"unset, mangosim env's -modfile", false, "-mod=mod -modfile=" + ours + " -trimpath", true},
-		{"empty, mangosim env's -modfile", true, "-modfile=" + ours, true},
-		{"unset, mangosim env's -modfile after the caller's", false, "-modfile=" + user + " -modfile=" + ours, true},
-		{"unset, the caller's own -modfile", false, "-modfile=" + user, false},
-		{"empty, the caller's own -modfile", true, "-modfile=" + user, false},
-		{"unset, the caller's -modfile after mangosim env's", false, "-modfile=" + ours + " -modfile=" + user, false},
-		{"unset, a -modfile next to a vendor tree's source.json", false, "-modfile=" + filepath.Join(vdir, "mangosim.mod"), false},
-		{"unset, a vendor tree's -overlay alone", false, "-overlay=" + filepath.Join(vdir, "overlay.json"), false},
-		{"unset, mangosim env's -overlay without its -modfile", false, "-overlay=" + filepath.Join(cdir, "overlay.json"), false},
-		{"unset, a relative -modfile", false, "-modfile=cache/compat-k/mangosim.mod", false},
-		{"unset, no -modfile", false, "-mod=mod -trimpath", false},
+		{"unset, mangosim env's -modfile", false, "-mod=mod -modfile=" + ours + " -trimpath", true, modfileOf},
+		{"empty, mangosim env's -modfile", true, "-modfile=" + ours, true, modfileOf},
+		{"unset, mangosim env's -modfile after the caller's", false, "-modfile=" + user + " -modfile=" + ours, true, modfileOf},
+		{"unset, the caller's own -modfile", false, "-modfile=" + user, false, ""},
+		{"empty, the caller's own -modfile", true, "-modfile=" + user, false, ""},
+		{"unset, the caller's -modfile after mangosim env's", false, "-modfile=" + ours + " -modfile=" + user, false, ""},
+		{"unset, a -modfile next to a vendor tree's source.json", false, "-modfile=" + filepath.Join(vdir, "mangosim.mod"), false, ""},
+		{"unset, a vendor tree's -overlay alone", false, "-overlay=" + filepath.Join(vdir, "overlay.json"), true, "-overlay=" + filepath.Join(vdir, "overlay.json")},
+		{"unset, mangosim env's -overlay without its -modfile", false, "-overlay=" + filepath.Join(cdir, "overlay.json"), true, "-overlay=" + filepath.Join(cdir, "overlay.json")},
+		{"unset, a relative -modfile", false, "-modfile=cache/compat-k/mangosim.mod", false, ""},
+		{"unset, no -modfile", false, "-mod=mod -trimpath", false, ""},
 	} {
 		out := t.TempDir()
 		env := map[string]string{"MANGOSIM_OUT": out, "MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2", "MANGOSIM_TIMEOUT": "3s", "GOFLAGS": c.goflags}
@@ -213,7 +215,7 @@ func TestExecEnvModule(t *testing.T) {
 			}
 			continue
 		}
-		for _, s := range []string{"mangosim exec: the GOFLAGS of this shell carry the -modfile " + ours + " of a mangosim env, but not the module it is for (" + envGomodName + " is unset or empty): ", envEvalAdvice} {
+		for _, s := range []string{"mangosim exec: the GOFLAGS of this shell carry the " + c.artifact + " of a mangosim env, but not the module it is for (" + envGomodName + " is unset or empty): ", envEvalAdvice} {
 			if !strings.Contains(se, s) {
 				t.Errorf("%s: stderr lacks %q:\n%s", c.name, s, se)
 			}
@@ -264,7 +266,7 @@ func TestExecRefusesOtherModuleEnv(t *testing.T) {
 	// A's eval without the variable, as an older mangosim's eval leaves the
 	// shell: B is refused all the same; a standard-library package is not.
 	old := soA + "\nunset " + envGomodName + "\n"
-	if out, ok := evalGoTest(t, b, old, bin, t.TempDir(), "."); ok || !strings.Contains(out, "mangosim exec: the GOFLAGS of this shell carry the -modfile ") || !strings.Contains(out, envEvalAdvice) || regexp.MustCompile(`(?m)^ok\b`).MatchString(out) {
+	if out, ok := evalGoTest(t, b, old, bin, t.TempDir(), "."); ok || !strings.Contains(out, "mangosim exec: the GOFLAGS of this shell carry the -modfile=") || !strings.Contains(out, envEvalAdvice) || regexp.MustCompile(`(?m)^ok\b`).MatchString(out) {
 		t.Errorf("in B with A's eval, the variable unset: want a failure with the refusal and no ok line\n%s", out)
 	}
 	if out, ok := evalGoTest(t, a, old, bin, t.TempDir(), "unicode/utf16"); !ok || !regexp.MustCompile(`(?m)^ok\s+unicode/utf16\b`).MatchString(out) {

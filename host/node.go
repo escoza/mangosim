@@ -299,7 +299,8 @@ func (n *node) alloc(e *fdEntry) int32 {
 
 // ---- guest stdout ----
 
-func (n *node) writeOut(b []byte) {
+func (n *node) writeOut(fd int32, b []byte) {
+	tail := len(n.outBuf) // the pending line's bytes from earlier writes
 	n.outBuf = append(n.outBuf, b...)
 	for {
 		i := bytes.IndexByte(n.outBuf, '\n')
@@ -307,7 +308,7 @@ func (n *node) writeOut(b []byte) {
 			return
 		}
 		n.sim.tracef(n.name, trace.FmtGuestOut, n.outBuf[:i])
-		n.sim.armCheck(n, n.outBuf[:i])
+		n.sim.armCheck(n, fd, tail, n.outBuf[:i])
 		// The tap gets the line here, after its trace row and before outBuf
 		// moves past it (line aliases outBuf). flushOut's unterminated tail
 		// is not passed on.
@@ -318,6 +319,7 @@ func (n *node) writeOut(b []byte) {
 			n.sim.leader = n.id
 		}
 		n.outBuf = n.outBuf[i+1:]
+		tail = -1 // the next line began after a newline inside this write
 	}
 }
 

@@ -134,9 +134,10 @@ experimental options (may change or be removed in any 0.x release):
                           the highest runnable goroutine runs; D change points
                           each demote the goroutine about to run below the others;
                           reaches orders where one goroutine is overtaken by
-                          several). The report's sched: line names it; a non-default
-                          mode is recorded in the trace header, which replays use.
-                          An error for a binary without the set.
+                          several). The report's sched: line names it; a non-random
+                          mode is recorded in the trace header, which replays use,
+                          and a recording or plan with no sched entry is random. An
+                          error for a binary without the set.
   MANGOSIM_FAULT_RATE=X     multiply every probability of the profile (EIO, ENOSPC, slow,
                           drop, reset, loss, probe) by X >= 0, each clamped to 1; latencies
                           stay. The profile's rates are low (a test with a few disk
@@ -217,6 +218,17 @@ experimental options (may change or be removed in any 0.x release):
                           holds no other caller variable): the examples' switch to their
                           planted bug. Recorded in the trace header's env, which replays
                           use; a plan replay line repeats it.
+  MANGOSIM_KNOBS=VALUE      passed to the test binary when set: a test's knob.Int
+                          and knob.Choice calls (package mangosim/knob) give each
+                          tunable its default under off, a value drawn from the
+                          run's seed under draw, and a pinned name's value under a
+                          list like draw,a=3 or a=3,b=2. Each drawn or pinned value
+                          is one EV knob trace line. Recorded in the trace header's
+                          env, which replays use; a plan replay line repeats it.
+  MANGOSIM_PAIRS_REQUIRE=1   fail the package (exit 1) when a test declared a
+                          pair (mangosim.Want) that no seed reached; the summary
+                          names each with a "pairs required:" line. Off by
+                          default; a missing pair changes nothing.
 
 Classes per (test, seed): pass, fail, fault-fail, timeout, watchdog,
 inconclusive, unsupported(reason); per test: stable-pass, stable-fail, flaky,

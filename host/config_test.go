@@ -24,7 +24,7 @@ var configFieldHome = map[string]string{
 	"WallClockLeak": "Harness", "Interpreter": "Harness", "Prof": "Harness",
 	"Fast": "Harness", "GuestProf": "Harness", "Wakes": "Harness",
 	"Ctx": "Harness", "WallLimit": "Harness", "WallLimitCalls": "Harness", "Watchdog": "Harness",
-	"watchdogCPU": "Harness", "Compiler": "Harness", "DiskTap": "Harness",
+	"watchdogCPU": "Harness", "Compiler": "Harness", "DiskTap": "Harness", "leakHook": "Harness",
 }
 
 // TestConfigSplit pins Config's shape — exactly the two embedded value
@@ -71,7 +71,7 @@ func TestConfigSplit(t *testing.T) {
 				"classify it", name, got)
 		}
 	}
-	if len(homes) != 52 {
-		t.Errorf("RunSpec and Harness hold %d fields together, want 52", len(homes))
+	if len(homes) != 53 {
+		t.Errorf("RunSpec and Harness hold %d fields together, want 53", len(homes))
 	}
 }

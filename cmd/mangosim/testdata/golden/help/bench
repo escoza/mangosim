@@ -43,7 +43,7 @@ usage: mangosim bench [-only raft,kv,net,cpu] [-j N] [-raft-seeds N] [-kv-seeds 
   -reps int
     	repetitions for the native-vs-sim rows (best taken) (default 3)
   -schedmode string
-    	guest run-queue order for every row: fifo, random or pct:<d> (default: the guest's own). Needs a guest built with the sched set: pass one with -raft-wasm / -kv-wasm (the stock bench build has none, and an explicit mode is then an error)
+    	guest run-queue order for every row: fifo, random, pct:<d> or pct:<d>/<h> (default: the guest's own). Needs a guest built with the sched set: pass one with -raft-wasm / -kv-wasm (the stock bench build has none, and an explicit mode is then an error)
   -src string
     	the mangosim module directory (guests are built from here) (default ".")
   -wakes

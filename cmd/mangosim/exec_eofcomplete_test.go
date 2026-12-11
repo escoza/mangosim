@@ -172,7 +172,7 @@ func TestNetCloseReachesShrinkHostConfig(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg := (&execRun{h: host.Header{Seed: 7}, tune: faultTune{Close: mode}, comp: host.DefaultCompiler()}).hostConfig(context.Background(), host.CrashSeeded, nil, nil)
+		cfg := (&execRun{h: host.Header{Seed: 7}, tune: faultTune{Close: mode}, comp: host.DefaultCompiler()}).hostConfig(context.Background(), host.CrashSeeded, nil, nil, nil)
 		if cfg.Net.Close != tc.want {
 			t.Errorf("Header.Exec[net_close]=%q: the re-run carries host.Config.Net.Close=%v, want %v", tc.netClose, cfg.Net.Close, tc.want)
 		}

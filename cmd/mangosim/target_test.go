@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -163,6 +165,112 @@ func TestSweepHashesOnce(t *testing.T) {
 	}
 }
 
+// raftAllowed is one entry of the raft-literal allowlist: a non-test .go
+// file of the package, why its literals may name raft or hold the build pin,
+// and the literals. A literal that appears in the file more than once is
+// listed once per copy (the scan counts copies, so one reason covers them).
+type raftAllowed struct {
+	// file is the file's base name, as the scan reports it.
+	file string
+	// why is the reason the literals may hold a raft value or the pin.
+	why string
+	// lits are the allowed literal values, one element per copy in the file.
+	lits []string
+}
+
+// raftModfilePin derives the build pin from the registry entry's Modfile:
+// the modfile's base name is <name>-<pin>.mod, and the pin is the part that
+// is neither the target's name nor the extension (the base of
+// targets/raft/modfiles/raft-4c8f61a.mod gives 4c8f61a). It fails the test
+// when the shape does not hold, so the pin the literal scan matches on is
+// never an accidental substring of a path.
+func raftModfilePin(t *testing.T, name, modfile string) string {
+	t.Helper()
+	pin := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(modfile), name+"-"), ".mod")
+	if pin == "" || pin == modfile || strings.ContainsAny(pin, "-/") {
+		t.Fatalf("Modfile %q (name %q) did not trim to a pin: got %q, want the <name>-<pin>.mod shape", modfile, name, pin)
+	}
+	return pin
+}
+
+// raftLiteralProblems scans dir's non-test .go files for string literals
+// that name raft (case-insensitively) or hold the build pin, and returns the
+// problems sorted (R20: it returns them, the caller reports them; one
+// oracle, so fixtures can judge it). A literal the allowlist does not list
+// is one problem per occurrence; a listed literal with more copies in the
+// file than listed, or fewer (a stale list entry), is one problem. Problems
+// name the file by its base name, so a fixture row compares whole strings.
+// I/O and parse errors return as error; import paths are skipped (they name
+// packages, not raft values).
+func raftLiteralProblems(dir string, allow []raftAllowed, pin string) ([]string, error) {
+	ok := map[[2]string]int{} // (file, literal) -> listed copies
+	for _, a := range allow {
+		for _, l := range a.lits {
+			ok[[2]string{a.file, l}]++
+		}
+	}
+	found := map[[2]string]int{} // (file, literal) -> copies in the files
+	var probs []string
+	dirents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	fset := token.NewFileSet()
+	for _, e := range dirents {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		f, err := parser.ParseFile(fset, name, b, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range f.Decls {
+			if g, isGen := d.(*ast.GenDecl); isGen && g.Tok == token.IMPORT {
+				continue // import paths name packages, not raft values
+			}
+			ast.Inspect(d, func(node ast.Node) bool {
+				lit, isLit := node.(*ast.BasicLit)
+				if !isLit || lit.Kind != token.STRING {
+					return true
+				}
+				v, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					probs = append(probs, fmt.Sprintf("%s: cannot unquote %s: %v", fset.Position(lit.Pos()), lit.Value, err))
+					return true
+				}
+				key := [2]string{name, v}
+				// In scope when it names raft or holds the pin. The decision
+				// is computed once, so the two criteria cannot disagree on
+				// case folding, and a literal that matches both is one count
+				// and one report.
+				lower := strings.ToLower(v)
+				if !strings.Contains(lower, "raft") && !(pin != "" && strings.Contains(v, pin)) {
+					return true
+				}
+				found[key]++
+				if ok[key] == 0 {
+					probs = append(probs, fmt.Sprintf("%s: string literal %q names raft: read the value from targets.Lookup(defaultTargetName) (WASM, Guest, Modfile, Name), or allowlist prose here with its reason", fset.Position(lit.Pos()), v))
+				}
+				return true
+			})
+		}
+	}
+	for k, listed := range ok {
+		if have := found[k]; have > listed {
+			probs = append(probs, fmt.Sprintf("%s: string literal %q appears %d times, allowlisted %d: read the value from targets.Lookup(defaultTargetName), or list each copy with its reason", k[0], k[1], have, listed))
+		} else if have < listed {
+			probs = append(probs, fmt.Sprintf("allowlisted literal no longer in the file (drop it from the list): %s: %q (allowlisted %d, found %d)", k[0], k[1], listed, have))
+		}
+	}
+	sort.Strings(probs)
+	return probs, nil
+}
+
 // TestCommandsReadRaftFromTheRegistry pins this package's half of the
 // registry dispatch: no non-test file here builds raft options, imports the
 // raft target package, or holds a raft value of its own (a guest file name,
@@ -171,8 +279,11 @@ func TestSweepHashesOnce(t *testing.T) {
 // would drift from the registry entry the tests pin (targets/raft
 // TestRegistryValues). The banned call forms are checked on the source
 // text; the raft values on the parsed string literals (go/ast: comments and
-// import paths are not values), so a literal split by concatenation
-// ("raft-4c8f61a"+".mod") is caught too.
+// import paths are not values), counted per (file, literal) so a second
+// copy of a listed value fails too, and a literal holding the build pin
+// (the modfile's hash, a raft value without the word raft in it) is caught
+// as well; a literal split by concatenation ("raft-4c8f61a"+".mod") is
+// caught too.
 func TestCommandsReadRaftFromTheRegistry(t *testing.T) {
 	// Each banned spelling, with what holds it instead.
 	banned := []struct{ form, held string }{
@@ -188,26 +299,28 @@ func TestCommandsReadRaftFromTheRegistry(t *testing.T) {
 	// targets.Lookup (nightlyTarget).
 	exceptions := map[string]string{"nightly.go": `targets/raft"`}
 
-	// The string literals that may name raft: prose (help, usage and report
-	// text, whose bytes the goldens and the reports pin), bench's own row
-	// names, and the default name itself. Each (file, literal) pair is listed
-	// with its reason; a listed pair no longer in the file fails too, so the
-	// list only shrinks.
-	type allowed struct {
-		file, why string
-		lits      []string
-	}
-	allow := []allowed{
+	// The string literals that may name raft or hold the build pin: prose
+	// (help, usage and report text, whose bytes the goldens and the reports
+	// pin), bench's own row names, and the default name itself. Each
+	// (file, literal) pair is listed with its reason, once per copy in the
+	// file; a pair listed more often than it appears in the file, or a
+	// raft-or-pin literal the list does not hold, fails too, so the list
+	// only shrinks.
+	allow := []raftAllowed{
 		{"target.go", "defaultTargetName: the one name the commands resolve the registry by", []string{"raft"}},
 		{"bench.go", "bench's row and flag names (its raft row, -raft-wasm, -raft-seeds, PREFIX-raft): bench's own labels, printed and parsed by bench, not the target's values", []string{
-			"raft", "raft-wasm", "raft-seeds", "raft,kv,net,cpu", "-raft", "raft ref", "bench raft options", "raft guest: %w",
+			// bench's own row name, 10 times in bench.go (the -only map, the
+			// needRaft and row guards, the row loop's cases). The scan counts
+			// copies, so the list holds one element per copy.
+			"raft", "raft", "raft", "raft", "raft", "raft", "raft", "raft", "raft", "raft",
+			"raft-wasm", "raft-seeds", "raft,kv,net,cpu", "-raft", "raft ref", "bench raft options", "raft guest: %w",
 		}},
 		{"bench.go", "help and report text; bench is raft-only until step 6, and its output is read by ~/bin/bench", []string{
 			"prebuilt raft guest (default: build ",
 			"scenarios: raft, kv (seed sweeps), net, cpu (vs native)",
 			"raft seeds at j=1 (the j>1 row runs 5x as many per worker)",
 			"guest GOGC for every row (100, 400, 800, off); default: none set (an empty guest environ; any non-empty environ, even 100, can change raft traces)",
-			"guest run-queue order for every row: fifo, random or pct:<d> (default: the guest's own). Needs a guest built with the sched set: pass one with -raft-wasm / -kv-wasm (the stock bench build has none, and an explicit mode is then an error)",
+			"guest run-queue order for every row: fifo, random, pct:<d> or pct:<d>/<h> (default: the guest's own). Needs a guest built with the sched set: pass one with -raft-wasm / -kv-wasm (the stock bench build has none, and an explicit mode is then an error)",
 			"comma list of GOGC settings (unset,100,400,800,off): j=1 raft and kv sweeps per setting, interleaved; compares trace hashes",
 			"also sample guest stacks every PERIOD (e.g. 1ms) over -prof-seeds raft seeds and print the top-20 table",
 			"also print poll_oneoff and wakeup statistics for raft, kv and the net-bound run (extra pass over -prof-seeds seeds)",
@@ -269,22 +382,16 @@ func TestCommandsReadRaftFromTheRegistry(t *testing.T) {
 			"usage: mangosim bench [-only raft,kv,net,cpu] [-j N] [-raft-seeds N] [-kv-seeds N] [-src DIR] [-cache DIR] [-prof] [-guestprof 1ms]",
 		}},
 	}
-	ok := map[[2]string]bool{}
 	for _, a := range allow {
 		if a.why == "" {
 			t.Fatalf("allowlist entry for %s has no reason", a.file)
 		}
-		for _, l := range a.lits {
-			ok[[2]string{a.file, l}] = true
-		}
 	}
-	seen := map[[2]string]bool{}
 
 	dirents, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	fset := token.NewFileSet()
 	for _, e := range dirents {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -302,44 +409,155 @@ func TestCommandsReadRaftFromTheRegistry(t *testing.T) {
 				t.Errorf("%s holds %q: %s, not a command's", name, bad.form, bad.held)
 			}
 		}
-		f, err := parser.ParseFile(fset, name, b, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, d := range f.Decls {
-			if g, isGen := d.(*ast.GenDecl); isGen && g.Tok == token.IMPORT {
-				continue // import paths name packages, not raft values
+	}
+	rt, err := targets.Lookup(defaultTargetName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probs, err := raftLiteralProblems(".", allow, raftModfilePin(t, rt.Name, rt.Modfile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range probs {
+		t.Error(p)
+	}
+}
+
+// TestRaftLiteralScan pins every problem form of raftLiteralProblems on
+// fixtures: one row per form, each row writes parseable Go files into a
+// temp dir and compares the whole returned problem list with
+// reflect.DeepEqual (one oracle in the helper, no t.Error inside it; whole
+// strings, so a dropped word fails). The fixture pin stands in for the
+// registry's; TestRaftPinToken pins the real one. The rows set no why: the
+// helper does not read it (the registry test checks every allowlist entry
+// has one).
+func TestRaftLiteralScan(t *testing.T) {
+	const pin = "4c8f61a"
+	tests := []struct {
+		name  string
+		files map[string]string // fixture file name -> content
+		allow []raftAllowed
+		want  []string
+	}{
+		{
+			name: "control: one listed literal, one copy",
+			files: map[string]string{"target.go": `package main
+
+var x = "raft"`},
+			allow: []raftAllowed{{file: "target.go", lits: []string{"raft"}}},
+		},
+		{
+			name: "a second copy of a once-listed literal",
+			files: map[string]string{"target.go": `package main
+
+var x = "raft"
+var y = "raft"`},
+			allow: []raftAllowed{{file: "target.go", lits: []string{"raft"}}},
+			want:  []string{`target.go: string literal "raft" appears 2 times, allowlisted 1: read the value from targets.Lookup(defaultTargetName), or list each copy with its reason`},
+		},
+		{
+			name: "the second copy listed too",
+			files: map[string]string{"target.go": `package main
+
+var x = "raft"
+var y = "raft"`},
+			allow: []raftAllowed{{file: "target.go", lits: []string{"raft", "raft"}}},
+		},
+		{
+			name: "listed twice, one copy in the file",
+			files: map[string]string{"target.go": `package main
+
+var x = "raft"`},
+			allow: []raftAllowed{{file: "target.go", lits: []string{"raft", "raft"}}},
+			want:  []string{`allowlisted literal no longer in the file (drop it from the list): target.go: "raft" (allowlisted 2, found 1)`},
+		},
+		{
+			name: "the pin without the word raft",
+			files: map[string]string{"a.go": `package main
+
+var s = n + "-4c8f61a.mod"`},
+			want: []string{`a.go:3:13: string literal "-4c8f61a.mod" names raft: read the value from targets.Lookup(defaultTargetName) (WASM, Guest, Modfile, Name), or allowlist prose here with its reason`},
+		},
+		{
+			name: "the pin literal listed",
+			files: map[string]string{"a.go": `package main
+
+var s = n + "-4c8f61a.mod"`},
+			allow: []raftAllowed{{file: "a.go", lits: []string{"-4c8f61a.mod"}}},
+		},
+		{
+			name: "a literal matching both is one report",
+			files: map[string]string{"a.go": `package main
+
+var s = "raft-4c8f61a" + ".mod"`},
+			want: []string{`a.go:3:9: string literal "raft-4c8f61a" names raft: read the value from targets.Lookup(defaultTargetName) (WASM, Guest, Modfile, Name), or allowlist prose here with its reason`},
+		},
+		{
+			name: "an upper-case raft literal holding the pin is one count",
+			files: map[string]string{"a.go": `package main
+
+var s = "RAFT-4c8f61a"`},
+			allow: []raftAllowed{{file: "a.go", lits: []string{"RAFT-4c8f61a"}}},
+		},
+		{
+			name: "comments and import paths are not values",
+			files: map[string]string{"a.go": `package main
+
+// the raft scenario's comment
+
+import _ "example.com/raft"`},
+		},
+		{
+			name: "test files are skipped",
+			files: map[string]string{"a_test.go": `package main
+
+var x = "raft"`},
+		},
+		{
+			name: "the match is case-insensitive",
+			files: map[string]string{"a.go": `package main
+
+var x = "RAFT"`},
+			want: []string{`a.go:3:9: string literal "RAFT" names raft: read the value from targets.Lookup(defaultTargetName) (WASM, Guest, Modfile, Name), or allowlist prose here with its reason`},
+		},
+		{
+			name: "an empty dir",
+		},
+		{
+			name:  "not a .go file",
+			files: map[string]string{"notes.txt": `a note about the raft scenario`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, content := range tt.files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
-			ast.Inspect(d, func(n ast.Node) bool {
-				lit, isLit := n.(*ast.BasicLit)
-				if !isLit || lit.Kind != token.STRING {
-					return true
-				}
-				v, err := strconv.Unquote(lit.Value)
-				if err != nil {
-					t.Errorf("%s: cannot unquote %s: %v", fset.Position(lit.Pos()), lit.Value, err)
-					return true
-				}
-				if !strings.Contains(strings.ToLower(v), "raft") {
-					return true
-				}
-				key := [2]string{name, v}
-				if !ok[key] {
-					t.Errorf("%s: string literal %q names raft: read the value from targets.Lookup(defaultTargetName) (WASM, Guest, Modfile, Name), or allowlist prose here with its reason", fset.Position(lit.Pos()), v)
-				}
-				seen[key] = true
-				return true
-			})
-		}
+			got, err := raftLiteralProblems(dir, tt.allow, pin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("problems:\n got: %q\nwant: %q", got, tt.want)
+			}
+		})
 	}
-	var stale []string
-	for k := range ok {
-		if !seen[k] {
-			stale = append(stale, k[0]+": "+strconv.Quote(k[1]))
-		}
+}
+
+// TestRaftPinToken pins the pin the registry test scans for: derived from
+// the real entry's Modfile, not hard-coded, and it is the modfile name's
+// middle part alone (no path and no separator left in it), so a literal
+// holding it names that build.
+func TestRaftPinToken(t *testing.T) {
+	rt, err := targets.Lookup(defaultTargetName)
+	if err != nil {
+		t.Fatal(err)
 	}
-	sort.Strings(stale)
-	for _, s := range stale {
-		t.Errorf("allowlisted literal no longer in the file (drop it from the list): %s", s)
+	pin := raftModfilePin(t, rt.Name, rt.Modfile)
+	if !strings.Contains(rt.Modfile, pin) {
+		t.Fatalf("Modfile %q does not hold the pin %q", rt.Modfile, pin)
 	}
 }

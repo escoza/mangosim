@@ -6,7 +6,7 @@
 #
 # Inputs (env): INPUT_PACKAGES (default ./...), INPUT_SEEDS (MANGOSIM_SEEDS),
 # INPUT_SCHEDMODE (MANGOSIM_SCHED), INPUT_STD (mangosim env -std),
-# INPUT_WORKING_DIRECTORY (default .).
+# INPUT_FAULTS (MANGOSIM_FAULTS), INPUT_WORKING_DIRECTORY (default .).
 # Outputs (to $GITHUB_OUTPUT): rc, modroot, log.
 set -uo pipefail
 
@@ -40,12 +40,13 @@ eval "$envlines"
 
 [ -n "${INPUT_SEEDS:-}" ] && export MANGOSIM_SEEDS="$INPUT_SEEDS"
 [ -n "$sched" ] && export MANGOSIM_SCHED="$sched"
+[ -n "${INPUT_FAULTS:-}" ] && export MANGOSIM_FAULTS="$INPUT_FAULTS"
 
 # Reports newer than this marker are this run's (a cached mangosim-out may hold
 # older ones).
 touch "$tmp/start"
 modroot="$(dirname "$(go env GOMOD)")"
-echo "mangosim action: go test -exec 'mangosim exec' $packages (seeds ${MANGOSIM_SEEDS:-default}, sched ${MANGOSIM_SCHED:-default}, std ${std:-default})"
+echo "mangosim action: go test -exec 'mangosim exec' $packages (seeds ${MANGOSIM_SEEDS:-default}, sched ${MANGOSIM_SCHED:-default}, std ${std:-default}, faults ${MANGOSIM_FAULTS:-default})"
 # shellcheck disable=SC2086 # packages is a list of patterns
 go test -count=1 -exec "mangosim exec" $packages 2>&1 | tee "$tmp/test.log"
 rc="${PIPESTATUS[0]}"

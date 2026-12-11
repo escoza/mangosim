@@ -26,6 +26,7 @@ cmd/mangosim -> raftguest/scenario.Guest  # why: closed by ruling T2: Guest stay
 cmd/mangosim -> raftguest/scenario.Outcome  # why: run result record that fails rule S (Result holds host.Result, whose Disks hold disk.FS with unexported state); its callers read fields only
 cmd/mangosim -> shard.DirBackend  # why: concrete shard.Backend held by the command that chose it; callers below it take shard.Backend
 cmd/mangosim -> shard.Spec  # why: shard identity that fails rule S (Target is the shard.Target interface)
+cmd/mangosim -> shrink.Candidate  # why: the shrinker's input record (Plan, Workload, Knobs), built by shrink -exec and passed to shrink.Shrink; its Knobs are what the un-randomise step resets
 cmd/mangosim -> sim.RaftOptions  # why: raft run options that fail rule S (the experimental Prof and Wakes fields hold host.Prof and host.WakeStats, each with an unexported mutex); in publicRows
 cmd/mangosim -> stdoverlay.Set  # why: overlay set that fails rule S (Fix is a func)
 driver -> raftguest/scenario.Guest  # why: compiled guest handle with behaviour (Run); same edge as the other adapter drivers, replaced when scenario takes an interface

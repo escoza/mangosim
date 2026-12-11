@@ -22,7 +22,8 @@ Go release that edits any of them is refused instead of silently mis-patched.
   a file with no pin; `Hashes()` its accepted sha256s), `Pin` (`:64`, `SHA256`,
   `Go`: the releases whose file has that hash), `Set.Identify()`.
 - The sets: `Fastpath` (`stdoverlay.go:116`), `Net` (`:159`), `Exec`
-  (`exec.go`), `Sched` (`sched.go`), `Syscall` (`syscall.go`); the registry
+  (`exec.go`), `Sched` (`sched.go`), `Syscall` (`syscall.go`), `Yield`
+  (`yield.go`), `Leak` (`leak.go`); the registry
   `Sets` (`:188`) and `Lookup` (`:191`).
 - `Source(s, rel)` (`:201`): the embedded replacement source,
   `_overlay/<set>/<rel>`.
@@ -65,9 +66,10 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
    `TestPinsGoroots` (other toolchains, with `STDOVERLAY_GOROOTS`),
    `TestWriteRefuses` case "pin".
 2. **An added file must not exist upstream.** A `Files` entry with no hash
-   (`syscall/mangosim_wasip1.go`, `runtime/mangosim_sched_*.go`) is refused if the
+   (`syscall/mangosim_wasip1.go`, `runtime/mangosim_sched_*.go`,
+   `runtime/mangosim_leak_*.go`) is refused if the
    toolchain already has it (`stdoverlay.go:301-310`). Tests: `TestWriteRefuses`
-   cases "added-exists", `TestSyscallAddedFileRefused`.
+   cases "added-exists", `TestSyscallAddedFileRefused`, `TestLeakAddedFileRefused`.
 3. **`Write` refuses before it writes.** No sets; two sets replacing the same
    file; a file one set replaces and another pins as an unchanged `Dep`;
    a failed pin check; a missing source or a failing `Fix` or `Edit` are all
@@ -87,18 +89,22 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
    `TestFixExec`.
 6. **A set's pinned sources compile.** Each set builds a wasip1 program on the
    running toolchain with its overlay. Tests: `TestExecBuilds`, `TestSchedBuilds`,
-   `TestSyscallBuilds`. `TestPins` also requires that the sources call exactly the set's
+   `TestSyscallBuilds`, `TestLeakBuilds`. `TestPins` also requires that the sources call exactly the set's
    `Imports`.
 7. **The registry is complete and ordered.** `Sets` lists every `Set` value and
    every `_overlay/<name>` directory exactly once, names unique and non-empty,
-   in the order fastpath, net, exec, sched, syscall (`stdoverlay.go:188`). Test:
+   in the order fastpath, net, exec, sched, syscall, yield, leak (`stdoverlay.go:188`). Test:
    `TestSetsTable`. `cmd/mangosim` iterates this order.
 8. **A wasm can be told to have a set only by an import that set alone makes.**
    `Identify()` returns `Detect` if set, else `Imports`; every such import is
    called by that set's replacements and by nothing else in the repository.
    Test: `TestIdentifyUnique`. Sets whose imports are shared use a marker
    (`mangosim.syscall_set`, called by the overlay's init; `mangosim.sock_name`;
-   `mangosim.sha256_block`).
+   `mangosim.sha256_block`). The Leak set has no marker: its imports are
+   made by the `os.Exit` hook alone, so a wasm has them exactly where
+   `os.Exit` is reachable, and a program that does not link `os`, or never
+   reaches `os.Exit`, is told not to have the set (as one that does not link
+   a set's package is of any set). Test: `TestLeakOverlayDeadCode`.
 9. **The overlay cache key covers everything the overlay depends on.**
    `Key` hashes `KeyFormat`, GOROOT, GOVERSION and each set's name, pins and
    replacement sources, with the sets sorted by name (`exec.go:118`). Code that
@@ -184,6 +190,32 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
     `RUSAGE_SELF` and `Linger` are compile-only, with Linux values and layout.
     Tests: `host` `TestSyscallStubsLenient`, `TestSyscallStubsStrict`,
     `cmd/mangosim` `TestExecSyscallStub`.
+16. **The Leak set's `os/proc.go` is upstream's file plus the hook.** The
+    one file has one hash from go1.24.4 to go1.27.3. `os.Exit` calls
+    `mangosimBeforeExit(code)` right before `runtime_beforeExit`, and the
+    file ends with that name's bodyless declaration, which the runtime of a
+    guest built with the set defines (`mangosim_leak_wasip1.go`, a push
+    linkname as `os.runtime_beforeExit`'s; off wasip1 a no-op,
+    `mangosim_leak_other.go`). Nothing else differs from upstream
+    (`leak.go`). The hook asks the host for a settle time
+    (`mangosim.leak_settle`, nanoseconds), sleeps it when the host gives
+    one (`timeSleep`: virtual time, guest timers fire) and hands the host
+    the goroutines parked in a socket read and every goroutine's stack from
+    one consistent snapshot, retrying on buffer growth or netpoll change
+    across `Stack` (`mangosim.leak_report`). A second `os.Exit` while
+    settling parks so the first caller finishes settling, reports, and exits
+    with its code. What the host makes of that is not the set's; an answer of
+    0 makes the hook return at once without parking. The host excludes
+    `leak_settle` and `leak_report` from `SpinYield` counting (`noSpinCount`).
+    Tests: `TestLeakProcIsUpstreamPlusHook` (each pinned toolchain),
+    `TestLeakBuilds` (linux/amd64 too), `host` `TestLeakSetStubTraceIdentity`
+    and `TestLeakSetStubSpinYieldIdentity` (with the host's stubs a build
+    with the set gives the run a build without it gives, including under
+    `SpinYield > 0`), `host` `TestLeakHookReport`, `TestLeakScanIgnoresPdWait`,
+    `TestLeakReentrantExit`, `TestLeakSnapshotConsistent` and
+    `TestLeakReadersRetryOnGrowth` (non-zero settle, > 256 readers, > 64 KiB
+    stack dump, 0-settle no-report, `pdWait` guard, re-entrant `os.Exit`,
+    consistent reader/stack snapshots, and retry on reader growth).
 
 ## Determinism and trace obligations
 
@@ -197,6 +229,18 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
   `mangosim.sched_seed` (stream key 4 in `host/SPEC-sched.md`); the overlay source
   `_overlay/sched/runtime/mangosim_sched_wasip1.go` is the guest half, and its
   draw order is part of the trace contract of `host/SPEC-sched.md`.
+- The Exec set's `StartProcess` refuses a spawn whose `SysProcAttr` sets
+  `Setsid`, `Setpgid` or `Pgid` (Linux's fields, declared so that code which
+  sets them builds; a child guest has no session or process group). The
+  refusal is the host import `mangosim.sysprocattr`, which `host/proc.go`
+  registers with `nosys("exec: ", "sysprocattr")`: ENOSYS and the trace line
+  `unsupported exec: sysprocattr returns ENOSYS`, or under
+  `StrictUnsupported` the end of the guest with
+  `Unsupported{Call: "exec: sysprocattr"}`. Nothing is spawned and the
+  import returns no success, so a refused spawn is never silent. Pgid alone,
+  which Linux ignores without Setpgid, is refused too. A guest that never
+  sets the fields makes no new host call and its trace is unchanged. Tests:
+  `host` `TestProcSysProcAttr`, `cmd/mangosim` `TestExecSysProcAttr`.
 - The Syscall set's errno table (invariant 12) changes the text of every
   error a guest prints from a `syscall.Errno`, so a trace with such a line
   differs from the plain build's there, and only there (`host`
@@ -213,6 +257,14 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
   and the patched guests of `adapters/nats/nb1vs8659.sh` use the set (`STD`,
   default `syscall`). `hashcheck.sh`'s sched lane builds with the baseline
   guest's sets plus `sched`, so it compares like with like.
+- The Leak set draws from no stream and writes no trace line. Its hook
+  sleeps only the virtual time the host answers `mangosim.leak_settle`
+  with, as a guest's own `time.Sleep` does, and the report is the host's to
+  keep out of the trace; the host's stubs (`host/wasi.go`) answer 0 and
+  drop it, and the host excludes both imports from `SpinYield` counting, so a
+  guest built with the set traces as one built without it (`host`
+  `TestLeakSetStubTraceIdentity`, `TestLeakSetStubSpinYieldIdentity`). No
+  `hashcheck.sh` lane builds with it.
 - Some files under `_overlay/fastpath` mention `README.md` by name and are
   covered by hash pins and a golden file; do not edit them for documentation
   (the same applies to `compat/_overlay`, which cites `host/MMAP.md`).
@@ -229,12 +281,12 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
 - No overlays of third-party modules: that is `compat`.
 - No host side: the `mangosim.*` imports are implemented in `host`
   (`host/SPEC-sched.md`, `host/SPEC-mmap.md`, `fastpath`, `host/loopback.go`,
-  `host/proc.go`).
+  `host/proc.go`; `host/wasi.go` holds the Leak set's stubs).
 
 ## Covers
 
 - `File`, `File.Added`, `File.Hashes`, `Pin`, `Set`, `Set.Identify`
-- `Fastpath`, `Net`, `Exec`, `Sched`, `Syscall`, `Sets`, `Lookup`, `Source`
+- `Fastpath`, `Net`, `Exec`, `Sched`, `Syscall`, `Yield`, `Leak`, `Sets`, `Lookup`, `Source`
 - `Build`, `Build.Flags`, `Options`, `GoEnv`, `Options.GoEnv`, `Sum`
 - `Write`, `WriteFor`, `Check`, `ErrUnknownToolchain`, `UnknownVersionPhrase`, `KnownGoVersions`
 - `Key`, `KeyFormat`

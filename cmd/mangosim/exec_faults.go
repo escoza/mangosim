@@ -5,6 +5,7 @@ package main
 // failure into fault-fail, and the fault-surfaced tag.
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"os"
@@ -120,16 +121,70 @@ func profileHelp() string {
 }
 
 // execArmOn is the stdout line that opens the fault window: the testing
-// package prints it just before it calls the test function. execArmOff
-// closes it: the testing package's unindented "--- PASS/FAIL/SKIP:" line of a
-// finished top-level test (a subtest's is indented), which comes before any
-// TestMain code after m.Run. Both are guest-printed text: the host has no
-// separate signal for the start of a test, so a guest that prints such a
-// line itself (from init or TestMain) moves the window.
+// package prints it just before it calls the test function, for a top-level
+// test or benchmark and for each subtest, so under MANGOSIM_WHOLE two
+// parallel top-level tests are open at once and the window closes with the
+// last one's verdict (host.Arm.OffMatch). execArmOffMatch names the lines
+// that close a run. execArmOff is the prefix of the lines an unframed run
+// offers it (a Go 1.25/1.26 guest's plain -test.v); a framed one offers every
+// frame. Child-process stdout, stderr and a frame inside a write (a child's
+// stream the guest echoed or teed) never move the window (host.Sim.armCheck).
+// All are guest-printed text: the host has no separate signal for the start
+// of a test, so a guest that prints such a line itself (from init or
+// TestMain) moves the window.
 const (
 	execArmOn  = "=== RUN "
 	execArmOff = "--- "
 )
+
+// execArmOffMatch reports whether line ends the run whose "=== RUN " line
+// (armedLine) opened it: the testing package's verdict for its name ("--- PASS:
+// ", "--- FAIL: " or "--- SKIP: ", then the name up to a space; a subtest's
+// verdict names the subtest's own run, never its parent's), or "PASS" or
+// "FAIL", the binary's final verdict, which ends every open run before
+// TestMain's teardown. A benchmark's "=== RUN " line carries no -cpu count
+// while the "--- FAIL: " line processBench prints for it does
+// (BenchmarkX-2), so the name may end in "-" and digits. "--- BENCH: " is no
+// verdict: processBench prints one per -cpu x -count iteration, and the next
+// iteration's body runs with no "=== RUN " of its own, so a passing benchmark
+// ends at the final verdict.
+func execArmOffMatch(armedLine, line []byte) bool {
+	if len(line) == 4 && (string(line) == "PASS" || string(line) == "FAIL") {
+		return true
+	}
+	name := bytes.TrimSpace(bytes.TrimPrefix(armedLine, []byte(execArmOn)))
+	if len(name) == 0 {
+		return false
+	}
+	var rest []byte
+	switch {
+	case bytes.HasPrefix(line, []byte("--- PASS: ")):
+		rest = line[len("--- PASS: "):]
+	case bytes.HasPrefix(line, []byte("--- FAIL: ")):
+		rest = line[len("--- FAIL: "):]
+	case bytes.HasPrefix(line, []byte("--- SKIP: ")):
+		rest = line[len("--- SKIP: "):]
+	default:
+		return false
+	}
+	if i := bytes.IndexByte(rest, ' '); i >= 0 {
+		rest = rest[:i]
+	}
+	if len(rest) > len(name)+1 && rest[len(name)] == '-' && bytes.HasPrefix(rest, name) && digits(rest[len(name)+1:]) {
+		rest = rest[:len(name)]
+	}
+	return bytes.Equal(rest, name)
+}
+
+// digits reports whether s is one or more decimal digits.
+func digits(s []byte) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
 
 // faultTune is MANGOSIM_FAULT_RATE and MANGOSIM_FAULTS_MIN: the rate multiplier
 // (Rate, as written; "" is 1, unset) and the at-least-one-fault mode. Both
@@ -197,7 +252,7 @@ func newArm(p execProfile, t faultTune, ops []host.FaultEvent) (*host.Arm, error
 		}
 	}
 	q := p.scaled(rate)
-	a := &host.Arm{On: execArmOn, Off: execArmOff, Disk: q.Disk, Net: q.Net, Ops: ops, ProbeProb: q.ProbeProb}
+	a := &host.Arm{On: execArmOn, Off: execArmOff, OffMatch: execArmOffMatch, Disk: q.Disk, Net: q.Net, Ops: ops, ProbeProb: q.ProbeProb}
 	// The forced fault goes to a stream the profile (not the scaled rates)
 	// has: MANGOSIM_FAULT_RATE=0 MANGOSIM_FAULTS_MIN=1 is "exactly one fault".
 	// ProbeProb has deliberately no entry in MinDisk/MinNet: MANGOSIM_FAULTS_MIN
@@ -412,12 +467,34 @@ func (o *execOpts) setFaults(faults, planFile string, seedsSet bool, rate, min, 
 	return nil
 }
 
+// execSchedDefault is the goroutine order a fresh run of a binary with the
+// sched set uses when MANGOSIM_SCHED is unset: random (Andrey, 2026-12-11).
+// Absent means random, for ever, independently of this default: every
+// recording and plan without a sched entry ran under random, so the readers
+// take an absent entry as random, and a change here changes only what a fresh
+// run resolves to.
+const execSchedDefault = host.SchedRandom
+
+// resolveSched fills o.sched for a binary with the sched set when neither the
+// environment nor a plan named a mode: a fresh run gets execSchedDefault, and
+// a MANGOSIM_PLAN with no MANGOSIM_SCHED entry was recorded under random.
+// Call it once, after setSched and before the first reader of o.sched.
+func (o *execOpts) resolveSched() {
+	if o.sched == "" {
+		if o.fullPlan != nil {
+			o.sched = host.SchedRandom
+		} else {
+			o.sched = execSchedDefault
+		}
+	}
+}
+
 // setSched resolves MANGOSIM_SCHED (env) into o.sched, after setFaults: a
 // MANGOSIM_PLAN recorded under a non-default mode (MANGOSIM_SCHED=<mode> in its
 // args) runs under that mode, and the environment may only repeat it.
 // "" and "random" are the same mode.
 func (o *execOpts) setSched(env string) error {
-	if _, _, err := host.ParseSched(env); err != nil {
+	if _, err := host.ParseSched(env); err != nil {
 		return fmt.Errorf("MANGOSIM_SCHED: %v", err)
 	}
 	o.sched = env
@@ -430,7 +507,7 @@ func (o *execOpts) setSched(env string) error {
 			ps = v
 		}
 	}
-	if _, _, err := host.ParseSched(ps); err != nil {
+	if _, err := host.ParseSched(ps); err != nil {
 		return fmt.Errorf("MANGOSIM_PLAN=%s: MANGOSIM_SCHED in its args: %v", o.planFile, err)
 	}
 	canon := func(s string) string {
@@ -473,14 +550,32 @@ func (o *execOpts) faultsLabel() string {
 // them, unrecorded, and a version 3 record of it would decide "no SYN or FIN
 // drop" (TestExecPlanV2KeepsSYNDrop). A version 1 plan's record is version
 // 2, the same run without the 0.1.x note on its replay. A run with no plan,
-// or a current one, writes host.PlanVersion.
+// or a current one, writes host.PlanVersion. A run under MANGOSIM_KNOBS
+// pins the knob values it resolved in the args (knobsEnv), so a re-run of
+// the plan resolves them without drawing; a run that resolved none pins
+// "off", and a run without the variable carries no argument.
 func opPlan(o *execOpts, test string, seed uint64, r *host.Result) *host.Plan {
 	v := host.PlanVersion
 	if o.fullPlan != nil && o.fullPlan.Version < host.PlanVersion {
 		v = host.RecordVersion(o.fullPlan.Version)
 	}
+	args := append(append([]string{"MANGOSIM_FAULTS=" + o.faults}, o.tune.args()...), o.schedArgs()...)
+	// Under MANGOSIM_KNOBS the plan pins the values the run resolved, so a
+	// re-run does not depend on where the knob draw sits in the guest's
+	// random stream; a run that resolved no knob says so with "off". With the
+	// variable unset the plan carries no argument, so plan files written
+	// without knobs stay byte-identical.
+	if o.knobs != "" {
+		k := knobsOf(r.Trace)
+		switch {
+		case len(k) == 0:
+			args = append(args, knobsEnv+"=off")
+		case pinnable(k):
+			args = append(args, knobsEnv+"="+knobList(k, ","))
+		}
+	}
 	p := &host.Plan{Format: host.PlanFormat, Version: v, Target: "exec:" + displayName(test), Seed: seed,
-		Args: append(append([]string{"MANGOSIM_FAULTS=" + o.faults}, o.tune.args()...), o.schedArgs()...)}
+		Args: args}
 	if o.plan != nil {
 		p.Faults = append(p.Faults, o.plan.Clone().Faults...)
 	}
@@ -674,21 +769,35 @@ func faultSummary(fs []host.FaultEvent) string {
 	return strings.Join(parts, ", ")
 }
 
-// attribute decides a failing faulted (test, seed) against its faults-off
-// baseline: fault-fail when the baseline passes, a plain fail otherwise
-// (the failure is not the faults', or could not be checked). It never
-// turns a failure into a pass.
+// attribute decides a failing or virtually hanging faulted (test, seed)
+// against its faults-off baseline: fault-fail when the baseline passes, a
+// plain fail (or timeout, for a hang) otherwise (the failure is not the
+// faults', or could not be checked). A hang is never tagged fault-surfaced:
+// its own failure is the timeout, not an error the test's check reported. It
+// never turns a failure into a pass.
 func attribute(rec *execRecord, test string, out []string, eb errBlocks, faults []host.FaultEvent, base outcome) {
 	rec.Baseline = base.Class
+	hang := rec.Class == clsTimeout
 	switch base.Class {
 	case clsPass:
 		rec.Class = clsFaultFail
-		rec.Reason = fmt.Sprintf("fails under faults (%s injected), passes with faults off at this seed", faultSummary(faults))
-		if faultSurfaced(test, out, eb, faults) {
-			rec.Tag = tagFaultSurfaced
+		if hang {
+			// rec.Reason is the faulted run's own timeout reason (the caller
+			// keeps it in faultReason before the baseline runs); a virtual
+			// timeout is deterministic per seed, so the baseline decides it.
+			rec.Reason = fmt.Sprintf("hangs under faults (%s injected): %s; passes with faults off at this seed", faultSummary(faults), rec.Reason)
+		} else {
+			rec.Reason = fmt.Sprintf("fails under faults (%s injected), passes with faults off at this seed", faultSummary(faults))
+			if faultSurfaced(test, out, eb, faults) {
+				rec.Tag = tagFaultSurfaced
+			}
 		}
 	case clsFail:
-		rec.Reason = "fails with faults off too: " + base.Reason
+		if hang {
+			rec.Reason = "times out under faults; fails with faults off too: " + base.Reason
+		} else {
+			rec.Reason = "fails with faults off too: " + base.Reason
+		}
 	default:
 		rec.Reason = fmt.Sprintf("fails under faults (%s injected); the faults-off baseline was %s (%s), so the failure is not attributed to the faults", faultSummary(faults), base.Class, base.Reason)
 	}
@@ -720,8 +829,9 @@ func shellQuote(s string) string {
 // view hint). A path whose first byte is `-` is relative, and gets "./" in
 // front, so the pasted command takes it for the argument and not for a flag;
 // then it goes through shellQuote. A path mangosim exec prints is absolute
-// (execOutDir refuses a relative MANGOSIM_OUT), so its lines need shellQuote
-// only, as does a value that is a flag's own (-exec TRACE, NAME=value).
+// (execOutDir refuses a relative MANGOSIM_OUT), so its replay line and its view
+// line need shellQuote only, as does a value that is a flag's own (-exec TRACE,
+// NAME=value).
 func shellQuotePath(p string) string {
 	if strings.HasPrefix(p, "-") {
 		p = "./" + p

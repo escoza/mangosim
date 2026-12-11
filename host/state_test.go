@@ -1,7 +1,9 @@
 package host
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -74,5 +76,79 @@ func TestSimStateShape(t *testing.T) {
 	}
 	if len(simGroups) != 9 {
 		t.Errorf("simGroups has %d entries, want the nine groups of the step 13 field map", len(simGroups))
+	}
+}
+
+// simGroupMembers lists, per value struct of simGroups, the names of the
+// struct's fields: the members of each of Sim's nine group structs. Where
+// simGroups pins only a group field's type name (TestSimStateShape), this
+// pins what each group holds, checked both ways by TestSimGroupMembers, so
+// a field cannot move between groups (memPeak out of simMem into simWatch)
+// without its name moving in the golden row of the group it now belongs
+// to. When a field is added, moved or dropped in state.go, edit the row of
+// the group it belongs to in the same commit; the set of names is pinned,
+// not their order.
+var simGroupMembers = map[string][]string{
+	"simClock":     {"monoOff", "realOff", "compSkew", "clockRng", "realEpoch", "realPhase"},
+	"simFaultWins": {"slowEnd", "slowIOEnd", "dfOpen", "dfIno", "dfPath"},
+	"simProf":      {"pacc", "pcat", "plast", "pcalls"},
+	"simSup":       {"sup", "supervised", "supBegin"},
+	"simBranch":    {"brDone", "capture", "pendingSeed", "waitFrom", "waitNode", "waitTag"},
+	"simFast":      {"sha", "fastCalls", "fastBytes"},
+	"simProcs":     {"procs", "childMods"},
+	"simMem":       {"memCapHit", "memPeak"},
+	"simWatch":     {"wallEnd", "wallHit", "wd"},
+}
+
+// TestSimGroupMembers pins the members of each of the nine group structs
+// TestSimStateShape names: for every Sim field simGroups lists, the struct
+// of that name holds exactly the fields its simGroupMembers row lists,
+// both ways, so a field cannot move between groups without its golden row
+// moving with it. The order of fields is not pinned, and neither is what
+// TestSimStateShape already judges (a group field's presence on Sim and
+// its type name); every drift is listed, not only the first.
+func TestSimGroupMembers(t *testing.T) {
+	typ := reflect.TypeOf(Sim{})
+	for _, fname := range slices.Sorted(maps.Keys(simGroups)) {
+		want := simGroups[fname]
+		sf, ok := typ.FieldByName(fname)
+		if !ok {
+			continue // a group field Sim does not have: TestSimStateShape reports it
+		}
+		fields, ok := simGroupMembers[want]
+		if !ok {
+			t.Errorf("simGroups gives Sim.%s the type %s, which has no simGroupMembers row; add one listing the struct's fields", fname, want)
+			continue
+		}
+		if sf.Type.Kind() != reflect.Struct || sf.Type.Name() != want {
+			t.Errorf("Sim.%s has type %s, want the value struct %s", fname, sf.Type, want)
+			continue
+		}
+		listed := map[string]bool{}
+		for _, n := range fields {
+			listed[n] = true
+		}
+		have := map[string]bool{}
+		for i := 0; i < sf.Type.NumField(); i++ {
+			n := sf.Type.Field(i).Name
+			have[n] = true
+			if !listed[n] {
+				t.Errorf("%s.%s is not in simGroupMembers: list it under the group it belongs to", want, n)
+			}
+		}
+		for _, n := range fields {
+			if !have[n] {
+				t.Errorf("simGroupMembers lists %s.%s, which the struct does not have: remove the stale entry or move it to its new group", want, n)
+			}
+		}
+	}
+	known := map[string]bool{}
+	for _, want := range simGroups {
+		known[want] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(simGroupMembers)) {
+		if !known[name] {
+			t.Errorf("simGroupMembers has a row for %s, which no simGroups value names; remove it", name)
+		}
 	}
 }

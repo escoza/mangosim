@@ -284,13 +284,10 @@ func (s *Sim) fireDisk(i int, start bool) {
 			s.tracef(name, trace.FmtFSShutdownCleared)
 		}
 	case FBadRange:
-		// A range with no Path went to the file picked at fire time; its
-		// path is traced too, so a shrunk plan can name it.
+		// Trace the resolved path alongside ino so a reader or shrunk plan can
+		// name the file.
 		rng := func(ino uint64) string {
-			who := fmt.Sprintf("ino=%d", ino)
-			if f.Path == "" {
-				who += " path=" + guestStr(s.dfw.dfPath[i])
-			}
+			who := fmt.Sprintf("ino=%d path=%s", ino, trace.FormatPath(s.dfw.dfPath[i]))
 			if f.To <= 0 {
 				return fmt.Sprintf("%s [%d,end)", who, f.From)
 			}

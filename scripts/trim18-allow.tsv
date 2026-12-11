@@ -61,6 +61,13 @@ hashcheck-fastpath.sh	(cd "$basedir" && go build -o "$out/base-raftsim" ./cmd/ra
 # dispatch directly: the fake go never compiles anything, so the flags would say nothing.
 scripts/pingate_test.sh	"$FBIN/go" build -o "$TDIR/mangosim" ./cmd/mangosim || { echo "  the fake build failed"; return 1; }
 
+# Host builds in the repo-level tool directory: ugate-job.sh's per-module compile check (go build -o /dev/null, output discarded), the comment and echo lines that name it, and dispatch-test.sh's mutant that quotes it.
+.claude/bin/dispatch-test.sh	mut ug-build-no-devnull ugate-job.sh 's/GOFLAGS=-p=2 go build -o \/dev\/null \$pk/GOFLAGS=-p=2 go build $pk/'
+.claude/bin/ugate-job.sh	# `go build -o /dev/null ./...` per module (kind build:<n>: go test compiles no package without test files, a main package among
+.claude/bin/ugate-job.sh	echo "== check units: TestDeadcode (-v -count=1, no -short) and go build -o /dev/null ./... in each of $(grep -c "build:" "$chkunits") modules"
+.claude/bin/ugate-job.sh	if [ "${kind%%:*}" = build ]; then o=$(cd "$d" && GOFLAGS=-p=2 go build -o /dev/null $pk 2>&1); rc=$?; printf "%s\n" "$o" > "$TMPDIR/ugate-${kind/:/-}.out"
+.claude/bin/ugate-job.sh	[ "$(cat "$f.rc" 2> /dev/null)" = 0 ] || { echo "build: go build -o /dev/null ./... failed in module $d (rc $(cat "$f.rc" 2> /dev/null || echo unreadable)):"; head -40 "$f.out" 2> /dev/null | sed "s/^/  /"; bbad=1; }
+
 # Comment prose that names `go build` (no build recipe to copy).
 .claude/bin/dispatch-test.sh	# Review 957 B4: one tree of more processes than cancel has rounds (a real gate: go build workers, test binaries, heavy, its
 Dockerfile	# (go build ./cmd/mangosim) replays the trace:

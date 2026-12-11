@@ -318,7 +318,7 @@ func (cfg Config) checkForkAdjust() error {
 	if cfg.DiskTap != nil && cfg.Branch != nil {
 		return errors.New("host: Config.DiskTap does not combine with a branch re-seed (-branch): a fork clones the Sim, and one tap shared by forks would interleave its captures")
 	}
-	if _, _, err := cfg.schedMode(); err != nil {
+	if _, err := cfg.sched(); err != nil {
 		return err
 	}
 	if err := cfg.checkYield(); err != nil {
@@ -389,6 +389,12 @@ func (cfg Config) checkArm() error {
 	}
 	if a.ProbeProb > 0 && a.On == "" {
 		return fmt.Errorf("host: Config.Arm: ProbeProb %v needs Arm.On (a fault window)", a.ProbeProb)
+	}
+	if !(a.HalfOpenProb >= 0 && a.HalfOpenProb <= 1) {
+		return fmt.Errorf("host: Config.Arm: HalfOpenProb %v, want 0 to 1", a.HalfOpenProb)
+	}
+	if a.HalfOpenProb > 0 && a.On == "" {
+		return fmt.Errorf("host: Config.Arm: HalfOpenProb %v needs Arm.On (a fault window)", a.HalfOpenProb)
 	}
 	if a.Ops == nil {
 		return nil

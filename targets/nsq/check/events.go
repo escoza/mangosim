@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	tr "go.escoza.com/mangosim/trace"
 )
 
 // ---- the trace's history events ----
@@ -223,12 +225,17 @@ func readErrs(trace []byte, servers int, depth map[int]int) []readErr {
 		queue string // disk queue name ("" on the host's EIO line)
 		pos   int64  // the EIO line's fault offset, bytes (-1 on every other line)
 	}
-	// collect walks re (groups 1 time, 2 node, 3 incarnation, then qg and pg
-	// the queue and fault-offset capture-group numbers, 1-based, 0 for none;
-	// group g's span is m[2g]:m[2g+1]) in trace order.
-	collect := func(re *regexp.Regexp, qg, pg int) []companion {
+	// collect walks re (groups 1 time, 2 node, 3 incarnation, then qg, pg and
+	// pathg the queue, fault-offset and optional path capture-group numbers,
+	// 1-based, 0 for none; group g's span is m[2g]:m[2g+1]) in trace order.
+	collect := func(re *regexp.Regexp, qg, pg, pathg int) []companion {
 		var out []companion
 		for _, m := range re.FindAllSubmatchIndex(trace, -1) {
+			if pathg > 0 && m[2*pathg] >= 0 {
+				if _, rest, ok := tr.CutPath(string(trace[m[2*pathg]:m[2*pathg+1]])); !ok || rest != "" {
+					continue
+				}
+			}
 			node, _ := strconv.Atoi(string(trace[m[4]:m[5]]))
 			inc, _ := strconv.Atoi(string(trace[m[6]:m[7]]))
 			c := companion{off: m[0], node: node, inc: inc, pos: -1}
@@ -242,7 +249,7 @@ func readErrs(trace []byte, servers int, depth map[int]int) []readErr {
 		}
 		return out
 	}
-	eios, jumps := collect(eioReadRE, 0, 5), collect(readJumpRE, 4, 0)
+	eios, jumps := collect(eioReadRE, 0, 5, 6), collect(readJumpRE, 4, 0, 0)
 	// spent marks the EIO lines a read error has already claimed (1:1).
 	spent := map[int]bool{}
 	// backed reports whether an EIO read line of node.inc sits before offset
@@ -294,7 +301,7 @@ func readErrs(trace []byte, servers int, depth map[int]int) []readErr {
 // and excuses nothing. A depth line whose K does not parse (depthK) still
 // binds its anchor, with k 0, so a later depth line cannot take it either.
 func tailDepths(trace []byte) map[int]int {
-	anchors := append(syncLines(trace, readErrRE, 4, 6, 5), syncLines(trace, readZeroRE, 4, 6, 5)...)
+	anchors := append(syncLines(trace, readErrRE, 4, 6, 5, 0), syncLines(trace, readZeroRE, 4, 6, 5, 0)...)
 	sort.Slice(anchors, func(i, j int) bool { return anchors[i].off < anchors[j].off })
 	depth := map[int]int{}
 	for _, m := range readDepthRE.FindAllSubmatchIndex(trace, -1) {
@@ -372,7 +379,7 @@ type syncLoss struct {
 // drops the line (fail closed). The event's k is the K tailDepths bound to
 // its zero-size read line (depth, keyed by the line's byte offset).
 func syncLosses(trace []byte, servers int, kills []kill, depth map[int]int) []syncLoss {
-	eios, zeros, jumps := syncLines(trace, eioFsyncRE, 0, 0, 0), syncLines(trace, readZeroRE, 4, 6, 5), syncLines(trace, readJumpRE, 4, 5, 0)
+	eios, zeros, jumps := syncLines(trace, eioFsyncRE, 0, 0, 0, 4), syncLines(trace, readZeroRE, 4, 6, 5, 0), syncLines(trace, readJumpRE, 4, 5, 0, 0)
 	spent := map[int]bool{}
 	backed := func(s syncLine) bool {
 		for i, e := range eios {
@@ -384,7 +391,7 @@ func syncLosses(trace []byte, servers int, kills []kill, depth map[int]int) []sy
 		return false
 	}
 	var out []syncLoss
-	for _, s := range syncLines(trace, syncErrRE, 4, 5, 0) {
+	for _, s := range syncLines(trace, syncErrRE, 4, 5, 0, 0) {
 		if !backed(s) || s.node >= servers || s.queue != topicQueue || !isDataFile(s.queue, s.file) {
 			continue
 		}
@@ -412,12 +419,18 @@ type syncLine struct {
 	pos         int64  // read position (0 when the regex has none)
 }
 
-// syncLines walks re (groups 1 time, 2 node, 3 incarnation, then qg, fg and
-// pg the queue, file and position groups, 0 for none) in trace order.
-func syncLines(trace []byte, re *regexp.Regexp, qg, fg, pg int) []syncLine {
+// syncLines walks re (groups 1 time, 2 node, 3 incarnation, then qg, fg, pg
+// and pathg the queue, file, position and optional path groups, 0 for none) in
+// trace order.
+func syncLines(trace []byte, re *regexp.Regexp, qg, fg, pg, pathg int) []syncLine {
 	var out []syncLine
 	for _, m := range re.FindAllSubmatchIndex(trace, -1) {
 		g := func(i int) string { return string(trace[m[2*i]:m[2*i+1]]) }
+		if pathg > 0 && m[2*pathg] >= 0 {
+			if _, rest, ok := tr.CutPath(g(pathg)); !ok || rest != "" {
+				continue
+			}
+		}
 		l := syncLine{off: m[0], when: g(1)}
 		l.node, _ = strconv.Atoi(g(2))
 		l.inc, _ = strconv.Atoi(g(3))

@@ -27,8 +27,30 @@ import (
 	"time"
 
 	"go.escoza.com/mangosim/checker"
+	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/trace"
 )
+
+// headerFsyncErr is the failed-fsync model the trace header in lines[0]
+// records (its "disk" key, "ext4+linux"), for the kit's fsync EIO clause
+// (checker.KitConfig.FsyncErr). A trace with no header, no disk key or one
+// disk.ParseModel refuses gets posix, which adds no clause (fail closed).
+func headerFsyncErr(lines []string) disk.FsyncErrMode {
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], headerPrefix) {
+		return disk.FsyncErrPosix
+	}
+	var h struct {
+		Disk string `json:"disk"` // the header's disk model text, e.g. "ext4+linux"; "" = absent
+	}
+	if json.Unmarshal([]byte(lines[0][len(headerPrefix):]), &h) != nil || h.Disk == "" {
+		return disk.FsyncErrPosix
+	}
+	m, err := disk.ParseModel(h.Disk)
+	if err != nil {
+		return disk.FsyncErrPosix
+	}
+	return m.FsyncErr
+}
 
 //go:embed template.html
 var tmpl string
@@ -484,7 +506,7 @@ func parseLoc(tr []byte, title string) (*Model, localizer) {
 	if m.Header != nil {
 		_, body, _ = bytes.Cut(body, []byte("\n"))
 	}
-	rep := checker.Check(body, servers)
+	rep := checker.CheckWith(body, servers, checker.KitConfig{FsyncErr: headerFsyncErr(m.Lines)})
 	loc := localizer{leader: leaderLines, appends: func(i, t uint64) []int { return appendLines[key{i, t}] },
 		appendsAt: func(i uint64) []int { return appendAt[i] },
 		applies:   applyLines, chains: chainLines, acks: ackLines, logs: logLines, dumps: dumpLines}

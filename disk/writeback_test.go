@@ -153,7 +153,7 @@ func TestCloneKeepsTimers(t *testing.T) {
 // there and named here.
 func TestCloneCopiesEveryInodeField(t *testing.T) {
 	copied := []string{"Ino", "Dir", "data", "dur", "dirty", "cache", "ents", "durEnts", "errSeq", "errSeen",
-		"holes", "dropped", "persistSeq", "truncSeq", "truncDur", "dirGrown", "lastSyncFailed", "wbAt", "wbIdle", "wbEarly", "wbMap", "wbSnap", "dirtyAt", "syncAt", "writeAt", "pullAt", "commitSize", "syncCommit", "looseListed", "renUnsynced", "sizePend", "sizeLow", "sizePending", "growFrom", "growTo", "cutLow", "logMark", "logTo", "baseSet", "baseSize", "baseLow", "baseTrunc"}
+		"holes", "dropped", "persistSeq", "truncSeq", "truncDur", "dirGrown", "lastSyncFailed", "wbAt", "wbIdle", "wbEarly", "wbMap", "wbSnap", "dirtyAt", "syncAt", "writeAt", "pullAt", "commitSize", "syncCommit", "looseListed", "renUnsynced", "sizePend", "sizeLow", "sizePending", "growFrom", "growTo", "cutLow", "logMark", "logTo", "baseSet", "baseSize", "baseLow", "baseTrunc", "unlinkedPath"}
 	var have []string
 	for typ, i := reflect.TypeOf(Inode{}), 0; i < typ.NumField(); i++ {
 		have = append(have, typ.Field(i).Name)

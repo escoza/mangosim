@@ -26,13 +26,14 @@ func flagText(tg sim.Target) string {
 }
 
 // TestFamilyTargets pins the family entries (Families): each is a registry
-// name that resolves to the raft runner under that name, with a wasm of its
-// own and the raft target's flags; its runner reports the name everywhere a
-// run is named (Name, the trace header, the record a shard writes, the
-// shard's own directory) and is the raft runner in every other field, so a
-// family seed and the raft seed from the same guest and options have the
-// same run id and the same trace. A family's fault plan is the raft run's:
-// it names raft, the target whose scenario replays and shrinks it.
+// name that resolves to the raft runner under that name, with a wasm and a
+// guest package of its own and the raft target's flags; its runner reports
+// the name everywhere a run is named (Name, the trace header, the record a
+// shard writes, the shard's own directory) and is the raft runner in every
+// other field, so a family seed and the raft seed from the same guest and
+// options have the same run id and the same trace. A family's fault plan is
+// the raft run's: it names raft, the target whose scenario replays and
+// shrinks it.
 func TestFamilyTargets(t *testing.T) {
 	if len(Families) == 0 {
 		t.Fatal("Families is empty: badger and rosedb are the raft runner's family targets")
@@ -40,7 +41,14 @@ func TestFamilyTargets(t *testing.T) {
 	if Target.Family != "" {
 		t.Errorf("Target.Family %q: the raft target is no other target's family", Target.Family)
 	}
-	var names []string
+	// familyGuests pins each family's guest package (Guest): the guest a
+	// sweep of the family builds and runs under its own name, never the
+	// raft guest and never another family's. A new family adds its row here.
+	familyGuests := map[string]string{
+		"badger": "./adapters/badger/guest",
+		"rosedb": "./adapters/rosedb/guest",
+	}
+	var names, guests []string
 	for _, tg := range Families {
 		t.Run(tg.Name, func(t *testing.T) {
 			if tg.Name == Target.Name || slices.Contains(names, tg.Name) {
@@ -56,6 +64,17 @@ func TestFamilyTargets(t *testing.T) {
 			if want := tg.Name + ".wasm"; tg.WASM != want {
 				t.Errorf("family %q: WASM %q, want its own guest %q", tg.Name, tg.WASM, want)
 			}
+			// The guest package of its own: the golden row, never the raft
+			// target's and never an earlier family's.
+			if want, ok := familyGuests[tg.Name]; !ok {
+				t.Errorf("family %q: no golden row in familyGuests: add one naming its guest package", tg.Name)
+			} else if tg.Guest != want {
+				t.Errorf("family %q: Guest %q, want %q", tg.Name, tg.Guest, want)
+			}
+			if tg.Guest == Target.Guest || slices.Contains(guests, tg.Guest) {
+				t.Errorf("family %q: Guest %q is the raft target's or repeats an earlier family's", tg.Name, tg.Guest)
+			}
+			guests = append(guests, tg.Guest)
 			if a, b := flagText(tg), flagText(Target); a != b {
 				t.Errorf("family %q registers other flags than the raft target:\n%s\n%s", tg.Name, a, b)
 			}
@@ -132,5 +151,8 @@ func TestFamilyTargets(t *testing.T) {
 				t.Errorf("family %q: the bogus guest produced a record with no error: %s", tg.Name, recs[0].Summary)
 			}
 		})
+	}
+	if len(familyGuests) != len(Families) {
+		t.Errorf("familyGuests holds %d rows for %d families: a stale row names a family Families no longer has", len(familyGuests), len(Families))
 	}
 }

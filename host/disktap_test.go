@@ -38,34 +38,34 @@ func walkText(d disk.Tree) string {
 
 // lossCall, lineCall and endCall are what recTap records per call.
 type lossCall struct {
-	node   int
-	name   string // the node's trace name
-	virtNS int64
+	node   int      // the node id the call was for
+	name   string   // the node's trace name
+	virtNS int64    // the call's virtual time, ns
 	walk   string   // the disk's files as walked inside the call
 	clone  *disk.FS // a Clone taken inside the call, nil when cloneOff
 }
 
 type lineCall struct {
-	node   int
-	name   string
-	virtNS int64
-	line   string
+	node   int    // the node id the call was for
+	name   string // the node's trace name
+	virtNS int64  // the line's trace row's virtual time, ns
+	line   string // the line's text, no newline
 	walk   string // the disk's files as walked inside the call; "" when walkLines is off
 }
 
 type endCall struct {
-	names  []string
-	virtNS int64
-	walks  []string
+	names  []string // the node names, in node order
+	virtNS int64    // the run's last virtual time, ns
+	walks  []string // each node's disk as walked, in node order
 }
 
 // tapLog is the calls of one run as checkPerNode reads them, the shape both
 // recorders keep: recTap's (the host tap's) and recSink's (TapFor's sink's,
 // which has no lines).
 type tapLog struct {
-	losses []lossCall
-	lines  []lineCall
-	ends   []endCall
+	losses []lossCall // the PowerLoss calls, in trace order
+	lines  []lineCall // the OutLine calls, in trace order; empty in a sink's log
+	ends   []endCall  // the End calls, in trace order; one per finished run
 }
 
 // recTap is a recording DiskTap: every call is kept, with a walk of the disk
@@ -74,8 +74,8 @@ type tapLog struct {
 // line's disk unwalked.
 type recTap struct {
 	tapLog
-	cloneOff  bool
-	walkLines bool
+	cloneOff  bool // true = no Clone at a power loss
+	walkLines bool // true = also walk the disk at each OutLine
 }
 
 func (p *recTap) PowerLoss(node int, name string, virtNS int64, d *disk.FS) {
@@ -106,7 +106,7 @@ func (p *recTap) End(names []string, virtNS int64, disks []*disk.FS) {
 // handed is walked inside the call and kept in tapLog's shapes, so
 // checkPerNode reads a sink's record as it reads the host tap's. A sink has
 // no OutLine, so its log has no lines.
-type recSink struct{ tapLog }
+type recSink struct{ tapLog } // the shared log shapes; a sink's record has no lines
 
 func (s *recSink) PowerLoss(node int, name string, virtNS int64, tr disk.Tree) {
 	s.losses = append(s.losses, lossCall{node: node, name: name, virtNS: virtNS, walk: walkText(tr)})
@@ -776,9 +776,7 @@ func TestCrashDiskTraceUnchanged(t *testing.T) {
 // is refused, and the same fork with an adjust that sets no tap runs.
 func TestDiskTapRefusedWithBranch(t *testing.T) {
 	wasm := walMarkerWasm(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	fresh, _ := wmConfig(ctx, 3, "", nil)
+	fresh, _ := wmConfig(context.Background(), 3, "", nil)
 	tap := &quietTap{}
 	plain := fresh
 	plain.DiskTap = tap
@@ -805,6 +803,7 @@ func TestDiskTapRefusedWithBranch(t *testing.T) {
 	}
 	snapCfg := fresh
 	snapCfg.Branch = &Branch{At: 1 * time.Second, Keep: true}
+	snapCfg.Ctx = wallCtx(t, 30*time.Second)
 	sn, err := TakeSnapshot(wasm, snapCfg)
 	if err != nil {
 		t.Fatal(err)
@@ -815,7 +814,7 @@ func TestDiskTapRefusedWithBranch(t *testing.T) {
 	if tap.n != 0 {
 		t.Errorf("the refused fork called the tap %d times", tap.n)
 	}
-	r, err := sn.ForkWith(0, nil, func(c *Config) { c.StopAt = 4 * time.Second })
+	r, err := sn.ForkWith(0, nil, func(c *Config) { c.StopAt, c.Ctx = 4*time.Second, wallCtx(t, 30*time.Second) })
 	if err != nil {
 		t.Fatalf("ForkWith with an adjust that sets no tap: %v", err)
 	}

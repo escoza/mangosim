@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.escoza.com/mangosim/compat"
 	"go.escoza.com/mangosim/stdoverlay"
 )
 
@@ -431,7 +432,7 @@ func TestEnvShadowReeval(t *testing.T) {
 	} {
 		setShell(freshA, c.to)
 		t.Chdir(dir)
-		e, err := computeEnv(sets, "", false, "")
+		e, err := computeEnv(sets, "", false, "", compat.Settings{})
 		switch {
 		case err != nil:
 			t.Errorf("computeEnv, %s: %v", c.name, err)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/helpcodes.sh (bash only, no Go): fixture trees under mktemp -d,
+# Tests for scripts/helpcodes.sh (bash only, no Go): fixtures under mktemp -d,
 # the script under test copied into each fixture's scripts/ dir (so it always
 # resolves its root like it does in the real tree, mutants included). Covers:
 # each pattern with one positive and one near-miss negative (via --update: a
@@ -17,8 +17,11 @@
 # OK line; every
 # malformed-baseline shape, each with its own
 # message; the empty and the missing help golden dir; the exact OK line; the
-# 20-match cap; and --update writing exactly the expected baseline (cmp) with
-# the check then passing. `helpcodes_test.sh mutants` plants one wrong version
+# 20-match cap; each guard character of pattern 5 with its own negative row;
+# leading zeros refused; a grep read error fails closed in check mode and
+# in --update (baseline untouched); a NUL byte counted as text; and --update
+# writing exactly the expected baseline (cmp) with the check then passing.
+# `helpcodes_test.sh mutants` plants one wrong version
 # per failure path of helpcodes.sh (the over comparison flipped both ways, the
 # stale-below check removed, the stale-row check removed, the sort-order check
 # removed, pattern 3 without \b, pattern 4 accepting 3 digits, pattern 5 without
@@ -30,14 +33,14 @@
 # template directory dropped, made recursive or any format, the .github walk
 # first-only and last-only) and
 # requires this suite to fail on each. Usage:
-#   helpcodes_test.sh [mutants]        default: test the script next to this file
+#   helpcodes_test.sh [mutants]       default: test the script next to this file
 #   SCRIPT=<path> helpcodes_test.sh    env form the mutants mode uses
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 SCRIPT=${SCRIPT:-$here/helpcodes.sh}
 SELF=$(realpath "$0" 2>/dev/null || printf '%s\n' "$0")
 
-# --- mutants: one wrong version per failure path -------------------------------
+# --- mutants: one wrong version per failure path ------------------------------
 if [ "${1:-}" = mutants ]; then
 	M=$(mktemp -d "${TMPDIR:-/tmp}/helpcodes-mut.XXXXXX") || exit 1
 	trap 'rm -rf "$M"' EXIT
@@ -157,12 +160,13 @@ pat_row() {
 	fi
 }
 
-# mal_row <name> <bad baseline content, printf %b> <expected message token> <line>
+# mal_row <name> <content, printf %b> <whole msg> <line>: whole parse_err line.
 mal_row() {
 	local name=$1 d
 	d=$(mkfix "mal-$1")
 	printf '%b' "$2" >"$d/scripts/helpcodes-baseline.txt"
-	want "mal-$1" 1 "$d" "helpcodes-baseline.txt: line $4: $3"
+	want_exact "mal-$1" 1 "$d" \
+		"helpcodes: scripts/helpcodes-baseline.txt: line $4: $3"
 }
 
 # --- pattern positives and near-miss negatives -------------------------------
@@ -181,6 +185,14 @@ pat_row p5-yes-rel    1 'see [the plan](../ops/x.md)'
 pat_row p5-yes-rel2   1 'see [it](../../research/y.md)'
 pat_row p5-yes-url    1 'docs at https://example.org/ops/z'
 pat_row p5-no         0 'my-ops/ and devops/'
+# One row per character the guard class excludes: dropping any of them from
+# [^A-Za-z0-9_.-] makes that near-miss match, and the row shows it.
+pat_row p5-no-dot     0 '.ops/x'
+pat_row p5-no-us      0 'my_ops/x'
+pat_row p5-no-digit   0 'v2ops/x'
+pat_row p5-no-dash    0 'my-ops/x'
+pat_row p5-no-letter  0 'devops/x'
+pat_row p5-yes-slash-only 1 'a/ops/x'
 pat_row p5b-yes       1 'see .claude/f'
 pat_row p5b-no        0 'claude/x'
 
@@ -362,20 +374,33 @@ printf '#997\n' >"$d/docs/sub/deep.md"
 printf 'docs/sub/deep.md\t1\n' >"$d/scripts/helpcodes-baseline.txt"
 want unscanned 1 "$d" 'baseline row for missing or unscanned file: docs/sub/deep\.md'
 
-# --- malformed baseline shapes, each with its own message ----------------------
-mal_row missing-tab  'a.txt 3'             'missing tab'                   1
-mal_row two-tabs     'a\t3\t4.txt'         'two tabs'                      1
-mal_row not-a-number 'x\tthree'            'count is not a number: three'  1
-mal_row negative     'x\t-1'               'negative count'                1
-mal_row zero         'x\t0'                'count 0'                       1
-mal_row duplicate    "$help_rel/a.txt\t1\n$help_rel/a.txt\t2" 'duplicate path'      2
-mal_row out-of-order "$help_rel/b.txt\t1\n$help_rel/a.txt\t1" 'out of order'        2
-mal_row crlf         "$help_rel/a.txt\t1\r" 'CRLF'                          1
-mal_row trailing-sp  "$help_rel/a.txt\t1 " 'trailing whitespace'           1
-mal_row empty-line   "$help_rel/a.txt\t1\n\n" 'empty line'                 2
-mal_row dotdot       '../help/a.txt\t1'    "path contains '\.\.'"          1
-mal_row absolute     '/help/a.txt\t1'      'absolute path'                 1
-mal_row comment-late "$help_rel/a.txt\t1\n# note" 'comment after data'     2
+# --- malformed baseline shapes, each with its whole parse_err line ------------
+mal_row missing-tab  'a.txt 3' 'missing tab (row is <path><TAB><count>)' 1
+mal_row two-tabs     'a\t3\t4.txt' 'two tabs' 1
+mal_row not-a-number 'x\tthree' 'count is not a number: three' 1
+mal_row negative     'x\t-1' 'negative count' 1
+mal_row zero         'x\t0' 'count 0 (a zero row must be deleted)' 1
+mal_row leading-zero-00  "$help_rel/a.txt\t00" 'count has a leading zero: 00' 1
+mal_row leading-zero-007 "$help_rel/a.txt\t007" 'count has a leading zero: 007' 1
+mal_row leading-zero-08  "$help_rel/a.txt\t08" 'count has a leading zero: 08' 1
+
+# --- a multi-digit count without a leading zero still parses (control): ten
+# codes against row 10 pass, so the leading-zero refusal did not eat plain 10 --
+d=$(mkfix count-ten)
+{
+	i=1
+	while [ $i -le 10 ]; do printf 'see #997\n'; i=$((i + 1)); done
+} >"$d/$help_rel/a.txt"
+printf '%s\t10\n' "$help_rel/a.txt" >"$d/scripts/helpcodes-baseline.txt"
+want count-ten 0 "$d" '^helpcodes: OK \(1 files, 10 codes in baseline\)$'
+mal_row duplicate    "$help_rel/a.txt\t1\n$help_rel/a.txt\t2" "duplicate path: $help_rel/a.txt" 2
+mal_row out-of-order "$help_rel/b.txt\t1\n$help_rel/a.txt\t1" "out of order: $help_rel/a.txt after $help_rel/b.txt" 2
+mal_row crlf         "$help_rel/a.txt\t1\r" 'CRLF line ending' 1
+mal_row trailing-sp  "$help_rel/a.txt\t1 " 'trailing whitespace' 1
+mal_row empty-line   "$help_rel/a.txt\t1\n\n" 'empty line' 2
+mal_row dotdot       '../help/a.txt\t1' "path contains '..' component: ../help/a.txt" 1
+mal_row absolute     '/help/a.txt\t1' 'absolute path' 1
+mal_row comment-late "$help_rel/a.txt\t1\n# note" 'comment after data rows' 2
 
 # --- missing and empty help golden dir -----------------------------------------
 d=$(mkfix helpdir-empty)
@@ -422,6 +447,116 @@ if [ "$rc" = 1 ] &&
 	echo "ok   cap-20"
 else
 	echo "FAIL cap-20: rc=$rc or match cap wrong:"; printf '%s\n' "$out" | sed 's/^/    /'; failed=$((failed + 1))
+fi
+
+# --- a NUL byte must not switch grep to binary mode: -a keeps the count equal
+# to the number of matches. ugrep without -a counts 0, so `binary` tells 0 from
+# 1 on ugrep; GNU grep without -a prints one "Binary file matches" line (empty
+# stdout counts as 1), so `binary-two` tells GNU's 1 from 2. -------------------
+d=$(mkfix binary)
+printf '#123\0x\n' >"$d/$help_rel/a.txt"
+printf '%s\t1\n' "$help_rel/a.txt" >"$d/scripts/helpcodes-baseline.txt"
+want binary 0 "$d" '^helpcodes: OK \(1 files, 1 codes in baseline\)$'
+
+d=$(mkfix binary-two)
+printf '#123\0#456\n' >"$d/$help_rel/a.txt"
+printf '%s\t2\n' "$help_rel/a.txt" >"$d/scripts/helpcodes-baseline.txt"
+want binary-two 0 "$d" '^helpcodes: OK \(1 files, 2 codes in baseline\)$'
+
+# --- a grep failure fails closed: rc 2 is a read error, not zero codes. PATH
+# shim: `grep` exits 2 (with a message) when one argument is the help file the
+# script reads (HC_GREP_FAIL), whatever the flags; else the real grep. --------
+realgrep=$(command -v grep)
+shim=$FIX/shim
+mkdir -p "$shim"
+{
+	printf '#!/usr/bin/env bash\n'
+	printf '# grep-err-second: fires only on its file, never the first one.\n'
+	printf 'for a in "$@"; do\n'
+	printf '\t[ -n "${HC_GREP_FAIL:-}" ] && [ "$a" = "$HC_GREP_FAIL" ] && { echo "grep: simulated read error" >&2; exit 2; }\n'
+	printf 'done\n'
+	printf 'exec %q "$@"\n' "$realgrep"
+} >"$shim/grep"
+chmod +x "$shim/grep"
+
+# Check mode: rc 1 and the whole output (shim line plus failed-file line).
+d=$(mkfix grep-err-check)
+want="grep: simulated read error
+helpcodes: grep failed (rc 2): $d/$help_rel/a.txt"
+out=$(cd "$d" && PATH=$shim:$PATH HC_GREP_FAIL=$d/$help_rel/a.txt \
+	bash scripts/helpcodes.sh 2>&1)
+rc=$?
+if [ "$rc" = 1 ] && [ "$out" = "$want" ]; then
+	echo "ok   grep-err-check"
+else
+	echo "FAIL grep-err-check: rc=$rc want 1, or output differs:"
+	printf '%s\n' "$out" | sed 's/^/    /'
+	failed=$((failed + 1))
+fi
+
+# --update: rc 1, the whole output, baseline byte-identical (cmp), no .tmp.
+d=$(mkfix grep-err-update)
+printf 'see #997\n' >"$d/$help_rel/a.txt"
+printf '%s\t1\n' "$help_rel/a.txt" >"$d/scripts/helpcodes-baseline.txt"
+cp "$d/scripts/helpcodes-baseline.txt" "$d/before"
+want="grep: simulated read error
+helpcodes: grep failed (rc 2): $d/$help_rel/a.txt"
+out=$(cd "$d" && PATH=$shim:$PATH HC_GREP_FAIL=$d/$help_rel/a.txt \
+	bash scripts/helpcodes.sh --update 2>&1)
+rc=$?
+ok=1
+[ "$rc" = 1 ] || { echo "FAIL grep-err-update: rc=$rc want 1"; ok=0; }
+cmp -s "$d/before" "$d/scripts/helpcodes-baseline.txt" ||
+	{ echo "FAIL grep-err-update: baseline changed"; ok=0; }
+[ -e "$d/scripts/helpcodes-baseline.txt.tmp" ] &&
+	{ echo "FAIL grep-err-update: .tmp left behind"; ok=0; }
+[ "$out" = "$want" ] || { echo "FAIL grep-err-update: output differs"; ok=0; }
+if [ "$ok" = 1 ]; then
+	echo "ok   grep-err-update"
+else
+	printf '%s\n' "$out" | sed 's/^/    /'
+	failed=$((failed + 1))
+fi
+
+# A split flag list (-a -n -E -o) reaches the same read error: the shim keys on
+# the file it reads. Rewrite only count_codes; the sed must hit one line.
+d=$(mkfix grep-err-flags)
+sed '/out=\$(grep -anEo/s/-anEo/-a -n -E -o/' "$SCRIPT" \
+	>"$d/scripts/helpcodes.sh"
+if [ "$(grep -c -- '-a -n -E -o' "$d/scripts/helpcodes.sh")" = 1 ]; then
+	want="grep: simulated read error
+helpcodes: grep failed (rc 2): $d/$help_rel/a.txt"
+	out=$(cd "$d" && PATH=$shim:$PATH HC_GREP_FAIL=$d/$help_rel/a.txt \
+		bash scripts/helpcodes.sh 2>&1)
+	rc=$?
+	if [ "$rc" = 1 ] && [ "$out" = "$want" ]; then
+		echo "ok   grep-err-flags"
+	else
+		echo "FAIL grep-err-flags: rc=$rc want 1, or output differs:"
+		printf '%s\n' "$out" | sed 's/^/    /'
+		failed=$((failed + 1))
+	fi
+else
+	echo "FAIL grep-err-flags: sed did not rewrite exactly one line"
+	failed=$((failed + 1))
+fi
+
+# The shim fires only on its file: README.md sorts first, so the second row
+# fails a.txt after a clean README.md; a shim that failed every grep would
+# name README.md and this row would fail.
+d=$(mkfix grep-err-second)
+printf 'safe readme\n' >"$d/README.md"
+want="grep: simulated read error
+helpcodes: grep failed (rc 2): $d/$help_rel/a.txt"
+out=$(cd "$d" && PATH=$shim:$PATH HC_GREP_FAIL=$d/$help_rel/a.txt \
+	bash scripts/helpcodes.sh 2>&1)
+rc=$?
+if [ "$rc" = 1 ] && [ "$out" = "$want" ]; then
+	echo "ok   grep-err-second"
+else
+	echo "FAIL grep-err-second: rc=$rc want 1, or output differs:"
+	printf '%s\n' "$out" | sed 's/^/    /'
+	failed=$((failed + 1))
 fi
 
 if [ "$failed" = 0 ]; then

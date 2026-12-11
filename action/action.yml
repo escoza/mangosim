@@ -24,16 +24,43 @@ inputs:
       Standard-library overlay sets for mangosim env -std, comma separated, or
       none. Empty keeps mangosim's default.
     default: ''
+  faults:
+    description: >-
+      Fault injection profile (MANGOSIM_FAULTS), e.g. disk, net or all. Empty
+      keeps mangosim's default (none). An unknown profile name is refused by
+      mangosim exec and fails the job.
+    default: ''
+  race:
+    description: >-
+      Native go test -race before mangosim env (which sets GOOS=wasip1). auto
+      (the default) runs it on the packages among packages whose tests import
+      the crash kit, logs one line when none do, and on a runner where -race
+      cannot build prints a warning and skips instead of failing. kit is the
+      same but fails the job on such a runner. all runs every package in
+      packages. off runs nothing. Any other value, an empty one included,
+      fails the job. A data race found here fails the job whatever fail-on
+      and fault-fail say.
+    default: auto
   fail-on:
     description: >-
       Exit policy: comma-separated per-test rollups that fail the job.
       Choose from stable-fail, flaky (alias flaky-under-sim), fault-fail,
-      timeout, watchdog, inconclusive, unsupported. A test with rollup internal (a
-      failure of mangosim, not of the test) always fails the job, listed or not,
-      and so does a rollup this action does not know. A go test that fails
-      with no failing test in any report (a build or runner error) always
-      fails the job.
-    default: stable-fail,flaky
+      timeout, watchdog, inconclusive, unsupported. Empty means
+      stable-fail,flaky, plus fault-fail unless fault-fail is false. With an
+      explicit fail-on, fault-fail: true adds fault-fail; fault-fail: false
+      with fault-fail listed in fail-on fails closed. A test with rollup
+      internal (a failure of mangosim, not of the test) always fails the job,
+      listed or not, and so does a rollup this action does not know. A go test
+      that fails with no failing test in any report (a build or runner error)
+      always fails the job.
+    default: ''
+  fault-fail:
+    description: >-
+      Fail the job when a test rolls up as fault-fail ("true" or "false").
+      Default "true": adds fault-fail to the default or explicit fail-on
+      policy. Set "false" to pass fault-fail results (conflicting with
+      fault-fail listed in fail-on fails closed; any other value fails closed).
+    default: 'true'
   working-directory:
     description: Directory of the module under test, relative to the workspace.
     default: .
@@ -80,6 +107,15 @@ runs:
         INPUT_MANGOSIM_PATH: ${{ inputs.mangosim-path }}
         INPUT_MANGOSIM_REF: ${{ inputs.mangosim-ref }}
 
+    - name: Run go test -race natively
+      id: race
+      shell: bash
+      run: bash "${{ github.action_path }}/race.sh"
+      env:
+        INPUT_RACE: ${{ inputs.race }}
+        INPUT_PACKAGES: ${{ inputs.packages }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+
     - name: Run go test -exec "mangosim exec"
       id: run
       shell: bash
@@ -89,6 +125,7 @@ runs:
         INPUT_SEEDS: ${{ inputs.seeds }}
         INPUT_SCHEDMODE: ${{ inputs.schedmode }}
         INPUT_STD: ${{ inputs.std }}
+        INPUT_FAULTS: ${{ inputs.faults }}
         INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
 
     - name: Collect reports, write REPRO.md and the step summary
@@ -100,6 +137,11 @@ runs:
         RUN_RC: ${{ steps.run.outputs.rc }}
         RUN_MODROOT: ${{ steps.run.outputs.modroot }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_FAULT_FAIL: ${{ inputs.fault-fail }}
+        RACE_MODE: ${{ steps.race.outputs.mode }}
+        RACE_STATUS: ${{ steps.race.outputs.status }}
+        RACE_RC: ${{ steps.race.outputs.rc }}
+        RACE_PACKAGES: ${{ steps.race.outputs.packages }}
 
     - name: Upload reports, traces and REPRO.md
       if: always()

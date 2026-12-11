@@ -31,9 +31,10 @@ import (
 // of memory panics in make instead). So the global is set if and only if the
 // guest asked memory.grow for more than the simulator's linear memory limit.
 // A module watchGrow cannot rewrite (a declared maximum, no exact match of
-// goGrowBody, an imported global, a function count whose LEB would change
-// length) runs unchanged: its refused grows go unrecorded, as before, and the
-// run keeps the fail its exit gives (never a pass or an inconclusive).
+// goGrowBody, an imported global, a padded function or code section count, a
+// function count whose LEB would change length) runs unchanged: its refused
+// grows go unrecorded, as before, and the run keeps the fail its exit gives
+// (never a pass or an inconclusive).
 
 // growRefusedExport is the export name of the global the watched
 // runtime.growMemory sets to 1 when memory.grow returns -1.
@@ -128,7 +129,7 @@ func watchGrowErr(wasm []byte) ([]byte, error) {
 	var nimp, nimpG uint32
 	if imp, ok := at[2]; ok {
 		var err error
-		if nimp, nimpG, err = scanImportSection(secs[imp].payload); err != nil || nimpG != 0 {
+		if nimp, nimpG, _, err = scanImportSection(secs[imp].payload, false); err != nil || nimpG != 0 {
 			return nil, fmt.Errorf("imports: %d globals, %v", nimpG, err)
 		}
 	}
@@ -141,6 +142,9 @@ func watchGrowErr(wasm []byte) ([]byte, error) {
 	nfn, err := readULEB(code, &q)
 	if err != nil {
 		return nil, err
+	}
+	if q != len(appendULEB(nil, nfn)) {
+		return nil, fmt.Errorf("code section: function count %d is a padded LEB", nfn)
 	}
 	grow, growI := -1, uint64(0) // the body's offset in code, and its index
 	for i := uint64(0); i < nfn; i++ {
@@ -167,6 +171,9 @@ func watchGrowErr(wasm []byte) ([]byte, error) {
 	q = 0
 	if n, err := readULEB(fsec, &q); err != nil || n != nfn {
 		return nil, fmt.Errorf("function section count %d, code section %d", n, nfn)
+	}
+	if q != len(appendULEB(nil, nfn)) {
+		return nil, fmt.Errorf("function section: function count %d is a padded LEB", nfn)
 	}
 	var growType uint64
 	for i := uint64(0); i <= growI; i++ {

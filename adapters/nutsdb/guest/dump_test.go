@@ -5,6 +5,7 @@ package main
 // failing on Close, and every failed try prints one DUMPERR line.
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/nutsdb/nutsdb"
@@ -105,8 +107,8 @@ func TestDumpRetryAfterBucketsFailClosesFirst(t *testing.T) {
 		return nil
 	}
 	code, body, out := dumpOnce(t, s)
-	if code != 500 || body != "fault at buckets" || out != "DUMPERR "+body+"\n" || s.dumped {
-		t.Fatalf("failed try: code %d body %q stdout %q dumped %v, want 500, the fault error and one DUMPERR line", code, body, out, s.dumped)
+	if code != 500 || body != "open "+s.dir+": fault at buckets" || out != "DUMPERR "+body+"\n" || s.dumped {
+		t.Fatalf("failed try: code %d body %q stdout %q dumped %v, want 500, the open-prefixed fault error and one DUMPERR line", code, body, out, s.dumped)
 	}
 	old := s.db // the db the failed try opened; still live
 	s.fault = nil
@@ -147,6 +149,71 @@ func TestDumpRetryAfterJournalFailClosesFirst(t *testing.T) {
 	}
 	if err := old.Close(); !errors.Is(err, nutsdb.ErrDBClosed) {
 		t.Fatalf("old db Close: %v, want ErrDBClosed: the retry must close the db the failed try opened", err)
+	}
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDumpReopenDoesNotSleepOnEIO pins Bug 1: /dump reopen calls openOnce once
+// per HTTP request instead of sleeping inside retryEIO (500ms x 3 under
+// s.mu.Lock()), so the client's 250ms retry loop inside dumpWindow handles
+// transient EIOs.
+func TestDumpReopenDoesNotSleepOnEIO(t *testing.T) {
+	s := newDumpServer(t)
+	calls := 0
+	s.fault = func(stage string) error {
+		if stage == "buckets" {
+			calls++
+			return syscall.EIO
+		}
+		return nil
+	}
+	code, body, out := dumpOnce(t, s)
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1 (reopenAndDump must not sleep/retry via retryEIO)", calls)
+	}
+	if code != 500 || !strings.HasPrefix(body, "open "+s.dir+": ") || strings.Contains(out, "RETRY ") || out != "DUMPERR "+body+"\n" || s.dumped {
+		t.Fatalf("EIO try: code=%d body=%q stdout=%q dumped=%v, want 500, open-prefixed EIO, single DUMPERR, no RETRY", code, body, out, s.dumped)
+	}
+	s.fault = nil
+	effect := mangosim.Format("effect", "scope", scope, "id", "c0-0") + "\n"
+	code, body, out = dumpOnce(t, s)
+	if code != 200 || body != "journal=1" || out != effect || !s.dumped {
+		t.Fatalf("next /dump after EIO cleared: code=%d body=%q stdout=%q dumped=%v", code, body, out, s.dumped)
+	}
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDumpCanceledContextEmitsNoEffects pins that when the client cancels a
+// /dump request (e.g. dumpWindow expired while open/view ran), reopenAndDump
+// does not emit detached post-failure EV effect events or mark s.dumped = true.
+func TestDumpCanceledContextEmitsNoEffects(t *testing.T) {
+	s := newDumpServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.fault = func(stage string) error {
+		if stage == "journal" {
+			cancel() // simulate client timeout expiring during reopen/view
+		}
+		return nil
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/dump", nil).WithContext(ctx)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	s.dumpH(rec, req)
+	os.Stdout = old
+	w.Close()
+	out, _ := io.ReadAll(r)
+	r.Close()
+	if rec.Code != 500 || s.dumped || strings.Contains(string(out), "EV effect") {
+		t.Fatalf("canceled /dump: code=%d dumped=%v stdout=%q, want 500, dumped=false, no EV effect", rec.Code, s.dumped, string(out))
 	}
 	if err := s.db.Close(); err != nil {
 		t.Fatal(err)

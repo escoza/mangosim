@@ -631,7 +631,7 @@ func TestStableExitRuleFixtures(t *testing.T) {
 			in.profiles["slow"] = execProfile{}
 		}, "execProfiles has [all-linux default disk-linux probe slow]"},
 		{"profile: row reshaped", pageEdit("their rates are not); `default`", "their rates are not), `default`"), "MANGOSIM_FAULTS row"},
-		{"std: sched listed stable", pageEdit("`syscall` and `none` are stable; the sets `sched` and", "`syscall`, `sched` and `none` are stable; the sets `fastpath` and"), "the -std sentence gives the tiers"},
+		{"std: sched listed stable", pageEdit("`syscall` and `none` are stable; the sets `sched`, `yield` and", "`syscall`, `sched` and `none` are stable; the sets `yield` and"), "the -std sentence gives the tiers"},
 		{"std: tier flipped in the table", func(in *input) {
 			in.tiers = maps.Clone(in.tiers)
 			in.tiers["sched"] = true

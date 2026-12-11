@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"github.com/anishathalye/porcupine"
+
+	"go.escoza.com/mangosim/disk"
 )
 
 // KitConfig tunes the kit. The zero value is what checker.Check uses.
@@ -39,6 +41,13 @@ type KitConfig struct {
 	// Progress, when Progress.Kind or Progress.Min is set, requires the run to
 	// keep making progress; see ProgressConfig. The zero value checks nothing.
 	Progress ProgressConfig
+	// FsyncErr is the run's failed-fsync model (disk.Mode.FsyncErr, the
+	// -fsyncerr flag, sim.RaftOptions.Model). Under disk.FsyncErrLinux an
+	// ack-without-effect violation names the latest fsync EIO before the ack
+	// (fsyncEIOMark, SPEC.md invariant 26); the zero value (posix) and
+	// any other value add nothing, so a reader that does not know the model
+	// fails closed to the unmarked text.
+	FsyncErr disk.FsyncErrMode
 }
 
 // ProgressConfig defines "the service still makes progress": the liveness
@@ -115,7 +124,7 @@ type KitReport struct {
 	// math.MaxInt64 = none (ClientOps is 0).
 	FirstOp int64
 
-	lastInc map[int]int       // highest incarnation per node on any trace line (lastIncarnations)
+	lastInc map[int]int       // last incarnation per node that is not a trailing mid-retry cutoff (lastNonCutoffIncarnations)
 	backed  map[string]string // errno of each incarnation whose startup failure the trace shows (restartBacked); absent = not backed
 	// serversDown: the trace shows every server down when the dump failed
 	// (dumpExcuseBlocker is ""), so the dump-failed excuse may apply. False,
@@ -125,6 +134,9 @@ type KitReport struct {
 	// unreadable: the "store unreadable" lines of the run (storeUnreadable),
 	// printed only right after the dump-failed ack-without-effect violation.
 	unreadable []Violation
+	// eioMark: fsyncEIOMark of the run, nil when KitConfig.FsyncErr is not
+	// linux; ackHasEffect appends its clause to an ack-without-effect.
+	eioMark func(KitEvent) string
 }
 
 var evRE = regexp.MustCompile(`^(\d+)\.(\d{9})\s+n(\d+)\.(\d+)\s+\| EV\s+(\S+)(.*)$`)
@@ -223,10 +235,11 @@ func CheckKit(trace []byte, cfg KitConfig) *KitReport {
 	}
 	// Only ack-has-effect reads these whole-trace passes; past the early
 	// return, so a run with no EV lines (every raft run) skips them.
-	r.lastInc = lastIncarnations(trace)
+	r.lastInc = lastNonCutoffIncarnations(trace)
 	r.backed = restartBacked(trace)
 	r.serversDown = dumpExcuseBlocker(trace, evs) == ""
 	r.unreadable = storeUnreadable(trace, evs)
+	r.eioMark = fsyncEIOMark(trace, evs, cfg.FsyncErr)
 	for _, rule := range kitRules {
 		v, w := rule.Check(evs, cfg, r)
 		r.Violations = append(r.Violations, v...)
@@ -321,7 +334,7 @@ func AtMostOnce(evs []KitEvent) (violations []Violation, warnings []string) {
 // unbacked one is an ordinary unmatched ack, a violation even next to a backed
 // ack of the same id (before or after it), and excuses nothing.
 func AckHasEffect(evs []KitEvent) (violations []Violation, warnings []string) {
-	return ackHasEffect(evs, nil, nil, false, nil)
+	return ackHasEffect(evs, nil, nil, false, nil, nil)
 }
 
 // ackHasEffect is AckHasEffect given the highest incarnation per node on any
@@ -331,8 +344,9 @@ func AckHasEffect(evs []KitEvent) (violations []Violation, warnings []string) {
 // dump failed (serversDown: dumpExcuseBlocker is ""; false keeps the
 // dump-failed and no-acked-put violations), and the run's "store unreadable"
 // lines (storeUnreadable), printed right after the dump-failed
-// ack-without-effect violation and only with it.
-func ackHasEffect(evs []KitEvent, last map[int]int, backed map[string]string, serversDown bool, unreadable []Violation) (violations []Violation, warnings []string) {
+// ack-without-effect violation and only with it, and the run's fsync EIO
+// clause (fsyncEIOMark; nil appends nothing).
+func ackHasEffect(evs []KitEvent, last map[int]int, backed map[string]string, serversDown bool, unreadable []Violation, mark func(KitEvent) string) (violations []Violation, warnings []string) {
 	effect := map[reqKey]bool{}
 	for _, e := range evs {
 		if e.Kind == "effect" && e.Get("id") != "" {
@@ -346,7 +360,8 @@ func ackHasEffect(evs []KitEvent, last map[int]int, backed map[string]string, se
 	warned, violated := map[reqKey]bool{}, map[reqKey]bool{}
 	// A restart-failed ack excuses the dump-failed only while its incarnation is
 	// the last of its node: a later incarnation (spawned or exited, with or
-	// without an EV line) may have failed for another reason, and is not covered.
+	// without an EV line) may have failed for another reason, and is not
+	// covered, unless it is a trailing mid-retry cutoff (legs.isRetryCutoff).
 	lastInc := map[int]int{}
 	for n, i := range last {
 		lastInc[n] = i
@@ -405,7 +420,11 @@ func ackHasEffect(evs []KitEvent, last map[int]int, backed map[string]string, se
 		}
 		if k := idKey(e); !effect[k] && !violated[k] {
 			violated[k] = true
-			violations = append(violations, violationAt(e.At, "ack-without-effect: %s acknowledged by %s@%s but no effect was ever recorded", k, e.Who(), hms(e.At)))
+			var clause string
+			if mark != nil {
+				clause = mark(e)
+			}
+			violations = append(violations, violationAt(e.At, "ack-without-effect: %s acknowledged by %s@%s but no effect was ever recorded%s", k, e.Who(), hms(e.At), clause))
 			if e.Get("scope") == HarnessScope && e.Get("id") == dumpFailedID {
 				violations = append(violations, unreadable...)
 			}

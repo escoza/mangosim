@@ -1,7 +1,6 @@
 package host
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,16 +14,15 @@ import (
 // these tests pin that rule, rows H1 to H8 of its test plan.
 
 // bwFsync is the fsync row's fixture: the killfsync server under ext4's
-// default sync cost (smConfig), Fast and a 30 s wall deadline, and k, an
-// instant inside the 1 ms wait of record kfRecord's sync, which ends at ack.
+// default sync cost (smConfig), Fast, and k, an instant inside the 1 ms wait
+// of record kfRecord's sync, which ends at ack. Its callers give each Run
+// and TakeSnapshot a wall deadline of its own (bwWall, bwTake).
 func bwFsync(t *testing.T) (c Config, k, ack time.Duration) {
 	t.Helper()
 	free := smRun(t, disk.FSExt4, "fsync", nil)
 	ack = smAck(t, free, kfRecord)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	t.Cleanup(cancel)
 	c = smConfig(disk.FSExt4, "fsync")
-	c.Harness.Ctx, c.Harness.Fast = ctx, true
+	c.Harness.Fast = true
 	return c, ack - 500*time.Microsecond, ack
 }
 
@@ -70,7 +68,7 @@ func TestBranchPointSkipsHostWait(t *testing.T) {
 	for _, r := range bwRows(t) {
 		c := r.c
 		c.Branch = &Branch{At: r.at, Seed: 2}
-		sn, err := TakeSnapshot(r.wasm(t), c)
+		sn, err := TakeSnapshot(r.wasm(t), bwWall(t, c))
 		if err != nil {
 			t.Fatalf("%s: branch inside a host wait at %v: %v", r.name, r.at, err)
 		}
@@ -101,43 +99,37 @@ func TestForkEqualsFreshAcrossHostWait(t *testing.T) {
 	for _, r := range bwRows(t) {
 		c := r.c
 		c.Branch = &Branch{At: r.at}
-		sn, err := TakeSnapshot(r.wasm(t), c)
+		sn, err := TakeSnapshot(r.wasm(t), bwWall(t, c))
 		if err != nil || sn.Waited == nil {
 			t.Fatalf("%s: %v %+v", r.name, err, sn)
 		}
 		for seed := uint64(1); seed <= 4; seed++ {
 			cc := c
 			cc.Branch = &Branch{At: r.at, Seed: seed}
-			want, err := Run(r.wasm(t), cc)
+			want, err := Run(r.wasm(t), bwWall(t, cc))
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := sn.Fork(seed, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			got := bwFork(t, sn, seed)
 			traceDiff(t, r.name+": fork(seed) vs fresh(seed)", want.Trace, got.Trace)
 			if !strings.Contains(string(want.Trace), fmt.Sprintf("branch seed=%d", seed)) {
 				t.Fatalf("%s: the fresh run with seed %d was never re-seeded", r.name, seed)
 			}
 		}
 		plain := r.c
-		want, err := Run(r.wasm(t), plain)
+		want, err := Run(r.wasm(t), bwWall(t, plain))
 		if err != nil {
 			t.Fatal(err)
 		}
 		kc := r.c
 		kc.Branch = &Branch{At: r.at, Keep: true}
-		ks, err := TakeSnapshot(r.wasm(t), kc)
+		ks, err := TakeSnapshot(r.wasm(t), bwWall(t, kc))
 		if err != nil || ks.At != sn.At {
 			t.Fatalf("%s: Keep snapshot %v at %v, want %v", r.name, err, ks, sn.At)
 		}
-		got, err := ks.Fork(0, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		got := bwFork(t, ks, 0)
 		traceDiff(t, r.name+": fork(keep) vs plain", want.Trace, got.Trace)
-		fresh, err := Run(r.wasm(t), kc)
+		fresh, err := Run(r.wasm(t), bwWall(t, kc))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -151,12 +143,12 @@ func TestBranchPointIdempotent(t *testing.T) {
 	for _, r := range bwRows(t) {
 		c := r.c
 		c.Branch = &Branch{At: r.at}
-		sn, err := TakeSnapshot(r.wasm(t), c)
+		sn, err := TakeSnapshot(r.wasm(t), bwWall(t, c))
 		if err != nil || sn.Waited == nil {
 			t.Fatalf("%s: %v", r.name, err)
 		}
 		c.Branch = &Branch{At: sn.At}
-		sn2, err := TakeSnapshot(r.wasm(t), c)
+		sn2, err := TakeSnapshot(r.wasm(t), bwWall(t, c))
 		if err != nil {
 			t.Fatalf("%s: -at %v: %v", r.name, sn.At, err)
 		}
@@ -168,14 +160,8 @@ func TestBranchPointIdempotent(t *testing.T) {
 		if sn2.At != sn.At || (sn2.Waited != nil && sn2.Waited.From != sn2.At) {
 			t.Fatalf("%s: -at %v gave a point at %v, Waited %+v; want the same point, and no record or one from that instant", r.name, sn.At, sn2.At, sn2.Waited)
 		}
-		a, err := sn.Fork(3, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, err := sn2.Fork(3, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		a := bwFork(t, sn, 3)
+		b := bwFork(t, sn2, 3)
 		if a.TraceHash != b.TraceHash {
 			t.Fatalf("%s: forks differ: %s vs %s", r.name, a.TraceHash, b.TraceHash)
 		}
@@ -203,7 +189,7 @@ func TestBranchPointWaitToEnd(t *testing.T) {
 		at := 50 * time.Millisecond
 		c := r.c
 		c.Branch = &Branch{At: at, Seed: 2}
-		sn, err := TakeSnapshot(spinwriteWasm(t), c)
+		sn, err := TakeSnapshot(spinwriteWasm(t), bwWall(t, c))
 		var hw *HostWaitError
 		if sn != nil || !errors.Is(err, ErrNoBranchPoint) || !errors.As(err, &hw) {
 			t.Fatalf("%s: want ErrNoBranchPoint and a *HostWaitError, got %v %v", r.name, sn != nil, err)
@@ -214,7 +200,7 @@ func TestBranchPointWaitToEnd(t *testing.T) {
 		if want := fmt.Sprintf("%v: %s from %v to the end of the run (%v)", ErrNoBranchPoint, r.text, hw.From, c.StopAt); err.Error() != want {
 			t.Fatalf("%s: %q, want %q", r.name, err, want)
 		}
-		res, err := Run(spinwriteWasm(t), c)
+		res, err := Run(spinwriteWasm(t), bwWall(t, c))
 		if err != nil || res.VirtEnd != c.StopAt || strings.Contains(string(res.Trace), "branch seed=") {
 			t.Fatalf("%s: fresh run with the branch: %v; it must run to %v unseeded", r.name, err, c.StopAt)
 		}
@@ -418,13 +404,13 @@ func TestBranchPointRestartThenWait(t *testing.T) {
 	c, k, ack := bwFsync(t)
 	c.Kills = []Kill{{Node: 1, At: k + 100*time.Microsecond, RestartAt: k + 300*time.Microsecond}}
 	c.Branch = &Branch{At: k}
-	sn, err := TakeSnapshot(killfsyncWasm(t), c)
+	sn, err := TakeSnapshot(killfsyncWasm(t), bwWall(t, c))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cc := c
 	cc.Branch = &Branch{At: k, Seed: 5}
-	fresh, err := Run(killfsyncWasm(t), cc)
+	fresh, err := Run(killfsyncWasm(t), bwWall(t, cc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,10 +419,7 @@ func TestBranchPointRestartThenWait(t *testing.T) {
 	if w == nil || w.Node != "n0.0" || w.Tag != subDisk || w.From < k || w.From >= spawn || spawn > sn.At || sn.At < ack {
 		t.Fatalf("Waited %+v, point %v; want n0.0 from before the restart %v, a point at or after the boot and the wait's end %v", w, sn.At, spawn, ack)
 	}
-	got, err := sn.Fork(5, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := bwFork(t, sn, 5)
 	traceDiff(t, "fork(5) vs fresh(5) across a restart", fresh.Trace, got.Trace)
 }
 
@@ -458,15 +441,40 @@ func bwStaleRecord(comp *Compiler) int {
 	return n
 }
 
-// bwTake is TakeSnapshot of wasm under c, the branch asked for at at.
+// bwTake is TakeSnapshot of wasm under c, the branch asked for at at. The
+// take gets a wall deadline of its own: a row's fixture (bwFsync, swCfg) is
+// shared by every take here, and under -race one take's compile alone can
+// outlast what the earlier rows' takes left of a shared one (the run then
+// dies in compile with 0 steps).
 func bwTake(t *testing.T, wasm []byte, c Config, at time.Duration) *Snapshot {
 	t.Helper()
 	c.Branch = &Branch{At: at}
+	c.Harness.Ctx = wallCtx(t, 30*time.Second)
 	sn, err := TakeSnapshot(wasm, c)
 	if err != nil {
 		t.Fatalf("snapshot asked at %v: %v", at, err)
 	}
 	return sn
+}
+
+// bwWall is c with a wall deadline of its own for one Run or TakeSnapshot:
+// the fixture's config is reused across operations, so a deadline made with
+// it would be shared by all of them (bwFsync, swCfg).
+func bwWall(t *testing.T, c Config) Config {
+	t.Helper()
+	c.Harness.Ctx = wallCtx(t, 30*time.Second)
+	return c
+}
+
+// bwFork is sn.Fork(seed) with a wall deadline of its own: a fork otherwise
+// runs under the snapshot's ctx, which the take before it has already spent.
+func bwFork(t *testing.T, sn *Snapshot, seed uint64) *Result {
+	t.Helper()
+	r, err := sn.ForkWith(seed, nil, func(c *Config) { c.Ctx = wallCtx(t, 30*time.Second) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
 
 // bwSameWait reports whether a and b are the same record: both nil, or

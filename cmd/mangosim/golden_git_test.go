@@ -11,16 +11,17 @@ import (
 // TestGoldenGitProblems pins the golden test's git guard on a scratch repo:
 // a golden under an ignored build/ directory and an untracked golden are
 // both reported, a tracked one is not, and outside a work tree the guard
-// reports nothing.
+// reports nothing. The whole case runs under a hook's three variables, naming a decoy repository that must stay as built.
 func TestGoldenGitProblems(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git:", err)
 	}
+	decoy, head := newHookRepo(t, "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
 	repo := t.TempDir()
 	git := func(args ...string) {
 		t.Helper()
 		c := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
-		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		c.Env = scratchGitEnv()
 		if b, err := c.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, b)
 		}
@@ -59,9 +60,14 @@ func TestGoldenGitProblems(t *testing.T) {
 		t.Errorf("tracked, not ignored goldens reported:\n%s", all)
 	}
 
-	// Outside a work tree: nothing to check, no failure.
-	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(repo))
-	if p := goldenGitProblems(t, t.TempDir(), []string{"main/help"}); p != nil {
+	// Outside a work tree: nothing to check, no failure. The ceiling hides the scratch repo from its own subdirectory.
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", repo)
+	if p := goldenGitProblems(t, sub, []string{"main/help"}); p != nil {
 		t.Errorf("outside a work tree: %v", p)
 	}
+	assertHookRepoUntouched(t, decoy, head)
 }

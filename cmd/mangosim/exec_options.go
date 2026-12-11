@@ -101,9 +101,10 @@ experimental options (may change or be removed in any 0.x release):
                           the highest runnable goroutine runs; D change points
                           each demote the goroutine about to run below the others;
                           reaches orders where one goroutine is overtaken by
-                          several). The report's sched: line names it; a non-default
-                          mode is recorded in the trace header, which replays use.
-                          An error for a binary without the set.
+                          several). The report's sched: line names it; a non-random
+                          mode is recorded in the trace header, which replays use,
+                          and a recording or plan with no sched entry is random. An
+                          error for a binary without the set.
   MANGOSIM_FAULT_RATE=X     multiply every probability of the profile (EIO, ENOSPC, slow,
                           drop, reset, loss, probe) by X >= 0, each clamped to 1; latencies
                           stay. The profile's rates are low (a test with a few disk
@@ -184,6 +185,17 @@ experimental options (may change or be removed in any 0.x release):
                           holds no other caller variable): the examples' switch to their
                           planted bug. Recorded in the trace header's env, which replays
                           use; a plan replay line repeats it.
+  MANGOSIM_KNOBS=VALUE      passed to the test binary when set: a test's knob.Int
+                          and knob.Choice calls (package mangosim/knob) give each
+                          tunable its default under off, a value drawn from the
+                          run's seed under draw, and a pinned name's value under a
+                          list like draw,a=3 or a=3,b=2. Each drawn or pinned value
+                          is one EV knob trace line. Recorded in the trace header's
+                          env, which replays use; a plan replay line repeats it.
+  MANGOSIM_PAIRS_REQUIRE=1   fail the package (exit 1) when a test declared a
+                          pair (mangosim.Want) that no seed reached; the summary
+                          names each with a "pairs required:" line. Off by
+                          default; a missing pair changes nothing.
 
 Classes per (test, seed): pass, fail, fault-fail, timeout, watchdog,
 inconclusive, unsupported(reason); per test: stable-pass, stable-fail, flaky,
@@ -304,7 +316,9 @@ type execOpts struct {
 	whole       bool                // MANGOSIM_WHOLE=1: run the whole binary per seed, not each test
 	jobs        int                 // MANGOSIM_J: parallel runs (default 1)
 	excused     map[string]bool     // the MANGOSIM_*_OK excuses that are set (setExcuses), by the class each excuses (execExcuses); nil or an absent class = not excused, so the class fails the package
-	sched       string              // MANGOSIM_SCHED ("" = the default, random)
+	sched       string              // MANGOSIM_SCHED; resolveSched fills "" for a sched binary (random, fresh or under a plan), and a binary without the set keeps ""
+	knobs       string              // MANGOSIM_KNOBS this run passes to the guest: the environment's value, or the plan's pins when it has them (setKnobs)
+	pairsReq    bool                // MANGOSIM_PAIRS_REQUIRE=1: a test's missing pair (declared, never reached) fails the package (execExit)
 }
 
 // execWatchdogDefault is MANGOSIM_WATCHDOG's default, the D4 watchdog: off. The
@@ -404,6 +418,16 @@ func execOptions(getenv func(string) string) (*execOpts, error) {
 	}
 	if err := o.setSched(getenv("MANGOSIM_SCHED")); err != nil {
 		return nil, err
+	}
+	if err := o.setKnobs(getenv(knobsEnv)); err != nil {
+		return nil, err
+	}
+	switch s := getenv("MANGOSIM_PAIRS_REQUIRE"); s {
+	case "1":
+		o.pairsReq = true
+	case "", "0":
+	default:
+		return nil, fmt.Errorf("MANGOSIM_PAIRS_REQUIRE=%q: want 1 (or 0/unset)", s)
 	}
 	if s := getenv("MANGOSIM_J"); s != "" {
 		j, err := strconv.Atoi(s)

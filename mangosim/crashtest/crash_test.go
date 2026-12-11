@@ -179,16 +179,19 @@ func (h *fakeHost) end() int64            { h.ends++; return h.endK }
 // TestCrashRecoverHostErrors drives crashRecover with each answer the host
 // can give (host/crashscope.go crashArm, crashEnd): a refused scope fails
 // the test before write runs and never ends a scope; a failed graft
-// (crashErr(e) = -e-1) fails it after write, naming errno e, and skips
-// recover; -1 is no crash (logged); 0 is no crash under a plan (silent);
-// k >= 1 is a crash after candidate k. The scope is ended exactly once on
-// every path that armed it, including a write that fails the test.
+// (crashErr(e) = -e-2) fails it after write, naming errno e, and skips
+// recover; -1 is no crash (logged); -2 is a seeded run whose scope counted
+// no disk operation (logged, with its cause, and nothingWritten for recover:
+// RunKV fails it as vacuous); 0 is no crash under a plan (silent); k >= 1
+// is a crash after candidate k. The scope is ended exactly once on every
+// path that armed it, including a write that fails the test.
 func TestCrashRecoverHostErrors(t *testing.T) {
 	type outcome struct {
 		wrote, recovered, crashed bool
 		k                         int64
 		fatal, log                string // a substring of the one Fatalf / Logf line; "" = none
 		ends                      int
+		nothing                   bool // recover saw nothingWritten()
 	}
 	tests := []struct {
 		name      string
@@ -202,9 +205,10 @@ func TestCrashRecoverHostErrors(t *testing.T) {
 		{"arm ENOTSUP", errnoNOTSUP, -1, false, outcome{fatal: "on %s: the node's disk has disk picks (a disk-pick event in the plan): a pick names a disk operation by number, and a crash scope would move that number (ENOTSUP)"}},
 		{"arm EINVAL", 28, -1, false, outcome{fatal: "refused a crash scope on %s: errno 28"}},
 		{"arm errno 1", 1, 3, false, outcome{fatal: "refused a crash scope on %s: errno 1"}},
-		{"graft errno 1 (k=-2)", 0, -2, false, outcome{wrote: true, fatal: "with the crashed image: errno 1", ends: 1}},
-		{"graft errno 44 (k=-45)", 0, -45, false, outcome{wrote: true, fatal: "with the crashed image: errno 44", ends: 1}},
+		{"graft errno 1 (k=-3)", 0, -3, false, outcome{wrote: true, fatal: "with the crashed image: errno 1", ends: 1}},
+		{"graft errno 44 (k=-46)", 0, -46, false, outcome{wrote: true, fatal: "with the crashed image: errno 44", ends: 1}},
 		{"no crash (k=-1)", 0, -1, false, outcome{wrote: true, recovered: true, log: "no crash was injected (not under mangosim exec, the crash mode is off, or write changed nothing on the disk); recover runs on %s as write left it", ends: 1}},
+		{"seeded, no disk operation (k=-2)", 0, -2, false, outcome{wrote: true, recovered: true, log: "no crash was injected (the run crashes at a seeded disk operation, but this scope counted none: write changed nothing on the disk); recover runs on %s as write left it", ends: 1, nothing: true}},
 		{"no crash under plan (k=0)", 0, 0, false, outcome{wrote: true, recovered: true, crashed: false, k: 0, ends: 1}},
 		{"crash after candidate 1", 0, 1, false, outcome{wrote: true, recovered: true, crashed: true, k: 1, ends: 1}},
 		{"crash after candidate 3", 0, 3, false, outcome{wrote: true, recovered: true, crashed: true, k: 3, ends: 1}},
@@ -227,6 +231,7 @@ func TestCrashRecoverHostErrors(t *testing.T) {
 				}, func(c *Crash) {
 					got.recovered = true
 					got.crashed, got.k = c.Crashed(), c.k
+					got.nothing = c.nothingWritten()
 				}, h.arm, h.end)
 			}()
 			<-done

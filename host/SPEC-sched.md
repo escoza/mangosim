@@ -22,17 +22,25 @@ streams must stay apart.
 
 ## Interface
 
-- Mode names: `ParseSched(v) (mode, depth uint32, err)` accepts `""` or
-  `SchedRandom` ("random", the default), `SchedFIFO` ("fifo") and `pct:<d>`
-  with `0 <= d <= SchedMaxDepth` (16), canonical decimal only. `Config.Sched`
-  carries the name; `Config.schedMode()` wraps it with a `host: Config.Sched:`
-  prefix.
+- Mode names: `ParseSched(v) (Sched, error)` accepts `""` or
+  `SchedRandom` ("random", the default), `SchedFIFO` ("fifo"), `pct:<d>`
+  with `0 <= d <= SchedMaxDepth` (16), and `pct:<d>/<h>` with
+  `1 <= d <= SchedMaxDepth` and `1 <= h < SchedCPSpan` (2^20), canonical
+  decimal only. `Config.Sched` carries the name; `Config.sched()` wraps it
+  with a `host: Config.Sched:` prefix. `Sched` is `{Mode, Depth, Span}`;
+  `Span` is 0 for every mode but `pct:<d>/<h>`.
 - Guest detection: `SchedMode(wasm) string` (in `wasmrw.go`) returns
   `SchedRandom` if the module imports the function `mangosim.sched_seed`, else `""`.
   `Header.Sched` records the mode for such a guest only (metadata).
-- The import: `Sim.installSched` registers `mangosim.sched_seed(out) -> 0`;
-  `Sim.schedSeedBytes() [16]byte` is the payload (seed u64, mode u32, depth
-  u32, little endian); `Sim.schedSeed` is the wasm entry.
+- The imports: `Sim.installSched` registers `mangosim.sched_seed(out) -> 0`
+  and `mangosim.sched_span() -> i32`; `Sim.schedSeedBytes() [16]byte` is
+  the seed payload (seed u64, mode u32, depth u32, little endian);
+  `Sim.schedSeed` and `Sim.schedSpan` are the wasm entries. The payload did
+  not grow: a guest built before the span import still reads 16 bytes.
+- Span: `checkSchedSpan` (called from `Sim.run` beside `checkCrashImport`)
+  refuses `Span != 0` on a guest that does not import
+  `mangosim.sched_span`, so an old guest never runs `pct:<d>/<h>` as
+  `pct:<d>` silently.
 - Mode constants reported to the guest: `schedModeFIFO` 0, `schedModeRandom` 1,
   `schedModePCT` 2.
 - Swarm: `SwarmScheds` (draw order of the sched knob) and `SwarmModeSched`
@@ -80,6 +88,18 @@ streams must stay apart.
    `TestSwarmSchedIndependent`, `TestSwarmModesOn`, `TestSwarmDrawDeterministic`.
 9. **`SchedMode` never panics on a truncated or non-wasm module**; it reads
    the import section only. Test: `TestSchedModeImports`.
+10. **The span only narrows the draw; it never changes the default.**
+    `pct:<d>/<h>` spreads the change points over the first h picks: the
+    guest draws `e := rand % bitlen(h)`, `cp := 1<<e + rand % (1<<e)`,
+    clamped to h. For `pct:<d>` the host reports `SchedCPSpan` (2^20), so
+    `bitlen` is 21 and every existing run draws exactly what it did before.
+    The span arrives through its own import, which draws nothing, so the
+    default trace is unchanged. Tests: `TestSchedSpanPlacesChangePoints`,
+    `TestSchedSpanRefusesOldGuest`, `TestParseSched`.
+11. **An old guest is refused, never silently run at 2^20.** `Span != 0`
+    on a guest without `mangosim.sched_span` is an error from `Sim.run`,
+    before any side effect, naming the rebuild. Test:
+    `TestSchedSpanRefusesOldGuest`.
 
 Not covered by a test in this package: that a guest built with the set
 actually follows the drawn order (the `host` test guest has no set). The guest
@@ -123,8 +143,10 @@ half is tested in `stdoverlay` (`TestSchedBuilds`, `TestFixSchedFailsClosed`,
 
 ## Covers
 
-- `ParseSched`, `SchedMaxDepth`, `SchedFIFO`, `SchedRandom`, `SchedMode`
+- `ParseSched`, `Sched`, `SchedMaxDepth`, `SchedCPSpan`, `SchedFIFO`,
+  `SchedRandom`, `SchedMode`
 - `schedChaosStream`, `schedModeFIFO`, `schedModeRandom`, `schedModePCT`
 - `RunSpec.Sched`, `Header.Sched`
-- `installSched`, `schedSeedBytes`, `schedSeed`, `schedMode`
+- `installSched`, `schedSeedBytes`, `schedSeed`, `schedSpan`, `sched`,
+  `checkSchedSpan`
 - `SwarmScheds`, `SwarmModeSched`

@@ -168,7 +168,7 @@ func resolve(o *RaftOptions, raw map[string]*string) error {
 // validate refuses flag combinations that mean nothing, in the order
 // Register checked them.
 func validate(o RaftOptions) error {
-	if _, _, err := host.ParseSched(o.Sched); err != nil {
+	if _, err := host.ParseSched(o.Sched); err != nil {
 		return fmt.Errorf("-schedmode: %w", err)
 	}
 	switch {

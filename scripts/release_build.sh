@@ -3,7 +3,8 @@
 #
 # Usage: release_build.sh [-C REPO] REF OUTDIR
 #   REF     a tag (its name becomes the version; refs/tags/NAME and tags/NAME give NAME) or any
-#           commit-ish (the full sha becomes the version)
+#           commit-ish (the full sha becomes the version; a revision expression such as NAME^0 is a
+#           commit-ish, not a tag name, so it gives the sha)
 #   OUTDIR  a directory that does not exist, or is empty; its parent must exist
 #   -C REPO the git repository holding REF (default: the one this script is in)
 # Writes OUTDIR/mangosim_<os>_<arch> for linux and darwin on amd64 and arm64, OUTDIR/mangosim_licenses.tar.gz
@@ -92,9 +93,11 @@ refs/tags/*) tagname=${ref#refs/tags/} ;;
 tags/*) tagname=${ref#tags/} ;;
 *) tagname=$ref ;;
 esac
-if git -C "$repo" rev-parse -q --verify "refs/tags/$ref" >/dev/null; then
+# show-ref --verify takes an exact ref name, never a revision expression, so REF v1^0 (or
+# refs/tags/v1^0) is not a tag here and gets the commit's sha.
+if git -C "$repo" show-ref --verify -q "refs/tags/$ref" >/dev/null; then
     version=$ref
-elif git -C "$repo" rev-parse -q --verify "refs/tags/$tagname" >/dev/null; then
+elif git -C "$repo" show-ref --verify -q "refs/tags/$tagname" >/dev/null; then
     version=$tagname
 else
     version=$commit

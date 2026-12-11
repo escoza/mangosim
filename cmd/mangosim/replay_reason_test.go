@@ -326,6 +326,10 @@ func TestTraceFileHeaderRefused(t *testing.T) {
 		}},
 		{"exec.wasm ESC", func(h *host.Header) { setExec(h, "wasm", "/nonexist\x1b[31mRED") }},
 		{"target ESC", func(h *host.Header) { h.Target += "\x1b[2J" }},
+		{"target BEL", func(h *host.Header) { h.Target += "\a" }},
+		{"target DEL", func(h *host.Header) { h.Target += "\x7f" }},
+		{"exec.wasm C1 CSI", func(h *host.Header) { setExec(h, "wasm", "/nonexist\u009b31mRED") }},
+		{"target bidi override", func(h *host.Header) { h.Target += "‮" }},
 	}
 	cmds := []struct {
 		name string
@@ -411,6 +415,18 @@ func TestReportRefusesNonGraphicHeader(t *testing.T) {
 			m["note"] = "a\rb"
 			h.Exec = m
 		}, `a\rb`},
+		{"arg BEL", func(h *host.Header) { h.Args = append(append([]string(nil), h.Args...), "-x=\a") }, `\a`},
+		{"env C1 CSI", func(h *host.Header) {
+			h.Env = append(append([]string(nil), h.Env...), "K=\u009b31mRED")
+		}, `\u009b31m`},
+		{"exec bidi override", func(h *host.Header) {
+			m := map[string]string{}
+			for k, v := range h.Exec {
+				m[k] = v
+			}
+			m["note"] = "a‮b"
+			h.Exec = m
+		}, `a\u202eb`},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -424,7 +440,7 @@ func TestReportRefusesNonGraphicHeader(t *testing.T) {
 			if rc != 2 {
 				t.Errorf("exit %d, want 2\nstdout %q\nstderr %q", rc, so, se)
 			}
-			if strings.ContainsAny(so+se, "\x1b\r") || strings.Count(se, "\n") > 3 {
+			if strings.ContainsAny(so+se, "\x1b\r\a\x7f\u009b‮") || strings.Count(se, "\n") > 3 {
 				t.Errorf("a raw control rune or a forged line in %q / %q", so, se)
 			}
 			if !strings.Contains(se, r.want) {

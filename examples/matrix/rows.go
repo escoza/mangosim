@@ -67,7 +67,8 @@ var rows = []Row{
 	gap("S-swarm", "-swarm", "M3: swarm draw on enospcq", "search.swarm"),
 	gap("S-shrink", "mangosim shrink", "M3: shrink on examples/wal", "search.shrink"),
 	gap("S-exec", "go test -exec \"mangosim exec\"", "M3 execdisk: the exec path arrives with its first row", "search.exec"),
-	gap("S-exec-faults", "MANGOSIM_FAULTS profiles", "M3 execdisk", "exec.disk", "exec.net", "exec.all", "exec.disk-linux", "exec.all-linux", "exec.probe"),
+	gap("S-exec-faults", "MANGOSIM_FAULTS profiles", "M3 execdisk", "exec.disk", "exec.net", "exec.all", "exec.disk-linux", "exec.all-linux"),
+	gap("S-exec-probe", "MANGOSIM_FAULTS=probe", "needs an example of a server that hangs on a connection that sends nothing (a close/handshake hang), not execdisk", "exec.probe"),
 }
 
 // gap is a row with no arms: the keys are accounted for and the reason says

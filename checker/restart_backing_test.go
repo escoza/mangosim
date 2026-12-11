@@ -203,3 +203,116 @@ func hasWarn(ws []string, sub string) bool {
 	}
 	return false
 }
+
+// TestRestartBackedRollbackWindow pins the post-EIO rollback window (Bug 3):
+// when OpLat > 0 or slow-io delays a post-EIO cleanup syscall (e.g. nutsdb's
+// BucketManager Truncate rollback), exit 1 and FATAL trail disk: EIO by up to
+// restartDiskWindow (300ms) while staying after spawn and strictly after any
+// earlier RETRY line. Outside that window, before spawn, after exit, before a
+// RETRY, or with FATAL shifted off exit 1, the ack stays unbacked.
+func TestRestartBackedRollbackWindow(t *testing.T) {
+	build := func(spawn, retry, diskLine, fatalAt, exitAt string) []byte {
+		var x tr
+		if spawn != "" {
+			x.b.WriteString(spawn + " n0.0  spawn\n")
+		}
+		if retry != "" {
+			x.b.WriteString(retry + " n0.0  | RETRY open try 1 after open /data: I/O error\n")
+		}
+		if diskLine != "" {
+			x.b.WriteString(diskLine + "\n")
+		}
+		x.b.WriteString(exitAt + " n0.0  | EV ack scope=harness id=restart-failed-open\n")
+		x.b.WriteString(fatalAt + " n0.0  | FATAL open /data: write /data/bucket.Meta: I/O error\n")
+		x.b.WriteString(exitAt + " n0.0  exit 1\n")
+		x.ev(19900*ms, 1, "ack", "scope", HarnessScope, "id", "dump-failed")
+		return []byte(x.b.String())
+	}
+	eio := func(at string) string { return at + " n0.0  disk: EIO write ino=3 off=0 len=43 landed=0" }
+	for _, tc := range []struct {
+		name     string // test case name
+		tr       []byte // synthetic trace
+		wantBack bool   // true when n0.0's restart-failed-open must be backed
+	}{
+		{"same instant", build("0.000000000", "1.000000000", eio("1.552143504"), "1.552143504", "1.552143504"), true},
+		{"561us OpLat rollback", build("0.000000000", "1.000000000", eio("1.551582017"), "1.552143504", "1.552143504"), true},
+		{"150ms slow-io rollback", build("0.000000000", "1.000000000", eio("1.402143504"), "1.552143504", "1.552143504"), true},
+		{"exact 300ms bound", build("0.000000000", "1.000000000", eio("1.252143504"), "1.552143504", "1.552143504"), true},
+		{"pending-errseq with 561us rollback", build("0.000000000", "1.000000000", "1.551582017 n0.0  disk: fsync ino=3 EIO (pending errseq)", "1.552143504", "1.552143504"), true},
+		{"300ms+1ns past window", build("0.000000000", "1.000000000", eio("1.252143503"), "1.552143504", "1.552143504"), false},
+		{"1ns after exit", build("0.000000000", "1.000000000", eio("1.552143505"), "1.552143504", "1.552143504"), false},
+		{"1ns before spawn", build("1.552143504", "", eio("1.552143503"), "1.552143504", "1.552143504"), false},
+		{"at RETRY instant (prior try)", build("0.000000000", "1.550000000", eio("1.550000000"), "1.552143504", "1.552143504"), false},
+		{"before RETRY (prior try)", build("0.000000000", "1.551000000", eio("1.550500000"), "1.552143504", "1.552143504"), false},
+		{"FATAL shifted off exit", build("0.000000000", "1.000000000", eio("1.551582017"), "1.551582017", "1.552143504"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Check(tc.tr, 1)
+			if tc.wantBack {
+				if len(r.Violations) != 0 || !hasWarn(r.Warnings, "restart-failed-open") {
+					t.Errorf("want backed inconclusive, got viol=%q warn=%q", Texts(r.Violations), r.Warnings)
+				}
+				return
+			}
+			if len(r.Violations) == 0 || hasWarn(r.Warnings, "restart-failed-open") {
+				t.Errorf("want unbacked violation and no excuse, got viol=%q warn=%q", Texts(r.Violations), r.Warnings)
+			}
+		})
+	}
+}
+
+// TestRestartBackedRejectsServedAndExtraExits pins Bug 5a and 5b in checker:
+// an incarnation that already printed SERVER up (served puts) or that has an
+// unbacked second/non-1 exit is never backed as a startup failure.
+func TestRestartBackedRejectsServedAndExtraExits(t *testing.T) {
+	base := "0.000000000 n0.0  spawn\n" +
+		"1.000000000 n0.0  disk: EIO fsync ino=4\n" +
+		"1.000000000 n0.0  | FATAL open /data: sync /data/0.dat: I/O error\n" +
+		"1.000000000 n0.0  | EV ack scope=harness id=restart-failed-open\n" +
+		"1.000000000 n0.0  exit 1\n" +
+		"19.900000000 n1.0  | EV ack scope=harness id=dump-failed\n"
+	if ctrl := Check([]byte(base), 1); len(ctrl.Violations) != 0 || !hasWarn(ctrl.Warnings, "restart-failed-open") {
+		t.Fatalf("control: want backed inconclusive, got viol=%q warn=%q", Texts(ctrl.Violations), ctrl.Warnings)
+	}
+	for _, tc := range []struct {
+		name  string // test case name
+		extra string // line added to base
+	}{
+		{"SERVER up before EIO", "0.001000000 n0.0  | SERVER up sync true seg 65536\n"},
+		{"SERVER up after exit", "2.000000000 n0.0  | SERVER up sync true seg 65536\n"},
+		{"unbacked exit 2 later", "2.000000000 n0.0  exit 2\n"},
+		{"unbacked exit 2 same instant", "1.000000000 n0.0  exit 2\n"},
+		{"unbacked second exit 1 later", "2.000000000 n0.0  exit 1\n"},
+		// review #2023 r3 follow-up (own-c5): two exit 1s that are each
+		// backed still make the incarnation unbacked.
+		{"backed second exit 1 later", "2.000000000 n0.0  disk: EIO fsync ino=4\n" +
+			"2.000000000 n0.0  | FATAL open /data: sync /data/0.dat: I/O error\n" +
+			"2.000000000 n0.0  exit 1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Check([]byte(base+tc.extra), 1)
+			if len(r.Violations) == 0 || hasWarn(r.Warnings, "restart-failed-open") {
+				t.Errorf("want unbacked violation and no excuse, got viol=%q warn=%q", Texts(r.Violations), r.Warnings)
+			}
+		})
+	}
+}
+
+// TestUnbackedExitOtherCodeAtBackedInstant pins unbackedExit's status leg
+// (review #2023 r3 follow-up, own-c4): an exit 2 at the very instant of a
+// backed exit 1 (disk error, FATAL and exit 1 all at that instant) is
+// unbacked, because only an exit 1 can be backed; the exit 1 alone is the
+// control.
+func TestUnbackedExitOtherCodeAtBackedInstant(t *testing.T) {
+	const backed = "1.000000000 n0.0  spawn\n" +
+		"1.000000000 n0.0  disk: EIO fsync ino=4\n" +
+		"1.000000000 n0.0  | FATAL open /data: sync /data/0.dat: I/O error\n" +
+		"1.000000000 n0.0  exit 1\n"
+	if got := unbackedExit([]byte(backed)); got != "" {
+		t.Fatalf("control: backed exit 1 reported unbacked: %q", got)
+	}
+	const exit2 = "1.000000000 n0.0  exit 2"
+	if got := unbackedExit([]byte(backed + exit2 + "\n")); got != exit2 {
+		t.Fatalf("exit 2 at a backed exit 1's instant: unbackedExit = %q, want %q", got, exit2)
+	}
+}

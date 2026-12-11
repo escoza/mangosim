@@ -220,6 +220,36 @@ func TestResurrection(t *testing.T) {
 	wantClass(t, check(t, nofin("EVENT leave node2 state=left inc=2")), "resurrection")
 }
 
+// The guest snapshots Members() and prints the MEMBERS line in two steps, and
+// memberlist v0.7.0 removes a leaving node before the leave event fires, so a
+// MEMBERS line printed at the same instant as the observer's own EVENT leave
+// line can hold a list taken before the leave (real shape: triage-ml-1210340
+// lines 521-522, EVENT leave node4 and a MEMBERS line still listing node4,
+// both at 5.450848933 on n0.0). That is not a resurrection; a line strictly
+// after the leave, or a later line after a same-instant one, still listing
+// the leaver is. An EVENT join is not a snapshot: the same-instant exemption
+// does not reach the re-admission branch.
+func TestResurrectionSameInstant(t *testing.T) {
+	// at the leave instant exactly: the snapshot predates the leave
+	wantClean(t, check(t, leaver().host(10500*time.Millisecond, "n1.0", "| MEMBERS node0,node1,node2")))
+	// 1 ns after the leave: the leaver is still listed
+	r := check(t, leaver().host(10500*time.Millisecond+time.Nanosecond, "n1.0", "| MEMBERS node0,node1,node2"))
+	wantClass(t, r, "resurrection")
+	if n := strings.Count(strings.Join(checker.Texts(r.Violations), ";"), "resurrection: n1.0 lists node2 at 10.500000001s"); n != 1 {
+		t.Fatalf("1 ns after the leave: %d listings at 10.500000001s, want 1: %v", n, r.Violations)
+	}
+	// a same-instant line, then 1 ns later: only the later line is judged,
+	// so the same-instant one must not clear the armed leave
+	r = check(t, leaver().host(10500*time.Millisecond, "n1.0", "| MEMBERS node0,node1,node2").
+		host(10500*time.Millisecond+time.Nanosecond, "n1.0", "| MEMBERS node0,node1,node2"))
+	wantClass(t, r, "resurrection")
+	if n := strings.Count(strings.Join(checker.Texts(r.Violations), ";"), "resurrection: n1.0 lists node2 at 10.500000001s"); n != 1 {
+		t.Fatalf("same instant then 1 ns later: %d violations, want 1 on the later line: %v", n, r.Violations)
+	}
+	// a join at the leave instant: still a re-admission
+	wantClass(t, check(t, leaver().host(10500*time.Millisecond, "n1.0", "| EVENT join node2")), "resurrection")
+}
+
 // An event line outside the guest's format is refused (malformed-event, a
 // violation): an old guest's "EVENT leave <node>" without state= or inc=
 // cannot tell a failure from a graceful leave, or an old failure from a final

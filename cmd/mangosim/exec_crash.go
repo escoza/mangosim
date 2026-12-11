@@ -22,10 +22,11 @@ import (
 
 // execGuestEnv is every variable of the caller's environment that reaches
 // the guest when it is set (planGuest), and that a plan replay line repeats
-// from the recorded environment (replayEnvPrefix). Only the examples' demo
-// switch: the guest's environment is otherwise exactly PWD, TMPDIR and
-// ZONEINFO (docs/exec.md "The guest's disk and environment").
-var execGuestEnv = []string{"MANGOSIM_DEMO_BUG"}
+// from the recorded environment (replayEnvPrefix): the examples' demo
+// switch, and package knob's, which turns the per-seed draws of a library's
+// tunables on and pins values. The guest's environment is otherwise exactly
+// PWD, TMPDIR and ZONEINFO (docs/exec.md "The guest's disk and environment").
+var execGuestEnv = []string{"MANGOSIM_DEMO_BUG", "MANGOSIM_KNOBS"}
 
 // crashPowerLoss is the text of a crash scope's power-loss trace line
 // before its op numbers (trace.FmtCrashScopePowerLoss).

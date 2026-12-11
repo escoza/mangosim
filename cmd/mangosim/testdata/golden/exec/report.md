@@ -8,8 +8,8 @@ sched: none
 
 compat overlay: none
 
-| test | class | failing seeds | reason | replay |
-|---|---|---|---|---|
-| TestNoIO | stable-pass |  |  |  |
+| test | class | failing seeds | reason | replay | view |
+|---|---|---|---|---|---|
+| TestNoIO | stable-pass |  |  |  |  |
 
 fault-surfaced: 1 tests failed only on an injected error their own check reported (net-drop, net-loss, net-reset): TestTCPEcho [1 2 4 5 6]

@@ -127,7 +127,8 @@ func TestPowerLossCancelsRetransmit(t *testing.T) {
 						t.Errorf("%s: %d lines, want present=%v\n%s", c.line, got, c.want, tail(r.Trace, 30))
 					}
 				}
-				if got := r.Final[0]; got != tc.final {
+				f, _ := finalsFor(t, r, 2)
+				if got := f[0]; got != tc.final {
 					t.Errorf("n0 FINAL %q, want %q\n%s", got, tc.final, tail(r.Trace, 30))
 				}
 			})
@@ -261,7 +262,8 @@ func TestPowerLossCancelsHeldDrop(t *testing.T) {
 			t.Errorf("%d %q lines, want %d\n%s", got, line, want, tail(r.Trace, 40))
 		}
 	}
-	if got := r.Final[0]; got != "read=reset" {
+	f, _ := finalsFor(t, r, 2)
+	if got := f[0]; got != "read=reset" {
 		t.Errorf("n0 FINAL %q, want read=reset\n%s", got, tail(r.Trace, 40))
 	}
 }
@@ -295,7 +297,8 @@ func TestPowerLossCancelsHeldArrivalDrop(t *testing.T) {
 			t.Errorf("%d %q lines, want %d\n%s", got, line, want, tail(r.Trace, 40))
 		}
 	}
-	if got := r.Final[0]; got != "read=reset" {
+	f, _ := finalsFor(t, r, 2)
+	if got := f[0]; got != "read=reset" {
 		t.Errorf("n0 FINAL %q, want read=reset\n%s", got, tail(r.Trace, 40))
 	}
 }

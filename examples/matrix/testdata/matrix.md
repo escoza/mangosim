@@ -38,3 +38,4 @@
 | S-shrink | mangosim shrink | - | - | - | - | gap: M3: shrink on examples/wal |
 | S-exec | go test -exec "mangosim exec" | - | - | - | - | gap: M3 execdisk: the exec path arrives with its first row |
 | S-exec-faults | MANGOSIM_FAULTS profiles | - | - | - | - | gap: M3 execdisk |
+| S-exec-probe | MANGOSIM_FAULTS=probe | - | - | - | - | gap: needs an example of a server that hangs on a connection that sends nothing (a close/handshake hang), not execdisk |

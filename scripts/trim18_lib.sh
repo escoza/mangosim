@@ -202,14 +202,22 @@ trim18_root() { # trim18_root DIR [WHAT]: print the root trim18_scan takes for t
                 # holds scripts/sweep_lib.sh): the checkout, .claude/bin included, is the thing
                 # to scan, and a scope split to the subdir would pass while .claude/bin was never
                 # judged. Never scan (nor pass on) a directory the checkout or export did not lay out.
-  local root='' top='' mt='' what=${2:-guest build lines}
+  local root='' top='' mt='' ck='' what=${2:-guest build lines}
   root=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || root=''
-  [ "$root" -ef "$1" ] || root=$(cd "$1" && pwd)
+  if [ -n "$root" ] && [ "$root" -ef "$1" ]; then ck=1; else root=$(cd "$1" && pwd); fi
   # A module subdirectory that is its own git toplevel is a separate checkout nested in DIR (the
   # export's clone, the module at its repo root, under a parent that is not a checkout): never the
   # checkout shape, so the parent is refused and the caller roots at the module itself (flat).
+  # The same holds for a DIR that is no checkout toplevel (ck empty: a plain directory) whose module
+  # subdirectory holds none of $T18INTERNAL: that is the public export copied into it, not a clone
+  # (`export.sh --copy <dir>/<name>`, release checklist step 4; 0.3.1's run took it for the checkout
+  # shape, so every allow entry for a file the export denies failed as stale). The export ships flat:
+  # rooted at the module, trim18_xshape prints those entries as unshipped. A checkout toplevel keeps
+  # the checkout shape whatever the count (its git holds the module dir), and so does a git-less
+  # private copy (a dispatch job tree), which holds all three.
   mt=$(git -C "$root/$T18MOD" rev-parse --show-toplevel 2>/dev/null) || mt=''
-  if [ -f "$root/$T18MOD/scripts/sweep_lib.sh" ] && { [ -z "$mt" ] || ! [ "$mt" -ef "$root/$T18MOD" ]; }; then
+  if [ -f "$root/$T18MOD/scripts/sweep_lib.sh" ] && { [ -z "$mt" ] || ! [ "$mt" -ef "$root/$T18MOD" ]; } &&
+    { [ -n "$ck" ] || [ "$(trim18_internal "$root/$T18MOD")" != 0 ]; }; then
     printf '%s\n' "$root"
     return 0
   fi

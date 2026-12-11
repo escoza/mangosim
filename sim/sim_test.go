@@ -281,8 +281,57 @@ func TestLinesAndChecks(t *testing.T) {
 	if v := Converge(&Result{Result: &host.Result{}}); v != nil {
 		t.Fatalf("Converge on a converged run: %q", v)
 	}
-	if v := Converge(&Result{Result: &host.Result{Diverged: true, Final: map[int]string{0: "x", 1: "y"}}}); len(v) != 1 || !strings.Contains(v[0], `n0="x" n1="y"`) {
+	if v := Converge(&Result{Final: map[int]string{0: "x", 1: "y"}, Diverged: true}); len(v) != 1 || !strings.Contains(v[0], `n0="x" n1="y"`) {
 		t.Fatalf("Converge: %q", v)
+	}
+	child := &Result{Seed: 1, Result: &host.Result{Trace: []byte("0.100000000 n0.0  | FINAL x\n0.200000000 n1.0  | FINAL x\n0.300000000 n0.0/p4  | FINAL y\n")}}
+	child.Final, child.Diverged = finals(child.Trace, 2)
+	if v := Converge(child); v != nil {
+		t.Fatalf("a child process's FINAL line is not its node's: %q", v)
+	}
+}
+
+// TestConvergeNodesPlumbing drives runCfg -> Converge at node counts other
+// than 3: a 2-node run converges (no violation), a 4-node run whose node 3
+// prints no FINAL line does not, and a runCfg with Nodes 0 (host.Run's
+// default, 3) reads the node count the host used. The finals fill must take
+// the run's count: a literal 3 or the caller's raw c.Nodes flips a row.
+func TestConvergeNodesPlumbing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a wasm guest and runs it")
+	}
+	wasm := buildTestGuest(t, "./testdata/finalsguest")
+	mod := host.Load(wasm)
+	s := Scenario{
+		Guest: "./testdata/finalsguest", Stop: 2 * time.Second, Timeout: 30 * time.Second,
+		Args:  func(id int) []string { return []string{"-id", fmt.Sprint(id)} },
+		Check: []Check{Converge},
+	}
+	s.Nodes = 2
+	r2, viol2, _, err := s.runOne(mod, 1)
+	if err != nil || r2 == nil {
+		t.Fatalf("2 nodes: %v", err)
+	}
+	if len(viol2) != 0 || r2.Diverged {
+		t.Fatalf("2 nodes, both FINAL lines equal: diverged=%v, violations %q", r2.Diverged, viol2)
+	}
+	s4 := s
+	s4.Nodes = 4
+	r4, viol4, _, err := s4.runOne(mod, 1)
+	if err != nil || r4 == nil {
+		t.Fatalf("4 nodes: %v", err)
+	}
+	if !r4.Diverged || len(viol4) != 1 || !strings.Contains(viol4[0].String(), "did not converge") {
+		t.Fatalf("4 nodes, node 3 has no FINAL line: diverged=%v, violations %q", r4.Diverged, viol4)
+	}
+	c := s.config(1)
+	c.Nodes = 0 // the host's default, 3
+	r0, viol0, _, err := s.runCfg(mod, c)
+	if err != nil || r0 == nil {
+		t.Fatalf("nodes 0: %v", err)
+	}
+	if r0.Nodes != 3 || len(viol0) != 0 || r0.Diverged {
+		t.Fatalf("nodes 0 (host default 3), all FINAL lines equal: Result.Nodes=%d, diverged=%v, violations %q", r0.Nodes, r0.Diverged, viol0)
 	}
 }
 

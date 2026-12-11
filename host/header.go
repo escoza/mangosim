@@ -80,7 +80,8 @@ type Header struct {
 	// Metadata only: Args (-restart-on-exit) and Plan already reproduce it.
 	Supervisor *SupervisorSpec `json:"supervisor,omitempty"`
 	// Sched is the run-queue order of a guest built with the stdoverlay
-	// "sched" set ("random", "fifo" or "pct:<d>", see ParseSched); empty,
+	// "sched" set ("random", "fifo", "pct:<d>" or "pct:<d>/<h>", see
+	// ParseSched); empty,
 	// and so absent from the header, for a guest without it, which keeps
 	// every default trace file byte-identical. Metadata only, like Swarm:
 	// Diff does not compare it, because GuestSHA256 already pins the variant
@@ -224,17 +225,17 @@ func noTraceHeader() error {
 // header version above HeaderVersion, or an embedded plan version above
 // maxPlanVersion (the highest plan version this release reads), is a file
 // recorded by a newer mangosim; a negative header version is a bad header.
-// An absent or 0 version is 1. The random-stream layout (Header.Streams) is
+// An absent, 0 or null version is 1. The random-stream layout (Header.Streams) is
 // not a version: a rerun checks it (CheckStreams), a view does not.
 func CheckTraceVersion(line []byte) error {
 	if !HasTraceHeader(line) {
 		return noTraceHeader()
 	}
 	var v struct {
-		Version int    `json:"version"` // Header.Version; 0 or absent reads as version 1
+		Version int    `json:"version"` // Header.Version; absent, 0 or null reads as version 1
 		Host    string `json:"host"`    // Header.Host, named in the refusal; "" if absent
 		Plan    *struct {
-			Version int `json:"version"` // Plan.Version; 0 or absent is accepted (a hand-built plan)
+			Version int `json:"version"` // Plan.Version; absent, 0 or null is accepted (a hand-built plan)
 		} `json:"plan"` // Header.Plan; nil: no embedded plan (absent or null), nothing to check
 	}
 	if err := json.Unmarshal(line[len(headerPrefix):], &v); err != nil {

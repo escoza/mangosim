@@ -27,6 +27,8 @@ field Report.Inconclusive []Failure
 field Report.Runs int
 field Report.Scenario string
 field Report.Wall time.Duration
+field Result.Diverged bool
+field Result.Final map[int]string
 field Result.Seed uint64
 field Scenario.Args func(id int) []string
 field Scenario.Check []Check

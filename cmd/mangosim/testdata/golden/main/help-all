@@ -22,6 +22,7 @@ experimental commands (may change or be removed in any 0.x release):
   guide    coverage-guided search over raft fault plans, or a random sweep at equal cost (-mode random)
   hashes   merge shard summaries into sorted 'seed trace_sha256' lines (-verdict: the targethash.sh four-column form)
   knownbug print the known-bug registry: -masks TARGET (mask names, one per line) or -json
+  init     write a crash test for your store into a package (crash_test.go), with the store calls left as blanks
   targets  print the target registry: one name per line or -json
   bench    scenario benchmarks, slowdown vs native, guest profile
 
@@ -72,7 +73,7 @@ flags of that mode:
   -sched
     	trace every scheduler step
   -schedmode string
-    	guest run-queue order: fifo, random or pct:<d> (d 0-16); default: the guest's own (random when it has the sched overlay)
+    	guest run-queue order: fifo, random, pct:<d> (d 0-16) or pct:<d>/<h> (h 1..1048575); default: the guest's own (random when it has the sched overlay)
   -seed uint
     	seed (default 1)
   -spinyield duration

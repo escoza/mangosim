@@ -67,6 +67,13 @@ type execRun struct {
 	// replay of the recorded run carries (replayRun passes it to run, with the
 	// header's own plan); a shrink run of a candidate plan carries CrashPlan.
 	crash host.CrashMode
+	// pinKnobs makes every re-run use the plan's MANGOSIM_KNOBS pins in place
+	// of the recorded environment's value (withPlanKnobs). Only shrink -exec
+	// sets it: its runs are candidate plans of the recorded run, so they must
+	// resolve the recorded knob values whatever the environment says. A
+	// replay of the recorded trace leaves it false and runs the header's
+	// environment as recorded.
+	pinKnobs bool
 }
 
 // headerCrashMode parses the trace header's crash helper mode
@@ -86,6 +93,23 @@ func headerCrashMode(h host.Header) (host.CrashMode, error) {
 		}
 	}
 	return host.CrashUnset, fmt.Errorf("crash %q: want off, seeded or plan", s)
+}
+
+// headerSched parses the trace header's goroutine order
+// (Header.Exec["sched"], which writeExecTrace records only when it is not
+// host.SchedRandom): absent or "" is host.SchedRandom, the mode of every
+// recording without a sched entry, and a present value must be one
+// host.ParseSched accepts (fifo, random or pct:<d>); anything else is refused
+// (fail closed), so a replay never runs under an order the recording did not.
+// An explicit "random" is returned as written: the header reader keeps what it
+// read, and only resolveSched's absent-means-random rule for plans fills a
+// default (R3: one reader per header key).
+func headerSched(h host.Header) (string, error) {
+	s := h.Exec["sched"]
+	if _, err := host.ParseSched(s); err != nil {
+		return "", err
+	}
+	return s, nil
 }
 
 // headerWatchdog parses the trace header's watchdog (Header.Exec["watchdog"],
@@ -258,8 +282,8 @@ func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string, get
 	if err != nil {
 		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
 	}
-	sched := h.Exec["sched"]
-	if _, _, err := host.ParseSched(sched); err != nil {
+	sched, err := headerSched(h)
+	if err != nil {
 		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
 	}
 	crash, err := headerCrashMode(h)
@@ -289,11 +313,12 @@ var execRuns atomic.Int64
 // execHostConfig, the one builder (R1), filled with the trace header's own
 // values, so a replay's or a shrink's re-run carries exactly what the
 // recorded run did — including Header.Exec["watchdog"] (0 = off when absent:
-// an old trace replays as it was recorded).
-func (x *execRun) hostConfig(ctx context.Context, crash host.CrashMode, arm *host.Arm, plan *host.Plan) host.Config {
+// an old trace replays as it was recorded). env is the caller's environment:
+// the header's, or the header's with the plan's knob pins (withPlanKnobs).
+func (x *execRun) hostConfig(ctx context.Context, crash host.CrashMode, arm *host.Arm, plan *host.Plan, env []string) host.Config {
 	return execHostConfig(ctx, x.comp, x.fast, execHostSpec{vlimit: x.vlimit, fs: x.model.FS, sched: x.sched, closeMode: x.tune.Close,
 		clockCharge: x.clockCharge, clockPhase: x.clockPhase, epoch: x.epoch, readLat: x.readLat, writeLat: x.writeLat, opLat: x.opLat,
-		spinYield: x.spinYield, watchdog: x.watchdog, tap: x.tap, crash: crash}, x.h.Seed, x.h.Env, x.argv0, x.files, x.h.Args, arm, plan)
+		spinYield: x.spinYield, watchdog: x.watchdog, tap: x.tap, crash: crash}, x.h.Seed, env, x.argv0, x.files, x.h.Args, arm, plan)
 }
 
 // run runs the recorded (test, seed) with plan's faults (nil: the header's
@@ -313,14 +338,26 @@ func (x *execRun) run(ctx context.Context, crash host.CrashMode, plan *host.Plan
 		arm = mustArm(x.prof, x.tune, nil)
 	}
 	h := x.h
+	env := x.h.Env
+	if x.pinKnobs && plan != nil {
+		env = withPlanKnobs(env, plan)
+	}
 	ctx, cancel := context.WithTimeout(ctx, x.timeout)
 	defer cancel()
-	r, err := host.RunModule(x.mod, x.hostConfig(ctx, crash, arm, timed))
+	r, err := host.RunModule(x.mod, x.hostConfig(ctx, crash, arm, timed, env))
 	return r, classify(x.marks, h.Exec["test"], r, err, x.timeout.String(), x.watchdog.String())
 }
 
-// failKey is the class mangosim shrink -exec keeps: the run's class, and for a
-// failure every t.Log/t.Error/t.Fatal location between the test's === RUN
+// keyVirtTimeout is failKey's key for a hang in virtual time. Virtual time,
+// not the box's load, decided that the run did not finish, so the key is
+// deterministic enough for shrink's Exact comparison; a wall timeout keys as
+// the bare clsTimeout instead.
+const keyVirtTimeout = clsTimeout + " (virtual time)"
+
+// failKey is the class mangosim shrink -exec keeps: the run's class (a
+// virtual-time timeout is keyVirtTimeout, never the bare clsTimeout a wall
+// timeout keys as), and for a failure every t.Log/t.Error/t.Fatal location
+// between the test's === RUN
 // and its --- FAIL, sorted and each once, then the first unindented panic
 // or Go runtime "fatal error: " line, then for a binary the host ended on a
 // trap the first line of the host's error, the crash line with its
@@ -338,6 +375,9 @@ func (x *execRun) run(ctx context.Context, crash host.CrashMode, plan *host.Plan
 // contains the other's escaped (strconv.Quote) form.
 func failKey(test string, oc outcome) string {
 	if oc.Class != clsFail {
+		if oc.Class == clsTimeout && oc.virtTimeout {
+			return keyVirtTimeout
+		}
 		return oc.Class
 	}
 	out := oc.Out.plain()
@@ -449,6 +489,7 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	wasmPath := fs.String("wasm", "", "the test binary (default: the header's copy)")
 	quiet := fs.Bool("q", false, "do not log every run")
 	merge := fs.Bool("merge", true, "when no single fault can go, try merging two same-kind timed faults (op faults never merge; a merge marks the plan derived)")
+	unrandomise := fs.Bool("unrandomise", true, "first reset each knob the plan pins (MANGOSIM_KNOBS) to its default, keeping the resets that keep the failure")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: "+shrinkExecUsage)
 		fs.PrintDefaults()
@@ -496,6 +537,12 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail("%v", err)
 	}
+	x.pinKnobs = true // every candidate runs under the plan's knob pins, not the recorded draw
+	// Un-randomise: the plan's pins become the shrink's knobs, and the plan
+	// loses its argument, so knobPlan writes the one each candidate runs
+	// with. A plan whose argument is not a pin list keeps it and runs as
+	// before, with a note saying so.
+	start, startKnobs := startKnobPins(start, *unrandomise, stderr)
 	if *outPath == "" {
 		*outPath = filepath.Join(filepath.Dir(trace), "shrunk.json")
 	}
@@ -504,7 +551,10 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	if *quiet {
 		log = nil
 	}
-	r0, oc0 := x.run(context.Background(), host.CrashPlan, start)
+	// The first run is the start candidate's own plan (knobPlan), not the
+	// header's recorded environment: shrink.Shrink's first call is that same
+	// candidate, so the key and every candidate run the same workload.
+	r0, oc0 := x.run(context.Background(), host.CrashPlan, knobPlan(shrink.Candidate{Plan: start, Knobs: startKnobs}))
 	if err := planUntakenErr(r0); err != nil {
 		return fail("%s: %v", trace, err) // the unedited plan (code step 9)
 	}
@@ -513,17 +563,19 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	// made: it is reused, so that run counts once against -budget.
 	first := true
 	// untaken maps a candidate plan (its Marshal) to its run's untaken
-	// disk-enospc events, so the written plan can drop the best one's.
+	// events (disk-enospc, net-halfopen, net-probe), so the written plan can drop
+	// the best one's.
 	untaken := map[string][]host.FaultEvent{}
 	tf := func(c shrink.Candidate) ([]string, string, error) {
+		p := knobPlan(c)
 		r, oc := r0, oc0
 		if !first {
-			r, oc = x.run(context.Background(), host.CrashPlan, c.Plan)
+			r, oc = x.run(context.Background(), host.CrashPlan, p)
 			if err := planUntakenErr(r); err != nil {
 				// A candidate can diverge (an earlier fault removed), so
 				// its event lands on an op that cannot take it: not an
 				// error. The run is kept; the event had no effect.
-				untaken[string(c.Plan.Marshal())] = r.PlanUntaken
+				untaken[string(p.Marshal())] = r.PlanUntaken
 				if log != nil {
 					fmt.Fprintf(log, "candidate: %v (run kept, the event untaken)\n", err)
 				}
@@ -536,12 +588,18 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		return []string{failKey(test, oc)}, id, nil
 	}
-	if oc0.Class != clsFail {
+	switch {
+	case oc0.Class == clsFail, oc0.Class == clsTimeout && oc0.virtTimeout:
+		// A failure, or a hang in virtual time: both key the same on every
+		// run, which Exact needs.
+	case oc0.Class == clsTimeout: // a wall timeout (a virtual one was accepted above)
+		return fail("%s: the run under its plan hit the wall timeout (%s); only a virtual-time hang is deterministic enough to shrink: raise MANGOSIM_TIMEOUT and run shrink again", trace, x.timeout.String())
+	default:
 		return fail("%s: the run under its plan is %s (%s), not a failure: nothing to shrink", trace, oc0.Class, oc0.Reason)
 	}
 	// Exact: a fail key is one failure, so the bare "fail" (no location)
 	// keeps no "fail (x_test.go:N)" run, which the final check would refuse.
-	res, err := shrink.Shrink(shrink.Candidate{Plan: start}, tf, shrink.Options{Class: key, Exact: true, Budget: *budget - 1, NoMerge: !*merge, Log: log})
+	res, err := shrink.Shrink(shrink.Candidate{Plan: start, Knobs: startKnobs}, tf, shrink.Options{Class: key, Exact: true, Budget: *budget - 1, NoMerge: !*merge, Log: log})
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -562,13 +620,66 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	sum := sha256.Sum256(r.Trace)
 	fmt.Fprintf(stdout, "mangosim shrink: %s: %d -> %d faults in %d runs, keeps %q (trace %s)%s\n", h.Target, res.Start, len(best.Faults), res.Runs+1, wantKey, hex.EncodeToString(sum[:])[:12], budgetNote(res))
+	if len(startKnobs) > 0 {
+		fmt.Fprintln(stdout, knobsLine(res))
+	}
 	// The replay line goes through mangosim exec, which picks the pasting
 	// shell's time zone database: it names the one the mount matched
 	// (replayZoneinfo).
 	// replayEnvPrefix: the header's knobs the plan file does not carry, which
 	// mangosim exec reads from the environment only (P5).
-	fmt.Fprintf(stdout, "mangosim shrink: replay: cd %s && MANGOSIM_PLAN=%s%s%s mangosim exec %s %s\n", shellQuote(x.dir), shellQuote(abs), replayEnvPrefix(h), replayZoneinfo(x.zoneinfo), shellQuote(h.Exec["wasm"]), shellJoin(planReplayArgs(h.Args)))
+	fmt.Fprintf(stdout, "mangosim shrink: replay: cd %s && MANGOSIM_PLAN=%s%s%s mangosim exec %s %s\n", shellQuote(x.dir), shellQuote(abs), replayEnvPrefix(h, back), replayZoneinfo(x.zoneinfo), shellQuote(h.Exec["wasm"]), shellJoin(planReplayArgs(h.Args)))
 	return 0
+}
+
+// startKnobPins is the plan shrink -exec starts from with its
+// MANGOSIM_KNOBS argument stripped into the knobs to un-randomise: start
+// itself and no knobs when unrandomise is false, the plan carries no
+// argument, or the argument is "off" (no pins); a value that is not a pin
+// list prints the note and runs as before.
+func startKnobPins(start *host.Plan, unrandomise bool, stderr io.Writer) (*host.Plan, []shrink.Knob) {
+	if !unrandomise {
+		return start, nil
+	}
+	v, ok := planKnobsArg(start)
+	if !ok {
+		return start, nil
+	}
+	ks, ok := parseKnobPins(v)
+	if !ok {
+		fmt.Fprintf(stderr, "mangosim shrink: note: the plan's %s=%s is not a pin list; its knobs are not reset\n", knobsEnv, v)
+		return start, nil
+	}
+	if len(ks) == 0 {
+		return start, nil
+	}
+	return stripKnobPlanArg(start), ks
+}
+
+// knobsLine is shrink -exec's line for the knobs the start plan pinned: the
+// ones the best candidate keeps ("kept a=1, b=2"), the ones it reset to their
+// default ("reset c, d"), and the ones whose reset judged nothing (Result
+// .Untried), each list "none" when empty.
+func knobsLine(res *shrink.Result) string {
+	var kept, reset []string
+	for _, k := range res.Best.Knobs {
+		if k.AtDefault() {
+			reset = append(reset, k.Flag)
+		} else {
+			kept = append(kept, k.Flag+"="+k.Value)
+		}
+	}
+	orNone := func(s []string) string {
+		if len(s) == 0 {
+			return "none"
+		}
+		return strings.Join(s, ", ")
+	}
+	line := fmt.Sprintf("mangosim shrink: knobs: kept %s; reset %s", orNone(kept), orNone(reset))
+	if len(res.Untried) > 0 {
+		line += "; untried " + strings.Join(res.Untried, ", ")
+	}
+	return line
 }
 
 // writeShrunkPlan writes res's best plan to outPath, with a note that names
@@ -577,16 +688,21 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 // parsed plan's (host.PlanNote; "" unless the plan shrunk was of an older
 // version than this host writes, since the shrinker keeps a plan's version).
 // untaken maps a candidate plan (its Marshal) to its run's untaken
-// disk-enospc events.
+// events (disk-enospc, net-halfopen, net-probe).
 func writeShrunkPlan(trace, outPath string, res *shrink.Result, untaken map[string][]host.FaultEvent) (best, back *host.Plan, note host.PlanNote, err error) {
-	best = res.Best.Plan.Clone()
+	bp := knobPlan(res.Best)
+	best = bp.Clone()
 	// An untaken event of the best candidate's run had no effect (the op
-	// ran as OK) and mangosim exec refuses a plan that holds one, so the
-	// written plan leaves it out.
-	nd := dropUntaken(best, untaken[string(res.Best.Plan.Marshal())])
+	// ran as OK, or the prober SYN never reached its listener) and mangosim
+	// exec refuses a plan that holds one, so the written plan leaves it out.
+	nd := dropUntaken(best, untaken[string(bp.Marshal())])
 	best.Note = fmt.Sprintf("shrunk from %s: %d of %d faults, %d runs", trace, len(best.Faults), res.Start, res.Runs)
 	if nd > 0 {
-		best.Note += fmt.Sprintf("; %d untaken disk-enospc events dropped", nd)
+		n := "events"
+		if nd == 1 {
+			n = "event"
+		}
+		best.Note += fmt.Sprintf("; %d untaken %s dropped", nd, n)
 	}
 	if len(res.Derived) > 0 {
 		best.Derived = true
@@ -603,20 +719,42 @@ func writeShrunkPlan(trace, outPath string, res *shrink.Result, untaken map[stri
 	return best, back, note, nil
 }
 
-// dropUntaken removes from p every disk-enospc event that ev (a run's
-// Result.PlanUntaken) names, matched as the arm keys a plan's op fault: by
-// kind and disk op. It returns how many it removed.
+// untakenOtherErr is planUntakenErr for an untaken event of a kind other
+// than disk-enospc: a net-halfopen on a segment its connection cannot take
+// (written before its SYN arrived, or a prober's), which a hand edit or an
+// op shift puts there; any other kind this build does not know gets the
+// kind-neutral text, so the refusal never names the wrong rule. A net-probe
+// there is a prober whose SYN never reached its listener (cancelled or closed
+// before delivery), so its accept op never ran.
+func untakenOtherErr(ev host.FaultEvent) error {
+	switch ev.Kind {
+	case host.FNetHalfOpen:
+		return fmt.Errorf("plan event %d (%s at segment op %d) cannot be taken by that op: the segment is not on an established guest connection (sent before its SYN arrived, or a prober's); re-record the plan", ev.ID, ev.Kind, ev.Op)
+	case host.FNetProbe:
+		return fmt.Errorf("plan event %d (%s at accept op %d) was not delivered to the listener (cancelled or closed before SYN arrived); re-record the plan", ev.ID, ev.Kind, ev.Op)
+	}
+	return fmt.Errorf("plan event %d (%s at op %d) cannot be taken by that op; re-record the plan", ev.ID, ev.Kind, ev.Op)
+}
+
+// dropUntaken removes from p every event that ev (a run's
+// Result.PlanUntaken: disk-enospc, net-halfopen or net-probe) names, matched
+// as the arm keys a plan's op fault: by kind and op (disk ops, segment ops
+// and accept ops are separate counts). It returns how many it removed.
 func dropUntaken(p *host.Plan, ev []host.FaultEvent) int {
 	if len(ev) == 0 {
 		return 0
 	}
-	gone := map[int]bool{}
+	type key struct {
+		kind string // the event's fault kind (host.F*); never empty in a plan
+		op   int    // the event's op number in its kind's count (disk op or segment op), >= 0
+	}
+	gone := map[key]bool{}
 	for _, e := range ev {
-		gone[e.Op] = true
+		gone[key{e.Kind, e.Op}] = true
 	}
 	keep := p.Faults[:0:0]
 	for _, f := range p.Faults {
-		if f.Kind != host.FDiskENOSPC || !gone[f.Op] {
+		if !gone[key{f.Kind, f.Op}] {
 			keep = append(keep, f)
 		}
 	}
@@ -628,7 +766,7 @@ func dropUntaken(p *host.Plan, ev []host.FaultEvent) int {
 // shrinkFinalErr is the final check of the written plan's run r, whose
 // fail key is got: "" when it reproduces want and mangosim exec would accept
 // the plan, else the reason the shrink fails (exit 1). It fails closed: no
-// result, another key, or an untaken disk-enospc event (planUntakenErr,
+// result, another key, or an untaken plan event (planUntakenErr,
 // which the replay line's mangosim exec would refuse) is a failure.
 func shrinkFinalErr(r *host.Result, got, want string) string {
 	if got != want || r == nil {

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -28,8 +29,10 @@ const (
 )
 
 var (
-	// envNameRE is a MANGOSIM_ name in a literal or a page; a match that ends
-	// in "_" is a bare prefix, the start of a name built at run time.
+	// envNameRE is a MANGOSIM_ name in a literal or a page. A match that ends
+	// in "_" is a bare prefix, the start of a name built at run time; so is a
+	// literal whose value ends in the word MANGOSIM or in a complete name and
+	// that a "+" follows (envEndsInName).
 	envNameRE = regexp.MustCompile(`MANGOSIM_[A-Z0-9_]*`)
 	// envRowNameRE is a well-formed envSettings name.
 	envRowNameRE = regexp.MustCompile(`^MANGOSIM_[A-Z0-9_]*[A-Z0-9]$`)
@@ -56,9 +59,12 @@ func testGo(rel string) bool { return strings.HasSuffix(rel, "_test.go") }
 // envLiterals scans the string literals of every .go file under root that
 // keep accepts (by slash path relative to root), skipping testdata and dot
 // directories, and returns each MANGOSIM_ name with the first file that holds
-// it, and each bare prefix as "file: literal". A bare prefix followed by "*"
-// is prose (MANGOSIM_*_OK), not a name. Comments are not read. A file the Go
-// scanner cannot read is an error, so the scan cannot pass by skipping it.
+// it, and each name built at run time as "file: literal". A name is built at
+// run time when a literal holds a bare prefix (a match ending in "_") that is
+// not followed by "*" (MANGOSIM_*_OK is prose), or when a "+" follows a
+// literal whose value ends in the word MANGOSIM or in a complete name
+// (envEndsInName). Comments are not read. A file the Go scanner cannot read
+// is an error, so the scan cannot pass by skipping it.
 func envLiterals(root string, keep func(rel string) bool) (names map[string]string, bare []string, err error) {
 	names = map[string]string{}
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -90,11 +96,19 @@ func envLiterals(root string, keep func(rel string) bool) (names map[string]stri
 				serr = fmt.Errorf("%s: %s", pos, msg)
 			}
 		}, 0)
+		var prevTok token.Token
+		var prevLit string
 		for {
 			_, tok, lit := s.Scan()
 			if tok == token.EOF {
 				break
 			}
+			if tok == token.ADD && prevTok == token.STRING {
+				if v, uerr := strconv.Unquote(prevLit); uerr == nil && envEndsInName(v) {
+					bare = append(bare, rel+": "+prevLit)
+				}
+			}
+			prevTok, prevLit = tok, lit
 			if tok != token.STRING {
 				continue
 			}
@@ -115,6 +129,22 @@ func envLiterals(root string, keep func(rel string) bool) (names map[string]stri
 		return serr
 	})
 	return names, bare, err
+}
+
+// envEndsInName reports whether v, the value of a string literal, ends in the
+// word MANGOSIM or in a complete MANGOSIM_ name, so that a "+" after the
+// literal builds a name at run time. A value that ends in a bare prefix is not
+// reported here: the prefix report already names it.
+func envEndsInName(v string) bool {
+	if strings.HasSuffix(v, "MANGOSIM") {
+		return true
+	}
+	ix := envNameRE.FindAllStringIndex(v, -1)
+	if len(ix) == 0 {
+		return false
+	}
+	last := ix[len(ix)-1]
+	return last[1] == len(v) && !strings.HasSuffix(v, "_")
 }
 
 // envVarProblems checks the table on its own (names well formed, unique and
@@ -231,41 +261,68 @@ func TestShippedEnvRows(t *testing.T) {
 // source trees.
 func TestEnvVarsFixtures(t *testing.T) {
 	a := []envSetting{{"MANGOSIM_A", envStable, "a"}}
+	// ab lists both names of the two-name literals below, so a row reports the
+	// run-time name and nothing else.
+	ab := []envSetting{{"MANGOSIM_A", envStable, "a"}, {"MANGOSIM_B", envStable, "b"}}
+	// concatMsg is the problem envVarProblems reports for a name built at run
+	// time; the concatenation rows below want the whole line.
+	const concatMsg = "a MANGOSIM_ name built at run time (write the whole name in one literal and add it to envSettings): "
 	rows := []struct {
 		name    string
 		files   map[string]string // slash path -> content
 		table   []envSetting
 		wantErr bool   // the scan itself must fail
 		want    string // a substring of the one problem; "" = none
+		exact   bool   // want is the whole problem list: exactly one entry equal to it
 	}{
-		{"clean", map[string]string{"a.go": `package p; var _ = getenv("MANGOSIM_A")`}, a, false, ""},
-		{"raw string", map[string]string{"a.go": "package p; var _ = `x MANGOSIM_A y`"}, a, false, ""},
-		{"crlf source", map[string]string{"a.go": "package p\r\nvar _ = \"MANGOSIM_A\"\r\n"}, a, false, ""},
-		{"overlay dir is read", map[string]string{"_overlay/a.go": `package p; var _ = "MANGOSIM_A="`}, a, false, ""},
-		{"unlisted setting", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "MANGOSIM_NEW"}`}, a, false, "MANGOSIM_NEW (a.go): not in envSettings"},
-		{"row no code names", map[string]string{"a.go": `package p`}, a, false, "MANGOSIM_A: in envSettings, but no non-test Go code"},
-		{"comment only", map[string]string{"a.go": "package p\n// MANGOSIM_A\n"}, a, false, "MANGOSIM_A: in envSettings, but no"},
-		{"test file only", map[string]string{"a_test.go": `package p; var _ = "MANGOSIM_A"`}, a, false, "MANGOSIM_A: in envSettings, but no"},
-		{"testdata only", map[string]string{"testdata/a.go": `package p; var _ = "MANGOSIM_A"`}, a, false, "MANGOSIM_A: in envSettings, but no"},
-		{"dot dir only", map[string]string{".x/a.go": `package p; var _ = "MANGOSIM_A"`}, a, false, "MANGOSIM_A: in envSettings, but no"},
-		{"not a .go file", map[string]string{"a.sh": `MANGOSIM_A=1`, "a.go.txt": `"MANGOSIM_A"`}, a, false, "MANGOSIM_A: in envSettings, but no"},
-		{"directory named x.go", map[string]string{"x.go/a.go": `package p; var _ = "MANGOSIM_A"`}, a, false, ""},
-		{"concatenation", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A" + "MANGOSIM_" + x`}, a, false, `built at run time (write the whole name in one literal and add it to envSettings): a.go: "MANGOSIM_"`},
-		{"concatenated suffix", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A" + "MANGOSIM_ENV_" + x`}, a, false, `a.go: "MANGOSIM_ENV_"`},
-		{"sprintf", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A" + f("MANGOSIM_%s")`}, a, false, `a.go: "MANGOSIM_%s"`},
-		{"prose pattern", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A, no MANGOSIM_*_OK excuses it"`}, a, false, ""},
-		{"lower case", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A" + "mangosim_b"`}, a, false, ""},
-		{"scan error", map[string]string{"a.go": "package p; var _ = \"MANGOSIM_A\n"}, a, true, ""},
-		{"unsorted", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A" + "MANGOSIM_B"`}, []envSetting{{"MANGOSIM_B", envStable, "b"}, {"MANGOSIM_A", envStable, "a"}}, false, "not sorted by name: MANGOSIM_A after MANGOSIM_B"},
-		{"twice", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{a[0], a[0]}, false, "MANGOSIM_A: listed twice"},
-		{"empty doc", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", envStable, " "}}, false, "MANGOSIM_A: doc must be one non-empty line"},
-		{"two-line doc", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", envStable, "a\nb"}}, false, "MANGOSIM_A: doc must be one non-empty line"},
-		{"empty tier", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", "", "a"}}, false, `MANGOSIM_A: tier "" is not`},
-		{"tier extension", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", "stable2", "a"}}, false, `tier "stable2" is not`},
-		{"name trailing space", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A ", envStable, "a"}}, false, `name "MANGOSIM_A " is not`},
-		{"name two words", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A MANGOSIM_B", envStable, "a"}}, false, `name "MANGOSIM_A MANGOSIM_B" is not`},
-		{"name bare prefix", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_", envStable, "a"}, a[0]}, false, `name "MANGOSIM_" is not`},
-		{"name with comment", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A # x", envStable, "a"}}, false, `name "MANGOSIM_A # x" is not`},
+		{"clean", map[string]string{"a.go": `package p; var _ = getenv("MANGOSIM_A")`}, a, false, "", false},
+		{"raw string", map[string]string{"a.go": "package p; var _ = `x MANGOSIM_A y`"}, a, false, "", false},
+		{"crlf source", map[string]string{"a.go": "package p\r\nvar _ = \"MANGOSIM_A\"\r\n"}, a, false, "", false},
+		{"overlay dir is read", map[string]string{"_overlay/a.go": `package p; var _ = "MANGOSIM_A="`}, a, false, "", false},
+		{"unlisted setting", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "MANGOSIM_NEW"}`}, a, false, "MANGOSIM_NEW (a.go): not in envSettings", false},
+		{"row no code names", map[string]string{"a.go": `package p`}, a, false, "MANGOSIM_A: in envSettings, but no non-test Go code", false},
+		{"comment only", map[string]string{"a.go": "package p\n// MANGOSIM_A\n"}, a, false, "MANGOSIM_A: in envSettings, but no", false},
+		{"test file only", map[string]string{"a_test.go": `package p; var _ = "MANGOSIM_A"`}, a, false, "MANGOSIM_A: in envSettings, but no", false},
+		{"testdata only", map[string]string{"testdata/a.go": `package p; var _ = "MANGOSIM_A"`}, a, false, "MANGOSIM_A: in envSettings, but no", false},
+		{"dot dir only", map[string]string{".x/a.go": `package p; var _ = "MANGOSIM_A"`}, a, false, "MANGOSIM_A: in envSettings, but no", false},
+		{"not a .go file", map[string]string{"a.sh": `MANGOSIM_A=1`, "a.go.txt": `"MANGOSIM_A"`}, a, false, "MANGOSIM_A: in envSettings, but no", false},
+		{"directory named x.go", map[string]string{"x.go/a.go": `package p; var _ = "MANGOSIM_A"`}, a, false, "", false},
+		{"concatenation", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "MANGOSIM_" + x}`}, a, false, `built at run time (write the whole name in one literal and add it to envSettings): a.go: "MANGOSIM_"`, false},
+		{"concatenated suffix", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "MANGOSIM_ENV_" + x}`}, a, false, `a.go: "MANGOSIM_ENV_"`, false},
+		{"sprintf", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", f("MANGOSIM_%s")}`}, a, false, `a.go: "MANGOSIM_%s"`, false},
+		{"prose pattern", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A, no MANGOSIM_*_OK excuses it"`}, a, false, "", false},
+		{"lower case", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "mangosim_b"}`}, a, false, "", false},
+		{"scan error", map[string]string{"a.go": "package p; var _ = \"MANGOSIM_A\n"}, a, true, "", false},
+		{"unsorted", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "MANGOSIM_B"}`}, []envSetting{{"MANGOSIM_B", envStable, "b"}, {"MANGOSIM_A", envStable, "a"}}, false, "not sorted by name: MANGOSIM_A after MANGOSIM_B", false},
+		{"twice", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{a[0], a[0]}, false, "MANGOSIM_A: listed twice", false},
+		{"empty doc", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", envStable, " "}}, false, "MANGOSIM_A: doc must be one non-empty line", false},
+		{"two-line doc", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", envStable, "a\nb"}}, false, "MANGOSIM_A: doc must be one non-empty line", false},
+		{"empty tier", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", "", "a"}}, false, `MANGOSIM_A: tier "" is not`, false},
+		{"tier extension", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", "stable2", "a"}}, false, `tier "stable2" is not`, false},
+		{"name trailing space", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A ", envStable, "a"}}, false, `name "MANGOSIM_A " is not`, false},
+		{"name two words", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A MANGOSIM_B", envStable, "a"}}, false, `name "MANGOSIM_A MANGOSIM_B" is not`, false},
+		{"name bare prefix", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_", envStable, "a"}, a[0]}, false, `name "MANGOSIM_" is not`, false},
+		{"name with comment", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A # x", envStable, "a"}}, false, `name "MANGOSIM_A # x" is not`, false},
+		// A "+" after a literal that ends in the word MANGOSIM or a complete
+		// name builds a name at run time; want is the whole problem line, and
+		// the scan must report exactly it.
+		{"word then plus", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "MANGOSIM" + "_B"}`}, a, false, concatMsg + `a.go: "MANGOSIM"`, true},
+		{"word at end then plus", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "use MANGOSIM" + "_B"}`}, a, false, concatMsg + `a.go: "use MANGOSIM"`, true},
+		{"raw word then plus", map[string]string{"a.go": "package p; var _ = []string{\"MANGOSIM_A\", `MANGOSIM` + \"_B\"}"}, a, false, concatMsg + "a.go: `MANGOSIM`", true},
+		{"name then plus", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A" + x`}, a, false, concatMsg + `a.go: "MANGOSIM_A"`, true},
+		{"name then plus no space", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"+x`}, a, false, concatMsg + `a.go: "MANGOSIM_A"`, true},
+		{"name then plus across lines", map[string]string{"a.go": "package p\nvar _ = \"MANGOSIM_A\" +\n\tx\n"}, a, false, concatMsg + `a.go: "MANGOSIM_A"`, true},
+		{"two names then plus", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A MANGOSIM_B" + x`}, ab, false, concatMsg + `a.go: "MANGOSIM_A MANGOSIM_B"`, true},
+		{"two names joined then plus", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A=MANGOSIM_B" + x`}, ab, false, concatMsg + `a.go: "MANGOSIM_A=MANGOSIM_B"`, true},
+		{"two names, last not at end", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A MANGOSIM_B=" + x`}, ab, false, "", false},
+		{"name then word then plus", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "MANGOSIM_B, see MANGOSIM" + x}`}, ab, false, concatMsg + `a.go: "MANGOSIM_B, see MANGOSIM"`, true},
+		{"name then equals", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A=" + v`}, a, false, "", false},
+		{"name then space", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A " + v`}, a, false, "", false},
+		{"name then comma", map[string]string{"a.go": `package p; var _ = f("MANGOSIM_A", x+y)`}, a, false, "", false},
+		{"plus before name", map[string]string{"a.go": `package p; var _ = x + "MANGOSIM_A"`}, a, false, "", false},
+		{"longer word", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "MANGOSIMX" + y}`}, a, false, "", false},
+		{"lower case word", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "mangosim" + y}`}, a, false, "", false},
+		{"bare prefix then plus", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "MANGOSIM_" + y}`}, a, false, concatMsg + `a.go: "MANGOSIM_"`, true},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -293,6 +350,12 @@ func TestEnvVarsFixtures(t *testing.T) {
 			if r.want == "" {
 				if len(probs) != 0 {
 					t.Fatalf("want no problem, got %q", probs)
+				}
+				return
+			}
+			if r.exact {
+				if len(probs) != 1 || probs[0] != r.want {
+					t.Fatalf("want exactly one problem %q, got %q", r.want, probs)
 				}
 				return
 			}

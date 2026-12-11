@@ -38,6 +38,10 @@ func x7Pkg(m *compat.Module) string {
 		return m.Path + "/z"
 	case "github.com/prometheus/prometheus":
 		return m.Path + "/tsdb/fileutil"
+	case "github.com/prometheus/client_golang":
+		// The reach fix F entry patches the prometheus package, whose
+		// process_collector.go the overlay's file completes.
+		return m.Path + "/prometheus"
 	}
 	return m.Path
 }
@@ -205,8 +209,8 @@ func TestX7EntriesBuild(t *testing.T) {
 			}
 		})
 	}
-	if n != 32 {
-		t.Errorf("only %d X7 entries; want 32: sockaddr 2, logrus 5, goleveldb 4, speakeasy 2, go-kit/log 1, etcd fileutil 1, etcd transport 3, go-systemd journal 1, ristretto 1, bbolt 3, pebble 4, procfs 1, prometheus 1, pb 1, mmap-go 1, moby/sys/user 1", n)
+	if n != 42 {
+		t.Errorf("only %d X7 entries; want 42: sockaddr 2, logrus 5, goleveldb 4, speakeasy 2, go-kit/log 1, etcd fileutil 1, etcd transport 3, go-systemd journal 1, ristretto 1, bbolt 3, pebble 4, procfs 1, prometheus 1, pb 1, mmap-go 1, moby/sys/user 2, azblob 4, mlock 1, xdg 1, client_golang 1, gosigar 1, theine-go 1", n)
 	}
 }
 
@@ -305,6 +309,11 @@ func TestExplain(t *testing.T) {
 	p.Skipped = append(p.Skipped, compat.Skipped{Path: "example.com/main", Supported: "v1.0.0", Main: true})
 	if s := p.Explain("example.com/main/pkg"); !strings.Contains(s, "module being built") || strings.Contains(s, "this build uses") {
 		t.Errorf("main module: %q", s)
+	}
+	// the module under test whose entry's structural check refused the tree
+	p.Skipped[len(p.Skipped)-1].Note = "v1.0.0: pin a.go sha256 mismatch (have x, want y)"
+	if s, want := p.Explain("example.com/main/pkg"), "compat: example.com/main is the module being built; its overlay entries (v1.0.0) did not match: v1.0.0: pin a.go sha256 mismatch (have x, want y)"; s != want {
+		t.Errorf("main module, refused: %q, want %q", s, want)
 	}
 	if s := p.Explain("example.com/other"); s != "" {
 		t.Errorf("unknown package: %q", s)

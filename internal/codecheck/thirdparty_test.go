@@ -45,8 +45,10 @@ var tpSPDX = map[string]bool{
 // line here.
 var tpDirSPDX = map[string]string{
 	"apache-2.0":         "Apache-2.0",
+	"azblob":             "MIT",
 	"bbolt":              "MIT",
 	"bolt":               "MIT",
+	"client-golang":      "Apache-2.0",
 	"coreos-pkg":         "Apache-2.0",
 	"etcd-client-pkg":    "Apache-2.0",
 	"etcd-v3.3.27":       "Apache-2.0",
@@ -57,6 +59,7 @@ var tpDirSPDX = map[string]string{
 	"go-systemd":         "Apache-2.0",
 	"goleveldb":          "BSD-2-Clause",
 	"logrus":             "MIT",
+	"mlock":              "MPL-2.0",
 	"mmap-go":            "BSD-3-Clause",
 	"pb":                 "MIT",
 	"pebble":             "BSD-3-Clause",
@@ -64,6 +67,7 @@ var tpDirSPDX = map[string]string{
 	"prometheus":         "Apache-2.0",
 	"ristretto":          "Apache-2.0",
 	"speakeasy":          "MIT",
+	"xdg":                "MIT",
 	"x-sys":              "BSD-3-Clause",
 }
 

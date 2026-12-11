@@ -1,0 +1,403 @@
+# gen=1 seed=1 ops=200 maxvalue=512 sync=false
+1 push 297
+2 pop
+3 push 189
+4 push 326
+5 push 486
+6 pop
+7 push 125
+8 pop
+9 push 383
+10 push 99
+11 pop
+12 push 494
+13 push 257
+14 pop
+15 push 449
+16 push 285
+17 push 149
+18 push 170
+19 push 477
+20 pop
+21 pop
+22 push 313
+23 push 239
+24 push 243
+25 push 413
+26 push 245
+27 push 281
+28 push 472
+29 pop
+30 pop
+31 push 40
+32 pop
+33 pop
+34 push 193
+35 pop
+36 push 307
+37 pop
+38 push 158
+39 push 419
+40 push 278
+41 push 371
+42 push 124
+43 push 369
+44 push 66
+45 pop
+46 pop
+47 pop
+48 push 59
+49 push 124
+50 push 346
+51 push 61
+52 push 51
+53 push 391
+54 push 178
+55 pop
+56 push 301
+57 pop
+58 pop
+59 push 63
+60 push 476
+61 pop
+62 push 223
+63 push 479
+64 pop
+65 push 253
+66 push 84
+67 push 301
+68 push 213
+69 push 442
+70 pop
+71 push 252
+72 push 116
+73 push 393
+74 push 330
+75 pop
+76 push 354
+77 pop
+78 pop
+79 pop
+80 push 344
+81 pop
+82 push 35
+83 push 359
+84 pop
+85 push 190
+86 push 484
+87 push 132
+88 push 61
+89 push 412
+90 pop
+91 push 278
+92 push 290
+93 push 92
+94 pop
+95 pop
+96 push 203
+97 pop
+98 push 215
+99 push 133
+100 push 214
+101 pop
+102 push 384
+103 push 204
+104 push 425
+105 push 103
+106 push 488
+107 push 372
+108 push 287
+109 pop
+110 push 339
+111 push 397
+112 push 209
+113 pop
+114 pop
+115 push 291
+116 pop
+117 push 419
+118 pop
+119 pop
+120 push 403
+121 push 209
+122 pop
+123 push 170
+124 push 345
+125 pop
+126 push 198
+127 push 310
+128 push 100
+129 push 206
+130 pop
+131 pop
+132 pop
+133 pop
+134 push 486
+135 push 333
+136 push 495
+137 pop
+138 push 335
+139 push 69
+140 push 488
+141 push 497
+142 push 411
+143 push 365
+144 push 156
+145 pop
+146 push 68
+147 pop
+148 pop
+149 push 244
+150 push 267
+151 push 59
+152 push 244
+153 pop
+154 push 427
+155 push 434
+156 push 313
+157 pop
+158 push 482
+159 push 88
+160 pop
+161 push 434
+162 pop
+163 pop
+164 push 450
+165 push 466
+166 push 317
+167 push 328
+168 push 204
+169 pop
+170 push 298
+171 push 130
+172 pop
+173 push 168
+174 push 338
+175 pop
+176 push 281
+177 pop
+178 push 320
+179 push 320
+180 push 143
+181 push 37
+182 pop
+183 push 338
+184 push 149
+185 pop
+186 push 289
+187 push 483
+188 pop
+189 push 396
+190 pop
+191 push 187
+192 pop
+193 pop
+194 push 158
+195 push 466
+196 pop
+197 pop
+198 push 116
+199 pop
+200 pop
+# gen=1 seed=1 ops=200 maxvalue=512 sync=true
+1 push 297
+2 pop
+3 push 189
+4 push 326
+5 push 486
+6 sync
+7 push 125
+8 sync
+9 push 383
+10 push 99
+11 sync
+12 push 494
+13 push 257
+14 pop
+15 push 449
+16 push 285
+17 push 149
+18 push 170
+19 push 477
+20 pop
+21 pop
+22 push 313
+23 push 239
+24 pop
+25 push 328
+26 pop
+27 push 245
+28 push 281
+29 push 472
+30 sync
+31 pop
+32 push 40
+33 sync
+34 sync
+35 push 193
+36 pop
+37 pop
+38 push 502
+39 push 158
+40 push 419
+41 push 278
+42 push 371
+43 push 124
+44 push 369
+45 push 66
+46 pop
+47 pop
+48 sync
+49 push 59
+50 push 124
+51 push 346
+52 push 61
+53 push 51
+54 push 391
+55 push 178
+56 pop
+57 push 301
+58 pop
+59 pop
+60 pop
+61 push 133
+62 sync
+63 pop
+64 push 223
+65 push 479
+66 sync
+67 push 253
+68 push 84
+69 push 301
+70 push 213
+71 push 442
+72 pop
+73 push 252
+74 push 116
+75 push 393
+76 push 330
+77 pop
+78 push 354
+79 pop
+80 sync
+81 sync
+82 push 344
+83 sync
+84 push 35
+85 push 359
+86 pop
+87 push 190
+88 push 484
+89 push 132
+90 push 61
+91 push 412
+92 pop
+93 push 278
+94 push 290
+95 push 92
+96 sync
+97 pop
+98 push 203
+99 pop
+100 push 215
+101 push 133
+102 push 214
+103 pop
+104 pop
+105 pop
+106 push 204
+107 push 425
+108 push 103
+109 push 488
+110 pop
+111 pop
+112 push 287
+113 pop
+114 pop
+115 pop
+116 push 397
+117 push 209
+118 pop
+119 pop
+120 push 291
+121 sync
+122 push 419
+123 pop
+124 pop
+125 push 403
+126 push 209
+127 pop
+128 push 170
+129 push 345
+130 pop
+131 push 198
+132 push 310
+133 push 100
+134 push 206
+135 sync
+136 sync
+137 pop
+138 sync
+139 push 486
+140 push 333
+141 push 495
+142 pop
+143 push 335
+144 push 69
+145 push 488
+146 push 497
+147 push 411
+148 push 365
+149 pop
+150 push 481
+151 push 68
+152 sync
+153 sync
+154 push 244
+155 push 267
+156 push 59
+157 push 244
+158 pop
+159 pop
+160 pop
+161 pop
+162 pop
+163 push 313
+164 pop
+165 push 482
+166 push 88
+167 pop
+168 push 434
+169 sync
+170 pop
+171 push 450
+172 push 466
+173 pop
+174 push 132
+175 pop
+176 push 204
+177 pop
+178 pop
+179 push 322
+180 push 460
+181 push 168
+182 push 338
+183 pop
+184 push 281
+185 pop
+186 push 320
+187 pop
+188 push 129
+189 push 53
+190 push 444
+191 push 338
+192 push 149
+193 pop
+194 push 289
+195 push 483
+196 pop
+197 push 396
+198 pop
+199 push 187
+200 sync
+201 sync

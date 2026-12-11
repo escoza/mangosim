@@ -103,7 +103,7 @@ func TestSweepFindsBug(t *testing.T) {
 	var bad []uint64
 	const N = 30
 	for s := uint64(1); s <= N; s++ {
-		if run(t, cfg(s, false, false)).Diverged {
+		if _, div := finalsFor(t, run(t, cfg(s, false, false)), 3); div {
 			bad = append(bad, s)
 		}
 	}
@@ -115,10 +115,11 @@ func TestSweepFindsBug(t *testing.T) {
 		t.Fatal("bug fires on every seed; it should depend on interleaving")
 	}
 	r := run(t, cfg(bad[0], false, false))
-	if !r.Diverged {
+	f, div := finalsFor(t, r, 3)
+	if !div {
 		t.Fatalf("seed %d did not replay the divergence", bad[0])
 	}
-	t.Logf("replay seed %d: n0=%q n2=%q n1=%q", bad[0], r.Final[0], r.Final[2], r.Final[1])
+	t.Logf("replay seed %d: n0=%q n2=%q n1=%q", bad[0], f[0], f[2], f[1])
 }
 
 // Control: with the version check the same sweep (plus partitions and a
@@ -126,8 +127,8 @@ func TestSweepFindsBug(t *testing.T) {
 func TestFixedNeverDiverges(t *testing.T) {
 	for s := uint64(1); s <= 30; s++ {
 		r := run(t, cfg(s, true, true))
-		if r.Diverged {
-			t.Fatalf("fixed build diverged on seed %d: %v", s, r.Final)
+		if f, div := finalsFor(t, r, 3); div {
+			t.Fatalf("fixed build diverged on seed %d: %v", s, f)
 		}
 	}
 }
@@ -157,10 +158,11 @@ func TestKillRestart(t *testing.T) {
 			t.Fatalf("trace missing %q", want)
 		}
 	}
-	if a.Diverged {
-		t.Fatalf("cluster did not converge after restart: %v", a.Final)
+	f, div := finalsFor(t, a, 3)
+	if div {
+		t.Fatalf("cluster did not converge after restart: %v", f)
 	}
-	t.Logf("kill/restart ok, sha256=%s final=%q", a.TraceHash, a.Final[0])
+	t.Logf("kill/restart ok, sha256=%s final=%q", a.TraceHash, f[0])
 }
 
 // Partition: n1 is cut off 300ms..1300ms; traffic is held then delivered,
@@ -172,8 +174,8 @@ func TestPartitionHeals(t *testing.T) {
 	if !strings.Contains(string(r.Trace), "by partition until 1.3s") {
 		t.Fatal("no traffic was held by the partition")
 	}
-	if r.Diverged {
-		t.Fatalf("did not converge after heal: %v", r.Final)
+	if f, div := finalsFor(t, r, 3); div {
+		t.Fatalf("did not converge after heal: %v", f)
 	}
 }
 

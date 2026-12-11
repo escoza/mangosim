@@ -124,9 +124,9 @@ func envCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mangosim env: -compat %q: want all or none\n", *compatMode)
 		return 2
 	}
-	e, err := computeEnv(sets, *dir, *compatMode == "all", *modfile)
-	if e.note != "" {
-		fmt.Fprintln(stderr, "# mangosim env:", e.note)
+	e, err := computeEnv(sets, *dir, *compatMode == "all", *modfile, compat.Settings{})
+	for _, n := range e.notes {
+		fmt.Fprintln(stderr, "# mangosim env:", n)
 	}
 	for _, l := range e.lines() { // after an error, the comments only
 		fmt.Fprintln(stdout, l)
@@ -160,7 +160,7 @@ type guestEnv struct {
 	goflags  string   // the GOFLAGS of the guest build (envGoflags)
 	kvs      []string // KEY=VALUE pairs of the export lines, in order (envPairs, then the MANGOSIM_ENV_* variables); nil after an error
 	comments []string // shell comments for stdout, without the "# mangosim env: " prefix
-	note     string   // for stderr: why no compat overlay, or a caveat; "" = none
+	notes    []string // for stderr, one "# mangosim env: " line each: why no compat overlay, a caveat, or what was (not) done to the module under test; nil = none
 	goCmd    string   // the go tool of the guest build: "go", or the shadow GOROOT's
 }
 
@@ -187,7 +187,7 @@ func (e guestEnv) lines() []string {
 // go.mod), and the environment that uses both. It reads GOFLAGS only through
 // userGoflags, so an evaluated shell gives what a bare one does. After an
 // error the result holds what was known before it (the note, the comments).
-func computeEnv(sets []stdoverlay.Set, dir string, withCompat bool, modfile string) (guestEnv, error) {
+func computeEnv(sets []stdoverlay.Set, dir string, withCompat bool, modfile string, settings compat.Settings) (guestEnv, error) {
 	// Every go command mangosim env runs (go env, the compat overlay's go list)
 	// runs with the caller's own toolchain and GOFLAGS, not those that an
 	// earlier eval in this shell exported (shadowUndo, userGoflags).
@@ -217,13 +217,13 @@ func computeEnv(sets []stdoverlay.Set, dir string, withCompat bool, modfile stri
 	if withCompat {
 		cwd, err := os.Getwd()
 		if err == nil {
-			ce, err = compatEnv("go", cwd, modfile, e.user, b)
+			ce, err = compatEnv("go", cwd, modfile, e.user, b, settings)
 		}
 		if err != nil {
 			return e, err
 		}
 	}
-	e.note, e.comments = ce.note, ce.comments
+	e.notes, e.comments = ce.notes, ce.comments
 	if ce.prep.Build.Overlay == "" && b.Overlay != "" {
 		// No compat overlay to merge them into: the go command reads only
 		// the last -overlay, so the caller's would be ignored for std's.
@@ -235,7 +235,7 @@ func computeEnv(sets []stdoverlay.Set, dir string, withCompat bool, modfile stri
 			return e, fmt.Errorf("GOFLAGS -overlay: %w", err)
 		}
 	}
-	e.goflags = envGoflags(e.user, b, ce.prep, ce.merged)
+	e.goflags = envGoflags(e.user, b, ce.prep, ce.merged, modfile)
 	if err := goflagsPathError(e.goflags, b.Overlay, ce.prep.Build.Overlay, ce.prep.Build.Modfile, ce.merged); err != nil {
 		return e, err
 	}
@@ -562,7 +562,7 @@ func stdEnvPairs(sets []stdoverlay.Set, dir, goflags, path string) ([]string, er
 	if err != nil {
 		return nil, err
 	}
-	return envPairs(b, envGoflags(goflags, b, compat.Prep{}, ""), path), nil
+	return envPairs(b, envGoflags(goflags, b, compat.Prep{}, "", ""), path), nil
 }
 
 // stdEnvBuild writes the overlay of sets (into dir, or the cache dir when dir
@@ -690,17 +690,31 @@ func envPairs(b stdoverlay.Build, goflags, path string) []string {
 // (mangosim env made them the merge input and the base modfile), and -mod=mod
 // is added unless the caller gave a -mod (an explicit -mod=readonly or
 // -mod=vendor is the caller's choice, which compat.Prepare has seen).
-func envGoflags(user string, std stdoverlay.Build, prep compat.Prep, merged string) string {
+//
+// modfile is the -modfile mangosim env was given ("" for none). Without a
+// compat modfile, an overlay was made for that file (the base modfile) or for
+// the go.mod beside it, never for another: the flag stays in GOFLAGS, in
+// place of the caller's own -modfile, which it superseded there, so that the
+// build reads the modfile the overlay was made for (an overlay of the module
+// under test alone applies to the module of -modfile, and without the flag go
+// test would build go.mod's module under another module's overlay).
+func envGoflags(user string, std stdoverlay.Build, prep compat.Prep, merged, modfile string) string {
+	// mangosim env's -modfile is the base modfile of the overlay: without a
+	// compat modfile it stays in GOFLAGS, in place of the caller's own
+	g := user
+	if modfile != "" && prep.Build.Modfile == "" {
+		g = strings.TrimSpace(dropFlag(g, "modfile") + " -modfile=" + modfile)
+	}
 	if prep.Build.Overlay == "" {
 		if std.Overlay == "" {
-			return withTrimpath(user)
+			return withTrimpath(g)
 		}
 		if merged != "" {
-			return withTrimpath(dropFlag(user, "overlay") + " -overlay=" + merged)
+			return withTrimpath(dropFlag(g, "overlay") + " -overlay=" + merged)
 		}
-		return withTrimpath(user + " " + strings.Join(std.Flags(), " "))
+		return withTrimpath(g + " " + strings.Join(std.Flags(), " "))
 	}
-	g := dropFlag(user, "overlay")
+	g = dropFlag(g, "overlay")
 	if prep.Build.Modfile != "" {
 		g = dropFlag(g, "modfile")
 	}

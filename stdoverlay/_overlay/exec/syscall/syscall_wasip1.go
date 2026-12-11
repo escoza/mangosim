@@ -339,7 +339,14 @@ type ProcAttr struct {
 	Sys   *SysProcAttr
 }
 
+// mangosim: Setsid, Setpgid and Pgid are Linux's fields, declared so that
+// code which sets them builds; StartProcess refuses a spawn that sets any of
+// them (mangosim.sysprocattr), because a child guest has no session or
+// process group to put it in.
 type SysProcAttr struct {
+	Setsid  bool
+	Setpgid bool
+	Pgid    int
 }
 
 func Syscall(trap, a1, a2, a3 uintptr) (r1, r2 uintptr, err Errno) {
@@ -430,10 +437,19 @@ func Sendfile(outfd int, infd int, offset *int64, count int) (written int, err e
 // own module when it is the marker /mangosim/self.wasm (os.Args[0] under mangosim
 // exec), else a wasm file on the simulated disk; a file that is not wasm is
 // ENOEXEC. attr.Files[0..2] are the child's stdio (a missing or nil entry is
-// the null device); further files are ENOTSUP.
+// the null device); further files are ENOTSUP. An attr.Sys that sets
+// Setsid, Setpgid or Pgid is refused before anything is spawned: the host's
+// mangosim.sysprocattr traces it and returns ENOSYS, or ends the guest
+// under strict unsupported mode.
 func StartProcess(argv0 string, argv []string, attr *ProcAttr) (pid int, handle uintptr, err error) {
 	if attr == nil {
 		attr = &ProcAttr{}
+	}
+	if sys := attr.Sys; sys != nil && (sys.Setsid || sys.Setpgid || sys.Pgid != 0) {
+		if errno := mangosim_sysprocattr(); errno != 0 {
+			return 0, 0, errno
+		}
+		return 0, 0, ENOSYS
 	}
 	for i := 3; i < len(attr.Files); i++ {
 		if attr.Files[i] != ^uintptr(0) {
@@ -509,6 +525,9 @@ func mangosim_proc_wait(pid, options int32, status unsafe.Pointer) Errno
 
 //go:wasmimport mangosim proc_kill
 func mangosim_proc_kill(pid, sig int32) Errno
+
+//go:wasmimport mangosim sysprocattr
+func mangosim_sysprocattr() Errno
 
 // mangosim: itoa replaces go1.27's internal/strconv.Itoa (go1.24's
 // internal/itoa.Itoa), so that one copy of this file builds on both.

@@ -38,7 +38,7 @@ const (
 	CatEvNet               // event queue: segment / SYN / FIN / RST delivery
 	CatEvFault             // event queue: kills, restarts, pauses, clock steps, crashes
 	CatTeardown            // module close after exit or kill
-	CatEnd                 // end of run: terminating nodes, trace sha256, finals
+	CatEnd                 // end of run: terminating nodes, trace sha256
 	CatRestore             // snapshot restore (fork mode)
 	nCat
 )

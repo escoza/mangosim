@@ -26,6 +26,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,13 +35,19 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go.escoza.com/mangosim/checker"
+	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/trace"
 )
 
 // legExitRE is exitRE as the old Check read it: a whole-trace multiline match.
 var legExitRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.(\d+)\s+exit (\d+)$`)
+
+// legLineRE is lineRE as the old restartBacking read it: any trace line with
+// a time, a node and an incarnation, and the text.
+var legLineRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.(\d+)\s+(.*)$`)
 
 // legCheck is Check as it was before the port, with the old exitRE reader.
 // Kept only for the differential tests below.
@@ -70,14 +78,34 @@ func legCheck(tr []byte, kit *checker.KitReport, cfg Config) *Report {
 		}
 	}
 
+	rfAcked, rfFinal := checker.RestartFailedIncarnations(tr)
+	backed := map[string]backing{}
+	startupEIO := false
+	for _, w := range slices.Sorted(maps.Keys(rfAcked)) {
+		var n, inc int
+		if _, err := fmt.Sscanf(w, "n%d.%d", &n, &inc); err != nil {
+			bad("restart failure: restart-failed ack of %q is not a node.incarnation", w)
+			continue
+		}
+		b := legRestartBacking(tr, strconv.Itoa(n), strconv.Itoa(inc))
+		if n >= cfg.Servers {
+			b.why = "not a server node"
+		}
+		if b.why != "" {
+			bad("restart failure: %s acked restart-failed-open, but the trace does not back it: %s", w, b.why)
+			continue
+		}
+		backed[w] = b
+		startupEIO = startupEIO || (rfFinal[w] && !r.Stats.Dumped)
+	}
 	switch {
 	case !r.Stats.Done && !r.Stats.DumpFailed:
 		bad("vacuous run: the client never printed CLIENT DONE (workload did not run to its end)")
-	case r.Stats.Acked == 0 && r.Stats.AckedSeen == 0:
+	case r.Stats.Acked == 0 && r.Stats.AckedSeen == 0 && !startupEIO:
 		bad("vacuous run: no put was acknowledged")
 	}
 	acked := max(r.Stats.Acked, r.Stats.AckedSeen)
-	if !r.Stats.Dumped && (r.Stats.Done || r.Stats.DumpFailed || r.Stats.AckedSeen > 0) {
+	if !r.Stats.Dumped && (r.Stats.Done || r.Stats.DumpFailed || r.Stats.AckedSeen > 0) && !startupEIO {
 		bad("harness-incomplete: the dump never ran (dump failed=%v), so durability of the %d acked puts was not observed; look for the server's FATAL/exit lines or a -stop before the dump",
 			r.Stats.DumpFailed, acked)
 	}
@@ -89,17 +117,130 @@ func legCheck(tr []byte, kit *checker.KitReport, cfg Config) *Report {
 	}
 	for _, m := range legExitRE.FindAllSubmatch(tr, -1) {
 		node, _ := strconv.Atoi(string(m[2]))
-		code := string(m[4])
+		at, code := string(m[1]), string(m[4])
 		if code == "0" || code == "137" {
 			continue
 		}
-		if node < cfg.Servers {
-			bad("restart failure: n%s.%s exited with status %s at %ss", m[2], m[3], code, m[1])
+		if b, ok := backed[fmt.Sprintf("n%s.%s", m[2], m[3])]; ok && node < cfg.Servers && code == "1" && at == b.exitAt {
+			when := "at the same instant"
+			if b.eioAt != at {
+				when = fmt.Sprintf("at %ss", b.eioAt)
+			}
+			r.Warnings = append(r.Warnings, fmt.Sprintf("inconclusive: restart failed under injected EIO: n%s.%s exited with status 1 at %ss after %q and host %q %s; that incarnation never served", m[2], m[3], at, b.fatal, b.eio, when))
+		} else if node < cfg.Servers {
+			bad("restart failure: n%s.%s exited with status %s at %ss", m[2], m[3], code, at)
 		} else {
-			bad("client crash: n%s.%s exited with status %s at %ss (harness)", m[2], m[3], code, m[1])
+			bad("client crash: n%s.%s exited with status %s at %ss (harness)", m[2], m[3], code, at)
 		}
 	}
 	return r
+}
+
+// legRestartBacking is restartBacking with the old legLineRE reader, kept only
+// for the step-10 differential tests below.
+func legRestartBacking(tr []byte, node, inc string) backing {
+	parseTime := func(s string) (time.Duration, bool) {
+		sec, ns, found := strings.Cut(s, ".")
+		if !found || len(ns) != 9 {
+			return 0, false
+		}
+		n, e1 := strconv.ParseInt(sec, 10, 64)
+		f, e2 := strconv.ParseInt(ns, 10, 64)
+		if e1 != nil || e2 != nil || n < 0 || f < 0 || n > (math.MaxInt64-f)/int64(time.Second) {
+			return 0, false
+		}
+		return time.Duration(n)*time.Second + time.Duration(f), true
+	}
+	type timed struct {
+		at, text string        // trace timestamp text and payload text
+		t        time.Duration // parsed virtual time of at; 0 when !ok
+		ok       bool          // true when at parsed cleanly into t
+	}
+	var hasSpawn, served bool
+	var spawnT time.Duration
+	var exit1s []string
+	var badExit string
+	var retries []time.Duration
+	var fatal, eios []timed
+	for _, m := range legLineRE.FindAllSubmatch(tr, -1) {
+		if string(m[2]) != node || string(m[3]) != inc {
+			continue
+		}
+		at, text := string(m[1]), string(m[4])
+		t, ok := parseTime(at)
+		switch {
+		case text == "spawn":
+			if !hasSpawn && ok {
+				hasSpawn, spawnT = true, t
+			}
+		case strings.HasPrefix(text, "| SERVER up "):
+			served = true
+		case strings.HasPrefix(text, "| RETRY "):
+			if ok {
+				retries = append(retries, t)
+			}
+		case strings.HasPrefix(text, "exit "):
+			switch code := strings.TrimPrefix(text, "exit "); code {
+			case "0", "137":
+			case "1":
+				exit1s = append(exit1s, at)
+			default:
+				if badExit == "" {
+					badExit = fmt.Sprintf("incarnation exited with status %s at %ss", code, at)
+				}
+			}
+		case disk.IsErrorTrace(text):
+			f := strings.Fields(text)
+			if f[1] == "EIO" || (f[1] == "fsync" && f[3] == "EIO") {
+				eios = append(eios, timed{at: at, text: text, t: t, ok: ok})
+			}
+		case strings.HasPrefix(text, "| FATAL "):
+			fatal = append(fatal, timed{at: at, text: text, t: t, ok: ok})
+		}
+	}
+	switch {
+	case served:
+		return backing{why: "incarnation already served (`| SERVER up `)"}
+	case badExit != "":
+		return backing{why: badExit}
+	case len(exit1s) == 0:
+		return backing{why: "no `exit 1` line for that incarnation"}
+	case len(exit1s) > 1:
+		return backing{why: fmt.Sprintf("multiple `exit 1` lines (%d) for that incarnation", len(exit1s))}
+	}
+	exitAt := exit1s[0]
+	b := backing{exitAt: exitAt}
+	for _, l := range fatal {
+		if l.at == exitAt && (strings.Contains(l.text, "I/O error") || strings.Contains(l.text, "input/output error")) {
+			b.fatal = l.text
+		}
+	}
+	exitT, exitOK := parseTime(exitAt)
+	hasRetry := false
+	var lastRetryT time.Duration
+	for _, rt := range retries {
+		if exitOK && rt <= exitT && (!hasRetry || rt > lastRetryT) {
+			hasRetry, lastRetryT = true, rt
+		}
+	}
+	for _, l := range eios {
+		if !exitOK {
+			if l.at == exitAt {
+				b.eioAt, b.eio = l.at, l.text
+			}
+			continue
+		}
+		if !l.ok || l.t > exitT || exitT-l.t > restartDiskWindow || (hasSpawn && l.t < spawnT) || (hasRetry && l.t <= lastRetryT) {
+			continue
+		}
+		b.eioAt, b.eio = l.at, l.text
+	}
+	if b.fatal == "" {
+		b.why = fmt.Sprintf("no `| FATAL ... I/O error` line at the exit's instant %ss", exitAt)
+	} else if b.eio == "" {
+		b.why = fmt.Sprintf("no `disk: EIO` line backing the exit at %ss", exitAt)
+	}
+	return b
 }
 
 // exitTuple is one exit line the reader took, with the words as printed.
@@ -305,5 +446,136 @@ func TestRefusedExitLineWarns(t *testing.T) {
 	}
 	if !two.OK() || !slices.Equal(two.Warnings, want) {
 		t.Errorf("two refused lines: warnings %q, want %q", two.Warnings, want)
+	}
+}
+
+type lineTuple struct {
+	at, who, text string // trace timestamp, n<node>.<inc>, and payload text
+}
+
+func legLineTuples(tr []byte) []lineTuple {
+	var out []lineTuple
+	for _, m := range legLineRE.FindAllSubmatch(tr, -1) {
+		text := string(m[4])
+		switch {
+		case text == "exit 1", strings.HasPrefix(text, "disk: "), strings.HasPrefix(text, "| FATAL "):
+			out = append(out, lineTuple{string(m[1]), "n" + string(m[2]) + "." + string(m[3]), text})
+		}
+	}
+	return out
+}
+
+func parseLineTuples(tr []byte) []lineTuple {
+	var out []lineTuple
+	for _, w := range trace.WhoLines(tr) {
+		switch {
+		case w.Text == "exit 1", strings.HasPrefix(w.Text, "disk: "), strings.HasPrefix(w.Text, "| FATAL "):
+			out = append(out, lineTuple{w.At, w.Who, w.Text})
+		}
+	}
+	return out
+}
+
+func TestWhoLinesMatchesLineREOnTestdata(t *testing.T) {
+	files := traceFiles(t)
+	tuples := 0
+	for _, p := range files {
+		tr := readTraceFile(t, p)
+		if !parsesAnyLine(tr) {
+			t.Errorf("%s: no Guest or Host line in %d bytes of trace; the file did not decode", p, len(tr))
+			return
+		}
+		o, n := legLineTuples(tr), parseLineTuples(tr)
+		tuples += len(o)
+		if !slices.Equal(o, n) {
+			t.Errorf("%s: lineRE %v, trace.Parse %v", p, o, n)
+			return
+		}
+	}
+	if floor := treeFloor(t, 100, 60); tuples < floor {
+		t.Fatalf("the two readers together classified only %d lines over %d traces, want >= %d; the corpus walk or the readers are broken", tuples, len(files), floor)
+	}
+	t.Logf("%d trace files, all equal; %d exit/disk/FATAL lines classified", len(files), tuples)
+}
+
+func backedTrace(at string, fatal, disk bool) string {
+	var b strings.Builder
+	f := func(l string) { b.WriteString(l + "\n") }
+	if disk {
+		f(at + " n0.0  disk: EIO read ino=4 off=0 len=4096")
+	}
+	if fatal {
+		f(at + " n0.0  | FATAL open /data: db.buildIndexes error: read /data/0.dat: I/O error")
+	}
+	f(at + " n0.0  exit 1")
+	f("1.000000000 n0.0  | EV ack scope=harness id=restart-failed-open")
+	return b.String()
+}
+
+const wantFatal = "| FATAL open /data: db.buildIndexes error: read /data/0.dat: I/O error"
+
+func TestBackingLineShapes(t *testing.T) {
+	for _, c := range []struct {
+		name    string   // test case name
+		tr      string   // trace text
+		want    []string // expected violation substrings
+		warning []string // expected exact warnings
+		notWant []string // forbidden violation substrings
+		diff    string   // empty when legCheck matches Check; non-empty explains difference
+	}{
+		{"backed EIO exit is inconclusive", backedTrace("01.000000000", true, true), nil,
+			[]string{"inconclusive: restart failed under injected EIO: n0.0 exited with status 1 at 01.000000000s after " +
+				strconv.Quote(wantFatal) + " and host \"disk: EIO read ino=4 off=0 len=4096\" at the same instant; that incarnation never served"},
+			[]string{"restart failure: n0.0 exited with status 1", "does not back it"}, ""},
+		{"no disk line stays a restart failure", backedTrace("01.000000000", true, false),
+			[]string{"restart failure: n0.0 acked restart-failed-open, but the trace does not back it: no `disk: EIO` line backing the exit at 01.000000000s",
+				"restart failure: n0.0 exited with status 1 at 01.000000000s"}, nil, nil, ""},
+		{"no FATAL line stays a restart failure", backedTrace("01.000000000", false, true),
+			[]string{"restart failure: n0.0 acked restart-failed-open, but the trace does not back it: no `| FATAL ... I/O error` line at the exit's instant 01.000000000s",
+				"restart failure: n0.0 exited with status 1 at 01.000000000s"}, nil, nil, ""},
+		{"host FATAL word is no leg", backedTrace("01.000000000", false, true) +
+			"01.000000000 n0.0  FATAL open /data: db.buildIndexes error: read /data/0.dat: I/O error\n",
+			[]string{"restart failure: n0.0 acked restart-failed-open, but the trace does not back it: no `| FATAL ... I/O error` line at the exit's instant 01.000000000s"}, nil, nil, ""},
+		{"FATAL of another instant does not back", backedTrace("01.000000000", false, true) +
+			"02.000000000 n0.0  | FATAL open /data: db.buildIndexes error: read /data/0.dat: I/O error\n",
+			[]string{"restart failure: n0.0 acked restart-failed-open, but the trace does not back it: no `| FATAL ... I/O error` line at the exit's instant 01.000000000s"}, nil, nil, ""},
+		{"exit 1 of another incarnation does not back", backedTrace("01.000000000", true, true) +
+			"01.000000000 n0.1  exit 1\n",
+			[]string{"restart failure: n0.1 exited with status 1 at 01.000000000s"}, nil,
+			[]string{"restart failure: n0.0 exited with status 1"}, ""},
+		{"missing pad on the FATAL line refused", backedTrace("01.000000000", false, true) +
+			"01.000000000 n0.0 | FATAL open /data: db.buildIndexes error: read /data/0.dat: I/O error\n",
+			[]string{"does not back it"}, nil, nil,
+			"the old lineRE accepts the missing pad: the ack is backed (a warning, no restart failure)"},
+		{"extra pad on the FATAL line refused", backedTrace("01.000000000", false, true) +
+			"01.000000000 n0.0   | FATAL open /data: db.buildIndexes error: read /data/0.dat: I/O error\n",
+			[]string{"does not back it"}, nil, nil,
+			"the old lineRE accepts the extra pad: the ack is backed (a warning, no restart failure)"},
+	} {
+		r := Check([]byte(c.tr), Config{})
+		got := strings.Join(checker.Texts(r.Violations), "\n")
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: want %q in the violations, got %q", c.name, w, got)
+			}
+		}
+		for _, w := range c.notWant {
+			if strings.Contains(got, w) {
+				t.Errorf("%s: want no %q in the violations, got %q", c.name, w, got)
+			}
+		}
+		for _, w := range c.warning {
+			if !slices.Contains(r.Warnings, w) {
+				t.Errorf("%s: want %q among the warnings, got %q", c.name, w, r.Warnings)
+			}
+		}
+		old := legCheck([]byte(c.tr), r.Kit, Config{})
+		if (c.diff == "") != (reportText(old) == reportText(r)) {
+			if c.diff == "" {
+				t.Errorf("%s: legCheck disagrees (%q) where the two agree by design", c.name, reportText(old))
+			} else {
+				t.Errorf("%s: legCheck agrees (%q) where the row says the readers differ: %s", c.name, reportText(old), c.diff)
+			}
+		}
 	}
 }

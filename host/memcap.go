@@ -19,17 +19,44 @@ import (
 // returns nil, which wazero turns into the same failed memory.grow (-1)
 // its own Max check gives, so no guest-visible value changes. wazero's Max
 // (65536 pages for a Go module, which declares none) still refuses a grow
-// past 4 GiB before the allocator sees it, so at the default cap a hit is
-// recorded by the watched runtime.growMemory instead (memgrow.go).
+// past 4 GiB before the allocator sees it; the watched runtime.growMemory
+// records that one too (memgrow.go).
 
 // maxPages is wazero's default and largest memory limit (4 GiB): the cap
 // when Config.MemPages is 0.
 const maxPages = 65536
 
+// engineMaxPages is the largest memory the compiler engine runs, one wasm
+// page under wazero's limit. wazevo loads a local memory's length as 32
+// bits (wazero v1.12.0, internal/engine/wazevo/frontend/lower.go,
+// getMemoryLenValue), so a memory of exactly 2^32 bytes reads as empty and
+// every access traps "out of bounds memory access". A Go guest that runs
+// out of memory grows its last pages one at a time (runtime.sbrk) and so
+// reaches 65536 pages exactly: the store of growMemory's result traps
+// before the runtime can report its own out of memory, and the run reads as
+// a crash. Refused one page early, memory.grow returns -1 there as well,
+// with the runtime's report. The interpreter reads the length in 64 bits
+// and keeps the whole limit.
+const engineMaxPages = maxPages - 1
+
+// memCapBytes is the cap in bytes of one guest instance under cfg:
+// Config.MemPages pages, or wazero's limit when 0, and never a memory the
+// engine cannot run (engineMaxPages).
+func memCapBytes(cfg Config) uint64 {
+	cap := uint64(maxPages) << 16
+	if cfg.MemPages > 0 {
+		cap = uint64(cfg.MemPages) << 16
+	}
+	if !cfg.Interpreter {
+		cap = min(cap, uint64(engineMaxPages)<<16)
+	}
+	return cap
+}
+
 // capAlloc is the experimental.MemoryAllocator of one guest instance.
 type capAlloc struct {
 	n   *node  // the incarnation (or child process) the instance belongs to; never nil
-	cap uint64 // bytes the memory may grow to: Config.MemPages pages, or maxPages when 0
+	cap uint64 // bytes the memory may grow to: memCapBytes of the run's Config
 }
 
 // Allocate implements experimental.MemoryAllocator. wazero calls it once
@@ -91,10 +118,7 @@ func (m *capMem) Free() {}
 // grow, so Result.MemCapHit names an incarnation the cap ended before it
 // ran.
 func (s *Sim) instantiate(n *node, cm wazero.CompiledModule, mc wazero.ModuleConfig) (api.Module, error) {
-	a := &capAlloc{n: n, cap: uint64(maxPages) << 16}
-	if s.cfg.MemPages > 0 {
-		a.cap = uint64(s.cfg.MemPages) << 16
-	}
+	a := &capAlloc{n: n, cap: memCapBytes(s.cfg)}
 	for name, d := range cm.ExportedMemories() {
 		if uint64(d.Min())<<16 > a.cap {
 			n.memCapHit = true

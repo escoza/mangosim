@@ -303,6 +303,11 @@ func tkFamilies() []tkFamily {
 				return probeCfg(1, 300*time.Millisecond, &Arm{On: "READY", Off: "DONE", Net: probeNet(ClosePosixSim), ProbeProb: 1}, "-writes", "2", "-off", "100")
 			}, nil},
 		}},
+		{"halfopen", []tkRun{
+			{"halfopen cut and writes", halfopensrvWasm, func(*testing.T) Config {
+				return halfCfg(1, 300*time.Millisecond, halfPlan(halfCut()), []string{"-echo"}, "-w2", "50")
+			}, nil},
+		}},
 	}
 }
 

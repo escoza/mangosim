@@ -2,7 +2,6 @@ package host
 
 import (
 	"bytes"
-	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -33,30 +32,7 @@ var (
 func execWasm(t *testing.T) []byte {
 	t.Helper()
 	execOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "mangosim-exectest")
-		if err != nil {
-			execErr = err
-			return
-		}
-		defer os.RemoveAll(dir)
-		gocmd, err := goenv.Tool()
-		if err != nil {
-			execErr = err
-			return
-		}
-		b, err := stdoverlay.Write(stdoverlay.Options{Go: gocmd}, filepath.Join(dir, "ov"), stdoverlay.Exec)
-		if err != nil {
-			execErr = err
-			return
-		}
-		out := filepath.Join(dir, "exectest.wasm")
-		cmd := exec.Command(b.Go, append(append([]string{"build", "-trimpath", "-buildvcs=false", "-o", out}, b.Flags()...), "./testdata/exectest")...)
-		cmd.Env = append(append(os.Environ(), b.Env...), "GOOS=wasip1", "GOARCH=wasm")
-		if o, err := cmd.CombinedOutput(); err != nil {
-			execErr = fmt.Errorf("build exectest: %v\n%s", err, o)
-			return
-		}
-		execW, execErr = os.ReadFile(out)
+		execW, execErr = buildSets("./testdata/exectest", stdoverlay.Exec)
 	})
 	if execErr != nil {
 		t.Fatal(execErr)
@@ -115,11 +91,23 @@ func wantResultsOf(t *testing.T, r *Result, who string, want ...string) {
 	}
 }
 
-// both runs c in plain and Fast mode; the traces must be equal.
+// both runs c in plain and Fast mode; the traces must be equal. Each run
+// gets a wall deadline of its own: withWallLimit's ctx serves the first, and
+// the second gets a fresh one of the same length, since under load it would
+// otherwise get what the first left of a shared one.
 func both(t *testing.T, c Config) *Result {
 	t.Helper()
+	d := time.Duration(0)
+	if c.Ctx != nil {
+		if dl, ok := c.Ctx.Deadline(); ok {
+			d = time.Until(dl)
+		}
+	}
 	a := procRun(t, c)
 	c.Fast = true
+	if d > 0 {
+		c.Ctx = wallCtx(t, d)
+	}
 	b := procRun(t, c)
 	if !bytes.Equal(a.Trace, b.Trace) {
 		t.Fatalf("Fast changed the trace (%s vs %s)", a.TraceHash, b.TraceHash)
@@ -204,6 +192,117 @@ func TestProcMissing(t *testing.T) {
 	if r.Unsupported != nil {
 		t.Fatalf("Unsupported %+v", r.Unsupported)
 	}
+}
+
+// sysProcAttrCells is every subset of {Setsid, Setpgid, Pgid != 0}, the
+// three terms of StartProcess's refusal check: a reading of the terms that
+// takes one for all of them, or leaves a pair out, refuses the wrong cells
+// here. The name is the exectest "sysprocattr" mode's: "+" joins the fields
+// the cell sets.
+var sysProcAttrCells = []struct {
+	name   string // the exectest "sysprocattr" mode's name for the cell
+	refuse bool   // StartProcess refuses the spawn: ENOSYS, and no child
+}{
+	{"zero", false},
+	{"setsid", true},
+	{"setpgid", true},
+	{"setsid+setpgid", true},
+	{"pgid", true},
+	{"setsid+pgid", true},
+	{"setpgid+pgid", true},
+	{"setsid+setpgid+pgid", true},
+}
+
+// sysProcAttrResult is the exectest "sysprocattr" mode's RESULT line for
+// name: the child's echo when it spawned, or the ENOSYS of a spawn
+// StartProcess refused (no output).
+func sysProcAttrResult(name string, refuse bool) string {
+	if refuse {
+		return fmt.Sprintf("sysprocattr %s out=\"\" err=fork/exec %s: Not implemented on wasip1 enosys=true", name, SelfExe)
+	}
+	return fmt.Sprintf("sysprocattr %s out=%q err=<nil> enosys=false", name, name)
+}
+
+// sysProcAttrStrict runs the exectest "sysprocattr" mode with name, then
+// "zero", under StrictUnsupported (plain and Fast). A refused cell ends the
+// guest at its spawn, so the zero spawn behind it never runs; a cell that
+// may spawn runs, and so does the zero spawn.
+func sysProcAttrStrict(t *testing.T, name string, refuse bool) {
+	t.Helper()
+	c := procCfg(12, "sysprocattr")
+	c.StrictUnsupported = true
+	c.Args = func(int) []string { return []string{"sysprocattr", name, "zero"} }
+	r := both(t, c)
+	if !refuse {
+		wantResults(t, r, sysProcAttrResult(name, false), sysProcAttrResult("zero", false))
+		if r.Unsupported != nil || bytes.Contains(r.Trace, []byte("sysprocattr is not implemented")) {
+			t.Fatalf("%s SysProcAttr under StrictUnsupported: Unsupported %+v\n%s", name, r.Unsupported, tail(r.Trace, 10))
+		}
+		return
+	}
+	const strict = "unsupported exec: sysprocattr is not implemented: the host ends the guest"
+	if r.Unsupported == nil || *r.Unsupported != (Unsupported{Node: "n0.0", Call: "exec: sysprocattr"}) {
+		t.Fatalf("%s: Unsupported %+v\n%s", name, r.Unsupported, tail(r.Trace, 10))
+	}
+	if got := results(r, "n0.0"); len(got) != 0 {
+		t.Errorf("%s: results %q after the guest ended", name, got)
+	}
+	if !bytes.Contains(r.Trace, []byte("n0.0  "+strict)) || bytes.Contains(r.Trace, []byte(" spawn by ")) {
+		t.Errorf("%s: want %q and no spawn:\n%s", name, strict, tail(r.Trace, 10))
+	}
+	if !bytes.Contains(r.Trace, []byte(fmt.Sprintf("n0.0  exit %d", UnsupportedExit))) {
+		t.Errorf("%s: the guest did not exit %d:\n%s", name, UnsupportedExit, tail(r.Trace, 10))
+	}
+}
+
+// TestProcSysProcAttr: a spawn whose SysProcAttr sets any of Setsid,
+// Setpgid or Pgid is refused before anything is spawned, for every cell of
+// sysProcAttrCells: ENOSYS and one "unsupported exec: sysprocattr returns
+// ENOSYS" trace line each, or under StrictUnsupported the end of the guest
+// with Result.Unsupported "exec: sysprocattr". Only the empty SysProcAttr
+// spawns, as a nil one does, in both modes. The lenient half is its own
+// "lenient" subtest, so every strict cell reports by name even when the
+// lenient half fails. exectest builds without the exec set too (its
+// sysProcAttr), so the plain build runs first: a run of this test alone
+// fails the same way guestsAB's tests do if a fixture change breaks it.
+func TestProcSysProcAttr(t *testing.T) {
+	guestWasmFor(t, "./testdata/exectest")
+	const lenient = "unsupported exec: sysprocattr returns ENOSYS"
+	c := procCfg(12, "sysprocattr")
+
+	t.Run("lenient", func(t *testing.T) {
+		// Lenient mode: every cell, then a nil SysProcAttr, in one guest.
+		var names, want []string
+		refused, spawns := 0, 1 // the nil SysProcAttr spawns once
+		for _, cell := range sysProcAttrCells {
+			names = append(names, cell.name)
+			want = append(want, sysProcAttrResult(cell.name, cell.refuse))
+			if cell.refuse {
+				refused++
+			} else {
+				spawns++
+			}
+		}
+		names = append(names, "nil")
+		c.Args = func(int) []string { return append([]string{"sysprocattr"}, names...) }
+		r := both(t, c)
+		wantResults(t, r, append(want, sysProcAttrResult("nil", false))...)
+		if r.Unsupported != nil {
+			t.Fatalf("Unsupported %+v without StrictUnsupported", r.Unsupported)
+		}
+		if n := bytes.Count(r.Trace, []byte("n0.0  "+lenient)); n != refused {
+			t.Errorf("%d trace lines %q, want %d\n%s", n, lenient, refused, tail(r.Trace, 30))
+		}
+		if n := bytes.Count(r.Trace, []byte(" spawn by n0.0: ")); n != spawns {
+			t.Errorf("%d spawns, want %d\n%s", n, spawns, tail(r.Trace, 30))
+		}
+	})
+
+	// Strict mode: every cell again, then nil.
+	for _, cell := range sysProcAttrCells {
+		t.Run(cell.name, func(t *testing.T) { sysProcAttrStrict(t, cell.name, cell.refuse) })
+	}
+	t.Run("nil", func(t *testing.T) { sysProcAttrStrict(t, "nil", false) })
 }
 
 // TestProcDiskWasm: a wasm file on the simulated disk, found through $PATH,
@@ -325,9 +424,7 @@ func exitAt(r *Result, who string) string {
 // never spent on that build (the same rule as warmSpin).
 func withWallLimit(t *testing.T, c Config, d time.Duration) Config {
 	execWasm(t)
-	ctx, cancel := context.WithTimeout(context.Background(), d)
-	t.Cleanup(cancel)
-	c.Ctx = ctx
+	c.Ctx = wallCtx(t, d)
 	return c
 }
 

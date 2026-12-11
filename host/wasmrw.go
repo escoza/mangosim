@@ -57,6 +57,28 @@ func readULEB(b []byte, p *int) (uint64, error) {
 	}
 }
 
+// readULEB32 reads an unsigned LEB128 that must fit a wasm u32: at most 5
+// bytes, with the 5th in 0x0f. It keeps readULEB's eof message so callers
+// that switch on strict see one error vocabulary.
+func readULEB32(b []byte, p *int) (uint64, error) {
+	var v uint32
+	for i := 0; i < 5; i++ {
+		if *p >= len(b) {
+			return 0, errors.New("leb128: eof")
+		}
+		c := b[*p]
+		*p++
+		if i == 4 && c > 0x0f {
+			return 0, errors.New("leb128: u32 carries bits past 32")
+		}
+		v |= uint32(c&0x7f) << (7 * i)
+		if c < 0x80 {
+			return uint64(v), nil
+		}
+	}
+	return 0, errors.New("leb128: longer than 5 bytes")
+}
+
 func readSLEB(b []byte, p *int) (int64, error) {
 	var v int64
 	var s uint
@@ -253,7 +275,7 @@ func scanSections(wasm []byte, info *wasmInfo) (*wasmScan, error) {
 			err = scanCustomSection(payload, info.funcIdx)
 		case 2: // import
 			var fns uint32
-			fns, _, err = scanImportSection(payload)
+			fns, _, _, err = scanImportSection(payload, false)
 			info.numImportFns += fns
 		case 5: // memory
 			info.minPages, err = scanMemorySection(payload)
@@ -320,55 +342,125 @@ func scanCustomSection(payload []byte, funcIdx map[string]uint32) error {
 	return nil
 }
 
-// scanImportSection checks every import of an import section and returns how
-// many of them are functions and how many globals.
-func scanImportSection(payload []byte) (fns, globals uint32, err error) {
+// scanImportSection parses one import section body and returns how many of
+// its imports are functions and how many globals, plus the "module.name" of
+// every function import. It is the one import-section reader: the host's
+// rewrite and cmd/mangosim's fastImportNames both call it.
+//
+// strict adds the checks cmd/mangosim needs and the host's frozen pre-split
+// identity test forbids changing: every u32 LEB is at most 5 bytes with its
+// 5th byte in 0x0f, the count is bounded by the bytes left, and no byte may
+// follow the last import. The host passes false, which reproduces the
+// rewriter's permissive walk byte for byte (unbounded LEB, trailing bytes
+// allowed) and allocates no name map.
+func scanImportSection(payload []byte, strict bool) (fns, globals uint32, funcs map[string]bool, err error) {
 	q := 0
-	cnt, err := readULEB(payload, &q)
+	readN := func() (uint64, error) {
+		if strict {
+			return readULEB32(payload, &q)
+		}
+		return readULEB(payload, &q)
+	}
+	readStr := func() (string, error) {
+		n, err := readN()
+		if err != nil {
+			return "", err
+		}
+		if n > uint64(len(payload)-q) {
+			return "", fmt.Errorf("name: length %d runs past end (%d bytes left)", n, len(payload)-q)
+		}
+		s := string(payload[q : q+int(n)])
+		q += int(n)
+		return s, nil
+	}
+	skipLim := func() error {
+		if q >= len(payload) {
+			return errors.New("limits: eof")
+		}
+		flags := payload[q]
+		q++
+		if _, err := readN(); err != nil {
+			return err
+		}
+		if flags&1 != 0 {
+			if _, err := readN(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	cnt, err := readN()
 	if err != nil {
-		return 0, 0, fmt.Errorf("import section: count: %w", err)
+		return 0, 0, nil, fmt.Errorf("import section: count: %w", err)
+	}
+	if strict && cnt > uint64(len(payload)-q) {
+		return 0, 0, nil, fmt.Errorf("import section: count %d past the end (%d bytes left)", cnt, len(payload)-q)
+	}
+	if strict {
+		funcs = map[string]bool{}
 	}
 	for i := uint64(0); i < cnt; i++ {
-		if _, err := readName(payload, &q); err != nil {
-			return 0, 0, fmt.Errorf("import %d: module name: %w", i, err)
+		mod, err := readStr()
+		if err != nil {
+			return 0, 0, nil, fmt.Errorf("import %d: module name: %w", i, err)
 		}
-		if _, err := readName(payload, &q); err != nil {
-			return 0, 0, fmt.Errorf("import %d: field name: %w", i, err)
+		field, err := readStr()
+		if err != nil {
+			return 0, 0, nil, fmt.Errorf("import %d: field name: %w", i, err)
 		}
 		if q >= len(payload) {
-			return 0, 0, fmt.Errorf("import %d: eof before import kind", i)
+			return 0, 0, nil, fmt.Errorf("import %d: eof before import kind", i)
 		}
 		kind := payload[q]
 		q++
 		switch kind {
 		case 0:
-			if _, err := readULEB(payload, &q); err != nil {
-				return 0, 0, fmt.Errorf("import %d: type index: %w", i, err)
+			if _, err := readN(); err != nil {
+				return 0, 0, nil, fmt.Errorf("import %d: type index: %w", i, err)
 			}
 			fns++
+			if strict {
+				funcs[mod+"."+field] = true
+			}
 		case 1:
 			if q >= len(payload) {
-				return 0, 0, fmt.Errorf("import %d: eof before table elemtype", i)
+				return 0, 0, nil, fmt.Errorf("import %d: eof before table elemtype", i)
 			}
 			q++
-			if _, err := skipLimits(payload, &q); err != nil {
-				return 0, 0, fmt.Errorf("import %d: table limits: %w", i, err)
+			if err := skipLim(); err != nil {
+				return 0, 0, nil, fmt.Errorf("import %d: table limits: %w", i, err)
 			}
 		case 2:
-			if _, err := skipLimits(payload, &q); err != nil {
-				return 0, 0, fmt.Errorf("import %d: memory limits: %w", i, err)
+			if err := skipLim(); err != nil {
+				return 0, 0, nil, fmt.Errorf("import %d: memory limits: %w", i, err)
 			}
 		case 3:
 			if q+2 > len(payload) {
-				return 0, 0, fmt.Errorf("import %d: eof before global flags and type", i)
+				return 0, 0, nil, fmt.Errorf("import %d: eof before global flags and type", i)
 			}
 			q += 2
 			globals++
 		default:
-			return 0, 0, fmt.Errorf("import %d: unknown import kind %d", i, kind)
+			return 0, 0, nil, fmt.Errorf("import %d: unknown import kind %d", i, kind)
 		}
 	}
-	return fns, globals, nil
+	if strict && q != len(payload) {
+		return 0, 0, nil, fmt.Errorf("import section: %d trailing bytes", len(payload)-q)
+	}
+	return fns, globals, funcs, nil
+}
+
+// ImportFuncNames returns the "module.name" of every function import in one
+// import section body, refusing input that does not parse as a wasm u32
+// section: a LEB over 5 bytes, a count past the bytes left, or trailing
+// bytes. It is the strict reader cmd/mangosim's fastImportNames uses; the
+// host's rewrite calls scanImportSection with strict=false.
+func ImportFuncNames(payload []byte) (map[string]bool, error) {
+	_, _, funcs, err := scanImportSection(payload, true)
+	if err != nil {
+		return nil, err
+	}
+	return funcs, nil
 }
 
 // scanMemorySection returns the minimum size in pages of the module's one

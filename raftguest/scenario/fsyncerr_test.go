@@ -1,46 +1,43 @@
 package scenario
 
 import (
-	"flag"
-	"slices"
 	"strings"
 	"testing"
 
 	"go.escoza.com/mangosim/disk"
+	"go.escoza.com/mangosim/host"
 	"go.escoza.com/mangosim/sim"
 )
 
-// -fsyncerr (D6): the canonical args and the replay line always name it
-// (WP4 PR3), posix included, so a strict line is complete on its own; linux
-// round-trips through the flags from a strict base and reaches the disk mode.
-func TestFsyncErrFlag(t *testing.T) {
-	d := sim.Defaults()
-	d.FsyncErr = disk.FsyncErrPosix
-	if !slices.Contains(sim.Args(d), "-fsyncerr") || !strings.Contains(ReplayCommand(1, d, GuestWithSched(false)), " -fsyncerr posix") {
-		t.Fatalf("posix did not write -fsyncerr: %v", sim.Args(d))
-	}
-	if Config(1, d).Disk.FsyncErr != disk.FsyncErrPosix {
-		t.Fatal("-fsyncerr posix did not reach the disk mode")
-	}
-	d.FsyncErr = disk.FsyncErrLinux
-	args := sim.Args(d)
-	if !strings.Contains(strings.Join(args, " "), "-fsyncerr linux") || !strings.Contains(ReplayCommand(1, d, GuestWithSched(false)), " -fsyncerr linux") {
-		t.Fatalf("args %v replay %q", args, ReplayCommand(1, d, GuestWithSched(false)))
-	}
-	o := sim.Defaults()
-	ApplyModel(&o, disk.Strict) // the args, not the default, must set linux
-	fs := flag.NewFlagSet("x", flag.ContinueOnError)
-	resolve := sim.Register(fs, &o)
-	if err := fs.Parse(args); err != nil {
-		t.Fatal(err)
-	}
-	if err := resolve(); err != nil {
-		t.Fatal(err)
-	}
-	if o.FsyncErr != disk.FsyncErrLinux || Config(1, o).Disk.FsyncErr != disk.FsyncErrLinux {
-		t.Fatalf("parsed %v", o.FsyncErr)
-	}
-	if err := fs.Parse([]string{"-fsyncerr", "ext4"}); err == nil {
-		t.Fatal("-fsyncerr ext4 accepted")
+// TestCheckPassesFsyncErr: check hands the run's -fsyncerr to the kit, so a
+// linux run's ack-without-effect carries the fsync EIO clause (checker
+// SPEC.md invariant 26) and the same trace under posix does not.
+func TestCheckPassesFsyncErr(t *testing.T) {
+	tr := []byte("0.000000000 n0.0  spawn\n" +
+		"0.000000000 n1.0  spawn\n" +
+		"1.000000000 n0.0  disk: EIO fsync ino=9 path=data/00001.mem\n" +
+		"1.900000000 n1.0  | EV kv.inv id=c0-1 op=put key=k0 val=c0-1\n" +
+		"2.000000000 n1.0  | EV kv.ok id=c0-1\n" +
+		"5.000000000 n1.0  | EV ack scope=badger id=c0-1\n")
+	for _, c := range []struct {
+		mode disk.FsyncErrMode
+		want bool
+	}{{disk.FsyncErrLinux, true}, {disk.FsyncErrPosix, false}} {
+		var cfg host.Config
+		cfg.Servers = 1
+		out := check(cfg, 1, &host.Result{Trace: tr}, sim.RaftOptions{FsyncErr: c.mode})
+		if out.Report.Kit == nil {
+			t.Fatalf("%v: no kit report", c.mode)
+		}
+		found, marked := false, false
+		for _, v := range out.Report.Kit.Violations {
+			if v.Class() == "ack-without-effect" {
+				found = true
+				marked = marked || strings.HasSuffix(v.Text(), ", after an fsync EIO on n0.0 at 1.000000000s path=data/00001.mem")
+			}
+		}
+		if !found || marked != c.want {
+			t.Errorf("%v: ack-without-effect found=%v marked=%v, want marked=%v: %v", c.mode, found, marked, c.want, out.Report.Kit.Violations)
+		}
 	}
 }

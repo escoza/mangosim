@@ -116,8 +116,10 @@ func TestDiskTraceFormats(t *testing.T) {
 		}
 		line := v
 		switch {
+		case strings.Contains(v, "%d") && strings.Contains(v, "%s"):
+			line = fmt.Sprintf(v, 5, "data/MANIFEST")
 		case strings.Contains(v, "%s"):
-			line = fmt.Sprintf(v, "write ino=5 off=0 len=8 landed=0")
+			line = fmt.Sprintf(v, "write ino=5 off=0 len=8 landed=0 path=data/MANIFEST")
 		case strings.Contains(v, "%d"):
 			line = fmt.Sprintf(v, 5)
 		}

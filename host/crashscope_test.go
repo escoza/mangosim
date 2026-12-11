@@ -244,7 +244,8 @@ func TestCrashCandidateOps(t *testing.T) {
 // crash-point op and nowhere else, and the run records exactly that
 // crash-point; with no crash-point for a scope that had candidates,
 // crash_end returns 0 (noCrashPlan) so the helper stays silent; a scope
-// with no candidates returns -1 under both CrashSeeded and CrashPlan.
+// with no candidates answers noCrashEmpty under CrashSeeded and -1 under
+// CrashPlan (TestCrashScopeEmptySeeded).
 func TestCrashScopePlan(t *testing.T) {
 	plan := &Arm{On: "never-printed", OpsVersion: maxPlanVersion, Ops: []FaultEvent{{Kind: FCrashPoint, Nodes: []int{0}, Op: 7}}}
 	for seed := uint64(1); seed <= 5; seed++ {
@@ -272,13 +273,49 @@ func TestCrashScopePlan(t *testing.T) {
 	if k1, k2 := csInt(t, m2, "k1"), csInt(t, m2, "k2"); k1 != noCrashPlan || k2 != 8 {
 		t.Errorf("twouni under CrashPlan (op 8): k1=%d k2=%d, want %d and 8", k1, k2, noCrashPlan)
 	}
-	// A scope with zero candidates returns -1 under both CrashSeeded and
-	// CrashPlan (the seeded no-crash case keeps its message, and plan mode
-	// agrees when write made no disk-modifying call).
-	for _, mode := range []CrashMode{CrashSeeded, CrashPlan} {
-		m := csResult(t, csRun(t, "armdir", 1, mode, nil))
-		if m["arm"] != "0" || m["k"] != "-1" {
-			t.Errorf("zero-candidate scope under %v: arm=%s k=%s, want 0 and -1", mode, m["arm"], m["k"])
+	// A scope with zero candidates: TestCrashScopeEmptySeeded.
+}
+
+// TestCrashScopeEmptySeeded: crash_end's no-crash answers are apart. A scope
+// that counted no candidate answers -2 (noCrashEmpty) under CrashSeeded,
+// where a crash was wanted and the guest's write gave it nothing to follow,
+// and -1 under CrashOff and under CrashPlan (an empty plan is the baseline
+// a shrink re-runs): the guest can fail a store that wrote nothing without
+// failing the baseline. A CrashPlan scope with candidates and no
+// crash-point in the plan answers 0 (TestCrashScopePlan). A failed graft
+// answers below -2 (TestCrashScopeGraftFailed), so no errno of the disk
+// model (a uint16) encodes to -1 or -2.
+func TestCrashScopeEmptySeeded(t *testing.T) {
+	const noCrashLn = "crash scope: no crash (0 disk ops in scope)"
+	for _, tc := range []struct {
+		mode CrashMode
+		want int64 // crash_end's answer
+		line bool  // the trace holds noCrashLn; CrashOff traces no crash scope line
+	}{
+		{CrashSeeded, -2, true},
+		{CrashPlan, -1, true},
+		{CrashOff, -1, false},
+	} {
+		r := csRun(t, "armdir", 1, tc.mode, nil)
+		m := csResult(t, r)
+		k := int64(csInt(t, m, "k"))
+		if m["arm"] != "0" || k != tc.want {
+			t.Errorf("zero-candidate scope under %v: arm=%s k=%d, want 0 and %d", tc.mode, m["arm"], k, tc.want)
+		}
+		if r.DiskCrashes != 0 || len(r.OpFaults) != 0 {
+			t.Errorf("zero-candidate scope under %v: DiskCrashes=%d OpFaults=%+v, want none", tc.mode, r.DiskCrashes, r.OpFaults)
+		}
+		if has, any := strings.Contains(string(r.Trace), noCrashLn), strings.Contains(string(r.Trace), "crash scope:"); has != tc.line || !tc.line && any {
+			t.Errorf("zero-candidate scope under %v: the no-crash line present %v, any crash scope line %v; want %v and %v", tc.mode, has, any, tc.line, tc.line)
+		}
+	}
+	none, empty := noCrash, noCrashEmpty // the bit patterns as values, read as the guest reads them
+	if int64(none) != -1 || int64(empty) != -2 || noCrashPlan != 0 {
+		t.Errorf("crash_end's answers: noCrash=%d noCrashEmpty=%d noCrashPlan=%d, want -1, -2 and 0", int64(none), int64(empty), noCrashPlan)
+	}
+	for e := uint64(1); e <= 1<<16-1; e++ { // every errno the disk model has (disk.Errno is a uint16)
+		if crashErr(e) > -3 {
+			t.Fatalf("crashErr(%d) = %d: a graft error would read as no crash or as an empty scope", e, crashErr(e))
 		}
 	}
 }
@@ -286,10 +323,11 @@ func TestCrashScopePlan(t *testing.T) {
 // TestCrashScopeEndMatrix pins crash_end's c.ops > c.first guard across
 // candidates {0, 1, 2} x position {first scope, after a scope with
 // candidates} x mode {CrashSeeded, CrashPlan with no point for the scope}.
-// Under CrashSeeded: 0 candidates returns -1, 1 returns first+1, 2 returns
-// in first+1..first+2. Under CrashPlan with no point for the tested scope
-// (empty plan, or a point only in the prior scope): 0 candidates returns -1
-// even when c.first > 0, and 1 or 2 candidates returns 0 (noCrashPlan).
+// Under CrashSeeded: 0 candidates returns -2 (noCrashEmpty), 1 returns
+// first+1, 2 returns in first+1..first+2. Under CrashPlan with no point for
+// the tested scope (empty plan, or a point only in the prior scope): 0
+// candidates returns -1 even when c.first > 0, and 1 or 2 candidates
+// returns 0 (noCrashPlan).
 func TestCrashScopeEndMatrix(t *testing.T) {
 	type posCase struct {
 		name  string // position label
@@ -335,8 +373,12 @@ func TestCrashScopeEndMatrix(t *testing.T) {
 					}
 					switch {
 					case ops == 0:
-						if k != -1 {
-							t.Errorf("k=%d, want -1 (0 candidates)", k)
+						want := "-1" // CrashPlan: nothing to crash after and no point to reach
+						if mc.mode == CrashSeeded {
+							want = "-2" // noCrashEmpty: a crash was wanted, the scope gave it nothing to follow
+						}
+						if strconv.Itoa(k) != want {
+							t.Errorf("k=%d, want %s (0 candidates)", k, want)
 						}
 					case mc.mode == CrashSeeded:
 						wantCrashes++

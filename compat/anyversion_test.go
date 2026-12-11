@@ -24,7 +24,18 @@ var xsysVersions = []string{
 	"v0.45.0", "v0.47.0", "v0.48.0", "v0.49.0",
 }
 
-// xsysDir is golang.org/x/sys@ver in the user's module cache, or skips.
+// cacheMiss skips t with the message, or fails it when MANGOSIM_GATE is "1"
+// (a gate run: a missing module must not pass as a skip).
+func cacheMiss(t testing.TB, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("MANGOSIM_GATE") == "1" {
+		t.Fatalf(format+"; MANGOSIM_GATE=1 makes a cache miss a failure", args...)
+	}
+	t.Skipf(format, args...)
+}
+
+// xsysDir is golang.org/x/sys@ver in the user's module cache, or skips (a
+// gate run fails: see cacheMiss).
 func xsysDir(t *testing.T, ver string) string {
 	t.Helper()
 	b, err := exec.Command(goCmd, "env", "GOMODCACHE").Output()
@@ -33,21 +44,22 @@ func xsysDir(t *testing.T, ver string) string {
 	}
 	d := filepath.Join(strings.TrimSpace(string(b)), "golang.org", "x", "sys@"+ver)
 	if _, err := os.Stat(filepath.Join(d, "unix")); err != nil {
-		t.Skipf("golang.org/x/sys@%s is not in the module cache (go mod download golang.org/x/sys@%s)", ver, ver)
+		cacheMiss(t, "golang.org/x/sys@%s is not in the module cache (go mod download golang.org/x/sys@%s)", ver, ver)
 	}
 	return d
 }
 
 // needModuleInfo skips unless x/sys@ver is fully in the module cache for an
 // offline "go list -m all", which needs the version's .info file as well as
-// its source (some versions were cached by a build, without it).
+// its source (some versions were cached by a build, without it); a gate run
+// fails instead.
 func needModuleInfo(t *testing.T, ver string) {
 	t.Helper()
 	d := xsysDir(t, ver) // <modcache>/golang.org/x/sys@ver
 	root := filepath.Dir(filepath.Dir(filepath.Dir(d)))
 	info := filepath.Join(root, "cache", "download", "golang.org", "x", "sys", "@v", ver+".info")
 	if _, err := os.Stat(info); err != nil {
-		t.Skipf("golang.org/x/sys@%s has no .info in the module cache, so go list -m cannot run offline", ver)
+		cacheMiss(t, "golang.org/x/sys@%s has no .info in the module cache, so go list -m cannot run offline", ver)
 	}
 }
 
@@ -58,7 +70,7 @@ func TestAnyVersionGuardRealXsys(t *testing.T) {
 	for _, ver := range xsysVersions {
 		d := xsysDir(t, ver)
 		start := time.Now()
-		if why := g(d); why != "" {
+		if why := g(d, compat.Settings{}); why != "" {
 			t.Errorf("x/sys@%s: guard failed: %s", ver, why)
 		}
 		n, _ := filepath.Glob(filepath.Join(d, "unix", "*.go"))
@@ -87,11 +99,11 @@ func TestAnyVersionGuardPlanted(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			mod := t.TempDir()
 			copyDir(t, src, filepath.Join(mod, "unix"))
-			if why := g(mod); why != "" {
+			if why := g(mod, compat.Settings{}); why != "" {
 				t.Fatalf("the copy fails before planting: %s", why)
 			}
 			writeFiles(t, mod, map[string]string{"unix/" + c.name: c.body})
-			if why := g(mod); !strings.Contains(why, c.want) {
+			if why := g(mod, compat.Settings{}); !strings.Contains(why, c.want) {
 				t.Errorf("guard: %q, want it to contain %q", why, c.want)
 			}
 		})
@@ -109,10 +121,10 @@ func TestAnyVersionGuardPlanted(t *testing.T) {
 		"unix/f.go":           "//go:build ignore\n\npackage unix\n",
 		"unix/g.txt":          "package unix\n",
 	})
-	if why := g(mod); why != "" {
+	if why := g(mod, compat.Settings{}); why != "" {
 		t.Errorf("guard: %s", why)
 	}
-	if why := g(t.TempDir()); !strings.Contains(why, "no unix/ directory") {
+	if why := g(t.TempDir(), compat.Settings{}); !strings.Contains(why, "no unix/ directory") {
 		t.Errorf("no unix/: %q", why)
 	}
 }
@@ -122,14 +134,14 @@ func TestAnyVersionGuardPlanted(t *testing.T) {
 // the allowlist the guard fails on it, with it the guard passes.
 func TestAnyVersionGuardAllowlist(t *testing.T) {
 	d := xsysDir(t, "v0.49.0")
-	if why := compat.NoWasip1Files("unix")(d); !strings.Contains(why, "unix/vgetrandom_unsupported.go builds for wasip1") {
+	if why := compat.NoWasip1Files("unix")(d, compat.Settings{}); !strings.Contains(why, "unix/vgetrandom_unsupported.go builds for wasip1") {
 		t.Errorf("no allowlist: %q", why)
 	}
-	if why := compat.NoWasip1Files("unix", "vgetrandom_unsupported.go")(d); why != "" {
+	if why := compat.NoWasip1Files("unix", "vgetrandom_unsupported.go")(d, compat.Settings{}); why != "" {
 		t.Errorf("allowlisted: %q", why)
 	}
 	// another name is not allowed
-	if why := compat.NoWasip1Files("unix", "other.go")(d); why == "" {
+	if why := compat.NoWasip1Files("unix", "other.go")(d, compat.Settings{}); why == "" {
 		t.Error("the allowlist allows a file by another name")
 	}
 }
@@ -142,12 +154,12 @@ func TestAnyVersionGuardFailsClosed(t *testing.T) {
 	if err := os.Symlink(filepath.Join(mod, "nowhere.go"), filepath.Join(mod, "unix", "dangling.go")); err != nil {
 		t.Skip(err)
 	}
-	if why := g(mod); !strings.Contains(why, "unix/dangling.go") || !strings.Contains(why, "cannot tell") {
+	if why := g(mod, compat.Settings{}); !strings.Contains(why, "unix/dangling.go") || !strings.Contains(why, "cannot tell") {
 		t.Errorf("unreadable file: %q", why)
 	}
 	mod = t.TempDir()
 	writeFiles(t, mod, map[string]string{"unix/bad.go": "//go:build linux &&\n\npackage unix\n"})
-	if why := g(mod); !strings.Contains(why, "unix/bad.go") {
+	if why := g(mod, compat.Settings{}); !strings.Contains(why, "unix/bad.go") {
 		t.Errorf("unparsable constraint: %q", why)
 	}
 }
@@ -172,7 +184,7 @@ func TestAnyVersionDuplicateEntries(t *testing.T) {
 }
 
 // realXsysGuard is the Guard of the golang.org/x/sys entry of compat.Modules.
-func realXsysGuard(t *testing.T) func(string) string {
+func realXsysGuard(t *testing.T) compat.Guard {
 	t.Helper()
 	for _, m := range compat.Modules {
 		if m.Path == "golang.org/x/sys" && m.AnyVersion {
@@ -271,13 +283,13 @@ func zipModule(t *testing.T, name, prefix string, files map[string]string) {
 // anyPath whose overlay adds unix/mangosim_wasip1.go (defining unix.Marker),
 // with guard, and returns its index in compat.Modules. More entries can be
 // appended to compat.Modules after it; all are dropped at the end.
-func addAnyEntry(t *testing.T, guard func(string) string) int {
+func addAnyEntry(t *testing.T, guard compat.Guard) int {
 	return addAnyEntryFor(t, anyPath, guard)
 }
 
 // addAnyEntryFor is addAnyEntry for the module path, whose own entries, if
 // Modules has any, are left out until the test ends.
-func addAnyEntryFor(t *testing.T, path string, guard func(string) string) int {
+func addAnyEntryFor(t *testing.T, path string, guard compat.Guard) int {
 	t.Helper()
 	compat.WithOverlayFiles(t, fstest.MapFS{
 		"_overlay/" + path + "@any/unix/mangosim_wasip1.go": {Data: []byte("//go:build wasip1\n\npackage unix\n\nconst Marker = \"mangosim\"\n")},
@@ -417,7 +429,7 @@ func TestAnyVersionGuardSkips(t *testing.T) {
 		t.Errorf("Resolve: %v, %d found", err, len(found))
 	}
 	// the guard is what keeps that build working
-	compat.Modules[i].Guard = func(string) string { return "" }
+	compat.Modules[i].Guard = func(string, compat.Settings) string { return "" }
 	p := compat.Prepare(goCmd, dir, "", t.TempDir())
 	if len(p.Applied) != 1 {
 		t.Fatalf("with a guard that always passes: %+v", p)

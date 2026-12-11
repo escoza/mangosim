@@ -92,7 +92,8 @@ the hashcheck baselines pin; a changed format is a baseline bump (R15).
   `FmtConnDataAfterClose`, `FmtConnDeliver`,
   `FmtConnDROP`, `FmtConnDROPHeldByPartitions`, `FmtConnDROPRetxGivenUp`,
   `FmtConnDROPRetxGone`, `FmtConnDROPRetxPartition`, `FmtConnFIN`,
-  `FmtConnLOSTReset`, `FmtConnLostToPartition`, `FmtConnProbeClose`,
+  `FmtConnHalfOpen`, `FmtConnHalfOpenDiscard`, `FmtConnLOSTReset`,
+  `FmtConnLostToPartition`, `FmtConnProbeClose`,
   `FmtConnProbeDiscard`, `FmtConnProbeOpen`, `FmtConnRefusedAtArrival`,
   `FmtConnRESETFault`, `FmtConnResendBackoff`, `FmtConnResendBehindChain`,
   `FmtConnResendRTO`, `FmtConnRSTTo`, `FmtConnSYNACKLostPartition`,
@@ -140,3 +141,4 @@ the hashcheck baselines pin; a changed format is a baseline bump (R15).
   `CrossBUnlink`, `CrossSame`, `CrossCarry`, `CrossBKept`, `CrossBNone`,
   `CrossBNotInFlight`, `CrossBBadRange`
 - `KillDeferred`, `KillAfter`, `IsKillDeferred`, `IsKillAfter`
+- `FormatPath`, `CutPath`

@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"go.escoza.com/mangosim/coverage"
 	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/host"
 )
@@ -84,8 +87,13 @@ func execPrepare(args []string, getenv func(string) string, held *heldWarn, comp
 	for _, w := range mount.warns {
 		fmt.Fprintf(held, "mangosim exec: warning: %s\n", w)
 	}
-	// The report's guest sum is the Module's (Load's), the header's own spelling of it.
-	x.rep = &execReport{Package: pkg, pkgRel: pkgRel, Dir: dir, GuestSHA256: host.NewModuleHeader(x.mod, 0, nil, disk.Strict).GuestSHA256, MountSHA256: mount.sha, ZoneinfoSHA: mount.zoneSHA, zoneSrc: zoneinfo, zoneGuest: zoneGuest, Host: host.HostVersion(),
+	// The report's guest sum is the Module's (Load's), the header's own
+	// spelling of it, and its host version is that header's: the process's one
+	// evaluation of host.HostVersion (host.exeDigest reads and hashes the
+	// executable when the build carries no vcs stamp; TestExecHostVersionOnce),
+	// which every trace header then takes from the report (writeExecTrace).
+	mh := host.NewModuleHeader(x.mod, 0, nil, disk.Strict) // build identity only
+	x.rep = &execReport{Package: pkg, pkgRel: pkgRel, Dir: dir, GuestSHA256: mh.GuestSHA256, MountSHA256: mount.sha, ZoneinfoSHA: mount.zoneSHA, zoneSrc: zoneinfo, zoneGuest: zoneGuest, Host: mh.Host,
 		Seeds: fmt.Sprintf("%d:%d", o.lo, o.hi), Faults: o.faultsLabel(), Timeout: o.timeout.String()}
 	if x.trimmed {
 		x.rep.GuestDir = x.guestDir
@@ -106,6 +114,7 @@ func execPrepare(args []string, getenv func(string) string, held *heldWarn, comp
 func (x *execPlan) planGuest(testArgs []string, mount []host.File, getenv func(string) string, stderr io.Writer) error {
 	o, rep := x.o, x.rep
 	x.marks = guestErrMarks(x.wasm)
+	x.sqliteLockless = guestSQLiteLockless(x.wasm)
 	x.base, x.userRun, x.verbose, x.list, x.json = execArgs(testArgs, x.marks)
 	// A -test.list run only lists names (userList): it runs no test and no
 	// benchmark, so neither refusal applies to it.
@@ -119,7 +128,11 @@ func (x *execPlan) planGuest(testArgs []string, mount []host.File, getenv func(s
 	}
 	x.env = []string{"PWD=" + x.guestDir, "TMPDIR=/tmp"}
 	for _, k := range execGuestEnv {
-		if v := getenv(k); v != "" {
+		v := getenv(k)
+		if k == knobsEnv {
+			v = o.knobs // setKnobs: the run's own value, or the plan's pins
+		}
+		if v != "" {
 			x.env = append(x.env, k+"="+v) // in the header's env too: a replay runs the same variant
 		}
 	}
@@ -142,19 +155,22 @@ func (x *execPlan) planGuest(testArgs []string, mount []host.File, getenv func(s
 	}
 	x.imp, _ = fastImportNames(x.wasm)
 	rep.Sched = "none"
-	if m := host.SchedMode(x.wasm); m != "" {
-		rep.Sched = m
-		if o.sched != "" {
-			rep.Sched = o.sched
-		}
+	if host.SchedMode(x.wasm) != "" {
+		// One resolution site: every reader of o.sched (the host spec, the
+		// trace header and the fault plan) runs after this.
+		o.resolveSched()
+		rep.Sched = o.sched
 	} else if o.sched != "" {
 		// Running it in FIFO order would look like a pass under the mode.
 		return fmt.Errorf("MANGOSIM_SCHED=%s: %s was built without the sched set (mangosim env -std ...,sched), so its goroutine order cannot be chosen", o.sched, x.name)
 	}
-	cx := execCompat(x.wasm, getenv)
-	rep.Compat, rep.CompatStale = cx.applied, cx.stale
+	cx := execCompat(x.wasm, getenv, cwdModuleRoot())
+	rep.Compat, rep.CompatStale, rep.MainOverlay = cx.applied, cx.stale, execMainOverlayOf(cx.mainOverlay)
 	if cx.stale {
 		fmt.Fprintf(stderr, execStaleWarning+"\n", cx.changed)
+	}
+	if cx.mainOverlayWhy != "" {
+		fmt.Fprintf(stderr, execMainOverlayElsewhereMsg+"\n", cx.mainOverlayWhy)
 	}
 	rep.StdSets = strings.Join(wasmStdSets(x.imp), ",")
 	if rep.StdSets == "" {
@@ -165,7 +181,8 @@ func (x *execPlan) planGuest(testArgs []string, mount []host.File, getenv func(s
 }
 
 // planUntakenErr refuses a run of an unedited MANGOSIM_PLAN whose disk-enospc
-// event fell on an op that cannot take ENOSPC (host Result.PlanUntaken):
+// event fell on an op that cannot take ENOSPC (host Result.PlanUntaken; any
+// other kind there, net-halfopen and net-probe included, is untakenOtherErr's):
 // the plan predates the per-profile ENOSPC rule (or was hand-edited), and
 // replaying it as OK would silently differ from the recording (plan
 // the plan document, code step 9). nil when r is nil or
@@ -175,8 +192,11 @@ func planUntakenErr(r *host.Result) error {
 		return nil
 	}
 	ev := r.PlanUntaken[0]
+	if ev.Kind != host.FDiskENOSPC {
+		return untakenOtherErr(ev)
+	}
 	fs := "?"
-	if len(ev.Nodes) > 0 && ev.Nodes[0] < len(r.Disks) {
+	if len(ev.Nodes) > 0 && ev.Nodes[0] >= 0 && ev.Nodes[0] < len(r.Disks) {
 		fs = r.Disks[ev.Nodes[0]].Mode().FS.String()
 	}
 	return fmt.Errorf("plan event %d (%s at disk op %d) cannot be taken by that op under -fs %s: the plan predates the per-profile ENOSPC rule; re-record it", ev.ID, ev.Kind, ev.Op, fs)
@@ -469,6 +489,7 @@ func (x *execPlan) unsupported(why string, stdout io.Writer) (int, error) {
 	rep := x.rep
 	rep.Unsupported = why
 	fmt.Fprintf(stdout, "mangosim exec: %s: unsupported(%s); no test run\n", rep.Package, why)
+	printMainOverlay(stdout, rep)
 	rep.Exit = execExit(rep, x.o)
 	if err := writeExecReport(x.o.out, rep); err != nil {
 		return 0, err
@@ -533,13 +554,124 @@ func (x *execPlan) listTests(stderr io.Writer) ([]string, error) {
 	seen := map[string]bool{}
 	var tests []string
 	for _, l := range out {
-		if !isTestFunc(l) || strings.HasPrefix(l, "Benchmark") || !declared[l] || seen[l] || skipExcludes(skip, l) {
+		if !isTestFunc(l) || l == "TestMain" || strings.HasPrefix(l, "Benchmark") || !declared[l] || seen[l] || skipExcludes(skip, l) {
 			continue
 		}
 		seen[l] = true
 		tests = append(tests, l)
 	}
-	return tests, nil
+	if len(tests) > 0 {
+		return tests, nil
+	}
+	return x.declaredFallback(decl, pat, skip)
+}
+
+// declaredFallback handles a -test.list run that exited 0 with no listed tests
+// even though the binary's function table declares matching test names. When
+// TestMain (or init) calls os.Exit(0) before m.Run(), -test.list prints
+// nothing; returning the registered test names lets runTests classify each test
+// as inconclusive (NO VERDICT, exit 3), matching MANGOSIM_WHOLE=1.
+//
+// Because pclntab holds function names without signatures, a non-test helper
+// (e.g. func TestHelper(int)) or an unrunnable Example (no Output comment) can
+// also appear in decl.tests. Two layers filter those out:
+//  1. host.FuncTableRegistered keeps only functions with a static {Name, F}
+//     registration entry in initial memory (testing.InternalTest,
+//     InternalFuzzTarget, InternalExample), which works even when TestMain
+//     exits 0 before m.Run().
+//  2. probeNoTests runs the binary once without -test.list: if m.Run() ran and
+//     found no registered tests (isNoTestsProbe), the package has 0 tests to
+//     run; if some tests ran (len(ran) > 0), any unreached candidate is probed
+//     individually by filterProbeMatch and dropped only if m.Run() reports no
+//     tests for it alone.
+func (x *execPlan) declaredFallback(decl pkgDecl, pat, skip string) ([]string, error) {
+	reg, err := host.FuncTableRegistered(x.wasm, func(sym string) (string, bool) {
+		name, ok := decl.pkgFuncName(sym)
+		if !ok || !isTestFunc(name) {
+			return "", false
+		}
+		return name, true
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listing tests: %w", err)
+	}
+	match, err := declaredMatching(reg, pat, skip)
+	if err != nil || len(match) == 0 {
+		return nil, err
+	}
+	noTests, ran, err := x.probeNoTests(match)
+	if err != nil {
+		return nil, err
+	}
+	if noTests {
+		return nil, nil
+	}
+	if len(ran) == 0 {
+		return match, nil
+	}
+	return x.filterProbeMatch(match, ran)
+}
+
+// filterProbeMatch keeps every name in match that ran in the combined probe
+// and probes each remaining name individually, dropping it only when m.Run()
+// confirms no registered test matches that name alone (isNoTestsProbe). Real
+// tests that did not run in the combined probe (for example after an earlier
+// test panicked or exited) fail the no-tests check and are kept.
+func (x *execPlan) filterProbeMatch(match []string, ran map[string]bool) ([]string, error) {
+	var kept []string
+	for _, name := range match {
+		if ran[name] {
+			kept = append(kept, name)
+			continue
+		}
+		noTests, _, err := x.probeNoTests([]string{name})
+		if err != nil {
+			return nil, err
+		}
+		if !noTests {
+			kept = append(kept, name)
+		}
+	}
+	return kept, nil
+}
+
+// declaredMatching returns the sorted test names in declared that match pat
+// (the -test.list top-level element) and are not excluded by skip, leaving out
+// TestMain and Benchmark functions. When declared has no runnable candidates,
+// it returns nil without compiling pat so a package with no tests stays as
+// today.
+func declaredMatching(declared map[string]bool, pat, skip string) ([]string, error) {
+	var cand []string
+	for name := range declared {
+		if name == "TestMain" || strings.HasPrefix(name, "Benchmark") || skipExcludes(skip, name) {
+			continue
+		}
+		cand = append(cand, name)
+	}
+	if len(cand) == 0 {
+		return nil, nil
+	}
+	re, err := regexp.Compile(rewriteTestPattern(pat))
+	if err != nil {
+		return nil, fmt.Errorf("listing tests: invalid -test.run regexp %q: %w", pat, err)
+	}
+	var match []string
+	for _, name := range cand {
+		if re.MatchString(name) {
+			match = append(match, name)
+		}
+	}
+	sort.Strings(match)
+	return match, nil
+}
+
+// probeNoTests runs the binary once without -test.list, selecting match, to
+// tell a package whose m.Run() genuinely found no registered tests matching
+// match from a TestMain or init that exited 0 before m.Run().
+func (x *execPlan) probeNoTests(match []string) (bool, map[string]bool, error) {
+	ga := append(append([]string{}, x.base...), "-test.run=^("+strings.Join(match, "|")+")$")
+	r, err := x.runT("listing", host.CrashOff, x.o.listTimeout(), x.o.lo, ga, nil, nil)
+	return isNoTestsProbe(x.marks, x.json || bool(x.marks), r, err)
 }
 
 // pkgDecl is what a test binary's function table declares for its package
@@ -549,6 +681,18 @@ type pkgDecl struct {
 	prefixes [2]string       // the symbol prefixes of pkg and pkg_test, "." included
 	tests    map[string]bool // the top-level test functions (isTestFunc) under them
 	funcs    int             // the functions of pkg and pkg_test under them, of any name
+}
+
+// pkgFuncName strips d's package or external _test package symbol prefix from
+// sym, rejecting symbols of subpackages whose path starts with the prefix.
+func (d pkgDecl) pkgFuncName(sym string) (string, bool) {
+	for _, prefix := range d.prefixes {
+		name, ok := strings.CutPrefix(sym, prefix)
+		if fn, _, _ := strings.Cut(name, "["); ok && !strings.Contains(fn, "/") {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // testFuncs is the top-level test functions (isTestFunc) the test binary
@@ -578,15 +722,13 @@ func testFuncs(wasm []byte) (pkgDecl, error) {
 func declaredFuncs(pkg string, names []string) pkgDecl {
 	d := pkgDecl{pkg: pkg, prefixes: [2]string{pathToPrefix(pkg) + ".", pathToPrefix(pkg+"_test") + "."}, tests: map[string]bool{}}
 	for _, n := range names {
-		for _, prefix := range d.prefixes {
-			name, ok := strings.CutPrefix(n, prefix)
-			if fn, _, _ := strings.Cut(name, "["); !ok || strings.Contains(fn, "/") {
-				continue
-			}
-			d.funcs++
-			if isTestFunc(name) {
-				d.tests[name] = true
-			}
+		name, ok := d.pkgFuncName(n)
+		if !ok {
+			continue
+		}
+		d.funcs++
+		if isTestFunc(name) {
+			d.tests[name] = true
 		}
 	}
 	return d
@@ -638,6 +780,11 @@ func (x *execPlan) listOut(pat, what string, stderr io.Writer) ([]string, error)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
+	// The listing run's exit clock is the virtual baseline every test of the
+	// package starts from (execRecord.virtBase): it is the virtual time init
+	// and TestMain consumed, which the spin-stall hint must not read as the
+	// test's own progress. It ran to an exit, so the clock is exact.
+	x.listVirt = int64(r.VirtEnd)
 	g, exit, _, _, _ := guestLines(r.Trace)
 	out := g.plain()
 	if exit != 0 {
@@ -674,7 +821,13 @@ func (x *execPlan) runTests(tests []string) ([][]execRecord, error) {
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
+				if execJobsHook != nil {
+					execJobsHook(true)
+				}
 				rec, err := x.runOne(tests[j.ti], j.seed)
+				if execJobsHook != nil {
+					execJobsHook(false)
+				}
 				if err != nil {
 					mu.Lock()
 					runErr = err
@@ -698,14 +851,35 @@ func (x *execPlan) runTests(tests []string) ([][]execRecord, error) {
 	return recs, runErr
 }
 
+// execJobsHook is a test-only hook: runTests calls it with true once a worker
+// has taken a (test, seed) job and with false after runOne filed it (nil in
+// production, so the call costs one nil check per job and changes nothing
+// else). TestExecJobsParallel uses it to hold every worker in its first job
+// until o.jobs are in flight, so the test asserts MANGOSIM_J's worker count
+// by construction, without a wall clock.
+var execJobsHook func(begin bool)
+
 // execRunHook is a test-only hook: runOne calls it with each run's *host.Result —
 // the faulted run's and, when one is made, its faults-off baseline's (nil in production).
 var execRunHook func(*host.Result)
 
-// runOne runs one (test, seed) and classifies it: under faults, a failing
-// run that injected a fault is re-run with faults off (attribute); a
-// non-pass run's trace is written (writeExecTrace, whose error is returned
-// with the record).
+// baselineWanted reports whether a run's class is decided against a
+// faults-off baseline: a failure under faults, or a virtual-time timeout
+// (runErr == nil) under faults. A wall timeout (runErr != nil) is load
+// dependent and keeps its class, and a run with no fault and no plan has
+// nothing to compare. A stopped run has no host.Result, so this is only
+// called for a run that returned one.
+func baselineWanted(class string, runErr error, faults int, plan bool) bool {
+	if faults == 0 && !plan {
+		return false
+	}
+	return class == clsFail || (class == clsTimeout && runErr == nil)
+}
+
+// runOne runs one (test, seed) and classifies it: under faults, a failing or
+// virtually hanging run that injected a fault is re-run with faults off
+// (attribute); a non-pass run's trace is written (writeExecTrace, whose error
+// is returned with the record).
 func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 	o := x.o
 	ga := append([]string{}, x.base...)
@@ -727,20 +901,36 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 		return execRecord{Test: displayName(test), Seed: seed}, err
 	}
 	oc := classify(x.marks, test, r, err, o.timeout.String(), o.watchdog.String())
-	rec := execRecord{Test: displayName(test), Seed: seed, Class: oc.Class, Reason: oc.Reason, Skipped: oc.Skipped, WallNS: int64(time.Since(t0)), out: oc.Out.plain(), rawOut: oc.Out, Net: x.rep.Net}
+	rec := execRecord{Test: displayName(test), Seed: seed, Class: oc.Class, Reason: oc.Reason, Skipped: oc.Skipped, WallNS: int64(time.Since(t0)), out: oc.Out.plain(), rawOut: oc.Out, Net: x.rep.Net, verdict: oc.Verdict, failedEarly: oc.FailedEarly, virtBase: x.listVirt}
+	if o.whole {
+		rec.virtBase = -1 // no listing run, so no per-test start (execRecord.virtBase)
+	}
 	// The faults a run injected: under a fault profile, and the crash
 	// helper's crash-point under any profile, none included. A run that
 	// injected none records the zero values (0, faultSummary(nil) = "", no
 	// crash note). A failure that injected one, or ran under MANGOSIM_PLAN,
-	// gets the faults-off baseline, which runs CrashOff. No gate on the
-	// profile: with o.arm nil, o.plan is nil too (planArm sets both), and a
-	// run with no fault and no plan changes nothing here.
+	// gets the faults-off baseline, which runs CrashOff. So does a
+	// virtual-time timeout (err == nil): a test that hangs only because a
+	// fault was injected is the faults' too (attribute). A wall timeout is
+	// load dependent and keeps its class: err != nil there, so it runs no
+	// baseline. No gate on the profile: with o.arm nil, o.plan is nil too
+	// (planArm sets both), and a run with no fault and no plan changes
+	// nothing here.
 	var werr error
 	if r != nil {
+		rec.Knobs = knobsOf(r.Trace) // every seed, pass or fail: what package knob resolved
+		rec.Pairs = coverage.Analyze(r.Trace).Pairs()
+		rec.pairsWant = coverage.Wants(r.Trace)
 		rec.FaultsInjected, rec.FaultKinds = len(r.OpFaults), faultSummary(r.OpFaults)
+		rec.pendWait = r.MaxPendWait
+		rec.monoReads = r.MaxMonoReads
 		rec.crash = crashNote(r)
 		rec.unreached = unreachedPoints(o, r)
-		if oc.Class == clsFail && (len(r.OpFaults) > 0 || o.plan != nil) {
+		if baselineWanted(oc.Class, err, len(r.OpFaults), o.plan != nil) {
+			// The faulted run's own ending is what the spin-stall hint reads:
+			// attribute overwrites Class and Reason with the baseline's
+			// verdict below, so they are kept here first (execRecord).
+			rec.faultCls, rec.faultReason = rec.Class, rec.Reason
 			br, berr := x.runT(displayName(test)+" (faults-off baseline)", host.CrashOff, o.timeout, seed, ga, nil, nil)
 			if execRunHook != nil {
 				execRunHook(br)
@@ -751,6 +941,12 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 		rec.Emulated = r.Emulated
 		if oc.Class != clsPass {
 			werr = writeExecTrace(o, x.rep, x.wasmCopy, test, seed, ga, x.env, r, &rec)
+		}
+	} else {
+		var st *host.StoppedError
+		if errors.As(err, &st) {
+			rec.pendWait, rec.stopVirt = st.MaxPendWait, int64(st.VirtNow)
+			rec.monoReads = st.MaxMonoReads
 		}
 	}
 	return rec, werr
@@ -864,4 +1060,17 @@ func checkBenchFlag(base []string) error {
 		return fmt.Errorf("-test.bench=%q: benchmarks run only with MANGOSIM_WHOLE=1 (the per-test mode lists and judges tests, not benchmarks)", b)
 	}
 	return nil
+}
+
+// cwdModuleRoot is the module root of the working directory, as execPrepare
+// names it for execEnvModule: the directory of the nearest go.mod above the
+// cleaned working directory (execPackage), "" when there is none. A go test
+// that ran this exec built the package under that spelling of the module.
+func cwdModuleRoot() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	modRoot, _, _ := execPackage(filepath.Clean(dir))
+	return modRoot
 }

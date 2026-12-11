@@ -55,15 +55,17 @@ func TestDirCompilerMatchesMemory(t *testing.T) {
 	}
 	t.Cleanup(warm.retire)
 	mem := privateCompiler(t)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
 	cases := []struct {
 		name string
-		set  func(c *Config)
+		set  func(t *testing.T, c *Config)
 	}{
-		{"defaults", func(*Config) {}},
-		{"MemPages", func(c *Config) { c.MemPages = MiBToPages(1024) }},
-		{"preempt", func(c *Config) { c.Ctx = ctx }},
+		{"defaults", func(*testing.T, *Config) {}},
+		{"MemPages", func(_ *testing.T, c *Config) { c.MemPages = MiBToPages(1024) }},
+		{"preempt", func(t *testing.T, c *Config) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			t.Cleanup(cancel)
+			c.Ctx = ctx
+		}},
 	}
 	for _, fast := range []bool{false, true} {
 		for _, tc := range cases {
@@ -71,7 +73,7 @@ func TestDirCompilerMatchesMemory(t *testing.T) {
 				run := func(comp *Compiler) (string, error) {
 					c := spinCfg("never", nil)
 					c.Fast, c.Compiler = fast, comp
-					tc.set(&c)
+					tc.set(t, &c)
 					r, err := Run(wasm, c)
 					if err != nil {
 						return "", err

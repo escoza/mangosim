@@ -2,7 +2,6 @@ package host
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -542,14 +541,16 @@ func TestNetSchedFaultPaths(t *testing.T) {
 	} {
 		cf := c.cfg
 		cf.NetSched = "pctcp:2"
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		cf.Ctx = ctx
+		// warmCtx compiles the guest before a's deadline starts: the cold
+		// -race compile is ~30 s (measured on pg) and would spend the
+		// deadline (R25). b gets its own deadline, not what a left of one.
+		cf.Ctx = warmCtx(t, c.wasm, cf, 30*time.Second)
 		a, err := Run(c.wasm, cf)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
+		cf.Ctx = wallCtx(t, 30*time.Second)
 		b, err := Run(c.wasm, cf)
-		cancel()
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}

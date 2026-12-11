@@ -183,7 +183,8 @@ func TestCheckExit(t *testing.T) {
 // property table: the position {a file:line, none, one posKey rejects (a
 // directory with a space, a file with no line)} x the wasip1 text {as is,
 // each unicode.IsSpace rune (generated over every rune) once or twice before
-// or after it, a kept rune (one of each other kind, see kept) once before or
+// or after it, base's one inner space doubled or replaced by each other space
+// rune, a kept rune (one of each other kind, see kept) once before or
 // after it, with diag's cgo note and files, with a cut note} x the native
 // error {its base text at its position, another text there, its base text
 // at another line (for no file:line: at a file:line)}. The wanted exit comes
@@ -240,6 +241,19 @@ func TestCheckExitMsgText(t *testing.T) {
 				text{fmt.Sprintf("trailing %U x%d", r, k), base + ws, diag.Mmap, false, true})
 		}
 	}
+	// inner: base with its one inner space changed is another text at a
+	// file:line, so a trim that collapses or rewrites spaces inside the text
+	// would match it: all of these want 3.
+	if got := strings.Count(base, " "); got != 1 {
+		t.Fatalf("base %q has %d spaces, want 1", base, got)
+	}
+	texts = append(texts, text{"inner space doubled", strings.Replace(base, " ", "  ", 1), diag.Mmap, false, false})
+	for _, r := range spaces {
+		if r == ' ' {
+			continue
+		}
+		texts = append(texts, text{fmt.Sprintf("inner %U", r), strings.Replace(base, " ", string(r), 1), diag.Mmap, false, false})
+	}
 	// kept: a rune of each kind there is besides the spaces, which the trim
 	// must leave, so that a message with one before or after its text is
 	// another text than the native error's: punctuation (full stop, close
@@ -288,7 +302,7 @@ func TestCheckExitMsgText(t *testing.T) {
 			}
 		}
 	}
-	if want, cases := len(positions)*len(texts)*len(natives), 4*(3+4*25+2*10)*3; n != want || n != cases {
+	if want, cases := len(positions)*len(texts)*len(natives), 4*(3+4*25+2*10+25)*3; n != want || n != cases {
 		t.Errorf("%d cases, want %d and %d", n, want, cases)
 	}
 	// review 3364's probe: a CGO limit with no position whose text, without

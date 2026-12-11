@@ -125,7 +125,10 @@ func TestGuestProfRepeat(t *testing.T) {
 		c.Fast, c.GuestProf = true, gp
 		run(t, c)
 		gp.Stop()
-		if s := gp.Samples(); s < 20 {
+		// The guarded bug gives the later profiler 0 samples. A floor tied to
+		// wall-clock ticks failed clean code under load (13 samples), so check
+		// for any samples here.
+		if s := gp.Samples(); s == 0 {
 			t.Fatalf("profiler %d took only %d samples; it ran on an earlier profiler's module", i+1, s)
 		}
 	}
@@ -133,8 +136,8 @@ func TestGuestProfRepeat(t *testing.T) {
 
 // P0: TestGuestProfRepeat as a table over both compile routes, {Fast,
 // non-Fast} x {no cache dir, dir}, each on a private Compiler: every cell's
-// second profiler must still take samples. Round 0 tested only Fast without a
-// dir, so a mutant that routed any other branch back onto the Compiler's
+// second profiler must still take samples (not zero). Round 0 tested only
+// Fast without a dir, so a mutant that routed any other branch back onto the Compiler's
 // shared cache survived (review round 1, r1slow and r1dir): the non-Fast
 // branch is `mangosim -guestprof -fast=false`, and every production Compiler
 // with a `-cache` dir takes the dir branch.
@@ -156,7 +159,10 @@ func TestGuestProfRepeatTable(t *testing.T) {
 					c.Compiler, c.Fast, c.GuestProf = comp, fast, gp
 					run(t, c)
 					gp.Stop()
-					if s := gp.Samples(); s < 20 {
+					// The guarded bug gives the later profiler 0 samples. A floor
+					// tied to wall-clock ticks failed clean code under load (13
+					// samples), so check for any samples here.
+					if s := gp.Samples(); s == 0 {
 						t.Fatalf("profiler %d took only %d samples; it ran on an earlier profiler's module", i+1, s)
 					}
 				}

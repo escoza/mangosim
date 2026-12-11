@@ -1,0 +1,14 @@
+== halfopen cut and writes
+0.000000000 n0.0  spawn
+0.000000000 n1.0  spawn
+0.000000000 n0.0  listen n0:9000 fd=4
+0.020000000 n0.0  | READY
+0.020000000 sim   faults armed
+0.050000000 n1.0  dial n0:9000 conn=1 fd=4 syn@54.077493ms
+0.054077493 net   conn=1 SYN arrived at n0:9000
+0.054077493 n0.0  accept conn=1 fd=5
+0.060000000 net   conn=1 HALF-OPEN 3B n1->n0 (op 0)
+0.110000000 net   conn=1 half-open discard (4B from n1.0)
+0.300000000 sim   stop
+0.300000000 n0.0  exit 137
+0.300000000 n1.0  exit 137

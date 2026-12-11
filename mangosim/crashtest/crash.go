@@ -29,7 +29,9 @@
 // scope's last disk operation (the store changed since the plan was
 // recorded): the scope runs with no crash and nothing is logged here, while
 // mangosim exec names the unreached point in its summary (docs/exec.md,
-// "Crash and recover").
+// "Crash and recover"). Under mangosim exec with the seeded crash mode, a
+// write that changes nothing on the disk gets no crash too; the log line
+// then says so, apart from the line of a run that cannot crash.
 //
 // write is not interrupted, and the process is not restarted: recover runs
 // in the process that ran write, so it should open a fresh store value on
@@ -70,11 +72,25 @@ type Crash struct {
 	// Experimental: may change in any 0.x release.
 	Dir string
 
-	mu      sync.Mutex // guards acks, k and crashed: Ack may be called from several goroutines
+	mu      sync.Mutex // guards acks, k, crashed and wroteNothing: Ack may be called from several goroutines
 	acks    []ack      // every Ack, in call order
 	k       int64      // the candidate disk operation the crash followed; meaningful when crashed
 	crashed bool       // the host injected a crash: Dir holds the crashed image
+	// wroteNothing: the host's run crashes at a seeded disk operation, but
+	// this scope counted none, so write changed nothing on the disk and no
+	// crash could be injected. False with no host and under the crash mode
+	// off, where no crash was expected.
+	wroteNothing bool
 }
+
+// crash_end's answers below 1 (host/crashscope.go crashEnd): 0 is no crash
+// under CrashPlan, -1 no crash otherwise, -2 a run that crashes at a seeded
+// disk operation but a scope that counted none, and below -2 a failed
+// graft, of errno -(k+2).
+const (
+	crashEndNone  = -1 // no crash: no host, the crash mode off, or a scope left open
+	crashEndEmpty = -2 // CrashSeeded, and the scope counted no disk operation
+)
 
 // ack is one Ack call: the key and the host's candidate count when it was
 // made.
@@ -125,6 +141,15 @@ func (c *Crash) Crashed() bool {
 	return c.crashed
 }
 
+// nothingWritten reports whether the host's run crashes at a seeded disk
+// operation but this scope counted none: write changed nothing on the disk,
+// so no crash could be injected (RunKV fails such a run as vacuous).
+func (c *Crash) nothingWritten() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.wroteNothing
+}
+
 // CrashRecover runs write, then recover, on a new directory c.Dir, with a
 // power loss between them when the host injects one (see the package
 // comment). If write fails the test (t.Fatalf, t.FailNow), recover does not
@@ -162,10 +187,20 @@ func crashRecover(t TB, write, recover func(c *Crash), arm func(dir string) uint
 	k := end()
 	ended = true
 	switch {
-	case k < -1:
-		t.Fatalf("crashtest: the host could not replace %s with the crashed image: errno %d", dir, -(k + 1))
-	case k == -1:
-		t.Logf("crashtest: no crash was injected (not under mangosim exec, the crash mode is off, or write changed nothing on the disk); recover runs on %s as write left it", dir)
+	case k < crashEndEmpty:
+		t.Fatalf("crashtest: the host could not replace %s with the crashed image: errno %d", dir, -(k + 2))
+	case k == crashEndNone, k == crashEndEmpty:
+		// One Logf call for both answers: shrink -exec keys a failure by
+		// its t.Log locations (failKey), and a plan re-run of a seeded
+		// run's empty scope answers -1 where the run answered -2.
+		why := "not under mangosim exec, the crash mode is off, or write changed nothing on the disk"
+		if k == crashEndEmpty {
+			why = "the run crashes at a seeded disk operation, but this scope counted none: write changed nothing on the disk"
+			c.mu.Lock()
+			c.wroteNothing = true
+			c.mu.Unlock()
+		}
+		t.Logf("crashtest: no crash was injected (%s); recover runs on %s as write left it", why, dir)
 	case k == 0:
 		// CrashPlan with no crash-point for this scope: stay silent so
 		// shrink -exec's failKey does not see a log line the seeded run

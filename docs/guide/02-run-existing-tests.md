@@ -52,6 +52,7 @@ MANGOSIM_SEEDS=1:200 go test -count=1 -timeout 0 -exec 'mangosim exec' -run '^Te
 mangosim exec: go.escoza.com/mangosim/examples/flaky: 1 tests x seeds 1:200 (faults none): 1 flaky
 mangosim exec:   flaky         TestFetch failing seeds [91 106 131]: 3 of 200 seeds fail
 mangosim exec:     replay: mangosim replay /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetch/91/trace.txt
+mangosim exec:     view:   mangosim view /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetch/91/trace.txt
 mangosim exec: unsupported: 0
 mangosim exec: report /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/report.md
 FAIL

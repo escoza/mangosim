@@ -65,6 +65,7 @@ var cfgWiring = map[string]string{
 	"WallLimit":         "wall-time bound checked at scheduler steps; never changes a finished trace (TestWallLimitTraceUnchanged)",
 	"WallLimitCalls":    "the same wall-time bound read at host calls too; never changes a finished trace (TestWallLimitCallsTraceIdentity)",
 	"watchdogCPU":       "in-package test hook: the watchdog's per-thread CPU clock",
+	"leakHook":          "in-package test hook: intercepts leak_settle and leak_report",
 	"Files":             "preloaded disk content",
 	"StrictUnsupported": "how an unsupported call ends a guest; not a fault",
 	"Argv0":             "guest argv[0]",

@@ -83,7 +83,9 @@ type peerPanicSite struct {
 	name string
 	// format is the panic's format string; each %d verb is a numeric field; "" is no site (never a row).
 	format string
-	// n holds the instance's numbers, in the order of the format's verbs; 0 is no number (a row holds one digit).
+	// n holds the instance's numbers, in the order of the format's verbs, one
+	// per verb and one digit each; both slots are set (every listed format has
+	// two verbs), and 0 is a digit like any other, a value, never an absence.
 	n [2]int
 	// classes are the classes of the instance's characters, as
 	// peerPanicClasses names them, in its order; nil is no class (the empty
@@ -271,6 +273,87 @@ var peerPanicSites = []peerPanicSite{
 	{"tocommit", "tocommit(%d) is out of range [lastIndex(%d)]. Was the raft log corrupted, truncated, or lost?", [2]int{9, 5}, []string{"lower letter", "upper letter", "digit", "blank", "punctuation"}},
 }
 
+// peerPanicDup ties the rows of peerPanicSites and the strings of listed (the
+// source of each regexp of peerAmnesiaPanics) to a one-to-one pairing, past
+// the length test the regexp test already makes: "" when no two rows share a
+// name, no two share a format and no two strings of listed are equal, else
+// one line naming the kind (name, format or regexp) and the duplicated value.
+// Without it a row copied from its neighbour and left partly edited passes
+// the per-row pairing of TestGuestFatalPeerAmnesiaPanicRegexp and a listed
+// regexp loses its row unheard (R30). The scan order is fixed, pair by pair
+// with the name, the format and then the regexp strings first: the first
+// duplicate found wins, so the message never depends on map iteration.
+func peerPanicDup(sites []peerPanicSite, listed []string) string {
+	for i := 1; i < len(sites); i++ {
+		for j := 0; j < i; j++ {
+			if sites[i].name == sites[j].name {
+				return fmt.Sprintf("two sites are named %q", sites[i].name)
+			}
+			if sites[i].format == sites[j].format {
+				return fmt.Sprintf("two sites have the format %q", sites[i].format)
+			}
+		}
+	}
+	for i := 1; i < len(listed); i++ {
+		for j := 0; j < i; j++ {
+			if listed[i] == listed[j] {
+				return fmt.Sprintf("two listed regexps are %q", listed[i])
+			}
+		}
+	}
+	return ""
+}
+
+// TestPeerPanicDup pins peerPanicDup itself: the real tables pass it, and a
+// row copied from its neighbour, two rows that differ only in a name, two
+// that differ only in a format and one listed regexp twice each fail it with
+// a message naming the duplicated value.
+func TestPeerPanicDup(t *testing.T) {
+	var realListed []string
+	for _, re := range peerAmnesiaPanics {
+		realListed = append(realListed, re.String())
+	}
+	copied := append([]peerPanicSite(nil), peerPanicSites...)
+	copied[1] = copied[0]
+	for _, c := range []struct {
+		name     string
+		sites    []peerPanicSite
+		listed   []string
+		dup      string // the duplicated value; "" = peerPanicDup must pass them
+		wantWord string // the kind the message names; "" with dup
+	}{
+		{"the real tables", peerPanicSites, realListed, "", ""},
+		{"row 2 a copy of row 1", copied, realListed, "conflict", "name"},
+		// Differ only in a name (same format): kills a mutant that drops the
+		// format comparison.
+		{"two sites differ only in a name", []peerPanicSite{
+			{"conflict", "entry %d conflict", [2]int{5, 7}, nil},
+			{"tocommit", "entry %d conflict", [2]int{5, 7}, nil},
+		}, realListed, "entry %d conflict", "format"},
+		// Differ only in a format (same name): kills a mutant that drops the
+		// name comparison.
+		{"two sites differ only in a format", []peerPanicSite{
+			{"conflict", "entry %d conflict", [2]int{5, 7}, nil},
+			{"conflict", "tocommit(%d) lost", [2]int{5, 7}, nil},
+		}, realListed, "conflict", "name"},
+		// The regexp strings, not the sites, are duplicated. dup is the
+		// quoted form: the helper %q-quotes the duplicated value in its
+		// message, and the regexp source carries backslashes.
+		{"one listed regexp twice", peerPanicSites, []string{realListed[0], realListed[0]}, fmt.Sprintf("%q", realListed[0]), "regexp"},
+	} {
+		got := peerPanicDup(c.sites, c.listed)
+		if c.dup == "" {
+			if got != "" {
+				t.Fatalf("%s: %q, want \"\"", c.name, got)
+			}
+			continue
+		}
+		if !strings.Contains(got, c.dup) || !strings.Contains(got, c.wantWord) {
+			t.Fatalf("%s: %q, want a message naming %q as a %s", c.name, got, c.dup, c.wantWord)
+		}
+	}
+}
+
 // TestGuestFatalPeerAmnesiaPanicTextSubstitution (review of #1929, round 2;
 // review 4264, round 1) is a substitution property over the two listed texts:
 // one instance of each site, and every edit of peerPanicEdits alone. An edited
@@ -441,15 +524,20 @@ func TestGuestFatalPeerAmnesiaPanicRegexp(t *testing.T) {
 		t.Fatalf("%d listed regexps for %d sites: a regexp added to or removed from peerAmnesiaPanics adds or removes its row of peerPanicSites",
 			len(peerAmnesiaPanics), len(peerPanicSites))
 	}
+	var listed []string
+	for _, re := range peerAmnesiaPanics {
+		listed = append(listed, re.String())
+	}
+	if msg := peerPanicDup(peerPanicSites, listed); msg != "" {
+		t.Fatalf("%s", msg)
+	}
 	for _, c := range peerPanicSites {
 		want, err := peerPanicRegexp(c.format)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		n := 0
-		var listed []string
 		for _, re := range peerAmnesiaPanics {
-			listed = append(listed, re.String())
 			if re.String() == want {
 				n++
 			}

@@ -31,7 +31,8 @@ const (
 const mangosimSchedMaxDepth = 16
 
 // mangosimSchedCPSpan is 2^20: PCT's change points are spread log-uniformly
-// over picks [1, mangosimSchedCPSpan], since the run's length is not known.
+// over picks [1, span], where span is mangosim_sched_span's answer, or this
+// when the mode names no span (the run's length is not known).
 const mangosimSchedCPSpan = 1 << 20
 
 // mangosimSchedState is the set's own random state. It is not cheaprand, so
@@ -68,6 +69,14 @@ var mangosimSchedState struct {
 //go:wasmimport mangosim sched_seed
 //go:noescape
 func mangosim_sched_seed(out unsafe.Pointer) int32
+
+// mangosim_sched_span returns the pick span PCT's change points are spread
+// over: Config.Sched's H, or 2^20 when the mode names none. It draws
+// nothing and advances no time.
+//
+//go:wasmimport mangosim sched_span
+//go:noescape
+func mangosim_sched_span() int32
 
 // mangosimSchedPick returns the ring index in [h, t) of the G that runqget
 // runs next (t-h > 1). Mode 0 and unknown modes keep FIFO order (h).
@@ -107,12 +116,17 @@ func mangosimSchedEpoch() {
 		return
 	}
 	st.cpDrawn = true
+	span := uint64(mangosim_sched_span())
+	if span == 0 || span > mangosimSchedCPSpan {
+		span = mangosimSchedCPSpan
+	}
+	buckets := mangosimSchedBitlen(span) // log2(span)+1; 21 for 2^20
 	st.ncp = min(st.depth, mangosimSchedMaxDepth)
 	for i := uint32(0); i < st.ncp; i++ {
-		e := mangosimSchedRand() % 21 // 2^e in [1, 2^20]
+		e := mangosimSchedRand() % buckets // 2^e in [1, 2^(buckets-1)]
 		cp := uint64(1)<<e + mangosimSchedRand()%(uint64(1)<<e)
-		if cp > mangosimSchedCPSpan {
-			cp = mangosimSchedCPSpan
+		if cp > span {
+			cp = span
 		}
 		j := i // insertion sort, ascending
 		for j > 0 && st.cps[j-1] > cp {
@@ -173,6 +187,18 @@ func mangosimSchedRand() uint64 {
 	st.rng += 0xa0761d6478bd642f
 	hi, lo := mangosimMul64(st.rng, st.rng^0xe7037ed1a0b428db)
 	return hi ^ lo
+}
+
+// mangosimSchedBitlen is math/bits.Len64 (package runtime cannot import
+// it): the number of bits needed to represent x, and 0 for 0. bitlen(2^20)
+// is 21, the constant the pre-span draw used.
+func mangosimSchedBitlen(x uint64) uint64 {
+	n := uint64(0)
+	for x != 0 {
+		n++
+		x >>= 1
+	}
+	return n
 }
 
 // mangosimMul64 is math/bits.Mul64 (package runtime cannot import it): the

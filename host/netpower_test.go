@@ -66,7 +66,8 @@ var npPower = []Kill{{Node: 0, At: time.Second, PowerLoss: true}}
 // [lo, hi] (whole virtual seconds).
 func wantFinalT(t *testing.T, what string, r *Result, node int, prefix string, lo, hi int) {
 	t.Helper()
-	got, ok := r.Final[node]
+	f, _ := finalsFor(t, r, 2)
+	got, ok := f[node]
 	var s int
 	if !ok || !strings.HasPrefix(got, prefix+" t=") {
 		t.Errorf("%s: n%d FINAL %q, want %q t=%d..%d\n%s", what, node, got, prefix, lo, hi, tail(r.Trace, 30))
@@ -86,7 +87,8 @@ func wantFinalT(t *testing.T, what string, r *Result, node int, prefix string, l
 func TestSilentPowerLossReadBlocks(t *testing.T) {
 	for seed := uint64(1); seed <= 3; seed++ {
 		r := npRun(t, npCfg(seed, "rd", npNet(PowerLossSilent, 0), 100*time.Second, nil, npPower...))
-		if got, ok := r.Final[1]; ok {
+		f, _ := finalsFor(t, r, 2)
+		if got, ok := f[1]; ok {
 			t.Errorf("seed %d silent at 100s: n1 FINAL %q, want none (read blocks)\n%s", seed, got, tail(r.Trace, 30))
 		}
 		wantTrace(t, "silent", r, "RST", false)
@@ -100,7 +102,8 @@ func TestSilentPowerLossReadBlocks(t *testing.T) {
 		wantFinalT(t, "silent keepalive 40s", r, 1, "timedout n=0", 41, 41)
 
 		r = npRun(t, npCfg(seed, "rd", npNet(PowerLossSilent, -1), 2000*time.Second, nil, npPower...))
-		if got, ok := r.Final[1]; ok {
+		f, _ = finalsFor(t, r, 2)
+		if got, ok := f[1]; ok {
 			t.Errorf("seed %d silent KeepAlive -1 at 2000s: n1 FINAL %q, want none\n%s", seed, got, tail(r.Trace, 30))
 		}
 
@@ -380,7 +383,8 @@ func TestSYNStopsWithClient(t *testing.T) {
 		{"power loss", "dialw", "n1.0 dead", []Kill{npRestart3, {Node: 1, At: 2500 * time.Millisecond, PowerLoss: true}}},
 	} {
 		r := npRun(t, npBound(t, npCfg(1, c.scen, npNet(PowerLossSilent, 0), 20*time.Second, []string{"-at", "2s", "-linger", "10s"}, c.kills...)))
-		if got, ok := r.Final[0]; ok {
+		f, _ := finalsFor(t, r, 2)
+		if got, ok := f[0]; ok {
 			t.Errorf("%s: n0 FINAL %q, want none (no accept)\n%s", c.what, got, tail(r.Trace, 30))
 		}
 		wantTrace(t, c.what, r, "lost (send 1)", true)

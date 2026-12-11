@@ -83,9 +83,76 @@ func TestBuildAppliesCompatOverlay(t *testing.T) {
 	}
 	// -o is a guest build (compat.PrepareGuest): the build info names the
 	// module's fixed virtual directory, not the temporary overlay directory.
-	if !bytes.Contains(b, []byte(compat.VirtualRoot+"/mod/"+logrusPath+"@v1.9.3")) || bytes.Contains(b, []byte(filepath.Join(os.TempDir(), "mangosim-compat-"))) {
+	if !bytes.Contains(b, []byte(compat.VirtualRoot+"/mod/"+logrusPath+"@v1.9.3")) || overlayDirIn(b) {
 		t.Errorf("-o guest: virtual path in build info: %v, temporary overlay directory in it: %v",
-			bytes.Contains(b, []byte(compat.VirtualRoot+"/mod/"+logrusPath)), bytes.Contains(b, []byte(filepath.Join(os.TempDir(), "mangosim-compat-"))))
+			bytes.Contains(b, []byte(compat.VirtualRoot+"/mod/"+logrusPath)), overlayDirIn(b))
+	}
+}
+
+// overlayDirIn reports whether b names the temporary overlay directory that
+// `mangosim build` makes for the compat overlay (os.MkdirTemp("",
+// "mangosim-compat-") in build.go): a leaked path is a separator, that literal
+// prefix and an ASCII digit, because the MkdirTemp suffix is decimal digits.
+// compat.VirtualRoot shares the prefix but continues with "virtual", so a
+// correct build does not match. Every occurrence is examined, so the verdict
+// does not depend on which of them comes first, and TMPDIR is never read, so
+// no spelling of it (/x/../tmp, /tmp/) can hide a leaked path from the check.
+func overlayDirIn(b []byte) bool {
+	prefix := []byte(string(filepath.Separator) + "mangosim-compat-")
+	for off := 0; off < len(b); {
+		i := bytes.Index(b[off:], prefix)
+		if i < 0 {
+			return false
+		}
+		end := off + i + len(prefix)
+		if end >= len(b) {
+			return false
+		}
+		if '0' <= b[end] && b[end] <= '9' {
+			return true
+		}
+		off += i + 1
+	}
+	return false
+}
+
+// TestOverlayDirIn pins the needle of overlayDirIn against the spellings of
+// TMPDIR that hid a leaked overlay directory from the old
+// filepath.Join(os.TempDir(), ...) needle (review #1863: Join cleaned
+// /x/../tmp to /tmp, so the check passed whatever the build did), against the
+// legit paths that share its prefix, and against every occurrence being
+// examined. The helper ignores TMPDIR; the tmpdir field only names the
+// spelling the row is about.
+func TestOverlayDirIn(t *testing.T) {
+	cases := []struct {
+		name   string
+		tmpdir string // set as TMPDIR when the row is about a spelling of it; empty leaves the environment alone
+		in     string
+		want   bool
+		reason string
+	}{
+		{"leaked", "", "/tmp/mangosim-compat-123/go.mod", true, "a leaked path under a clean TMPDIR is a leak"},
+		{"unclean TMPDIR spelling", "/x/../tmp", "/x/../tmp/mangosim-compat-123/go.mod", true, "the raw bytes of a leak under an unclean TMPDIR are a leak, though filepath.Join would clean them to /tmp"},
+		{"trailing-slash TMPDIR spelling", "/tmp/", "/tmp//mangosim-compat-1", true, "the raw bytes of a leak under a trailing-slash TMPDIR are a leak, though filepath.Join would clean the double slash"},
+		{"virtual root", "", compat.VirtualRoot + "/mod/x@v1.0.0", false, "the fixed virtual directory shares the prefix but continues with virtual, not with a digit"},
+		{"no separator before the prefix", "", "xmangosim-compat-1", false, "without a separator there is no directory path"},
+		{"empty guest", "", "", false, "an empty guest cannot name a directory"},
+		{"decoy then leak", "", "/mangosim-compat-virtual/mod/x@v1 /tmp/mangosim-compat-123/go.mod", true, "a leak after the virtual root is a leak, so the scan must look past the first hit"},
+		{"leak then decoy", "", "/tmp/mangosim-compat-123/go.mod /mangosim-compat-virtual/mod/x@v1", true, "a leak before the virtual root is a leak, so the verdict must not depend on the order"},
+		{"two decoys then leak", "", compat.VirtualRoot + "/mod/x@v1 /mangosim-compat-virtual/mod/y@v1 /tmp/mangosim-compat-7/go.mod", true, "a leak after two virtual-root hits is still a leak"},
+		{"digit zero suffix", "", "/tmp/mangosim-compat-0/go.mod", true, "the MkdirTemp suffix may start with the digit 0"},
+		{"digit nine suffix", "", "/tmp/mangosim-compat-9/go.mod", true, "the MkdirTemp suffix may start with the digit 9"},
+		{"ends at the prefix", "", "/tmp/mangosim-compat-", false, "a match with no byte after it is not a leak, and the scan must not index past the input"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.tmpdir != "" {
+				t.Setenv("TMPDIR", tc.tmpdir)
+			}
+			if got := overlayDirIn([]byte(tc.in)); got != tc.want {
+				t.Errorf("overlayDirIn(%q) = %v, want %v: %s", tc.in, got, tc.want, tc.reason)
+			}
+		})
 	}
 }
 

@@ -10,9 +10,13 @@ upstream stay in `X7.md` (see Entries below).
 Make a third-party module that does not build for `GOOS=wasip1` build under
 mangosim, without forking it: `go build -overlay` plus a generated modfile. Each
 supported module version has edits pinned to the exact upstream bytes (a
-different upstream file is refused, never silently mis-patched). `Prepare*` is
-what `mangosim build` / `mangosim exec` call; it must never fail a build that works
-without it, and must say why a package still fails (`Explain`).
+different upstream file is refused, never silently mis-patched). The module
+under test gets the overlay of the entry for its path the same way, when a
+structural check shows the tree is the one the entry was written for; it is
+never copied, never given a replace directive, and no file of it changes on
+disk. `Prepare*` is what `mangosim build` / `mangosim exec` call; it must never
+fail a build that works without it, and must say why a package still fails
+(`Explain`).
 
 ## Interface
 
@@ -24,17 +28,36 @@ without it, and must say why a package still fails (`Explain`).
   version's `_overlay` directory), and for X7 `Kind`, `Census`, `Note`.
   `AnyVersion` + `Guard` make an entry that copies nothing from upstream and
   applies at every version whose module directory passes the guard
-  (`NoWasip1Files`, used by the `golang.org/x/sys` entry).
+  (`NoWasip1Files`, used by the `golang.org/x/sys` entry; a `Guard` reads
+  the build's `-tags`, as the go command does when it picks a package's files).
 - `Resolve(goCmd, dir, modfile)`: the supported modules of the build list with
   their module-cache directories; an unknown version of a known module is an
   error (strict, the X2 behaviour). The non-strict `resolve` reports
-  `[]Skipped` instead.
+  `[]Skipped` instead. Both are taken over the module in dir as the go
+  command builds it: a vendor tree only when the go command reads one (a
+  `vendor/modules.txt`, no go.work in effect, and `-mod` unset or `vendor`,
+  read as the go command reads GOFLAGS); with a go.work the workspace is set
+  aside only when that builds the same program (invariant 3a).
 - `Write` / `WriteGuest` / `Prepare` / `PrepareAt` / `PrepareGuest`: write
   `mod/<module>@<version>/` (pristine copies), `files/` (our versions),
   `overlay.json` and `mangosim.mod`/`mangosim.sum` under `out`, and return a `Build`
   (`Overlay`, `Modfile`). `Prepare*` return a `Prep` (`Build`, `Applied`,
-  `Skipped`, `Note`); `Prep.Flags()` gives the go build flags;
-  `Prep.Explain(pkg)` explains a failing package.
+  `Skipped`, `Note`, `MainOverlay`); `Prep.Flags()` gives the go build flags;
+  `Prep.Explain(pkg)` explains a failing package. A `Scope` carries the
+  build's `-tags` (and package patterns) into `Scope.Prepare`,
+  `Scope.PrepareGuest` and `Scope.PrepareAt`; without a `Scope` the `-tags`
+  of the caller's GOFLAGS are read, quoted and `--tags` alike (GOFLAGS is
+  split as the go command splits it). A `-tags` value is split as the go
+  command's `tagsFlag` splits it: at commas, or at white space when the value
+  has a space or a single quote (go 1.12's `-tags 'a b'` spelling).
+- The module under test: `MainOverlay` (`Path`, `Matched`, `Files`,
+  `Pins`) and its `OverlayFile` (`Action`, `Path`) are plain records of the
+  overlay applied in place to the main module through `-overlay` (in
+  `Prep.MainOverlay`, `source.json` and the exec report); `Known(path)` says
+  whether `Modules` has an entry for the path; `MainFingerprint(dir, path, tags)`
+  hashes what the structural check reads in the module, for the `mangosim env`
+  cache key; `FormatOverlayFiles` prints the files as
+  `<action> <path>, ...`.
 - Layouts (`copies`, `virtual`, `vendored`): copies under `out` (every go
   command works, the binary depends on `out`); `VirtualRoot`
   (`/mangosim-compat-virtual`), for a guest's `go build`, whose bytes do not
@@ -59,14 +82,23 @@ without it, and must say why a package still fails (`Explain`).
    `TestReachFixCEntries` (each Pin, Replace and Retag of the etcd client/pkg
    v3.5 (three releases), bbolt v1.3.10, pb, mmap-go, goleveldb and
    moby/sys/user entries), `TestReachFixDEntries` (goleveldb at seaweedfs's
-   version).
+   version, moby/sys/user at v0.4.1), `TestReachFixEEntries` and `TestAzblobPin` (azblob at its four
+   pinned releases, naming `internal/shared/mmf_unix.go` and its sha
+   independently of `Modules`), `TestReachFixFEntries` (the mlock, adrg/xdg
+   and client_golang entries: every pin refuses a wrong upstream file), and
+   `TestReachFixGEntries` and `TestReachFixGPins` (the gosigar and
+   theine-go entries: the theine-go replace refuses a wrong upstream file and
+   names `internal/xruntime/xruntime.go` at its sha independently of
+   `Modules`; gosigar copies nothing and has no pin).
 2. **Strict `Resolve`, lenient `Prepare`.** An unsupported version of a known
    module is an error from `Resolve`/`Write`, and a `Skipped` entry (with
-   `Supported`, `Target`, `Main`, `Note`) from `Prepare*`. `Prepare` never
-   fails the build and never touches the module's go.mod or go.sum. Tests:
+   `Supported`, `Target`, `Main`, `Note`) from `Prepare*`. A main module whose
+   entry's structural check fails is `Skipped` (with `Main` and the reason in
+   `Note`) in both, never an error. `Prepare` never fails the build and never
+   touches the module's go.mod or go.sum. Tests:
    `TestX7UnpinnedVersionRefused`, `TestX7ReplacedModuleNotOverlaid`,
    `TestX7ReplacedX2ModuleRefused`, `TestX7ForkVersionNotOverlaid`,
-   `TestExplain`.
+   `TestExplain`, `TestMainOverlaySkips`.
 3. **A module the build list replaces is overlaid only as the upstream
    module it is replaced with.** A `replace` by the same module at another
    version gets the entry of the replacement's version (`replacedBy`), its
@@ -74,14 +106,14 @@ without it, and must say why a package still fails (`Explain`).
    replace names the version the build list selects so that it outranks the
    directive; the same holds in a vendor tree (`vendor/modules.txt`). A
    replace by another module (a fork) or a directory, or by a version
-   without an entry, and the main module itself, are `Skipped`, and
-   `Prep.Warn` names the module, the selected version and the replacement
-   (the entry of the selected version is never put on the replacement's
-   source). Only a replace to a directory by absolute path gets a virtual
-   mapping in the guest layout. Tests: the three `TestX7Replaced*`/
+   without an entry, are `Skipped`, and `Prep.Warn` names the module, the
+   selected version and the replacement (the entry of the selected version
+   is never put on the replacement's source; the module under test is
+   invariant 3b). Only a replace to a directory by absolute path gets a
+   virtual mapping in the guest layout. Tests: the three `TestX7Replaced*`/
    `TestX7Fork*` above, `TestReplacedByEntryVersionApplies`,
    `TestReplacedWithoutEntryWarns`, `TestVendorReplaced`,
-   `TestAbsoluteReplaceSameBytes`.
+   `TestAbsoluteReplaceSameBytes`, `TestMainOverlayFork`.
 3a. **A go.work is set aside only when that builds the same program.** In
    workspace mode `-modfile` is refused, so `Prepare` builds with
    `GOWORK=off` (`Prep.Env`, `Prep.Workspace`, a one-line `Prep.Warn`)
@@ -100,7 +132,85 @@ without it, and must say why a package still fails (`Explain`).
    the `Scope`. Tests: `TestWorkspaceSetAside` (which also compares
    `DefaultGODEBUG` with the go.work and with the overlay),
    `TestWorkspaceNotSetAside`, `TestWorkspaceBuildScope`,
-   `TestWorkspaceToolchainDiffers`, `TestBuildCompatWorkspace`.
+   `TestWorkspaceToolchainDiffers`, `TestBuildCompatWorkspace`. The package
+   set is not only the upstream import graph: a module that the overlay of a
+   used module imports counts as used (invariant 3d), so a go.work that
+   replaces `golang.org/x/sys` is not set aside for mmap-go, whose overlay
+   file imports it. Tests: `TestOverlayImportsNeedTheirOverlay`; a vendor
+   directory in a module of the workspace is not read (the go command reads
+   none in workspace mode): `TestWorkspaceVendorTreeIsNotVendorMode`. Outside
+   a workspace the vendor layout is taken only where the go command takes it
+   (`--mod=mod`, `'-mod=mod'` and `-mod=readonly` build from the module
+   graph): `TestVendorModeReadsGOFLAGS`. A fork whose directory is not one
+   of the go.work's modules is in workspace mode as far as the go command is
+   concerned (it refuses to build there), and compat overlays nothing:
+   `TestForkBesideGoWorkIsNotOverlaid`.
+3b. **The module under test is overlaid only as its entry was written for it,
+   in place.** For the main module of a build list (no version to pin, in the
+   user's tree) `mainMatch` runs `mainCheck` on every entry of `Modules` for
+   its path, and fails closed: an `AnyVersion` entry needs a `Guard` that
+   holds, a pinned one at least one of `Pin`, `Replace`, `Retag`; every
+   `Pin`, `Replace` and `Retag` file must be there as a regular file with the
+   entry's sha256, and a `Retag` file must still carry its constraint line and
+   build for wasip1 (`go/build`); every `Add` file must be absent while its
+   package directory is there, declares the overlay file's package, and has no
+   file that builds for wasip1 (other than one the entry itself retags or
+   replaces) in another package or declaring what the overlay file declares
+   (`go/parser`; an unreadable or unparseable file is a failure). The files
+   of the package the check reads are those of the overlay file's test-ness
+   and those go test compiles with them: an internal test file beside a
+   non-test overlay file, a non-test file beside a test overlay file (an
+   external test file is another package; of the other test-ness a file the
+   go command leaves out of the wasip1 build is not read). The check reads
+   the build's `-tags` as the go command does: a file behind
+   `//go:build customlock` is of the build with `-tags customlock`, and its
+   declarations collide then. Exactly one
+   entry must pass: several that pass with the same overlay are one, several
+   with different ones are refused. A matched entry is overlaid through
+   `-overlay` only, where the module is, in every layout: no copy, no virtual
+   mapping, no replace directive, no modfile when it is alone, and its
+   `_test.go` retags are always written. Nothing on disk changes, and
+   `Prep.MainOverlay` records the files; a refusal is `Skipped` with `Main`
+   and the first failing check of the closest entry in `Note`, and
+   `Prep.Warn` has a line either way. A fork under its own module path is not
+   a module compat knows and gets nothing. Tests: `TestMainOverlayApplies`
+   (a byte-for-byte snapshot of the module before and after),
+   `TestMainOverlaySkips` (every check), `TestMainOverlaySeveralEntries`,
+   `TestMainOverlayAnyVersion`, `TestMainOverlayFork`,
+   `TestMainOverlayRealModules` (bbolt v1.5.0 and goleveldb as the module
+   under test), `TestMainOverlayTestFileCollisions` (each direction, with
+   the controls), `TestMainOverlayReadsTags` (a Scope's tags, GOFLAGS' tags,
+   both together, an any-version guard's).
+3c. **`MainFingerprint` reads what the check reads.** It is stable, empty for
+   a module without an entry, and changes with any file the structural check
+   looks at (the pinned files, the `Add` targets, every file of an `Add`
+   package that builds for wasip1 or fails to parse, the internal test files
+   of an `Add` package, the build's `-tags`, and for an `AnyVersion` entry
+   the verdict of its guard) and with nothing else, so a cache keyed on it
+   never serves an overlay the check would now refuse. The module path it is
+   keyed on is the one the go command reads in the modfile. The `mangosim env`
+   key also covers the build's `-tags` and `-mod` directly (as one `Settings`
+   value carried with the build), because a dependency's `AnyVersion` guard
+   reads the tags even when the module under test has no entry (mmap-go's
+   overlay applies only where the x/sys guard holds). Tests:
+   `TestMainFingerprint`; in `cmd/mangosim`,
+   `TestEnvMainOverlayModfileModuleForms`, `TestEnvMainOverlayCacheInvalidation`
+   and `TestEnvCompatKeyReadsGOFLAGSTags`.
+3d. **An overlay that imports a module compat has an entry for is applied
+   only with that module's overlay.** The `Add` and `Replace` files of an
+   entry import packages (`overlayImports`); when one is of a module of
+   `Modules` whose own entry is not applied in the same build (replaced by a
+   directory or a fork, at a version without an entry, its guard refusing,
+   absent from the vendor tree), the entry is `Skipped` with a note naming
+   the module and why its overlay is not applied, in both layouts, and again
+   while that leaves another entry without a module its overlay imports
+   (`withoutUnmet`); strict `Resolve` makes it an error. A module's overlay
+   that imports one of its own packages is met by its own entry, which is in
+   the found set before its imports are checked (bbolt's `bolt_wasip1.go`
+   imports `go.etcd.io/bbolt/errors`). Upstream's own imports of that module
+   stay what they are: only the overlay's are refused. Tests:
+   `TestOverlayImportsNeedTheirOverlay`, `TestMainOverlayVendorSelfImport`,
+   `TestWithoutUnmetFixpoint`.
 4. **The guest layout is path independent.** For `PrepareGuest`/`WriteGuest`,
    the same build list gives the same guest bytes for any `out`, checkout path
    and module cache location (the paths the guest records are under
@@ -154,7 +264,28 @@ without it, and must say why a package still fails (`Explain`).
    (Unmap releases the mapping and its slice over 200 cycles). The pebble
    entry's guest test runs the built guest under the host (`-fs ext4`
    disk mode): `TestPebbleEntries`, `TestPebbleUnderHost`,
-   `TestPebbleCrash`.
+   `TestPebbleCrash`. The azblob entries' guest test,
+   `TestAzblobMmbUnderHost`, runs a test of upstream's `internal/shared`
+   (the package the entry patches; internal, so the test file goes into the
+   overlay beside the entry's) under the host at each pinned version:
+   `NewMMB` returns `size` zero bytes, a negative size is `EINVAL`, `Delete`
+   leaves nil, and upstream's buffer pool grows, releases and frees over it.
+   The reach fix F entries' guest test, `TestRetagUnderHost`, runs the three
+   under the host — `mlock.Supported()` false and `LockMemory()` nil,
+   `xdg.ConfigHome` following `$XDG_CONFIG_HOME` and `$HOME`, a client_golang
+   registry with the process collector gathering without error and with no
+   process metrics — and `TestRetagMutants` plants one wrong version of each
+   entry (the mlock add naming the other file of its package, the plan's
+   rejected silent-success mlock add, the xdg add with one of its two files
+   dropped, a pin at another version's file), each caught. The reach fix G
+   entries' guest test, `TestReachFixGUnderHost`, runs gosigar's seven
+   methods (each returns `ErrNotImplemented`) and a theine-go cache's Set/Get
+   round trip under the host, `TestReachFixGPins` checks the theine-go
+   replace against the module cache and the added file's `Parallelism`
+   against upstream's, and `TestReachFixGMutants` plants one
+   wrong version of each entry (gosigar's methods returning nil, the
+   theine-go replaced file without its `//go:build !wasip1`, a version pin
+   moved off the pinned release), each caught.
 8. **The x/sys overlay behaves like the host maps it.** Errnos, stat file
    types, flock/mmap under the host and the disk states, and the same seed
    giving the same trace; `FcntlInt` answers as Linux does wherever the
@@ -163,7 +294,12 @@ without it, and must say why a package still fails (`Explain`).
    `TestXsysFcntlUnderHost`, `TestXsysFcntlNative`,
    `TestXsysStubsUnderHost`, `TestXsysStubsStrict`, `TestXsysMmapFlockUnderHost`,
    `TestXsysDiskStates`, `TestXsysSameSeedSameTrace`, `TestXsysOverlaySource`,
-   `TestXsysOverlayGo116`, `TestXsysEntry`.
+   `TestXsysOverlayGo116`, `TestXsysEntry`; and, for the device numbers and
+   the process umask, `TestXsysDevUnderHost` (a guest under the host:
+   `Mkdev(Major(d), Minor(d))` is `d` for Linux's known numbers, every one of
+   the 64 single bits and the majors 2048-4095, and `Umask`
+   returns the old mask from a `0o022` default, keeping only `mask & 0777` of
+   what it is set to, as Linux's kernel does).
 9. **`MergeOverlays` is conflict-free or fails.** Test: `TestMergeOverlays`.
 
 10. **`SourcesHash` and `KeyFormat` are cache-key parts.** `SourcesHash` is
@@ -196,9 +332,16 @@ without it, and must say why a package still fails (`Explain`).
 
 ## Non-goals
 
+- Does not make an overlay apply where the go command would not read what
+  it edits: a vendor tree under a go.work or with `-mod=mod` is left to the
+  build the go command makes of it.
 - Not a general porting layer: an entry exists only for a module the census
   shows blocked by a wasip1 constraint, and
   follows the scope rule of its `Kind` ("stub", "route", "retag", "add").
+- Does not overlay the module under test under a module path `Modules` has
+  no entry for (a new entry is a change to the table, not a behaviour of the
+  check), nor a tree the entry's pins and package shapes do not recognise
+  (invariant 3b): both are left as they are, and the second is reported.
 - Does not make a module correct under the simulation; the host mappings
   (`host/MMAP.md`) and the guest's own behaviour do that.
 - Does not support `go test` on a `VirtualRoot` build, a build in workspace
@@ -243,10 +386,17 @@ files and pins, the matching section in `X7.md`, and run
 
 ## Covers
 
-- `Modules`, `Module`, `Retag`, `Skipped`, `Build`, `Prep`, `Place`, `Scope`
+- `Modules`, `Module`, `Retag`, `Guard`, `Skipped`, `Build`, `Prep`, `Place`, `Scope`,
+  `Settings`, `MainOverlay`, `OverlayFile`
 - `Resolve`, `Write`, `WriteGuest`, `Prepare`, `PrepareAt`, `PrepareGuest`,
-  `Scope.Prepare`, `Scope.PrepareGuest`
+  `Scope.Prepare`, `Scope.PrepareGuest`, `Scope.PrepareAt`
 - `Prep.Flags`, `Prep.Env`, `Prep.Explain`, `MergeOverlays`
-- `NoWasip1Files`, `VirtualRoot`, `KeyFormat`, `SourcesHash`
-- `lookup`, `resolve`, `writeFound`, `retag`, `anyDir`, `replacedBy`,
-  `workOff`, `source`, `replaceWarnings`, `vendorReplace`
+- `NoWasip1Files`, `VirtualRoot`, `KeyFormat`, `SourcesHash`, `Known`,
+  `MainFingerprint`, `FormatOverlayFiles`
+- `lookup`, `resolve`, `writeFound`, `writeEdits`, `retag`, `anyDir`, `replacedBy`,
+  `workOff`, `source`, `replaceWarnings`, `vendorReplace`, `mainMatch`,
+  `mainCheck`, `checkAddPackage`, `addPackageNames`, `checkAcrossTestness`,
+  `collisions`, `parseDecls`, `overlayIdentity`,
+  `mainOverlayFiles`, `mainOverlay`, `mainWarnings`, `mainVendor`,
+  `overlayImports`, `withoutUnmet`, `knownModule`, `goflagsFields`,
+  `flagValue`, `vendorMode`

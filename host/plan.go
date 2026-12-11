@@ -288,7 +288,7 @@ func recordVersion(v, ctl int) int {
 func ParsePlan(b []byte) (*Plan, PlanNote, error) {
 	var v struct {
 		Format  string `json:"format"`  // Plan.Format; "" if absent
-		Version int    `json:"version"` // Plan.Version; 0 or absent is not newer, the strict decode below refuses it
+		Version int    `json:"version"` // Plan.Version; 0, null or absent is not newer; the strict decode below refuses it
 	}
 	if json.Unmarshal(b, &v) == nil && v.Format == PlanFormat && v.Version > maxPlanVersion {
 		return nil, "", fmt.Errorf("fault plan: written by a newer mangosim (plan version %d, this one reads up to %d); run it with the release that wrote it", v.Version, maxPlanVersion)

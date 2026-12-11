@@ -153,10 +153,10 @@ func Analyze(tr []byte) Coverage {
 		case node && strings.HasPrefix(msg, "FS SHUTDOWN until "):
 			// host/faults.go FFSShutdown's window open; "cleared" counts not.
 			add(FaultFSShut)
-		case node && strings.HasPrefix(msg, "BAD RANGE ") && strings.Contains(msg, " until "):
-			// host/faults.go FBadRange's window open ("BAD RANGE ino=… [a,b)
-			// until t"). The "cleared" line and the "no such regular file,
-			// ignored" refusal carry no " until " and count not.
+		case node && isBadRangeUntil(msg):
+			// host/faults.go FBadRange's window open ("BAD RANGE ino=… [path=…]
+			// [a,b) until t"). The "cleared" line and the "no such regular file,
+			// ignored" refusal carry no " until " after the range and count not.
 			add(FaultBadRange)
 		case node && strings.HasPrefix(msg, trace.CrossFileWord+" "):
 			// host/sim.go traceCrossFile's applied line: the crash forced
@@ -332,4 +332,27 @@ func (m *Meta) FaultCoverage() (line, warning string) {
 		return line, ""
 	}
 	return line, fmt.Sprintf("WARNING: %s, but %s.", verdict, strings.Join(why, "; and "))
+}
+
+// isBadRangeUntil reports whether msg is an FBadRange window-open line
+// ("BAD RANGE ino=N [path=<p>] [a,b) until t"), not a "cleared" line or
+// refusal, without letting a quoted path containing " until " spoof it.
+func isBadRangeUntil(msg string) bool {
+	rest, ok := strings.CutPrefix(msg, "BAD RANGE ino=")
+	if !ok {
+		return false
+	}
+	i := strings.IndexByte(rest, ' ')
+	if i <= 0 {
+		return false
+	}
+	rest = rest[i+1:]
+	if p, hasPath := strings.CutPrefix(rest, "path="); hasPath {
+		_, after, ok := trace.CutPath(p)
+		if !ok || !strings.HasPrefix(after, " ") {
+			return false
+		}
+		rest = after[1:]
+	}
+	return strings.HasPrefix(rest, "[") && strings.Contains(rest, ") until ")
 }

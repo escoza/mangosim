@@ -1,0 +1,403 @@
+# gen=1 seed=1 ops=200 maxvalue=512 sync=false
+1 append 171
+2 append 372
+3 append 415
+4 append 365
+5 append 181
+6 append 447
+7 append 378
+8 append 397
+9 append 68
+10 append 431
+11 append 185
+12 append 214
+13 append 239
+14 append 232
+15 append 361
+16 append 199
+17 append 151
+18 append 302
+19 append 274
+20 append 158
+21 append 343
+22 append 289
+23 append 273
+24 append 489
+25 append 473
+26 append 356
+27 append 296
+28 append 84
+29 append 404
+30 append 211
+31 append 299
+32 append 284
+33 append 64
+34 append 86
+35 append 95
+36 append 428
+37 append 339
+38 append 333
+39 append 295
+40 append 311
+41 append 212
+42 append 71
+43 append 250
+44 append 290
+45 append 231
+46 append 349
+47 append 374
+48 append 350
+49 append 298
+50 append 53
+51 append 276
+52 append 107
+53 append 205
+54 append 130
+55 append 78
+56 append 369
+57 append 449
+58 append 505
+59 append 304
+60 append 512
+61 append 480
+62 append 116
+63 append 327
+64 append 250
+65 append 180
+66 append 346
+67 append 484
+68 append 240
+69 append 155
+70 append 52
+71 append 390
+72 append 391
+73 append 191
+74 append 401
+75 append 94
+76 append 208
+77 append 212
+78 append 331
+79 append 479
+80 append 295
+81 append 55
+82 append 502
+83 append 152
+84 append 492
+85 append 455
+86 append 166
+87 append 382
+88 append 312
+89 append 460
+90 append 260
+91 append 182
+92 append 433
+93 append 308
+94 append 229
+95 append 403
+96 append 288
+97 append 59
+98 append 275
+99 append 209
+100 append 278
+101 append 195
+102 append 77
+103 append 59
+104 append 429
+105 append 429
+106 append 417
+107 append 203
+108 append 291
+109 append 77
+110 append 365
+111 append 415
+112 append 332
+113 append 180
+114 append 267
+115 append 409
+116 append 432
+117 append 69
+118 append 361
+119 append 327
+120 append 280
+121 append 154
+122 append 461
+123 append 59
+124 append 170
+125 append 163
+126 append 359
+127 append 390
+128 append 215
+129 append 438
+130 append 291
+131 append 243
+132 append 502
+133 append 245
+134 append 311
+135 append 139
+136 append 192
+137 append 155
+138 append 181
+139 append 37
+140 append 296
+141 append 159
+142 append 119
+143 append 143
+144 append 480
+145 append 497
+146 append 303
+147 append 214
+148 append 177
+149 append 450
+150 append 294
+151 append 50
+152 append 82
+153 append 48
+154 append 245
+155 append 91
+156 append 285
+157 append 76
+158 append 502
+159 append 327
+160 append 362
+161 append 419
+162 append 233
+163 append 73
+164 append 225
+165 append 314
+166 append 158
+167 append 471
+168 append 267
+169 append 318
+170 append 114
+171 append 217
+172 append 367
+173 append 231
+174 append 251
+175 append 360
+176 append 452
+177 append 143
+178 append 137
+179 append 280
+180 append 323
+181 append 68
+182 append 272
+183 append 386
+184 append 457
+185 append 385
+186 append 282
+187 append 336
+188 append 246
+189 append 124
+190 append 97
+191 append 141
+192 append 252
+193 append 461
+194 append 75
+195 append 271
+196 append 201
+197 append 450
+198 append 217
+199 append 155
+200 append 45
+# gen=1 seed=1 ops=200 maxvalue=512 sync=true
+1 append 171
+2 append 372
+3 append 415
+4 append 365
+5 append 181
+6 sync
+7 append 378
+8 append 397
+9 append 68
+10 append 431
+11 append 185
+12 append 214
+13 append 239
+14 append 232
+15 append 361
+16 sync
+17 sync
+18 sync
+19 sync
+20 sync
+21 append 343
+22 sync
+23 append 273
+24 sync
+25 append 473
+26 append 356
+27 sync
+28 append 84
+29 append 404
+30 append 211
+31 append 299
+32 sync
+33 append 64
+34 append 86
+35 append 95
+36 append 428
+37 append 339
+38 append 333
+39 append 295
+40 append 311
+41 sync
+42 append 71
+43 sync
+44 append 290
+45 append 231
+46 append 349
+47 append 374
+48 append 350
+49 append 298
+50 append 53
+51 append 276
+52 append 107
+53 sync
+54 append 130
+55 append 78
+56 append 369
+57 append 449
+58 append 505
+59 append 304
+60 append 512
+61 append 480
+62 append 116
+63 append 327
+64 sync
+65 append 180
+66 append 346
+67 append 484
+68 sync
+69 append 155
+70 append 52
+71 append 390
+72 append 391
+73 sync
+74 append 401
+75 append 94
+76 append 208
+77 sync
+78 append 331
+79 append 479
+80 append 295
+81 append 55
+82 append 502
+83 append 152
+84 append 492
+85 append 455
+86 sync
+87 append 382
+88 append 312
+89 append 460
+90 append 260
+91 append 182
+92 append 433
+93 sync
+94 sync
+95 append 403
+96 append 288
+97 append 59
+98 sync
+99 append 209
+100 append 278
+101 sync
+102 append 77
+103 append 59
+104 append 429
+105 append 429
+106 sync
+107 append 203
+108 append 291
+109 append 77
+110 append 365
+111 append 415
+112 append 332
+113 append 180
+114 append 267
+115 append 409
+116 append 432
+117 append 69
+118 append 361
+119 append 327
+120 append 280
+121 append 154
+122 append 461
+123 append 59
+124 sync
+125 append 163
+126 sync
+127 append 390
+128 sync
+129 append 438
+130 sync
+131 append 243
+132 append 502
+133 append 245
+134 append 311
+135 append 139
+136 append 192
+137 append 155
+138 append 181
+139 append 37
+140 sync
+141 append 159
+142 append 119
+143 sync
+144 append 480
+145 append 497
+146 sync
+147 append 214
+148 sync
+149 append 450
+150 append 294
+151 append 50
+152 sync
+153 append 48
+154 sync
+155 append 91
+156 append 285
+157 sync
+158 sync
+159 append 327
+160 append 362
+161 append 419
+162 sync
+163 append 73
+164 append 225
+165 append 314
+166 append 158
+167 append 471
+168 append 267
+169 sync
+170 append 114
+171 append 217
+172 append 367
+173 append 231
+174 append 251
+175 append 360
+176 append 452
+177 append 143
+178 append 137
+179 append 280
+180 append 323
+181 append 68
+182 append 272
+183 append 386
+184 sync
+185 append 385
+186 append 282
+187 append 336
+188 sync
+189 sync
+190 sync
+191 append 141
+192 append 252
+193 append 461
+194 append 75
+195 append 271
+196 append 201
+197 append 450
+198 sync
+199 append 155
+200 append 45
+201 sync

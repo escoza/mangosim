@@ -198,12 +198,20 @@ func (b *benchOpts) kvSweep(n, j int) (sweepResult, error) {
 		return sweepResult{}, err
 	}
 	return benchSweep(n, j, func(s uint64) (string, bool, uint64, error) {
-		r, err := host.Run(b.kvWasm, b.kvConfig(s))
+		c := b.kvConfig(s)
+		r, err := host.Run(b.kvWasm, c)
 		if err != nil {
 			return "", false, 0, err
 		}
-		return r.TraceHash, r.Diverged, r.GuestMem, nil
+		return r.TraceHash, kvRowBad(r), r.GuestMem, nil
 	}, &b.maxGuestBytes)
+}
+
+// kvRowBad is the kv row's bad column for result r: whether the guest
+// diverged. It reads the finished trace with the node count the run used.
+func kvRowBad(r *host.Result) bool {
+	_, bad := finals(r.Trace, r.Nodes)
+	return bad
 }
 
 // ---- native baselines ----
@@ -456,7 +464,7 @@ func benchCmd(args []string, out, errw io.Writer) int {
 	httpN := fs.Int("http", 2000, "requests in the net-bound workload")
 	gogc := fs.String("gogc", "", "guest GOGC for every row (100, 400, 800, off); default: none set (an empty guest environ; any non-empty environ, even 100, can change raft traces)")
 	memMiB := fs.Int("mem", 0, "cap each guest's linear memory, MiB (0 = wazero default 4 GiB)")
-	schedMode := fs.String("schedmode", "", "guest run-queue order for every row: fifo, random or pct:<d> (default: the guest's own). Needs a guest built with the sched set: pass one with -raft-wasm / -kv-wasm (the stock bench build has none, and an explicit mode is then an error)")
+	schedMode := fs.String("schedmode", "", "guest run-queue order for every row: fifo, random, pct:<d> or pct:<d>/<h> (default: the guest's own). Needs a guest built with the sched set: pass one with -raft-wasm / -kv-wasm (the stock bench build has none, and an explicit mode is then an error)")
 	gogcList := fs.String("gogc-list", "", "comma list of GOGC settings (unset,100,400,800,off): j=1 raft and kv sweeps per setting, interleaved; compares trace hashes")
 	gogcReps := fs.Int("gogc-reps", 2, "rounds of -gogc-list, interleaved A/B/A/B")
 	wantProf := fs.Bool("prof", false, "also print the wall-time breakdown (extra pass over -prof-seeds seeds)")
@@ -530,7 +538,7 @@ func benchCmd(args []string, out, errw io.Writer) int {
 			return fail(err)
 		}
 	}
-	if _, _, err := host.ParseSched(*schedMode); err != nil {
+	if _, err := host.ParseSched(*schedMode); err != nil {
 		return fail(fmt.Errorf("-schedmode: %w", err))
 	}
 	b.sched = *schedMode

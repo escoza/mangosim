@@ -136,7 +136,7 @@ func TestReplacedWithoutEntryWarns(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			pinProxy(t)
 			if c.anyVersion {
-				addAnyEntryFor(t, pinPath, func(string) string { return "" })
+				addAnyEntryFor(t, pinPath, func(string, compat.Settings) string { return "" })
 			}
 			dir := pinModule(t, c.require, c.replace)
 			writeFiles(t, dir, map[string]string{"fork/go.mod": "module " + pinPath + "\n\ngo 1.24\n", "fork/unix/unix_linux.go": pinLinux("fork")})

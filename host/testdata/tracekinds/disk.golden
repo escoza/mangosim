@@ -20,23 +20,23 @@
 0.000000000 n0.0  spawn
 0.000000000 n0.0  | READY
 0.350000000 n0.0  FS READ-ONLY until 650ms
-0.400000000 n0.0  disk: EROFS write ino=2 off=0 len=8 landed=0
-0.400000000 n0.0  disk: EROFS truncate ino=2 size=8192
-0.400000000 n0.0  disk: EROFS fsync ino=2
+0.400000000 n0.0  disk: EROFS write ino=2 off=0 len=8 landed=0 path=data
+0.400000000 n0.0  disk: EROFS truncate ino=2 size=8192 path=data
+0.400000000 n0.0  disk: EROFS fsync ino=2 path=data
 0.400000000 n0.0  disk: EROFS open data
 0.400000000 n0.0  disk: EROFS open new-3
 0.400000000 n0.0  disk: EROFS mkdir dir-3
 0.400000000 n0.0  disk: EROFS rename x x2
-0.500000000 n0.0  disk: EROFS write ino=2 off=0 len=8 landed=0
-0.500000000 n0.0  disk: EROFS truncate ino=2 size=8192
-0.500000000 n0.0  disk: EROFS fsync ino=2
+0.500000000 n0.0  disk: EROFS write ino=2 off=0 len=8 landed=0 path=data
+0.500000000 n0.0  disk: EROFS truncate ino=2 size=8192 path=data
+0.500000000 n0.0  disk: EROFS fsync ino=2 path=data
 0.500000000 n0.0  disk: EROFS open data
 0.500000000 n0.0  disk: EROFS open new-4
 0.500000000 n0.0  disk: EROFS mkdir dir-4
 0.500000000 n0.0  disk: EROFS rename x x2
-0.600000000 n0.0  disk: EROFS write ino=2 off=0 len=8 landed=0
-0.600000000 n0.0  disk: EROFS truncate ino=2 size=8192
-0.600000000 n0.0  disk: EROFS fsync ino=2
+0.600000000 n0.0  disk: EROFS write ino=2 off=0 len=8 landed=0 path=data
+0.600000000 n0.0  disk: EROFS truncate ino=2 size=8192 path=data
+0.600000000 n0.0  disk: EROFS fsync ino=2 path=data
 0.600000000 n0.0  disk: EROFS open data
 0.600000000 n0.0  disk: EROFS open new-5
 0.600000000 n0.0  disk: EROFS mkdir dir-5
@@ -49,9 +49,9 @@
 0.000000000 n0.0  spawn
 0.000000000 n0.0  | READY
 0.350000000 n0.0  FS SHUTDOWN until 650ms
-0.400000000 n0.0  disk: EIO write ino=2 off=0 len=8 landed=0
-0.400000000 n0.0  disk: EIO truncate ino=2 size=8192
-0.400000000 n0.0  disk: EIO fsync ino=2
+0.400000000 n0.0  disk: EIO write ino=2 off=0 len=8 landed=0 path=data
+0.400000000 n0.0  disk: EIO truncate ino=2 size=8192 path=data
+0.400000000 n0.0  disk: EIO fsync ino=2 path=data
 0.400000000 n0.0  disk: EIO open data
 0.400000000 n0.0  disk: EIO stat data
 0.400000000 n0.0  disk: EIO open data
@@ -59,9 +59,9 @@
 0.400000000 n0.0  disk: EIO mkdir dir-3
 0.400000000 n0.0  disk: EIO stat x2
 0.400000000 n0.0  disk: EIO rename x x2
-0.500000000 n0.0  disk: EIO write ino=2 off=0 len=8 landed=0
-0.500000000 n0.0  disk: EIO truncate ino=2 size=8192
-0.500000000 n0.0  disk: EIO fsync ino=2
+0.500000000 n0.0  disk: EIO write ino=2 off=0 len=8 landed=0 path=data
+0.500000000 n0.0  disk: EIO truncate ino=2 size=8192 path=data
+0.500000000 n0.0  disk: EIO fsync ino=2 path=data
 0.500000000 n0.0  disk: EIO open data
 0.500000000 n0.0  disk: EIO stat data
 0.500000000 n0.0  disk: EIO open data
@@ -69,9 +69,9 @@
 0.500000000 n0.0  disk: EIO mkdir dir-4
 0.500000000 n0.0  disk: EIO stat x2
 0.500000000 n0.0  disk: EIO rename x x2
-0.600000000 n0.0  disk: EIO write ino=2 off=0 len=8 landed=0
-0.600000000 n0.0  disk: EIO truncate ino=2 size=8192
-0.600000000 n0.0  disk: EIO fsync ino=2
+0.600000000 n0.0  disk: EIO write ino=2 off=0 len=8 landed=0 path=data
+0.600000000 n0.0  disk: EIO truncate ino=2 size=8192 path=data
+0.600000000 n0.0  disk: EIO fsync ino=2 path=data
 0.600000000 n0.0  disk: EIO open data
 0.600000000 n0.0  disk: EIO stat data
 0.600000000 n0.0  disk: EIO open data
@@ -92,15 +92,15 @@
 0.150000000 n0.0  exit 137
 0.150000000 n0.0  disk crash: sectors kept 0/0, journal ops kept 0/4, files 2
 0.200000000 n0.1  spawn
-0.220000000 n0.1  BAD RANGE ino=2 [0,end) until 570ms
+0.220000000 n0.1  BAD RANGE ino=2 path=data [0,end) until 570ms
 0.230000000 n0.1  BAD RANGE path=missing: no such regular file, ignored
-0.300000000 n0.1  disk: EIO fsync ino=2
-0.300000000 n0.1  disk: EIO read ino=2 off=2048
-0.400000000 n0.1  disk: EIO fsync ino=2
-0.400000000 n0.1  disk: EIO read ino=2 off=2048
-0.500000000 n0.1  disk: EIO fsync ino=2
-0.500000000 n0.1  disk: EIO read ino=2 off=2048
-0.570000000 n0.1  BAD RANGE ino=2 [0,end) cleared
+0.300000000 n0.1  disk: EIO fsync ino=2 path=data
+0.300000000 n0.1  disk: EIO read ino=2 off=2048 path=data
+0.400000000 n0.1  disk: EIO fsync ino=2 path=data
+0.400000000 n0.1  disk: EIO read ino=2 off=2048 path=data
+0.500000000 n0.1  disk: EIO fsync ino=2 path=data
+0.500000000 n0.1  disk: EIO read ino=2 off=2048 path=data
+0.570000000 n0.1  BAD RANGE ino=2 path=data [0,end) cleared
 1.500000000 sim   stop
 1.500000000 n0.1  exit 137
 == crossfile
@@ -162,15 +162,15 @@
 0.000000000 n0.0  spawn
 0.000000000 n0.0  | ARM
 0.000000000 sim   faults armed
-0.000000000 n0.0  disk: EIO fsync ino=2
-0.000000000 n0.0  disk: fsync ino=2 EIO (pending errseq)
+0.000000000 n0.0  disk: EIO fsync ino=2 path=f
+0.000000000 n0.0  disk: fsync ino=2 EIO (pending errseq) path=f
 0.000000000 n0.0  exit 0
 0.000000000 sim   quiescent: nothing left to do
 == fsync retry
 0.000000000 n0.0  spawn
 0.000000000 n0.0  | ARM
 0.000000000 sim   faults armed
-0.000000000 n0.0  disk: EIO fsync ino=2
+0.000000000 n0.0  disk: EIO fsync ino=2 path=log
 0.900000000 sim   stop
 0.900000000 n0.0  exit 137
 == write-wait kill
@@ -296,32 +296,32 @@
 0.000000000 n0.0  listen n0:7000 fd=4
 0.000000000 n1.0  dial n0:7000 conn=1 fd=4 syn@7.924359ms
 0.007924359 net   conn=1 SYN arrived at n0:7000
-0.017043869 n0.0  disk: fsync ino=1 LOST
-0.039970880 n0.0  disk: fsync ino=2 LOST
-0.052301036 n0.0  disk: fsync ino=3 LOST
+0.017043869 n0.0  disk: fsync ino=1 LOST path=/
+0.039970880 n0.0  disk: fsync ino=2 LOST path=data
+0.052301036 n0.0  disk: fsync ino=3 LOST path=data/log
 0.052301036 n0.0  accept conn=1 fd=8
-0.074671544 n0.0  disk: fsync ino=3 LOST
-0.107304473 n0.0  disk: fsync ino=3 LOST
-0.141192118 n0.0  disk: fsync ino=3 LOST
-0.177134443 n0.0  disk: fsync ino=3 LOST
-0.211466229 n0.0  disk: fsync ino=3 LOST
-0.238292762 n0.0  disk: fsync ino=3 LOST
-0.260260147 n0.0  disk: fsync ino=3 LOST
-0.281742357 n0.0  disk: fsync ino=3 LOST
-0.303257453 n0.0  disk: fsync ino=3 LOST
-0.330505864 n0.0  disk: fsync ino=3 LOST
-0.359572588 n0.0  disk: fsync ino=3 LOST
-0.380222973 n0.0  disk: fsync ino=3 LOST
-0.415704844 n0.0  disk: fsync ino=3 LOST
-0.436332147 n0.0  disk: fsync ino=3 LOST
-0.476321903 n0.0  disk: fsync ino=3 LOST
-0.509372143 n0.0  disk: fsync ino=3 LOST
-0.544080362 n0.0  disk: fsync ino=3 LOST
-0.564286114 n0.0  disk: fsync ino=3 LOST
-0.593690056 n0.0  disk: fsync ino=3 LOST
-0.614230711 n0.0  disk: fsync ino=3 LOST
-0.649734155 n0.0  disk: fsync ino=3 LOST
-0.682364266 n0.0  disk: fsync ino=3 LOST
+0.074671544 n0.0  disk: fsync ino=3 LOST path=data/log
+0.107304473 n0.0  disk: fsync ino=3 LOST path=data/log
+0.141192118 n0.0  disk: fsync ino=3 LOST path=data/log
+0.177134443 n0.0  disk: fsync ino=3 LOST path=data/log
+0.211466229 n0.0  disk: fsync ino=3 LOST path=data/log
+0.238292762 n0.0  disk: fsync ino=3 LOST path=data/log
+0.260260147 n0.0  disk: fsync ino=3 LOST path=data/log
+0.281742357 n0.0  disk: fsync ino=3 LOST path=data/log
+0.303257453 n0.0  disk: fsync ino=3 LOST path=data/log
+0.330505864 n0.0  disk: fsync ino=3 LOST path=data/log
+0.359572588 n0.0  disk: fsync ino=3 LOST path=data/log
+0.380222973 n0.0  disk: fsync ino=3 LOST path=data/log
+0.415704844 n0.0  disk: fsync ino=3 LOST path=data/log
+0.436332147 n0.0  disk: fsync ino=3 LOST path=data/log
+0.476321903 n0.0  disk: fsync ino=3 LOST path=data/log
+0.509372143 n0.0  disk: fsync ino=3 LOST path=data/log
+0.544080362 n0.0  disk: fsync ino=3 LOST path=data/log
+0.564286114 n0.0  disk: fsync ino=3 LOST path=data/log
+0.593690056 n0.0  disk: fsync ino=3 LOST path=data/log
+0.614230711 n0.0  disk: fsync ino=3 LOST path=data/log
+0.649734155 n0.0  disk: fsync ino=3 LOST path=data/log
+0.682364266 n0.0  disk: fsync ino=3 LOST path=data/log
 0.700000000 sim   stop
 0.700000000 n0.0  exit 137
 0.700000000 n1.0  exit 137

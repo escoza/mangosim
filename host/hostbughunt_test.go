@@ -74,8 +74,8 @@ func TestOverlappingPartitionsHoldUntilLastHeal(t *testing.T) {
 			t.Errorf("delivered to n1 inside the second partition: %s", l)
 		}
 	}
-	if r.Diverged {
-		t.Fatalf("did not converge after heal: %v", r.Final)
+	if f, div := finalsFor(t, r, 3); div {
+		t.Fatalf("did not converge after heal: %v", f)
 	}
 }
 

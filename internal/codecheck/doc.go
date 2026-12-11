@@ -26,8 +26,10 @@
 //     list match. No baseline: the README is the allowlist.
 //
 // The first three parse only and need no build. deadcode_test.go builds: it
-// installs golang.org/x/tools/cmd/deadcode at a pinned version into a
-// temporary GOBIN and loads the packages of every module of the tree.
+// builds golang.org/x/tools/cmd/deadcode at a pinned version with `go build
+// -o` into a temporary directory, from the module cache first and from the
+// network only when the cache lacks the tool, then loads the packages of
+// every module of the tree.
 //
 // Every other file here is named by its kind (*_baseline.txt,
 // *_records.txt, *_allow.txt) or is in keepFiles

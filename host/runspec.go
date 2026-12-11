@@ -55,9 +55,10 @@ type RunSpec struct {
 	TraceSched bool // trace a line at each scheduler step
 	// Sched is the run-queue order a guest built with the stdoverlay sched
 	// set gets from mangosim.sched_seed (sched.go): "" or "random" (uniform),
-	// "fifo" (Go's order) or "pct:<d>" (priorities with d change points,
-	// 0 <= d <= 16); see ParseSched. A guest without the set never asks, so
-	// it does not change its trace.
+	// "fifo" (Go's order), "pct:<d>" (priorities with d change points,
+	// 0 <= d <= 16) or "pct:<d>/<h>" (the same over the first h picks,
+	// 1 <= d <= 16, 1 <= h < 1048576); see ParseSched. A guest without the
+	// set never asks, so it does not change its trace.
 	Sched string
 	// NetSched is the message-order search (netsched.go, SPEC-netsched.md):
 	// "" (the default) is off and changes no trace; "pctcp:<d>" gives each

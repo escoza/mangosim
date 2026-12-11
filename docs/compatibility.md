@@ -9,7 +9,7 @@ A Go program runs when it builds for `GOOS=wasip1 GOARCH=wasm` (the guest target
 - **Disk.** Each node has an in-memory filesystem with fsync, power loss and torn writes. See [concepts](concepts.md#the-simulated-disk) and [grounding](grounding.md).
 - **Network.** `simnet` sockets, and stock `net` TCP on loopback in a guest built with the `net` set, go through the simulated network with its delays and faults. See [concepts](concepts.md#limits-of-the-platform).
 - **Clock.** Time is virtual: `time.Sleep` and timers cost no wall time.
-- **Scheduler.** One thread: one node runs at a time. The seed picks which node runs next when more than one is runnable. Inside a node, goroutines run in Go's own first-in, first-out order. The `sched` set (opt-in) makes the seed pick among the goroutines that are runnable at the same time in its default `random` mode (`MANGOSIM_SCHED=random`); `MANGOSIM_SCHED=fifo` keeps Go's own order, the head of the queue, and `MANGOSIM_SCHED=pct:D` has the seed rank the goroutines and run the highest-ranked runnable one, dropping the goroutine about to run below all others at each of `D` change points; the ranks and the drops reset every 4096 scheduling choices (picks among two or more runnable goroutines), and the change points are spread log-uniformly over the first 2^20 scheduling choices, so a short run may reach fewer than `D` of them.
+- **Scheduler.** One thread: one node runs at a time. The seed picks which node runs next when more than one is runnable. Inside a node, goroutines run in Go's own first-in, first-out order. The `sched` set (opt-in) makes the seed pick among the goroutines that are runnable at the same time in its default `random` mode (`MANGOSIM_SCHED=random`, a uniform pick); `MANGOSIM_SCHED=fifo` keeps Go's own order, the head of the queue, and `MANGOSIM_SCHED=pct:D` has the seed rank the goroutines and run the highest-ranked runnable one, dropping the goroutine about to run below all others at each of `D` change points; the ranks and the drops reset every 4096 scheduling choices (picks among two or more runnable goroutines), and the change points are spread log-uniformly over the first 2^20 scheduling choices, or over the first H with `pct:D/H`, so a short run may reach fewer than `D` of them.
 - **Processes.** With the `exec` set, an `os/exec` child runs as a wasm guest on the same simulated node, so it meets that node's faults: a kill or power loss ends it, a pause freezes it, a clock step moves its timers, and its files and sockets meet the node's disk and network faults. A shell script or another program that is not a wasm module is `unsupported`; a name that is not on the simulated disk (`git`, `docker`) fails with `executable file not found in $PATH`.
 
 Faked, with no faults:
@@ -47,6 +47,18 @@ Each class below is a failure class of `mangosim build`, explained in [troublesh
 - [other](troubleshooting.md#other): the message did not match a known class.
 
 Two build limits that are not classes: the `golang.org/x/sys/unix` overlay is not applied when a `go.work` is in use (`GOWORK=off` restores it), and the `-std` overlay sets of `mangosim build` apply only with `-o`.
+
+### Overlays on the module under test
+
+A module whose own code does not build for wasip1 gets the compat overlay of the entry for its module path, when there is one and the tree is the one the entry was written for: any module path compat has an entry for (among the census repos: `go.etcd.io/bbolt` and `github.com/syndtr/goleveldb`, the entries the [mmap](troubleshooting.md#mmap) and [flock](troubleshooting.md#flock) fixes are made of). Nothing is copied and no file of yours is edited: `mangosim env`, `mangosim build` and `mangosim exec` apply it through Go's `-overlay`, which feeds the compiler other bytes for the listed files. Before applying it, mangosim checks every file the entry patches (its sha256), that the files it adds are absent, and that no file of your packages already declares what the added files declare; if anything differs (you edited a patched file, or upstream moved on), the overlay is not applied, the build fails as it does without mangosim, and the run says why.
+
+Every apply and every skip is printed, never silent:
+
+- `mangosim env` and `mangosim check` print on stderr `# mangosim env: compat overlay on main module <module path> (matched <version>; disk unchanged): <action> <file>, ...`, or `# mangosim env: compat overlay skipped for main module <module path> (supported: <versions>): <reason>`.
+- `mangosim build` prints the same on stderr after `mangosim build: compat:`, and names the module and the reason in its diagnosis when a package fails.
+- `mangosim exec` prints `mangosim exec: main module overlay: ...` right after its summary line, and `report.md` (`main module overlay: ...`), `report.json` (`main_overlay`) and the trace header name each file built differently.
+
+Editing a patched file after `eval "$(mangosim env)"` makes that shell's environment stale (a warning names the file): rerun the `eval`. A module path without a compat entry gets no overlay; that takes a new entry.
 
 ## When the build fails
 
@@ -134,9 +146,9 @@ The promise on a stable flag is its name and its value type, not its default or 
 | `mangosim build` | `-v`, `-o`, `-std`, `-tags` | `-fastpath`, `-overlay`, `-modfile`, `-compat` |
 | `mangosim version` | none | none |
 
-`mangosim exec` has no flags of its own: its options are the settings below, and `-test.*` flags pass through to the test binary. The `mangosim env` `-std` sets `fastpath`, `net`, `exec`, `syscall` and `none` are stable; the sets `sched` and `yield` are experimental. The `mangosim replay` trace argument is stable. `TestStableStdSets` checks the sentence on the `-std` sets against the set table and the parser; the other two sentences are not checked by a test; the table above is.
+`mangosim exec` has no flags of its own: its options are the settings below, and `-test.*` flags pass through to the test binary. The `mangosim env` `-std` sets `fastpath`, `net`, `exec`, `syscall` and `none` are stable; the sets `sched`, `yield` and `leak` are experimental. The `mangosim replay` trace argument is stable. `TestStableStdSets` checks the sentence on the `-std` sets against the set table and the parser; the other two sentences are not checked by a test; the table above is.
 
-Experimental: the commands `check`, `report`, `serve`, `shrink`, `sweep`, `raftsim`, `nightly`, `guide`, `hashes`, `knownbug`, `targets` and `bench`, and `mangosim` with no command (the 3-node kv guest) with its flags.
+Experimental: the commands `check`, `report`, `serve`, `shrink`, `sweep`, `raftsim`, `nightly`, `guide`, `hashes`, `knownbug`, `init`, `targets` and `bench`, and `mangosim` with no command (the 3-node kv guest) with its flags.
 
 ### Exit codes
 
@@ -169,7 +181,7 @@ The promise on a stable setting is its name and its value form, not its default.
 | `MANGOSIM_FAULTS` | a profile name: `none`, `disk`, `net`, `all` (the names are stable; their rates are not); `default`, `disk-linux`, `all-linux` and `probe` are experimental |
 | `MANGOSIM_FLAKY_OK`, `MANGOSIM_INCONCLUSIVE_OK`, `MANGOSIM_UNSUPPORTED_OK`, `MANGOSIM_FAULT_SURFACED_OK` | `1` excuses that class from the exit code |
 
-Experimental: `MANGOSIM_FAULT_RATE`, `MANGOSIM_FAULTS_MIN`, `MANGOSIM_NETCLOSE`, `MANGOSIM_WATCHDOG`, `MANGOSIM_VIRTUAL_LIMIT`, `MANGOSIM_CLOCK_CHARGE`, `MANGOSIM_CLOCK_PHASE`, `MANGOSIM_CLOCK_EPOCH`, `MANGOSIM_READ_LAT`, `MANGOSIM_WRITE_LAT`, `MANGOSIM_OP_LAT`, `MANGOSIM_SPIN_YIELD`, `MANGOSIM_WHOLE`, `MANGOSIM_YIELD`, `MANGOSIM_CACHE`, `MANGOSIM_CACHE_MAX`, `MANGOSIM_FASTPATH`, `MANGOSIM_BUILD_VERBOSE`, `MANGOSIM_ALLOW_UDP`, `MANGOSIM_STRICT_HOST`, `MANGOSIM_SCHED`, `MANGOSIM_KEEP_DISK`, `MANGOSIM_KEEP_DISK_MAX_MB`, `MANGOSIM_TIMEOUT_PREEMPT`, `MANGOSIM_DEMO_BUG`. The variables `mangosim env` exports for itself (`MANGOSIM_ENV_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS_FILE`, `MANGOSIM_ENV_GOMOD` and, with a shadow toolchain, `MANGOSIM_ENV_GOROOT`, `MANGOSIM_ENV_USER_GOROOT`, `MANGOSIM_ENV_USER_GOTOOLCHAIN`) are not settings. `TestEnvVars` and `TestEnvVarsDocumented` in `cmd/mangosim` tie the tiers to the code and the help, and `TestStableSettingsTable` ties the table and this list to the tiers, and `TestStableFaultProfiles` the `MANGOSIM_FAULTS` row to the profile table.
+Experimental: `MANGOSIM_FAULT_RATE`, `MANGOSIM_FAULTS_MIN`, `MANGOSIM_NETCLOSE`, `MANGOSIM_WATCHDOG`, `MANGOSIM_VIRTUAL_LIMIT`, `MANGOSIM_CLOCK_CHARGE`, `MANGOSIM_CLOCK_PHASE`, `MANGOSIM_CLOCK_EPOCH`, `MANGOSIM_READ_LAT`, `MANGOSIM_WRITE_LAT`, `MANGOSIM_OP_LAT`, `MANGOSIM_SPIN_YIELD`, `MANGOSIM_WHOLE`, `MANGOSIM_YIELD`, `MANGOSIM_CACHE`, `MANGOSIM_CACHE_MAX`, `MANGOSIM_FASTPATH`, `MANGOSIM_BUILD_VERBOSE`, `MANGOSIM_ALLOW_UDP`, `MANGOSIM_STRICT_HOST`, `MANGOSIM_SCHED`, `MANGOSIM_KEEP_DISK`, `MANGOSIM_KEEP_DISK_MAX_MB`, `MANGOSIM_TIMEOUT_PREEMPT`, `MANGOSIM_DEMO_BUG`, `MANGOSIM_KNOBS`, `MANGOSIM_PAIRS_REQUIRE`. The variables `mangosim env` exports for itself (`MANGOSIM_ENV_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS`, `MANGOSIM_ENV_USER_GOFLAGS_FILE`, `MANGOSIM_ENV_GOMOD` and, with a shadow toolchain, `MANGOSIM_ENV_GOROOT`, `MANGOSIM_ENV_USER_GOROOT`, `MANGOSIM_ENV_USER_GOTOOLCHAIN`) are not settings. `TestEnvVars` and `TestEnvVarsDocumented` in `cmd/mangosim` tie the tiers to the code and the help, and `TestStableSettingsTable` ties the table and this list to the tiers, and `TestStableFaultProfiles` the `MANGOSIM_FAULTS` row to the profile table.
 
 ## Stable Go API and file formats in 0.x
 
@@ -183,8 +195,9 @@ The installed command and the module in your `go.mod` must be the same release.
 |---|---|---|
 | `sim` | `TB`, `Scenario`, `Check`, `Result`, `Line`, `Result.Lines`, `Result.DiskCrashes`, `Converge`, `AtMostOnce`, `Options`, `EnvOptions`, `CacheDir`, `Build`, `Failure`, `SeedError`, `Report`, `Sweep`, `Run`, `ReplayStatus` with its five constants and its methods `ExitCode` and `String` | `Scenario.AllowUDP`; `Report.FaultLine`, `Report.FaultWarning` and `Report.Warnings`; the raft sweep's option set: `RaftOptions` and its methods, `Defaults`, `Option`, `Table`, `Register`, `Args`, `RunID`, `HostConfig`, `Target`, `SeedSpec`, `Bounds` and `Bounds.Apply`, `BoundsFlags`, `DefaultSeedTimeout` |
 | `simnet` | `Net`, `Net.Listen`, `Net.Dial` | UDP: `Net.ListenPacket`, `PacketConn` and its methods |
-| `mangosim` | `Prefix`, `Event`, `Format` | none |
-| `mangosim/crashtest` | none | the whole package: `CrashRecover`, `TB`, `Crash` with its field `Crash.Dir` and its methods `Crash.Ack`, `Crash.Acked` and `Crash.Crashed` |
+| `mangosim` | `Prefix`, `Event`, `Format` | the pair coverage markers: `Op`, `Begin`, `End`, `Want` and their event kinds `KindOpBegin`, `KindOpEnd`, `KindBgBegin`, `KindBgEnd`, `KindPairWant`; the log-line markers `Mark`, `MarkLine` and `LogMarks` |
+| `mangosim/crashtest` | none | the whole package: `CrashRecover`, `TB`, `Crash` with its field `Crash.Dir` and its methods `Crash.Ack`, `Crash.Acked` and `Crash.Crashed`; the rule ids `RuleOpensAfterCrash`, `RulePrefixConsistency`, `RuleAckedSurvives` and `RuleNoResurrection`; the KV workload `RunKV`, `KVWorkload` with its fields `KVWorkload.Open`, `KVWorkload.Ops`, `KVWorkload.Keys`, `KVWorkload.MaxValue`, `KVWorkload.Clients` and `KVWorkload.Seed`, and `KVStore` with its fields `KVStore.Put`, `KVStore.Delete`, `KVStore.Get`, `KVStore.Close` and `KVStore.Sync`; the log workload `RunLog`, `LogWorkload` with its fields `LogWorkload.Open`, `LogWorkload.Ops`, `LogWorkload.MaxValue` and `LogWorkload.Seed`, and `LogStore` with its fields `LogStore.Append`, `LogStore.Records`, `LogStore.Close` and `LogStore.Sync` |
+| `mangosim/knob` | none | the whole package: `Int` and `Choice` |
 
 The promise on a stable declaration is its name, its signature or type, its exported fields and methods, and a constant's value. A test pins each package's list (`TestAPISurface` in `internal/codecheck`), and checks that each name in the Experimental column is declared in that package and marked `Experimental:`.
 

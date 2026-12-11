@@ -215,6 +215,7 @@ func (fs *FS) remove(dir *Inode, path string, wantDir bool) Errno {
 	if e := fs.fault(false, false); e != OK {
 		return e
 	}
+	in.unlinkedPath = fs.entPath(p.Ino, name)
 	delete(p.ents, name)
 	fs.logOp(jop{kind: opUnlink, dir: p.Ino, name: name})
 	return OK
@@ -270,7 +271,7 @@ func (fs *FS) Rename(odir *Inode, opath string, ndir *Inode, npath string) Errno
 	if src.Dir && fs.isAncestor(ino, np.Ino) {
 		return EINVAL
 	}
-	_, liveReplace := np.ents[nname]
+	tino, liveReplace := np.ents[nname]
 	grow := !liveReplace && fs.dirNeedsBlock(np, nname)
 	sp := fs.prof().renameSpace || grow
 	if e := fs.spaceErr(sp); e != OK {
@@ -278,6 +279,9 @@ func (fs *FS) Rename(odir *Inode, opath string, ndir *Inode, npath string) Errno
 	}
 	if e := fs.fault(true, sp); e != OK {
 		return e
+	}
+	if liveReplace {
+		fs.inodes[tino].unlinkedPath = fs.entPath(np.Ino, nname)
 	}
 	_, replace := np.durEnts[nname]
 	delete(op.ents, oname)

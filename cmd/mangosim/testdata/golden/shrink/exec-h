@@ -9,5 +9,7 @@ usage: mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm tes
   -o string
     	write the minimal plan here (default shrunk.json next to the trace)
   -q	do not log every run
+  -unrandomise
+    	first reset each knob the plan pins (MANGOSIM_KNOBS) to its default, keeping the resets that keep the failure (default true)
   -wasm string
     	the test binary (default: the header's copy)

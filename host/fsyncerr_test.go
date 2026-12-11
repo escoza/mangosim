@@ -43,8 +43,8 @@ func fsyncFaultCfg(seed uint64, mode string, m disk.Mode) Config {
 
 var (
 	reGuestLine  = regexp.MustCompile(`(?m)^\S+ n0\.(\d+) +\| (.*)$`)
-	reFsyncEIO   = regexp.MustCompile(`(?m) disk: EIO fsync ino=\d+$`)
-	reFsyncPend  = regexp.MustCompile(`(?m) disk: fsync ino=\d+ EIO \(pending errseq\)$`)
+	reFsyncEIO   = regexp.MustCompile(`(?m) disk: EIO fsync ino=\d+ path=\S+$`)
+	reFsyncPend  = regexp.MustCompile(`(?m) disk: fsync ino=\d+ EIO \(pending errseq\) path=\S+$`)
 	reOpFaultOne = regexp.MustCompile(`disk-eio`)
 )
 
@@ -213,7 +213,7 @@ func TestErrseqUnreportedErrorReachesNewFD(t *testing.T) {
 	if got := s.syncInode(n, in, &c.errCursor); got != 0 {
 		t.Fatalf("after power loss: %d", got)
 	}
-	if !bytes.Contains(s.trace.Bytes(), []byte("disk: fsync ino=2 EIO (pending errseq)")) {
+	if !bytes.Contains(s.trace.Bytes(), []byte("disk: fsync ino=2 EIO (pending errseq) path=f")) {
 		t.Fatalf("trace:\n%s", s.trace.Bytes())
 	}
 }

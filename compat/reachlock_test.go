@@ -103,7 +103,9 @@ func TestReachFixBPebbleLock(t *testing.T) {
 }
 
 // bbolt v1.4.0 and v1.3.12: the guest tests of testdata/reachlock. The lock
-// test runs for both; the alloc test only for v1.3.12, where bolt_wasm.go's
+// test runs for both, a read-write open each of whose later opens, the
+// read-write and the read-only one, is refused with ErrTimeout while the
+// first holds the lock; the alloc test only for v1.3.12, where bolt_wasm.go's
 // maxAllocSize bounds the slice over a page's value: v1.4.0's uses it only
 // to size the chunks of a page write (2 GiB, past maxMapSize, so never
 // reached), and upstream's internal/common caps a page's slice at its own
@@ -295,6 +297,9 @@ func TestReachFixCMmapGoFlush(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := reachMmapRun(t, wasm, tc.test, nil, host.Kill{Node: 0, At: 500 * time.Millisecond, RestartAt: 600 * time.Millisecond, PowerLoss: tc.power})
+			if m := r.Disks[0].Mode(); m != (disk.Mode{SectorSize: 512}) {
+				t.Fatalf("disk mode %v, want drop mode (zero, with disk.New's 512-byte sector default)", m)
+			}
 			if s := strings.Join(reachMmapLines(r), "\n"); s != tc.want {
 				t.Fatalf("guest lines:\n%s\nwant:\n%s\ntrace:\n%s", s, tc.want, tail(r.Trace, 40))
 			}

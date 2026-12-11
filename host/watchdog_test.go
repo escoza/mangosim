@@ -30,15 +30,6 @@ func yieldlongGuest(t *testing.T) []byte {
 	return yieldlongWasm
 }
 
-// wdCtx is a context that bounds a watchdog test run at d of wall time, so
-// a watchdog that never fires fails the test instead of hanging it.
-func wdCtx(t *testing.T, d time.Duration) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), d)
-	t.Cleanup(cancel)
-	return ctx
-}
-
 // cpuAt is a fake per-thread CPU clock that advances at frac of wall time
 // for every thread, so a test's verdict does not depend on how loaded the
 // box is (R25).
@@ -82,25 +73,25 @@ func skipNoThreadClock(t *testing.T) {
 func warmSpin(t *testing.T, comp *Compiler, fast bool) {
 	t.Helper()
 	wasm := spinGuest(t)
-	c := spinCfg("never", wdCtx(t, 5*time.Minute))
+	c := spinCfg("never", wallCtx(t, 5*time.Minute))
 	c.Compiler, c.Fast = comp, fast
 	if _, err := Run(wasm, c); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// warmCtx is wdCtx(t, d) for a run of wasm under c. It first compiles wasm
+// warmCtx is wallCtx(t, d) for a run of wasm under c. It first compiles wasm
 // for c's path and Compiler with a cancellable Ctx (WithCloseOnContextDone is
 // part of the compile, sim.go:884), so d is not spent compiling: a cold
 // -race compile of the kv guest on a loaded box took over a minute (review
 // 1231), and warmSpin does the same for the spin guest.
 func warmCtx(t *testing.T, wasm []byte, c Config, d time.Duration) context.Context {
 	t.Helper()
-	c.Ctx = wdCtx(t, 5*time.Minute)
+	c.Ctx = wallCtx(t, 5*time.Minute)
 	if err := Precompile(wasm, c); err != nil {
 		t.Fatal(err)
 	}
-	return wdCtx(t, d)
+	return wallCtx(t, d)
 }
 
 // A guest that spins without a host call is stopped by the watchdog, long
@@ -117,7 +108,7 @@ func TestWatchdogTripsSpin(t *testing.T) {
 		virt time.Duration // virtual time the spinning step is entered at (WatchdogError.Virt)
 		fast bool          // fast path; false = the reference path
 	}{{"start", 0, true}, {"100ms", 100 * time.Millisecond, true}, {"start", 0, false}} {
-		c := spinCfg(tc.at, wdCtx(t, 30*time.Second))
+		c := spinCfg(tc.at, wallCtx(t, 30*time.Second))
 		c.Compiler, c.Fast = comp, tc.fast
 		c.Watchdog, c.watchdogCPU = time.Second, cpuAt(1)
 		before := poolLen(wasm, c)
@@ -156,7 +147,7 @@ func TestWatchdogRealCPU(t *testing.T) {
 	skipNoThreadClock(t)
 	comp := privateCompiler(t)
 	warmSpin(t, comp, true)
-	c := spinCfg("start", wdCtx(t, 8*time.Second))
+	c := spinCfg("start", wallCtx(t, 8*time.Second))
 	c.Compiler, c.Watchdog = comp, time.Second
 	_, err := Run(spinGuest(t), c)
 	var wd *WatchdogError
@@ -176,7 +167,7 @@ func TestWatchdogStarvedReason(t *testing.T) {
 	skipNoThreadClock(t)
 	comp := privateCompiler(t)
 	warmSpin(t, comp, true)
-	c := spinCfg("start", wdCtx(t, 2*time.Second))
+	c := spinCfg("start", wallCtx(t, 2*time.Second))
 	c.Compiler = comp
 	c.Watchdog, c.watchdogCPU = 300*time.Millisecond, cpuAt(0.1)
 	_, err := Run(spinGuest(t), c)
@@ -210,8 +201,12 @@ func TestWatchdogLongYieldingGuest(t *testing.T) {
 	t0 := time.Now()
 	r, err := Run(yieldlongGuest(t), c)
 	el := time.Since(t0)
-	if err != nil || r == nil || !strings.HasPrefix(r.Final[0], "ok") {
+	if err != nil || r == nil {
 		t.Fatalf("want a finished run, got %v (result %v)", err, r != nil)
+	}
+	f, _ := finalsFor(t, r, 1)
+	if !strings.HasPrefix(f[0], "ok") {
+		t.Fatalf("want a finished run ending ok, got n0 FINAL %q", f[0])
 	}
 	if el < 3*c.Watchdog {
 		t.Fatalf("vacuous: the guest ran %v, want over 3x Watchdog (%v)", el, c.Watchdog)
@@ -306,7 +301,7 @@ func TestWatchdogSameHash(t *testing.T) {
 // The armed row asks: Linux's clock reads and check() accepts; elsewhere
 // the run is refused with ErrWatchdogClock, never silently off.
 func TestWatchdogRequiresCtx(t *testing.T) {
-	live := wdCtx(t, time.Minute)
+	live := wallCtx(t, time.Minute)
 	broken := func(int32) (time.Duration, error) { return 0, errors.New("clock that cannot be read") }
 	armed := "" // check() accepts an armed config where the thread's clock reads (Linux)
 	if runtime.GOOS != "linux" {
@@ -699,7 +694,7 @@ func TestWatchdogOffNoSampler(t *testing.T) {
 	wasm := spinGuest(t)
 	warmSpin(t, comp, true)
 	for _, d := range []time.Duration{0, time.Minute} {
-		c := spinCfg("start", wdCtx(t, 1500*time.Millisecond))
+		c := spinCfg("start", wallCtx(t, 1500*time.Millisecond))
 		c.Compiler, c.Watchdog = comp, d
 		done := make(chan error, 1)
 		go func() { _, err := Run(wasm, c); done <- err }()
@@ -726,7 +721,7 @@ func TestWatchdogTripsWithinWindow(t *testing.T) {
 	skipNoThreadClock(t)
 	comp := privateCompiler(t)
 	warmSpin(t, comp, true)
-	c := spinCfg("start", wdCtx(t, 30*time.Second))
+	c := spinCfg("start", wallCtx(t, 30*time.Second))
 	c.Compiler, c.Watchdog, c.watchdogCPU = comp, time.Second, cpuAt(1)
 	t0 := time.Now()
 	_, err := Run(spinGuest(t), c)
@@ -752,7 +747,7 @@ func TestWatchdogWindowResetsAfterStarved(t *testing.T) {
 	skipNoThreadClock(t)
 	comp := privateCompiler(t)
 	warmSpin(t, comp, true)
-	c := spinCfg("start", wdCtx(t, 30*time.Second))
+	c := spinCfg("start", wallCtx(t, 30*time.Second))
 	c.Compiler = comp
 	c.Watchdog = 300 * time.Millisecond
 	c.watchdogCPU = cpuThen(2*time.Second, 0.1, 1.0)
@@ -796,7 +791,7 @@ func TestWatchdogEarlyErrorStopsSampler(t *testing.T) {
 	skipNoThreadClock(t)
 	comp := privateCompiler(t)
 	warmSpin(t, comp, true)
-	c := spinCfg("start", wdCtx(t, time.Minute))
+	c := spinCfg("start", wallCtx(t, time.Minute))
 	c.Compiler, c.Watchdog = comp, 50*time.Millisecond
 	// A file "a" makes the child path "a/b" an ENOTDIR the preload refuses.
 	c.Files = []File{{Path: "a", Data: []byte("x")}, {Path: "a/b", Data: []byte("x")}}

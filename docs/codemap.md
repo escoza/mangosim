@@ -87,6 +87,8 @@ SPEC.md, then open only the files it names.
 | examples/clientview/guest | Command guest is one node of the clientview example, the measurement behind the "What a client call sees" table in docs/concepts.md: node 0 is an HTTP server whose /slow handler sleeps -hold before answering, node 1 makes exactly one POST and prints what the call returned and how long it took. | — |
 | examples/controller | Package controller is gallery example (d): a Kubernetes-style controller that creates pods until its watch cache shows Replicas of them, against an API server whose watch lags. | — |
 | examples/controller/guest | Command guest is one node of the controller example: node 0 is the API server, node 1 runs the controller. | — |
+| examples/crashkv | Package crashkv is a log-structured key-value store whose test, TestCrashKV, checks with crashtest.RunKV that every acknowledged Put and Delete survives a power loss, that a reopen reads only bytes the store wrote, and that a removal stays removed. | — |
+| examples/crashlog | Package crashlog is a segmented append-only log whose test, TestCrashLog, checks with crashtest.RunLog that every record an acknowledged Sync covers survives a power loss, that a reopen reads only bytes the log wrote, and that a reopen after a crash succeeds. | — |
 | examples/crashstore | Package crashstore is an append-only key store whose test, TestStoreSurvivesPowerLoss, checks with crashtest.CrashRecover that every key Put acknowledged survives a power loss. | — |
 | examples/flaky | Package flaky is gallery (g): a fetch that races a backend goroutine against a deadline timer. | — |
 | examples/grpcpool (module) | Package grpcpool is gallery example (b): a pool of stock grpc-go clients calling a service that restarts, over the simulated network. | — |
@@ -116,6 +118,7 @@ SPEC.md, then open only the files it names.
 | kv | Package kv is a tiny 3-node replicated key/value store over net/http. | — |
 | mangosim | Package mangosim is what a guest imports to tell the checkers what happened. | — |
 | mangosim/crashtest | Package crashtest is a crash/recover test helper for storage code: it checks that what a store acknowledged survives a power loss. | — |
+| mangosim/knob | Package knob draws a library's own tunables from the run's seed, so that the seeds of one mangosim exec run differ in the sizes and thresholds the library opens with. | — |
 | mangosim/mmap | Package mmap is the guest side of mangosim's memory-mapping registry and flock table (the design is in host/MMAP.md). | — |
 | mangosim/mmap/probeguest | Command probeguest exercises mangosim's mapping registry and flock table from a wasip1 guest (host/mmap_test.go runs it). | — |
 | nightly | Package nightly is the logic of the continuous runner (N1): the target config, the violation signature and the class database that dedupes hits, the pass/fail reading of regression plans and controls, and the static dashboard. | — |

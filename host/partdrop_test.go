@@ -67,7 +67,8 @@ var pdT = regexp.MustCompile(` t=(\d+)`)
 // hi > 0, carries t= in [lo, hi] virtual ms.
 func pdWantFinal(t *testing.T, r *Result, node int, prefix string, lo, hi int) {
 	t.Helper()
-	got, ok := r.Final[node]
+	f, _ := finalsFor(t, r, 2)
+	got, ok := f[node]
 	if !ok || !strings.HasPrefix(got, prefix) {
 		t.Errorf("n%d FINAL %q, want prefix %q\n%s", node, got, prefix, tail(r.Trace, 40))
 		return
@@ -246,7 +247,8 @@ func pdRunCell(t *testing.T, wasm []byte, c pdCell, m CloseMode, seed uint64) {
 	}
 	switch c.n1 {
 	case "alive":
-		if got, ok := r.Final[1]; ok {
+		f, _ := finalsFor(t, r, 2)
+		if got, ok := f[1]; ok {
 			t.Errorf("seed %d: n1 FINAL %q, want none (its socket lives)\n%s", seed, got, tail(r.Trace, 40))
 		}
 	case "":
@@ -292,7 +294,8 @@ func TestPartDropNATSSeed8(t *testing.T) {
 				t.Fatal(err)
 			}
 			pdWantFinal(t, r, 0, "ping=reset", 1600, 1630)
-			if got := r.Final[0]; !strings.HasSuffix(got, " redials=ok") {
+			f, _ := finalsFor(t, r, 2)
+			if got := f[0]; !strings.HasSuffix(got, " redials=ok") {
 				t.Errorf("%v seed %d: n0 FINAL %q, want only the live re-dial accepted (redials=ok)\n%s", m, seed, got, tail(r.Trace, 40))
 			}
 			pdWantFinal(t, r, 1, "route=ok", 1500, 1800)

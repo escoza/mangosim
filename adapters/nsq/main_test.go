@@ -145,14 +145,21 @@ func TestDeadlineStartsAfterCompile(t *testing.T) {
 	}
 	o := opts(t, 0, "")
 	o.Compiler = c
-	_, cancel := deadline(t, time.Minute, o)
+	t0 := time.Now()
+	ctx, cancel := deadline(t, time.Minute, o)
+	t1 := time.Now()
 	defer cancel()
 	warm := c.Compiles()
 	if warm == 0 {
 		t.Fatal("deadline compiled nothing: the run under it would compile inside the deadline")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
+	dl, ok := ctx.Deadline()
+	if !ok {
+		t.Fatal("deadline returned a context with no deadline")
+	}
+	if lo, hi := t0.Add(time.Minute), t1.Add(time.Minute); dl.Before(lo) || dl.After(hi) {
+		t.Fatalf("deadline %v outside [%v, %v]: the timer did not start after the compile with d", dl, lo, hi)
+	}
 	o.Ctx = ctx
 	run(t, 1, o)
 	if n := c.Compiles(); n != warm {

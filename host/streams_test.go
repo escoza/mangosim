@@ -153,6 +153,7 @@ func TestStreamsGolden(t *testing.T) {
 		"crashPickStream":   20,
 		"crashImageStream":  21,
 		"netProbeStream":    22,
+		"netHalfOpenStream": 23,
 		"nodeStreamBase":    1000,
 		"nodeStreamStride":  100,
 		"diskStreamBase":    3000,
@@ -421,6 +422,20 @@ func TestStreamChecksCatchMutations(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("consts", func(t *testing.T) {
+		// The free control takes one above the highest fixed stream the
+		// registry declares: read from streams.go, since a literal stays free
+		// only until the next stream appends (23 was free until
+		// netHalfOpenStream took it).
+		reg, err := parseRegistry(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var top uint64
+		for name, v := range reg {
+			if !streamParams[name] && v < reg["nodeStreamBase"] && v > top {
+				top = v
+			}
+		}
 		for _, c := range []struct {
 			name, add string
 			bad       bool
@@ -430,7 +445,8 @@ func TestStreamChecksCatchMutations(t *testing.T) {
 			{"fooSeed inside node range", "const fooSeed = 1005\n", true},
 			{"fooSeed inside disk range", "const fooSeed = 3001\n", true},
 			{"fooSeed collides with udpDupStream", "const fooSeed = 19\n", true},
-			{"fooSeed free", "const fooSeed = 23\n", false},
+			{"fooSeed collides with netHalfOpenStream", "const fooSeed = 23\n", true},
+			{"fooSeed free", fmt.Sprintf("const fooSeed = %d\n", top+1), false},
 		} {
 			consts, err := parseRegistry(string(src) + c.add)
 			if err != nil {

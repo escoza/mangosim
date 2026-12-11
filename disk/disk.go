@@ -323,6 +323,10 @@ type Inode struct {
 	baseSize  int64  // bytes: the base's size (valid while baseSet)
 	baseLow   int64  // bytes: the base keeps the durable bytes below it (valid while baseSet)
 	baseTrunc uint64 // the truncSeq the base holds: its truncates to 0 are durable (valid while baseSet)
+	// unlinkedPath is the last live path of an unlinked or rename-overwritten
+	// inode while it stays open; "" = live or never unlinked. Set by remove
+	// and Rename, cleared by Crash, copied by Clone; no draws.
+	unlinkedPath string
 }
 
 type Stats struct {

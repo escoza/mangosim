@@ -21,7 +21,7 @@ import (
 
 // envCompatFormat is the version of the compat directory layout mangosim env
 // writes (part of its key, with compat.KeyFormat).
-const envCompatFormat = "env-compat-2"
+const envCompatFormat = "env-compat-3"
 
 // compatSubdir is the directory, in the module root, that holds mangosim env's
 // compat directories. The go command skips it in ./... (a dot directory),
@@ -37,7 +37,7 @@ type compatResult struct {
 	merged   string      // the one -overlay file, or "" if prep's alone
 	dir      string      // the compat directory
 	gomod    string      // the go.mod of the module the -modfile is for (GOMOD, absolute); "" when prep has no -modfile. Exported as envGomodVar
-	note     string      // for stderr: why no overlay, or a caveat
+	notes    []string    // for stderr, one "# mangosim env: " line each: why no overlay, a caveat, or what was (not) done to the module under test; nil = none
 	comments []string    // for stdout, as shell comments (eval ignores them)
 }
 
@@ -56,6 +56,16 @@ type compatSource struct {
 	// swap modules for (replacedDirs): their go.mod is part of the build
 	// list, so an edit of it makes the overlay stale too.
 	Replaced []replacedDir `json:"replaced,omitempty"`
+	// MainOverlay is the compat overlay the directory's build applies to the
+	// module under test, which the build info of a binary does not record
+	// (-overlay leaves nothing there): mangosim exec takes it from here.
+	// nil = none applied.
+	MainOverlay *compat.MainOverlay `json:"main_overlay,omitempty"`
+	// MainSkipped is the module under test when compat has entries for it
+	// and none matched: Supported and Note say which versions have an entry
+	// and why the structural check refused the tree. mangosim env says so on
+	// every run, and a cache hit does not run the check again. nil = none.
+	MainSkipped *compat.Skipped `json:"main_skipped,omitempty"`
 }
 
 // replacedDir is a directory that a replace directive of the base modfile
@@ -102,11 +112,17 @@ func hashReplacedDir(r replacedDir) (replacedDir, error) {
 // go command resolves a relative one against the module root, whatever
 // directory -modfile is in.
 //
+// It also returns the module path the modfile declares, as the go command
+// reads it (`module "x"//pinned`, a `module (` block, a backquoted path: a
+// hand-written reader of the module line got these wrong, and with the wrong
+// path the structural check's fingerprint of the module under test was never
+// part of the key, so an edit of a pinned file reused the cached overlay).
+//
 // It fails closed: when `go mod edit -json` fails (the modfile does not
 // parse, or the go command does not run), that is an error, not an empty
 // list, because a key that leaves the replaced directories out could reuse
 // a stale compat directory.
-func replacedDirs(goCmd, modRoot, base string) (dirs []replacedDir, err error) {
+func replacedDirs(goCmd, modRoot, base string) (dirs []replacedDir, module string, err error) {
 	c := exec.Command(goCmd, "mod", "edit", "-json", base)
 	c.Dir = modRoot
 	c.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off")
@@ -114,9 +130,13 @@ func replacedDirs(goCmd, modRoot, base string) (dirs []replacedDir, err error) {
 	c.Stderr = &se
 	out, cerr := c.Output()
 	if cerr != nil {
-		return nil, fmt.Errorf("go mod edit -json %s (to list its replace directives): %v\n%s", base, cerr, strings.TrimSpace(se.String()))
+		return nil, "", fmt.Errorf("go mod edit -json %s (to list its replace directives): %v\n%s", base, cerr, strings.TrimSpace(se.String()))
 	}
 	var mf struct {
+		// Module is the module directive; Path its module path.
+		Module struct {
+			Path string // module path, "" when the modfile has no module line
+		}
 		// Replace holds the replace directives, in modfile order.
 		Replace []struct {
 			// New is the right-hand side of the directive.
@@ -127,8 +147,9 @@ func replacedDirs(goCmd, modRoot, base string) (dirs []replacedDir, err error) {
 		}
 	}
 	if err := json.Unmarshal(out, &mf); err != nil {
-		return nil, fmt.Errorf("go mod edit -json %s: bad output: %v", base, err)
+		return nil, "", fmt.Errorf("go mod edit -json %s: bad output: %v", base, err)
 	}
+	module = mf.Module.Path
 	seen := map[string]bool{}
 	for _, r := range mf.Replace {
 		if r.New.Version != "" { // a module, not a directory
@@ -146,12 +167,12 @@ func replacedDirs(goCmd, modRoot, base string) (dirs []replacedDir, err error) {
 		seen[key] = true
 		rd, err := hashReplacedDir(replacedDir{Path: key, Dir: d})
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		dirs = append(dirs, rd)
 	}
 	sort.Slice(dirs, func(i, j int) bool { return dirs[i].Path < dirs[j].Path })
-	return dirs, nil
+	return dirs, module, nil
 }
 
 // goModEnv is what `go env` says in a directory.
@@ -184,15 +205,23 @@ func goModuleEnv(goCmd, cwd string) (goModEnv, error) {
 // compatKey names the compat directory of a build: it covers the layout
 // (envCompatFormat, compat.KeyFormat), the toolchain, what the overlays are
 // made of (compat.SourcesHash), the base modfile (its path relative to the
-// module root and its bytes), its .sum, the -mod in effect, the vendor
-// tree's modules.txt, and the go.mod and go.sum of every directory that a
-// replace directive swaps a module for (repl, as replacedDirs lists them):
-// everything compat.Prepare reads. It holds no absolute path but those the modfile itself holds, so
-// the same checkout has the same key on every machine (the key is in the
-// replace directives a test binary records).
-func compatKey(version, modRel string, modfile, sum []byte, mod string, vendor []byte, repl []replacedDir) string {
+// module root and its bytes), its .sum, the build's -tags and -mod
+// (settings, the parts of the command line compat reads), the vendor tree's
+// modules.txt, the go.mod and go.sum of every directory that a replace
+// directive swaps a module for (repl, as replacedDirs lists them), and what
+// the structural check reads in the module under test when compat has an
+// entry for it (main, compat.MainFingerprint; "" otherwise): everything
+// compat.Prepare reads. The -tags must be here even when the module under
+// test has no entry, because an AnyVersion guard of a dependency reads them
+// (mmap-go's overlay applies only where the x/sys guard holds). It holds no
+// absolute path but those the modfile itself holds (settings.GOFLAGS is not
+// hashed as it stands: a user's -overlay or -modfile may be absolute, and the
+// parts compat reads, -tags and -mod, are), so the same checkout has the same
+// key on every machine (the key is in the replace directives a test binary
+// records).
+func compatKey(version, modRel string, modfile, sum []byte, settings compat.Settings, vendor []byte, repl []replacedDir, main string) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00", envCompatFormat, compat.KeyFormat, version, compat.SourcesHash(), filepath.ToSlash(modRel), mod)
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00main %s\x00", envCompatFormat, compat.KeyFormat, version, compat.SourcesHash(), filepath.ToSlash(modRel), settings.Tags, settings.Mod, main)
 	for _, b := range [][]byte{modfile, sum, vendor} {
 		fmt.Fprintf(h, "%d\x00", len(b))
 		h.Write(b)
@@ -236,9 +265,19 @@ func renameOrUse(tmp, final string) error {
 // where its overlay is (not a directory mangosim env did not finish, or made
 // at another path).
 func compatSourceOK(dir string) bool {
+	_, ok := compatSourceAt(dir)
+	return ok
+}
+
+// compatSourceAt is dir's source.json when the directory is whole (the
+// condition of compatSourceOK).
+func compatSourceAt(dir string) (compatSource, bool) {
 	var s compatSource
 	b, err := os.ReadFile(filepath.Join(dir, "source.json"))
-	return err == nil && json.Unmarshal(b, &s) == nil && strings.HasPrefix(s.Overlay, dir+string(filepath.Separator))
+	if err != nil || json.Unmarshal(b, &s) != nil || !strings.HasPrefix(s.Overlay, dir+string(filepath.Separator)) {
+		return s, false
+	}
+	return s, true
 }
 
 // compatEnvDirs makes the directories of d that do not exist yet: build
@@ -354,50 +393,27 @@ func moduleCompatDir(modRoot string) (string, bool, error) {
 // (likewise), else go.mod; GOFLAGS' -overlay, and std's, are merged with
 // compat's into one overlay file in the cache directory. Outside a module,
 // in workspace mode and with nothing to patch the result has no overlay.
-func compatEnv(goCmd, cwd, modfile, user string, std stdoverlay.Build) (compatResult, error) {
+//
+// The module under test is overlaid in place (compat's MainOverlay), when
+// compat has an entry for it whose structural check passes; that overlay
+// alone needs no module copies, so the module root gets no .mangosim
+// directory for it. What was done to it, or why nothing was, is in notes on
+// every run.
+func compatEnv(goCmd, cwd, modfile, user string, std stdoverlay.Build, settings compat.Settings) (compatResult, error) {
 	var r compatResult
-	me, err := goModuleEnv(goCmd, cwd)
+	b, err := compatEnvBaseOf(goCmd, cwd, modfile, settings)
 	if err != nil {
 		return r, err
 	}
-	if me.gomod == "" || me.gomod == os.DevNull {
+	// The note comes before the base check: workspace mode sets note and leaves
+	// base "", and a silent skip with a clean verdict is the class this refuses.
+	if b.note != "" {
+		r.notes = append(r.notes, b.note)
 		return r, nil
 	}
-	modRoot := filepath.Dir(me.gomod)
-	if me.gowork != "" && me.gowork != "off" {
-		r.note = "compat overlay not applied: workspace mode (" + me.gowork + "), which -modfile cannot be combined with"
+	if b.base == "" { // outside a module: nothing to patch
 		return r, nil
 	}
-	goflags := me.goflags // as the go command sees them (environment or go env -w)
-	if modfile == "" {
-		modfile, _ = flagValue(goflags, "modfile")
-	}
-	base := me.gomod
-	if modfile != "" {
-		base = modfile
-		if !filepath.IsAbs(base) {
-			base = filepath.Join(cwd, base)
-		}
-	}
-	modBytes, err := os.ReadFile(base)
-	if err != nil {
-		return r, err
-	}
-	sumBytes, err := os.ReadFile(strings.TrimSuffix(base, ".mod") + ".sum")
-	if err != nil && !os.IsNotExist(err) {
-		return r, err
-	}
-	vendor, _ := os.ReadFile(filepath.Join(modRoot, "vendor", "modules.txt"))
-	mod, _ := flagValue(goflags, "mod")
-	modRel, err := filepath.Rel(modRoot, base)
-	if err != nil {
-		modRel = base
-	}
-	repl, err := replacedDirs(goCmd, modRoot, base)
-	if err != nil {
-		return r, err
-	}
-	key := compatKey(me.version, modRel, modBytes, sumBytes, mod, vendor, repl)
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		cache = os.TempDir()
@@ -407,43 +423,30 @@ func compatEnv(goCmd, cwd, modfile, user string, std stdoverlay.Build) (compatRe
 		return r, err
 	}
 
-	var note string
-	build := func(tmp, final compatDirs) (bool, error) {
-		at := compat.Place{Out: tmp.cache, Final: final.cache}
-		if final.mod != "" {
-			at.ModOut, at.ModFinal = tmp.mod, final.mod
-		}
-		p := compat.PrepareAt(goCmd, modRoot, base, at)
-		if p.Build.Overlay == "" {
-			note = p.Note
-			return false, nil
-		}
-		src := compatSource{Key: key, Modfile: base, ModfileSHA256: sha256Hex(modBytes), Overlay: p.Build.Overlay, MangosimMod: p.Build.Modfile, Replaced: repl}
-		if sumBytes != nil {
-			src.SumSHA256 = sha256Hex(sumBytes)
-		}
-		for _, m := range p.Applied {
-			src.Applied = append(src.Applied, m.Path+"@"+m.Version)
-		}
-		js, err := json.MarshalIndent(src, "", "  ")
-		if err != nil {
-			return false, err
-		}
-		return true, os.WriteFile(filepath.Join(tmp.cache, "source.json"), append(js, '\n'), 0o644)
+	w := &compatEnvBuild{goCmd: goCmd, modRoot: b.modRoot, base: b.base, vendor: len(b.vendor) > 0 && (b.settings.Mod == "" || b.settings.Mod == "vendor"), settings: b.settings,
+		src: compatSource{Key: b.key, Modfile: b.base, ModfileSHA256: sha256Hex(b.modBytes), Replaced: b.repl}}
+	if b.sumBytes != nil {
+		w.src.SumSHA256 = sha256Hex(b.sumBytes)
 	}
-	d := compatDirs{cache: filepath.Join(cacheParent, "compat-"+sha256Hex([]byte(key + "\x00" + modRoot))[:16])}
-	gdir, made, gerr := moduleCompatDir(modRoot)
+	d := compatDirs{cache: filepath.Join(cacheParent, "compat-"+sha256Hex([]byte(b.key + "\x00" + b.modRoot))[:16])}
+	gdir, made, gerr := moduleCompatDir(b.modRoot)
+	leaveModule := func() { // what this call made of .mangosim, when nothing is kept in it
+		os.Remove(filepath.Join(gdir, ".gitignore"))
+		os.Remove(gdir)
+	}
 	var ok bool
 	if gerr == nil {
-		d.mod = filepath.Join(gdir, "compat-"+key)
-		ok, err = compatEnvDirs(d, build)
+		d.mod = filepath.Join(gdir, "compat-"+b.key)
+		if src, hit := compatSourceAt(d.cache); hit && !w.vendor && src.MangosimMod == "" {
+			d.mod = "" // an overlay of the module under test alone: there are no module copies to keep a place for
+		}
+		ok, err = compatEnvDirs(d, w.build)
 		if err == nil && !ok && made {
 			// nothing to patch: leave the module as it was
-			os.Remove(filepath.Join(gdir, ".gitignore"))
-			os.Remove(gdir)
+			leaveModule()
 		}
-		if err == nil && ok && pruneCompatDirs(gdir, "compat-"+key) > 0 {
-			r.note = fmt.Sprintf(envPrunedNote, filepath.Base(base), gdir)
+		if err == nil && ok && d.mod != "" && pruneCompatDirs(gdir, "compat-"+b.key) > 0 {
+			r.notes = append(r.notes, fmt.Sprintf(envPrunedNote, filepath.Base(b.base), gdir))
 		}
 	}
 	if gerr != nil || err != nil {
@@ -452,30 +455,39 @@ func compatEnv(goCmd, cwd, modfile, user string, std stdoverlay.Build) (compatRe
 			why = err
 		}
 		d = compatDirs{cache: d.cache + "-cache"}
-		if ok, err = compatEnvDirs(d, build); err != nil {
+		if ok, err = compatEnvDirs(d, w.build); err != nil {
 			return r, err
 		}
 		if ok {
-			r.note = fmt.Sprintf("compat overlay in %s, not in the module (%v): test binaries then depend on that path", d.cache, why)
+			r.notes = append(r.notes, fmt.Sprintf("compat overlay in %s, not in the module (%v): test binaries then depend on that path", d.cache, why))
 		}
 	}
 	if !ok {
-		if note != "" {
-			r.note = "compat overlay not applied: " + note
+		if w.note != "" {
+			r.notes = append(r.notes, "compat overlay not applied: "+w.note)
 		}
+		r.notes = append(r.notes, mainOverlayNotes(w.wrote)...)
 		return r, nil
 	}
 	dir := d.cache
-	b, err := os.ReadFile(filepath.Join(dir, "source.json"))
+	srcBytes, err := os.ReadFile(filepath.Join(dir, "source.json"))
 	if err != nil {
 		return r, err
 	}
 	var got compatSource
-	if err := json.Unmarshal(b, &got); err != nil {
+	if err := json.Unmarshal(srcBytes, &got); err != nil {
 		return r, fmt.Errorf("%s: %v", filepath.Join(dir, "source.json"), err)
 	}
 	r.dir = dir
 	r.prep.Build = compat.Build{Overlay: got.Overlay, Modfile: got.MangosimMod}
+	if d.mod != "" && got.MangosimMod == "" && !w.vendor {
+		os.Remove(d.mod) // empty: the overlay is the module under test's alone
+		d.mod = ""
+	}
+	if made && d.mod == "" {
+		leaveModule() // nothing is kept in the module: not on the first run, nor on a cached one
+	}
+	r.notes = append(r.notes, mainOverlayNotes(got)...)
 	where := dir
 	if d.mod != "" {
 		where = d.mod
@@ -490,7 +502,7 @@ func compatEnv(goCmd, cwd, modfile, user string, std stdoverlay.Build) (compatRe
 	if std.Overlay != "" {
 		more = append(more, std.Overlay)
 	}
-	if uo := userOverlay(goflags, cwd); uo != "" {
+	if uo := userOverlay(b.me.goflags, cwd); uo != "" {
 		more = append(more, uo)
 	}
 	if len(more) > 0 {
@@ -498,10 +510,165 @@ func compatEnv(goCmd, cwd, modfile, user string, std stdoverlay.Build) (compatRe
 			return r, err
 		}
 	}
-	if got.MangosimMod != "" {
-		r.gomod = me.gomod // the module the -modfile is for, whatever the base modfile was
+	// The module compat's overlay is for, whatever the base modfile was,
+	// whenever GOFLAGS carry a file of this env (its -modfile, or, when it
+	// wrote none, its -overlay: the module under test alone, or a vendor
+	// tree): its keys name that module's files, so in another checkout of the
+	// same module go test would miss every one and build without it. With
+	// neither (nothing to patch), the shell keeps no artifact of this env,
+	// and the variable stays unset.
+	if got.Overlay != "" || got.MangosimMod != "" {
+		r.gomod = b.me.gomod
 	}
 	return r, nil
+}
+
+// compatEnvBase is what compatEnv gathers before it looks at the compat
+// directories: the go env of cwd, the base modfile with its bytes, the build's
+// settings (-tags, -mod and GOFLAGS), the compat key and the replaced
+// directories. base "" is outside a module (nothing to patch); note is the one
+// note compatEnv reports in place of an overlay (workspace mode, where base
+// stays ""), and it is checked before base.
+type compatEnvBase struct {
+	me                 goModEnv        // the go env of cwd: GOMOD, GOWORK, GOFLAGS as the go command sees them, GOVERSION
+	modRoot, base      string          // modRoot: the directory of the base modfile, absolute; base: the modfile the structural check reads — the caller's -modfile or me.gomod, absolute, "" outside a module
+	modRel, note, key  string          // modRel: base relative to modRoot, the -modfile spelling that goes into the key (base itself when it is not under modRoot); note: the one note compatEnv reports in place of an overlay (workspace mode), "" = none; key: the compat cache key over the toolchain version, modRel, the modfile bytes, the .sum bytes, the build's settings (-tags and -mod), the vendor bytes and the replaced directories' fingerprint
+	settings           compat.Settings // the build's -tags, -mod and GOFLAGS: the caller's -tags if it has one, else GOFLAGS', and GOFLAGS as the go command sees it
+	repl               []replacedDir   // the base modfile's replace directives, in modfile order (replacedDirs)
+	modBytes, sumBytes []byte          // the bytes of the base modfile and of its .sum, hashed into source.json; sumBytes is nil when the .sum does not exist
+	vendor             []byte          // the bytes of vendor/modules.txt, nil when there is none; vendor mode is decided from it together with settings.Mod
+}
+
+// compatEnvBaseOf gathers a compatEnvBase at cwd. It fails closed: an error
+// of `go env`, of reading the base modfile or of `go mod edit -json` is
+// returned, not an empty base.
+func compatEnvBaseOf(goCmd, cwd, modfile string, settings compat.Settings) (compatEnvBase, error) {
+	var b compatEnvBase
+	me, err := goModuleEnv(goCmd, cwd)
+	if err != nil {
+		return b, err
+	}
+	b.me = me
+	if me.gomod == "" || me.gomod == os.DevNull {
+		return b, nil
+	}
+	modRoot := filepath.Dir(me.gomod)
+	if me.gowork != "" && me.gowork != "off" {
+		b.note = "compat overlay not applied: workspace mode (" + me.gowork + "), which -modfile cannot be combined with"
+		return b, nil
+	}
+	goflags := me.goflags // as the go command sees them (environment or go env -w)
+	if modfile == "" {
+		modfile, _ = flagValue(goflags, "modfile")
+	}
+	base := me.gomod
+	if modfile != "" {
+		base = modfile
+		if !filepath.IsAbs(base) {
+			base = filepath.Join(cwd, base)
+		}
+	}
+	modBytes, err := os.ReadFile(base)
+	if err != nil {
+		return b, err
+	}
+	sumBytes, err := os.ReadFile(strings.TrimSuffix(base, ".mod") + ".sum")
+	if err != nil && !os.IsNotExist(err) {
+		return b, err
+	}
+	vendor, _ := os.ReadFile(filepath.Join(modRoot, "vendor", "modules.txt"))
+	settings.GOFLAGS = goflags
+	settings.Mod, _ = flagValue(goflags, "mod")
+	modRel, err := filepath.Rel(modRoot, base)
+	if err != nil {
+		modRel = base
+	}
+	repl, modPath, err := replacedDirs(goCmd, modRoot, base)
+	if err != nil {
+		return b, err
+	}
+	if settings.Tags == "" { // the caller's own -tags win over GOFLAGS', as the go command's command line does
+		settings.Tags, _ = flagValue(goflags, "tags")
+	}
+	key := compatKey(me.version, modRel, modBytes, sumBytes, settings, vendor, repl, mainFingerprint(modRoot, modPath, settings))
+	b = compatEnvBase{me: me, modRoot: modRoot, base: base, modRel: modRel, settings: settings, key: key, repl: repl,
+		modBytes: modBytes, sumBytes: sumBytes, vendor: vendor}
+	return b, nil
+}
+
+// compatEnvBuild is the one overlay mangosim env writes for a compat
+// directory pair (compatEnvDirs's build): PrepareAt of the module into the
+// temporary directories, naming the final ones, and the source.json that
+// records it. A second build (the cache fallback) reuses it.
+type compatEnvBuild struct {
+	goCmd    string          // the go command
+	modRoot  string          // the module root
+	base     string          // the base modfile, absolute
+	vendor   bool            // the go command builds the module from its vendor directory
+	settings compat.Settings // the build's -tags, -mod and GOFLAGS, which the structural check of the module under test and a dependency's AnyVersion guard read
+	src      compatSource    // the fixed part of source.json: the key, the modfile and its hashes, the replaced directories
+	wrote    compatSource    // src as last built, with what PrepareAt found (Applied, MainOverlay, MainSkipped; Overlay and MangosimMod when one was written)
+	note     string          // why PrepareAt made no overlay, the last time; "" = it made one
+}
+
+// build is compatEnvDirs's build (see compatEnvBuild).
+func (w *compatEnvBuild) build(tmp, final compatDirs) (bool, error) {
+	at := compat.Place{Out: tmp.cache, Final: final.cache}
+	if final.mod != "" {
+		at.ModOut, at.ModFinal = tmp.mod, final.mod
+	}
+	p := (compat.Scope{Tags: w.settings.Tags}).PrepareAt(w.goCmd, w.modRoot, w.base, at)
+	w.note, w.wrote = p.Note, w.src
+	w.wrote.MainOverlay, w.wrote.MainSkipped = p.MainOverlay, mainSkippedOf(p)
+	if p.Build.Overlay == "" {
+		return false, nil
+	}
+	w.wrote.Overlay, w.wrote.MangosimMod = p.Build.Overlay, p.Build.Modfile
+	for _, m := range p.Applied {
+		w.wrote.Applied = append(w.wrote.Applied, m.Path+"@"+m.Version)
+	}
+	js, err := json.MarshalIndent(w.wrote, "", "  ")
+	if err != nil {
+		return false, err
+	}
+	return true, os.WriteFile(filepath.Join(tmp.cache, "source.json"), append(js, '\n'), 0o644)
+}
+
+// mainFingerprint is compat.MainFingerprint of the module under test at
+// modPath (the module line of its modfile, as the go command reads it), for
+// a build with these -tags; "" when compat has no entry for it. The
+// structural check reads the module's own files, which go.mod does not show:
+// an edit of one is another key.
+func mainFingerprint(modRoot, modPath string, settings compat.Settings) string {
+	if modPath != "" && compat.Known(modPath) {
+		return compat.MainFingerprint(modRoot, modPath, settings)
+	}
+	return ""
+}
+
+// mainSkippedOf is the module under test in p.Skipped (compat has entries for
+// it and its structural check refused the tree), or nil.
+func mainSkippedOf(p compat.Prep) *compat.Skipped {
+	for _, s := range p.Skipped {
+		if s.Main {
+			return &s
+		}
+	}
+	return nil
+}
+
+// mainOverlayNotes are mangosim env's stderr lines on the module under test,
+// from what a compat directory's source.json records: the overlay applied to
+// it, or why none was though compat has entries for it. nil when compat has
+// no entry for that module, the common case: nothing is said.
+func mainOverlayNotes(src compatSource) []string {
+	if src.MainOverlay != nil {
+		return []string{fmt.Sprintf("compat overlay on main module %s (matched %s; disk unchanged): %s", src.MainOverlay.Path, src.MainOverlay.Matched, compat.FormatOverlayFiles(src.MainOverlay.Files))}
+	}
+	if src.MainSkipped != nil {
+		return []string{fmt.Sprintf("compat overlay skipped for main module %s (supported: %s): %s", src.MainSkipped.Path, src.MainSkipped.Supported, src.MainSkipped.Note)}
+	}
+	return nil
 }
 
 // userOverlay is the -overlay of goflags (the caller's GOFLAGS), made

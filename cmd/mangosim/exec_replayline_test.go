@@ -50,7 +50,7 @@ func TestExecReplayLineEnvPrefix(t *testing.T) {
 	for i, k := range execReplayKnobs {
 		e := maps.Clone(base)
 		e[k.key] = knobVal(i)
-		if got, want := replayEnvPrefix(host.Header{Exec: e}), " "+k.env+"="+knobVal(i); got != want {
+		if got, want := replayEnvPrefix(host.Header{Exec: e}, nil), " "+k.env+"="+knobVal(i); got != want {
 			t.Errorf("%s=%s: prefix %q, want %q", k.key, knobVal(i), got, want)
 		}
 	}
@@ -67,16 +67,16 @@ func TestExecReplayLineEnvPrefix(t *testing.T) {
 		{map[string]string{"test": "", "clock_charge": "1µs", "timeout": "1m0s"}, " MANGOSIM_WHOLE=1 MANGOSIM_TIMEOUT=1m0s MANGOSIM_CLOCK_CHARGE=1us"},
 		{map[string]string{"test": "T", "clock_charge": "1µs"}, " MANGOSIM_CLOCK_CHARGE=1us"},
 	} {
-		if got := replayEnvPrefix(host.Header{Exec: c.exec}); got != c.want {
+		if got := replayEnvPrefix(host.Header{Exec: c.exec}, nil); got != c.want {
 			t.Errorf("exec %v: prefix %q, want %q", c.exec, got, c.want)
 		}
 	}
-	if got := replayEnvPrefix(host.Header{Exec: base}); got != "" {
+	if got := replayEnvPrefix(host.Header{Exec: base}, nil); got != "" {
 		t.Errorf("a header recording no knob (exec %v): prefix %q, want \"\"", base, got)
 	}
 	// A knob recorded with an empty value is left out: execOptions reads an
 	// empty MANGOSIM_ variable as an unset one.
-	if got := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_phase": "", "clock_charge": ""}}); got != "" {
+	if got := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_phase": "", "clock_charge": ""}}, nil); got != "" {
 		t.Errorf("empty values: prefix %q, want \"\"", got)
 	}
 	// Every knob: the table's order, every time. The table is not in
@@ -96,7 +96,7 @@ func TestExecReplayLineEnvPrefix(t *testing.T) {
 		t.Fatalf("execReplayKnobs is in sorted-key order: %q", want)
 	}
 	for i := 0; i < 20; i++ {
-		if got := replayEnvPrefix(host.Header{Exec: all}); got != want {
+		if got := replayEnvPrefix(host.Header{Exec: all}, nil); got != want {
 			t.Fatalf("run %d with every knob recorded: %q, want the table's order %q", i, got, want)
 		}
 	}
@@ -116,7 +116,7 @@ func TestExecReplayLineEnvPrefix(t *testing.T) {
 		{"$HOME", ` MANGOSIM_CLOCK_PHASE='$HOME'`},
 		{"\x1b[2J", ` MANGOSIM_CLOCK_PHASE=$'\x1b[2J'`},
 	} {
-		got := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_phase": c.val}})
+		got := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_phase": c.val}}, nil)
 		if got != c.want {
 			t.Errorf("clock_phase=%q: prefix %q, want %q", c.val, got, c.want)
 		}
@@ -125,7 +125,7 @@ func TestExecReplayLineEnvPrefix(t *testing.T) {
 		}
 	}
 	// What a header really records parses back to the recorded value.
-	if got, want := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_charge": time.Microsecond.String()}}), " MANGOSIM_CLOCK_CHARGE=1us"; got != want {
+	if got, want := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_charge": time.Microsecond.String()}}, nil), " MANGOSIM_CLOCK_CHARGE=1us"; got != want {
 		t.Errorf("clock_charge=%s: prefix %q, want %q", time.Microsecond, got, want)
 	}
 }
@@ -218,9 +218,12 @@ func TestExecReplayLineHeaderKeys(t *testing.T) {
 		// The worker's way out: the runs are checked in one process (as
 		// execMain's always are); it records no header key.
 		execPreemptEnv: "1",
-		// The examples' demo switch (execGuestEnv): it reaches the guest,
-		// so the header's env records it, and the line repeats it.
-		"MANGOSIM_DEMO_BUG": "1"}
+		// The examples' demo switch and package knob's (execGuestEnv): they reach
+		// the guest, so the header's env records them, and the line repeats them.
+		"MANGOSIM_DEMO_BUG": "1", "MANGOSIM_KNOBS": "draw",
+		// The verdict setting: it reaches no guest, so it records no header
+		// key; set it so every exec knob of envSettings is covered.
+		"MANGOSIM_PAIRS_REQUIRE": "1"}
 	for _, e := range envSettings {
 		// MANGOSIM_EXEC_WORKER is internal (the supervisor's FIFO): set by
 		// hand it ends the run with exit 2 before any run, so no recording has it.
@@ -298,6 +301,25 @@ func TestExecReplayLineHeaderKeys(t *testing.T) {
 	if !slices.Contains(h.Env, "MANGOSIM_DEMO_BUG=1") || !strings.Contains(head+" ", " MANGOSIM_DEMO_BUG=1 ") {
 		t.Errorf("MANGOSIM_DEMO_BUG=1: recorded env %q; the line must repeat it:\n%s", h.Env, rec.PlanReplay)
 	}
+	if !slices.Contains(h.Env, "MANGOSIM_KNOBS=draw") {
+		t.Errorf("MANGOSIM_KNOBS=draw: recorded env %q", h.Env)
+	}
+	// The plan file carries the pins (here "off": this fixture resolves no
+	// knob), so the line names them through MANGOSIM_PLAN and does not repeat
+	// the recorded value, which would contradict the plan (replayEnvPrefix).
+	pb, err := os.ReadFile(rec.FaultPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := host.ParsePlan(pb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := planKnobsArg(p); !ok {
+		t.Errorf("the plan %s carries no MANGOSIM_KNOBS pins, so the line must repeat the recorded value:\n%s", rec.FaultPlan, rec.PlanReplay)
+	} else if strings.Contains(head+" ", " MANGOSIM_KNOBS=") {
+		t.Errorf("MANGOSIM_KNOBS=draw: the plan carries pins, so the line must not repeat it:\n%s", rec.PlanReplay)
+	}
 	for _, k := range execReplayKnobs {
 		v, ok := h.Exec[k.key]
 		switch {
@@ -322,8 +344,9 @@ var replayLinePrinters = map[string]string{
 
 // replayLineFuncs lists the functions of src that format a plan replay line
 // (one string literal with `MANGOSIM_PLAN=`, another with the ` mangosim
-// exec` command), those that call replayEnvPrefix, and those that call
-// replayZoneinfo (one argument: the database the run mounted).
+// exec` command), those that call replayEnvPrefix (two arguments: the header
+// and the plan the line names), and those that call replayZoneinfo (one
+// argument: the database the run mounted).
 func replayLineFuncs(t *testing.T, name, src string) (prints, calls, zones []string) {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), name, src, 0)
@@ -346,7 +369,7 @@ func replayLineFuncs(t *testing.T, name, src string) (prints, calls, zones []str
 			case *ast.CallExpr:
 				// The call passes the header the printer names (an
 				// identifier), not one built in place with part of it.
-				if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "replayEnvPrefix" && len(n.Args) == 1 {
+				if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "replayEnvPrefix" && len(n.Args) == 2 {
 					if _, ok := n.Args[0].(*ast.Ident); ok {
 						calls = append(calls, fn.Name.Name)
 					}
@@ -411,7 +434,7 @@ func TestExecReplayLinePrinters(t *testing.T) {
 	const planted = `package main
 
 func a(h host.Header) string {
-	return fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s%s mangosim exec %s %s", d, p, replayEnvPrefix(h), w, args)
+	return fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s%s mangosim exec %s %s", d, p, replayEnvPrefix(h, p), w, args)
 }
 
 func b(h host.Header) string {
@@ -427,15 +450,15 @@ func d(p string) error {
 }
 
 func e(h host.Header) string {
-	return replayEnvPrefix(h) + " mangosim replay"
+	return replayEnvPrefix(h, p) + " mangosim replay"
 }
 
 func f(h host.Header) string {
-	return fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s%s mangosim exec %s %s", d, p, replayEnvPrefix(host.Header{Exec: h.Exec}), w, args)
+	return fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s%s mangosim exec %s %s", d, p, replayEnvPrefix(host.Header{Exec: h.Exec}, p), w, args)
 }
 
 func g(h host.Header, z string) string {
-	return fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s%s%s mangosim exec %s %s", d, p, replayEnvPrefix(h), replayZoneinfo(z, os.Getenv), w, args)
+	return fmt.Sprintf("cd %s && MANGOSIM_PLAN=%s%s%s mangosim exec %s %s", d, p, replayEnvPrefix(h, p), replayZoneinfo(z, os.Getenv), w, args)
 }
 
 func i(z string) string {

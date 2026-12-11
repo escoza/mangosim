@@ -167,7 +167,7 @@ func TestExecEpochHint(t *testing.T) {
 	})
 
 	t.Run("terminators", func(t *testing.T) {
-		for _, ch := range []byte(" \t\r\n,;\"')]}") {
+		for _, ch := range []byte(nbStop) {
 			line := "current time " + defStartStr + " is before " + sampleNBStr + string(ch) + "retrying"
 			_, _, rep := reportWith(t, withExecSet, nil, []string{"TestTerm"}, [][]execRecord{{
 				{Test: "TestTerm", Seed: 1, Class: clsFail, out: []string{line}},
@@ -176,7 +176,7 @@ func TestExecEpochHint(t *testing.T) {
 				t.Errorf("stop %q: hint = %q, want %q", ch, rep.Hint, wantDefaultHnt)
 			}
 		}
-		for _, ch := range []byte(".:") {
+		for _, ch := range []byte(nbTrim) {
 			line := "current time " + defStartStr + " is before " + sampleNBStr + string(ch)
 			_, _, rep := reportWith(t, withExecSet, nil, []string{"TestTrim"}, [][]execRecord{{
 				{Test: "TestTrim", Seed: 1, Class: clsFail, out: []string{line}},
@@ -184,6 +184,38 @@ func TestExecEpochHint(t *testing.T) {
 			if rep.Hint != wantDefaultHnt {
 				t.Errorf("trim %q: hint = %q, want %q", ch, rep.Hint, wantDefaultHnt)
 			}
+		}
+
+		// The floor: nbStop and nbTrim keep every byte of these literals. This
+		// is the one allowed copy of the sets; a byte removed from either
+		// source constant fails here.
+		for _, ch := range []byte(" \t\r\n,;\"')]}") {
+			if strings.IndexByte(nbStop, ch) < 0 {
+				t.Errorf("nbStop %q: floor byte %q is missing", nbStop, ch)
+			}
+		}
+		for _, ch := range []byte(".:") {
+			if strings.IndexByte(nbTrim, ch) < 0 {
+				t.Errorf("nbTrim %q: floor byte %q is missing", nbTrim, ch)
+			}
+		}
+		// The alphabet: a stop byte inside an RFC3339 timestamp would cut the
+		// timestamp inside its own text.
+		for _, ch := range []byte(nbStop) {
+			if strings.IndexByte("0123456789-:TZtz+.", ch) >= 0 {
+				t.Errorf("nbStop %q: byte %q occurs in the RFC3339 alphabet", nbStop, ch)
+			}
+		}
+		// The end: a trim byte an RFC3339 value can end with would trim the
+		// timestamp itself.
+		for _, ch := range []byte(nbTrim) {
+			if strings.IndexByte("0123456789Zz", ch) >= 0 {
+				t.Errorf("nbTrim %q: byte %q can end an RFC3339 value", nbTrim, ch)
+			}
+		}
+		// The edge: both sets must be non-empty.
+		if len(nbStop) == 0 || len(nbTrim) == 0 {
+			t.Errorf("empty set: nbStop %q, nbTrim %q; both must be non-empty", nbStop, nbTrim)
 		}
 	})
 

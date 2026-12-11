@@ -1,0 +1,2 @@
+# Stable Go API (docs/compatibility.md). Regenerate: go test ./internal/codecheck -run TestAPISurface -update
+reaches:

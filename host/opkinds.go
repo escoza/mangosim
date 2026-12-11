@@ -38,6 +38,7 @@ var opKinds = []opKind{
 	{FSYNDrop, 3, "SYN", ctlPlanVersion, nil},
 	{FFINDrop, 4, "FIN", ctlPlanVersion, nil},
 	{FNetProbe, 5, "accept", ctlPlanVersion, nil},
+	{FNetHalfOpen, 1, "segment", ctlPlanVersion, nil},
 	// A crash-point is numbered among the crash scope's candidates
 	// (crashscope.go), which Config.Arm does not count: no stream.
 	{FCrashPoint, -1, "power loss after crash-scope disk op", 1, checkCrashPoint},

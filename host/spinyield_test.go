@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -68,12 +69,12 @@ func spinwriteWasm(t testing.TB) []byte {
 }
 
 // swCfg is a one-node spinwrite run with args, the knob at y, stopping at
-// stop, with a 30 s wall deadline. It builds the guest wasm first: the wall
-// deadline must not cover the once-only build (it is cached after that).
+// stop. It carries no wall deadline: each Run gets its own (swRun, swRunWasm,
+// or wallCtx at the call site), so one config shared by several runs does not
+// hand the later ones what the earlier ones left. It builds the guest wasm
+// first: the deadline must not cover the once-only build.
 func swCfg(t *testing.T, y, stop time.Duration, args ...string) Config {
 	spinwriteWasm(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	t.Cleanup(cancel)
 	return Config{
 		RunSpec: RunSpec{
 			Seed:      1,
@@ -83,15 +84,13 @@ func swCfg(t *testing.T, y, stop time.Duration, args ...string) Config {
 			SpinYield: y,
 			Args:      func(int) []string { return args },
 		},
-		Harness: Harness{
-			Fast: true,
-			Ctx:  ctx,
-		},
+		Harness: Harness{Fast: true},
 	}
 }
 
 func swRun(t *testing.T, c Config) *Result {
 	t.Helper()
+	c.Ctx = wallCtx(t, 30*time.Second)
 	r, err := Run(spinwriteWasm(t), c)
 	if err != nil {
 		t.Fatal(err)
@@ -318,6 +317,7 @@ func TestSnapshotRefusesHostWait(t *testing.T) {
 	// that sets SpinYield 2s is refused.
 	c := swCfg(t, 10*time.Millisecond, 200*time.Millisecond, "-at", "100ms")
 	c.Branch = &Branch{At: 50 * time.Millisecond, Seed: 2}
+	c.Ctx = wallCtx(t, 30*time.Second)
 	sn, err := TakeSnapshot(spinwriteWasm(t), c)
 	if err != nil {
 		t.Fatalf("branch before the spin: %v", err)
@@ -344,6 +344,76 @@ func TestSpinYieldResetOnBlock(t *testing.T) {
 				t.Fatalf("%d spinyield lines, want 0", got)
 			}
 		})
+	}
+}
+
+// TestMonoReadStreak: Result.MaxMonoReads, the clock-read streak exec's
+// spin-stall hint reads, counts the monotonic reads of a goroutine that
+// yields with a timer pending, with the knob off; it does not count a loop
+// of writes, which reads no clock (review 4472 item 1: a slow test is no
+// stall); it keeps growing across spin waits with the knob on (a spin wait
+// is part of the spin, hostWait subSpin); and it restarts at every real
+// block (an fsync wait, a sleep; a wait for a child too, both as the
+// poll_oneoff block that proc_waitfd gives os.Process.Wait and as the park
+// of a direct syscall.Wait4, mangosim.proc_wait).
+func TestMonoReadStreak(t *testing.T) {
+	off := swRun(t, swCfg(t, 0, time.Second, "-mode", "gosched", "-n", "5000"))
+	if off.MaxMonoReads < 5000 {
+		t.Fatalf("knob off: MaxMonoReads=%d, want at least one read per each of the 5000 rounds", off.MaxMonoReads)
+	}
+	if w := swRun(t, swCfg(t, 0, time.Second, "-n", "5000")); w.MaxMonoReads >= spinYieldAfter {
+		t.Fatalf("write loop: MaxMonoReads=%d, want below %d (fd_write reads no clock)", w.MaxMonoReads, spinYieldAfter)
+	}
+	on := swRun(t, swCfg(t, 10*time.Millisecond, 200*time.Millisecond, "-mode", "gosched"))
+	if waits := spinLines(on.Trace); waits < 2 || on.MaxMonoReads < int64(waits-1)*spinYieldAfter {
+		t.Fatalf("knob on: MaxMonoReads=%d over %d spin waits, want at least %d (the streak spans spin waits)", on.MaxMonoReads, waits, int64(waits-1)*spinYieldAfter)
+	}
+	// -blk child: os.Process.Wait blocks in poll_oneoff on the proc_waitfd
+	// fd, and its syscall.Wait4 then finds the child done, so this row never
+	// reaches procWait's park; the poll_oneoff block restarts the streak.
+	ch := swCfg(t, 0, time.Second, "-mode", "gosched", "-n", "5000", "-blk", "child")
+	ch.Argv0 = SelfExe
+	if r := swRun(t, ch); r.MaxMonoReads >= spinYieldAfter || !bytes.Contains(r.Trace, []byte("RESULT child <nil>")) {
+		t.Fatalf("child: MaxMonoReads=%d, want below %d after the child wait's poll_oneoff block (it restarts the streak), and the child run\n%s", r.MaxMonoReads, spinYieldAfter, tail(r.Trace, 5))
+	}
+	// -blk wait4: a direct syscall.Wait4 while the child sits in its -at 1s
+	// virtual sleep (no virtual time passes while the parent runs) is
+	// procWait's park (proc.go), the reset the child row cannot see dropped.
+	w4 := swCfg(t, 0, time.Second, "-mode", "gosched", "-n", "5000", "-blk", "wait4")
+	w4.Argv0 = SelfExe
+	if r := swRun(t, w4); r.MaxMonoReads >= spinYieldAfter || !bytes.Contains(r.Trace, []byte("RESULT wait4 <nil>")) {
+		t.Fatalf("wait4: MaxMonoReads=%d, want below %d after the proc_wait park (it restarts the streak), and the waited child\n%s", r.MaxMonoReads, spinYieldAfter, tail(r.Trace, 5))
+	}
+	for _, m := range []string{"fsync", "sleep"} {
+		c := swCfg(t, time.Millisecond, 200*time.Millisecond, "-mode", "gosched", "-blk", m)
+		c.Disk = disk.Mode{FsyncLat: time.Millisecond}
+		if r := swRun(t, c); r.MaxMonoReads >= spinYieldAfter {
+			t.Fatalf("%s: MaxMonoReads=%d, want below %d (a real block restarts the streak)", m, r.MaxMonoReads, spinYieldAfter)
+		}
+	}
+}
+
+// TestMonoReadCount: Result.MaxMonoReads counts each monotonic clock read
+// once and a time.Now (a realtime read, then a monotonic one) not at all
+// (review 4479 item 2). The reads guest blocks once, then makes its reads;
+// the runtime's own reads around them are the same in every run, so the
+// difference between runs is exact.
+func TestMonoReadCount(t *testing.T) {
+	reads := func(since, now int) int64 {
+		return swRun(t, swCfg(t, 0, time.Second, "-mode", "reads", "-n", strconv.Itoa(since), "-now", strconv.Itoa(now))).MaxMonoReads
+	}
+	base := reads(2000, 0)
+	if base < 2000 {
+		t.Fatalf("2000 time.Since: MaxMonoReads=%d, want at least 2000", base)
+	}
+	if d := reads(2500, 0) - base; d != 500 {
+		t.Fatalf("500 more time.Since: MaxMonoReads grew by %d, want exactly 500", d)
+	}
+	if d := reads(2001, 0) - base; d != 1 {
+		t.Fatalf("1 more time.Since: MaxMonoReads grew by %d, want exactly 1", d)
+	}
+	if d := reads(2000, 500) - base; d != 0 {
+		t.Fatalf("500 time.Now after the time.Since calls: MaxMonoReads grew by %d, want 0 (the pair is skipped)", d)
 	}
 }
 
@@ -446,9 +516,39 @@ func TestSpinYieldMixedLoop(t *testing.T) {
 // swRunWasm is swRun for a guest other than spinwrite.
 func swRunWasm(t *testing.T, wasm []byte, c Config) *Result {
 	t.Helper()
+	c.Ctx = wallCtx(t, 30*time.Second)
 	r, err := Run(wasm, c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// BenchmarkClockReads is the clock_time_get path that counts
+// node.monoReads (review 4472 item 3): the spinwrite guest yields 20000
+// times with a timer pending, one monotonic clock read per scheduling
+// round, with SpinYield off. Each op is one run; ns/read is per round.
+func BenchmarkClockReads(b *testing.B) {
+	const rounds = 20000
+	c := Config{
+		RunSpec: RunSpec{
+			Seed:   1,
+			Nodes:  1,
+			StopAt: time.Second,
+			Net:    DefaultNet(),
+			Args:   func(int) []string { return []string{"-mode", "gosched", "-n", strconv.Itoa(rounds)} },
+		},
+		Harness: Harness{Fast: true},
+	}
+	wasm := spinwriteWasm(b)
+	if _, err := Run(wasm, c); err != nil { // compile outside the timer
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := Run(wasm, c); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*rounds), "ns/read")
 }

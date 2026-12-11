@@ -35,6 +35,7 @@ var wantOpKinds = []struct {
 	{FSYNDrop, 3, " n2 SYN #7", 3, 0, "negative op index", "negative op index", ""},
 	{FFINDrop, 4, " n2 FIN #7", 3, 0, "negative op index", "negative op index", ""},
 	{FNetProbe, 5, " n2 accept #7", 3, 0, "negative op index", "negative op index", ""},
+	{FNetHalfOpen, 1, " n2 segment #7", 3, 0, "negative op index", "negative op index", ""},
 	{FCrashPoint, -1, " n2 power loss after crash-scope disk op #7", 1, 1,
 		"crash-point op 0: candidates are numbered from 1",
 		"crash-point op -1: candidates are numbered from 1", "want exactly one node, have [1 2]"},

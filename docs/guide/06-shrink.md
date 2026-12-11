@@ -146,7 +146,7 @@ Exit code 1: the violation reproduced from the shrunk plan. Other registered tar
 Both shrinks remove faults, halve fault windows and run again after every step. Both may merge two faults of the same kind into one; the plan is then marked derived and is no longer a subset of the original (`NOT A SUBSET`), and `-merge=false` keeps to subsets. Both stop at `-budget` runs; running out ends the summary with `(budget reached: may not be minimal; raise -budget)`.
 
 - **`mangosim exec` keeps the exact failure.** A step stays only if the run fails in the same place. There is no `-class` flag.
-- **Raft keeps the class.** A step stays if the same class of violation occurs; `-class` picks it. Raft only: it also resets random knobs toward their defaults and shrinks the client workload.
+- **Raft keeps the class.** A step stays if the same class of violation occurs; `-class` picks it. Raft also resets random knobs toward their defaults and shrinks the client workload; `mangosim shrink -exec` resets the `MANGOSIM_KNOBS` pins its plan carries (`-unrandomise`, on by default).
 
 The defaults and every flag are in [`mangosim shrink`](../cli.md#mangosim-shrink-experimental).
 

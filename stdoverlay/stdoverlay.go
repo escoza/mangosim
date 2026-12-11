@@ -230,11 +230,11 @@ var Net = Set{
 // To add a set: write <name>.go with the Set value and its source under
 // _overlay/<name>/, and add one line here (TestSetsTable fails until both
 // are done). The order is that of the former init()-appended registry
-// (Fastpath, Net, then Exec, Sched, Syscall; Yield appended) and is pinned by TestSetsTable;
+// (Fastpath, Net, then Exec, Sched, Syscall; Yield and Leak appended) and is pinned by TestSetsTable;
 // cmd/mangosim's env and fastimports iterate it. Write takes its own list and
 // does not consult Sets; the order of sets passed to Write does not change
 // the overlay it writes (no file belongs to two sets).
-var Sets = []Set{Fastpath, Net, Exec, Sched, Syscall, Yield}
+var Sets = []Set{Fastpath, Net, Exec, Sched, Syscall, Yield, Leak}
 
 // Lookup returns the set named name.
 func Lookup(name string) (Set, bool) {

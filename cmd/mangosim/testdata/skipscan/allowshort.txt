@@ -1,0 +1,49 @@
+func ok() {
+	if testing.Short() {
+		t.Skip("builds a guest")
+	}
+	_, _ = stdEnvPairs(nil, "", "", "")
+}
+
+func helper() {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("writes the standard library overlay")
+	}
+	_ = envCmd(nil, nil, nil)
+}
+
+func commented() {
+	if testing.Short() {
+		t.Skip("builds a guest") // reason
+	}
+	_, _ = stdEnvPairs(nil, "", "", "")
+}
+
+func orcond() {
+	if testing.Short() || os.Getenv("X") != "" {
+		t.Skip("builds a guest")
+	}
+	_, _ = stdEnvPairs(nil, "", "", "")
+}
+
+func bare() {
+	t.Skip("builds a guest")
+	_, _ = stdEnvPairs(nil, "", "", "")
+}
+
+func trailing() {
+	if testing.Short() {
+		t.Skip("builds a guest"); return
+	}
+	_, _ = stdEnvPairs(nil, "", "", "")
+}
+
+func nested() {
+	if err != nil {
+		if testing.Short() {
+			t.Skip("builds a guest")
+		}
+	}
+	_, _ = stdEnvPairs(nil, "", "", "")
+}

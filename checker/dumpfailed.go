@@ -238,8 +238,10 @@ var exitLineRE = regexp.MustCompile(`^(\d+\.\d{9})\s+n(\d+)\.(\d+)\s+exit (\d+)$
 // unbackedExit is the first exit line of the trace that the dump-failed
 // excuse cannot stand next to, or "" when there is none. Status 0 (a clean
 // end) and 137 (the host's kill) pass. Any other status passes only when
-// restartBacked's legs back that exit: an `exit 1`, a FATAL or FAILSTOP line
-// and an injected disk error of the same incarnation at the exit's instant
+// restartBacked's legs back that exit: an `exit 1` and a FATAL or FAILSTOP line
+// of the same incarnation at the exit's instant, and an injected disk error of
+// that incarnation at that instant or within restartDiskWindow before it, the
+// earlier one only when the FATAL names an injected errno or is a FAILSTOP
 // (legs.backedAt), the nutsdb startup-EIO shape. An unbacked exit (badger's
 // half-created file, an exit with no FATAL) is a server that stopped on its
 // own, so the dump it stopped is the adapter's restart failure, not a run
@@ -262,7 +264,7 @@ func unbackedExit(trace []byte) string {
 		if by == nil {
 			by = startupLegs(trace)
 		}
-		if !by["n"+m[2]+"."+m[3]].backedAt(m[1]) {
+		if m[4] != "1" || !by["n"+m[2]+"."+m[3]].backedAt(m[1]) {
 			return line
 		}
 	}

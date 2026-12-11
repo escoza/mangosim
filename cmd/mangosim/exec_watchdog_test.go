@@ -215,7 +215,7 @@ func TestExecWatchdogReachesShrinkHostConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Header.Exec[watchdog]=%q: %v, want %v", tc.set, err, tc.want)
 		}
-		cfg := (&execRun{h: host.Header{Seed: 7}, watchdog: wd, comp: host.DefaultCompiler()}).hostConfig(context.Background(), host.CrashSeeded, nil, nil)
+		cfg := (&execRun{h: host.Header{Seed: 7}, watchdog: wd, comp: host.DefaultCompiler()}).hostConfig(context.Background(), host.CrashSeeded, nil, nil, nil)
 		if cfg.Watchdog != tc.want {
 			t.Errorf("Header.Exec[watchdog]=%q: the re-run carries host.Config.Watchdog=%v, want %v (as parsed, 0 = off)", tc.set, cfg.Watchdog, tc.want)
 		}
@@ -309,7 +309,9 @@ func TestExecWatchdogVirtualLimitUnchanged(t *testing.T) {
 // "nothing to shrink", no plan written). On an oversubscribed box where the
 // guest thread stays under 0.5 cpu/wall for the whole 8s, the host guard's
 // designed answer is a timeout whose reason says the armed watchdog saw the
-// step starved, and the test skips with that message.
+// step starved, and the test skips with that message. Host's
+// TestWatchdogVerdictRule (host/watchdog_test.go) pins the starved guard
+// itself.
 func TestExecWatchdogReplayAndShrink(t *testing.T) {
 	wasm := buildTestWasm(t, filepath.Join(testWd, classifyDir))
 	// MANGOSIM_FAULTS=net gives the trace a fault plan (nothing is injected:
@@ -324,7 +326,27 @@ func TestExecWatchdogReplayAndShrink(t *testing.T) {
 	if rc != 1 || tt == nil || len(tt.Seeds) != 1 || tt.Seeds[0].Trace == "" {
 		t.Fatalf("exit %d, %+v, want exit 1 and TestFail's recorded trace\n%s", rc, tt, out)
 	}
-	trace := traceForWatchdogTest(t, tt.Seeds[0].Trace, "TestFail", "TestBusy", "8s", "200ms")
+	trace := traceWithWatchdog(t, tt.Seeds[0].Trace, func(h *host.Header) {
+		h.Target = "exec:TestBusy"
+		h.Exec["test"] = "TestBusy"
+		h.Exec["timeout"] = "8s"
+		h.Exec["watchdog"] = "200ms"
+		if h.Plan != nil {
+			h.Plan.Target = h.Target
+		}
+		args := slices.Clone(h.Args)
+		replaced := false
+		for i, a := range args {
+			if a == "-test.run=^TestFail$" {
+				args[i] = "-test.run=^TestBusy$"
+				replaced = true
+			}
+		}
+		if !replaced {
+			t.Fatalf("trace %s: no -test.run=^TestFail$ arg in %q", tt.Seeds[0].Trace, h.Args)
+		}
+		h.Args = args
+	})
 
 	var so, se bytes.Buffer
 	if rc := replayCmd([]string{trace}, &so, &se); rc != 3 {
@@ -359,43 +381,6 @@ func TestExecWatchdogReplayAndShrink(t *testing.T) {
 		t.Error("the shrinker wrote a plan for a watchdog run: it must refuse before shrinking")
 	}
 	t.Logf("shrink: %s", strings.TrimSpace(smsg))
-}
-
-// traceForWatchdogTest retargets a recorded trace file from fromTest to toTest
-// with the given timeout and watchdog durations through the host's own header
-// marshal, so replay and shrink run toTest under those limits with the
-// recorded wasm, mount and fault plan.
-func traceForWatchdogTest(t *testing.T, trace, fromTest, toTest, timeout, watchdog string) string {
-	t.Helper()
-	b := readTraceBytes(t, trace)
-	h, body, err := host.ReadTraceFile(b, host.TraceForRerun)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.Target = "exec:" + toTest
-	h.Exec["test"] = toTest
-	h.Exec["timeout"] = timeout
-	h.Exec["watchdog"] = watchdog
-	if h.Plan != nil {
-		h.Plan.Target = h.Target
-	}
-	args := slices.Clone(h.Args)
-	replaced := false
-	for i, a := range args {
-		if a == "-test.run=^"+fromTest+"$" {
-			args[i] = "-test.run=^" + toTest + "$"
-			replaced = true
-		}
-	}
-	if !replaced {
-		t.Fatalf("trace %s: no -test.run=^%s$ arg in %q", trace, fromTest, h.Args)
-	}
-	h.Args = args
-	p := filepath.Join(t.TempDir(), "trace.txt")
-	if err := os.WriteFile(p, h.Marshal(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return p
 }
 
 // TestExecWatchdogKeepsErrStopped: the run error of a watchdog stop still

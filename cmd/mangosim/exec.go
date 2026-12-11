@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"go.escoza.com/mangosim/host"
 	"go.escoza.com/mangosim/internal/gitignore"
@@ -28,7 +29,7 @@ type execRecord struct {
 	Class       string `json:"class"`                  // the run's outcome (classify): pass, fail, fault-fail, timeout, ...
 	Reason      string `json:"reason,omitempty"`       // why that outcome; "" for a pass
 	Skipped     bool   `json:"skipped,omitempty"`      // the test called t.Skip (class inconclusive); false for every other outcome
-	VirtualNS   int64  `json:"virtual_ns"`             // the run's virtual clock at exit, ns; 0 if the run made no host result
+	VirtualNS   int64  `json:"virtual_ns"`             // the run's virtual clock at exit, ns (host.Result.VirtEnd); 0 when the host stopped the run
 	WallNS      int64  `json:"wall_ns"`                // the run's wall time, ns
 	TraceSHA256 string `json:"trace_sha256,omitempty"` // sha256 of the run's trace body (host.Result.TraceHash); "" if no host result
 	Trace       string `json:"trace,omitempty"`        // path of the run's recorded trace.txt; "" for a pass (only non-pass runs write one)
@@ -43,6 +44,15 @@ type execRecord struct {
 	Baseline       string `json:"baseline,omitempty"`    // class of the faults-off re-run (attribute); "" when none was made
 	Tag            string `json:"tag,omitempty"`         // tagFaultSurfaced when the injected fault surfaced in the guest's output; "" otherwise
 	PlanReplay     string `json:"plan_replay,omitempty"` // the shell command that re-runs the seed under MANGOSIM_PLAN; "" when there is no plan
+	// Knobs are the tunable values the run resolved, by knob name (knobsOf):
+	// the values package knob drew or pinned, for every seed, pass or fail.
+	// nil when the run resolved no knob (MANGOSIM_KNOBS unset or off, or no
+	// knob call); encoding/json sorts map keys, so the bytes are deterministic.
+	Knobs map[string]int `json:"knobs,omitempty"`
+	// Pairs are the pairs the run reached, as "<operation>@<activity>"
+	// (coverage.Analyze.Pairs): an operation that started while a background
+	// activity ran. Sorted, each once. nil when the run reached none.
+	Pairs []string `json:"pairs,omitempty"`
 	// Emulated is the fixed tables this run's guest read (host.Result.Emulated):
 	// "rlimit" for a getrlimit or setrlimit, "uname" for a uname. nil = none.
 	Emulated []string `json:"emulated,omitempty"`
@@ -57,6 +67,9 @@ type execRecord struct {
 	// (execPlan.json). Its lines sit behind a func, so fmt prints an
 	// address and not the marker bytes (TestGuestOutNoMarkerBytes).
 	rawOut guestOut
+	// view is the "mangosim view <trace>" command for Trace, built beside
+	// Replay from the same path; "" when Replay is. Not in report.json.
+	view string
 	// crash is the crash helper's power loss in this run as its trace line
 	// says it ("power loss after disk op 17 of 212", crashNote), for the
 	// terminal's seed line and the summary's "+ crash helper"; "" when the
@@ -70,6 +83,65 @@ type execRecord struct {
 	// every crash-point reached, or no crash scope opened). Not in
 	// report.json.
 	unreached []string
+	// pendWait is the run's pending clock wait at its end (host
+	// Result.MaxPendWait, or StoppedError.MaxPendWait when the host stopped
+	// the run): the largest remaining virtual wait of a poll_oneoff clock
+	// subscription. It is one of the spin-stall hint's two stall evidences:
+	// a wait still pending at the bound is one the frozen clock never
+	// reached. It reads 0 for a stall whose guest runtime never entered
+	// poll_oneoff (a runnable goroutine keeps the scheduler from idling into
+	// it), which monoReads covers. Not in report.json.
+	pendWait time.Duration
+	// monoReads is the run's largest streak of monotonic clock reads
+	// without one real block (host Result.MaxMonoReads, or
+	// StoppedError.MaxMonoReads when the host stopped the run; host
+	// node.monoReads). It is the spin-stall hint's second stall evidence: the
+	// runtime's scheduling-latency tracking reads the monotonic clock on
+	// every 8th goroutine switch out of _Grunning (gTrackingPeriod), so
+	// spinStallReads such reads are goroutines that stayed runnable, whether
+	// or not a timer is pending, and whether or not a clock subscription is
+	// pending at the end. A single-goroutine loop of file writes, logging or
+	// time.Now calls does not grow it (an allocation loop's GC workers can);
+	// a long run of goroutine handoffs does, which is why the streak-only
+	// hint also says to raise MANGOSIM_TIMEOUT.
+	// Not in report.json.
+	monoReads int64
+	// verdict is scanVerdict's verdict over the run's own output ("PASS",
+	// "FAIL" or "SKIP"; "" = none, and for a run the host stopped, whose
+	// output never reaches classify): a run that reached one already has its
+	// own ending, so the spin-stall hint never fires on it. Not in
+	// report.json.
+	verdict string
+	// failedEarly is scanVerdict's failed-early flag over the run's own
+	// output: the test logged a failure before its end, so the spin-stall
+	// hint never fires on it. false for a run the host stopped. Not in
+	// report.json.
+	failedEarly bool
+	// faultCls and faultReason are the faulted run's own class and reason
+	// before attribute overwrote them with the faults-off baseline's verdict
+	// (exec_faults.go): the spin-stall hint reads them, because the
+	// baseline's ending says nothing about how the faulted run itself ended.
+	// "" when no baseline re-ran. Not in report.json.
+	faultCls, faultReason string
+	// virtBase is the virtual clock the run's test started from: the
+	// listing run's exit clock (listVirt), which is the virtual time init
+	// and TestMain consumed before the test. The spin-stall hint measures a
+	// run's virtual position from it, so TestMain setup does not read as the
+	// test's own progress. -1 = the run has no baseline (MANGOSIM_WHOLE, no
+	// listing run): the hint then uses the pending wait alone. Not in
+	// report.json.
+	virtBase int64
+	// stopVirt is the virtual clock at a stop the host made (StoppedError
+	// VirtNow); 0 for a run that exited by itself, whose clock is VirtualNS.
+	// It varies with the host's speed for a guest that mixes computing with
+	// waiting, so it gates the hint and is never printed. Not in
+	// report.json.
+	stopVirt int64
+	// pairsWant are the pairs the run declared (coverage.Wants), as
+	// "<operation>@<activity>", sorted; nil when it declared none. Not in
+	// report.json: rollTest folds them into the test's pairs and
+	// pairs_missing, and the summary's declared count reads them.
+	pairsWant []string
 }
 
 type execTest struct {
@@ -83,6 +155,25 @@ type execTest struct {
 	// Emulated is the fixed tables any of the seeds' guests read: the union
 	// of the seeds' emulated, sorted, each once. nil = none.
 	Emulated []string `json:"emulated,omitempty"`
+	// Pairs are the pairs any seed reached: the union of the seeds' pairs,
+	// sorted, each once. nil = none.
+	Pairs []string `json:"pairs,omitempty"`
+	// PairsMissing are the pairs some seed declared (coverage.Wants) that no
+	// seed reached: declared in any seed, seen in none. Sorted, each once.
+	// nil = none missing.
+	PairsMissing []string `json:"pairs_missing,omitempty"`
+	// pairsWant are the pairs any seed declared, the union, sorted, each
+	// once; nil = none. Not in report.json: the summary line reads them for
+	// its "m of k declared".
+	pairsWant []string
+	// View is the "mangosim view <trace>" command for Replay's trace, taken
+	// from the same record that gave Replay; "" when Replay is. It is not
+	// in report.json: that schema does not change.
+	View string `json:"-"`
+	// knobs are the tunable values of the same record that gave Replay, for
+	// the summary's knobs line (printExecSummary). Not in report.json: the
+	// per-seed records carry them (execRecord.Knobs).
+	knobs map[string]int
 }
 
 type execReport struct {
@@ -97,7 +188,7 @@ type execReport struct {
 	zoneSrc     string // the zoneinfo database's absolute path on the host (execZoneinfo); "" when none
 	pkgRel      string // Package's directory relative to the module root, "." for the root
 	zoneGuest   string // the zoneinfo database's path the guest sees; "" when none
-	Host        string `json:"host"`                  // host version the run ran on (host.HostVersion)
+	Host        string `json:"host"`                  // host version the run ran on: the process's one evaluation of host.HostVersion (execPrepare), which every trace header's host is too
 	Seeds       string `json:"seeds"`                 // the seed range as "lo:hi"
 	Faults      string `json:"faults"`                // the faults label (faultsLabel): "none", a profile, or a profile plus its plan
 	Timeout     string `json:"timeout"`               // the wall-clock limit per run, MANGOSIM_TIMEOUT
@@ -119,10 +210,23 @@ type execReport struct {
 	// .sum.
 	Compat      string     `json:"compat"`
 	CompatStale bool       `json:"compat_stale,omitempty"` // shell env older than its go.mod/.sum; false = fresh or unchecked
-	Hint        string     `json:"hint,omitempty"`         // one-line hint for a known failure cause (missing exec set, or cert notBefore past the simulated clock); "" otherwise
+	Hint        string     `json:"hint,omitempty"`         // one-line hint for a known failure cause (missing exec set, cert notBefore past the simulated clock, runnable goroutines stalling virtual time, or go-sqlite3 built without file locking); "" otherwise
 	Counts      [][2]any   `json:"counts"`                 // per roll-up class, how many tests, sorted by class
 	Tests       []execTest `json:"tests"`                  // one entry per test, in test order
 	Exit        int        `json:"exit"`                   // the package's exit code (execExit)
+	// MainOverlay is the compat overlay the shell's mangosim env applied to
+	// the module under test, when the binary's main module is that module
+	// (execCompat: the env's source.json, as -overlay leaves nothing in the
+	// build info). nil = none, or unknown (no mangosim env of ours).
+	MainOverlay *execMainOverlay `json:"main_overlay,omitempty"`
+}
+
+// execMainOverlay is the compat overlay applied to the module under test, as
+// the report records it (a compat.MainOverlay without its pins).
+type execMainOverlay struct {
+	Path    string   `json:"path"`    // module path of the module under test; "" = none
+	Matched string   `json:"matched"` // version of the compat entry that matched, "any" for an any-version entry; "" = none
+	Files   []string `json:"files"`   // "<action> <path>" per file built differently (add, replace, retag), slash paths relative to the module root, sorted by action then path; nil = none
 }
 
 // execCmd is mangosim exec at the process edge (main's commands table): the
@@ -307,9 +411,15 @@ type execPlan struct {
 	verbose  bool            // -test.v: print the output of passing tests too
 	json     bool            // go test -json asked for -test.v=test2json: print the guest's framed lines as written, which its test2json reads; false = print them plain
 	list     string          // -test.list, "" if none
+	listVirt int64           // the listing run's exit clock, ns (host.Result.VirtEnd): the virtual time init and TestMain consumed before any test; 0 with MANGOSIM_WHOLE (no listing run)
 	rep      *execReport     // the report, filled as the run goes
 	wasmCopy string          // the copy of the binary in o.out that replays run; set before any test runs
 	sup      *execWorkerPipe // the supervisor's control pipe when this process is a worker: its runs are unchecked, bounded by the wall limit at host calls and reported to the supervisor; nil = every run is checked (bounded by its Ctx)
+	// sqliteLockless is guestSQLiteLockless(wasm): the binary's go-sqlite3 was
+	// built without file locking, so its file databases fail with the disk I/O
+	// error (sqliteLockHint). false for a dotlk build, no driver, or no
+	// readable function table.
+	sqliteLockless bool
 }
 
 // heldWarn is the stderr of execPrepare (execSteps): it writes to w, but

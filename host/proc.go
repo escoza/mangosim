@@ -108,6 +108,10 @@ func (s *Sim) installProc(g wazero.HostModuleBuilder) {
 	def("proc_wait", []api.ValueType{i32, i32, i32}, s.procWait)
 	def("proc_waitfd", []api.ValueType{i32, i32}, s.procWaitFD)
 	def("proc_kill", []api.ValueType{i32, i32}, s.procKill)
+	// SysProcAttr.Setsid, Setpgid or Pgid at StartProcess: a child guest has
+	// no session or process group, so the spawn is refused where the host
+	// sees it (one import, so the host fixes the name it reports).
+	def("sysprocattr", nil, s.nosys("exec: ", "sysprocattr"))
 }
 
 // argv0 is the guest's argv[0] (Config.Argv0, default "guest").
@@ -551,7 +555,7 @@ func (s *Sim) procWait(ctx context.Context, m api.Module, st []uint64) {
 		}
 		n.state = stRunning
 		n.subs = nil
-		n.spin = 0
+		n.spin, n.monoReads = 0, 0
 	}
 	m.Memory().WriteUint32Le(out, p.status)
 	s.reap(n, p)

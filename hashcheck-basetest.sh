@@ -483,7 +483,7 @@ frow() { # name why: report a failing row; with PINSTOP=1 the first one ends pin
   echo "FAILROW $1: $2"; F=1
 }
 pinrows() { # script: every row; prints "FAILROW <name>: <why>" per failing row (none: all hold)
-  local f=$1 n c=$t/fpc rc e g
+  local f=$1 n c=$t/fpc rc e g pu
   F=
   st() { [ -n "$F" ] && [ "${PINSTOP:-}" = 1 ]; }
   pinrow "$f" 0 'raft seed 50 = [0-9a-f]{16}$' 50 "$P50" && [ "$(replays)" = 0 ] || frow in-range "$PINERR replays=$(replays)"; st && return
@@ -509,14 +509,19 @@ pinrows() { # script: every row; prints "FAILROW <name>: <why>" per failing row 
       pinrow "$f" 1 "$(tagerr "$g")" 64 "$P64" FK_RAW="${TAGW[$g]}" FK_RAW_TEXT="$e"$'\n' || frow "superseed-$g '${e%% *}'" "$PINERR"; st && return
     done
   done
+  # a hash with one hex letter upper-case: a real sha256 line is lower-case, so the
+  # class must be [0-9a-f] and refuse it (a widened [0-9a-fA-F] would accept it)
+  pu=$(printf '%s' "$P64" | sed 's/[a-f]/\U&/')
   # the parser's malformed inputs, on pad-off: each file is refused
   for e in '' $'\n' "6 $P64"$'\n' "64 ${P64}junk"$'\n' "64 ${P64}0"$'\n' "64 ${P64:0:63}"$'\n' "64 $P64 "$'\n' \
-    "64 $P64"$'\r\n' " 64 $P64"$'\n' "64 $P64 x"$'\n' "64"$'\n' "$P64 64"$'\n' "64  $P64"$'\n' "64 $P64"; do
-    n=${e//$P64/HASH}; n=${n//${P64:0:63}/HASH63} # the row's name: the text, the pin's hash spelled HASH
+    "64 $P64"$'\r\n' " 64 $P64"$'\n' "64 $P64 x"$'\n' "64"$'\n' "$P64 64"$'\n' "64  $P64"$'\n' "64 $pu"$'\n' "64 $P64"; do
+    n=${e//$P64/HASH}; n=${n//${P64:0:63}/HASH63}; n=${n//$pu/HASH-UPPER} # the row's name: the text, the pin's hash spelled HASH
     pinrow "$f" 1 "$(tagerr pad-off)" 64 "$P64" FK_RAW="${TAGW[pad-off]}" FK_RAW_TEXT="$e" || frow "malformed-pad-off $(printf '%q' "$n")" "$PINERR"; st && return
   done
   # the same knob with a well-formed line passes (the malformed rows fail on the text, not the knob)
   pinrow "$f" 0 'raft seed 64 = [0-9a-f]{16} \(replayed alone' 64 "$P64" FK_RAW="${TAGW[pad-off]}" FK_RAW_TEXT="64 $P64"$'\n' || frow raw-control "$PINERR"; st && return
+  # the upper-case row is not vacuous: the same text with the letter back to lower-case passes
+  pinrow "$f" 0 'raft seed 64 = [0-9a-f]{16} \(replayed alone' 64 "$P64" FK_RAW="${TAGW[pad-off]}" FK_RAW_TEXT="64 ${pu,,}"$'\n' || frow raw-control-upper-lower "$PINERR"; st && return
   pinrow "$f" 1 'a pin replay \(raft 64\) is missing or malformed$' 64 "$P64" FK_EXTRA="$WON" || frow extra-line "$PINERR"; st && return
   pinrow "$f" 1 'a pin replay \(raft 64\) is missing or malformed$' 64 "$P64" FK_OTHER="$WON" || frow other-seed "$PINERR"; st && return
   for n in "^fastpath $t/fpb/raftguest\$" "^go .*/padtree/raftguest\$" "$WPADON"; do
@@ -585,6 +590,7 @@ pmut pin-range-plus1 '[ "$pin" -le "$nraft" ] || pinf=pin #' '[ "$pin" -le "$((n
 pmut pin-range-minus1 '[ "$pin" -le "$nraft" ] || pinf=pin #' '[ "$pin" -le "$((nraft - 1))" ] || pinf=pin #'
 pmut validpin-no-x 'grep -Eqx "$pin [0-9a-f]{64}"' 'grep -Eq "$pin [0-9a-f]{64}"'
 pmut validpin-hash-any-length 'grep -Eqx "$pin [0-9a-f]{64}"' 'grep -Eqx "$pin [0-9a-f]+"'
+pmut validpin-hash-upper 'grep -Eqx "$pin [0-9a-f]{64}"' 'grep -Eqx "$pin [0-9a-fA-F]{64}"'
 pmut validpin-seed-suffix 'grep -Eqx "$pin [0-9a-f]{64}"' 'grep -Eqx "[0-9]*$pin [0-9a-f]{64}"'
 pmut validpin-tail-any 'grep -Eqx "$pin [0-9a-f]{64}"' 'grep -Eqx "$pin [0-9a-f]{64}.*"'
 pmut validpin-count-le1 '[ "$(wc -l <"$1")" = 1 ]' '[ "$(wc -l <"$1")" -le 1 ]'

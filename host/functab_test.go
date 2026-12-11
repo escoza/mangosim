@@ -2,6 +2,7 @@ package host
 
 import (
 	"encoding/binary"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -156,5 +157,109 @@ func TestFuncTableCorrupt(t *testing.T) {
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || got != nil):
 			t.Errorf("%s: %q, %v; want an error with %q", c.name, got, err, c.want)
 		}
+	}
+}
+
+// TestFuncTableRegistered verifies static {Name string, F *funcval} detection
+// in initial memory, including dual pkg/pkg_test names, helpers with or
+// without funcvals, exact memory-end boundaries, overflow guards, and errors.
+func TestFuncTableRegistered(t *testing.T) {
+	funcs := []string{
+		"runtime.main",
+		"p.TestA",
+		"p_test.TestLongerName",
+		"p.TestHelper",
+		"p.TestHelperAddr",
+		"p.TestSame",
+		"p_test.TestSame",
+		"p.TestEnd",
+		"p.TestZeroEntry",
+	}
+	// pclnImage assigns entryOff = i+1, so PC = uint64(i+1) << 16.
+	mem, ftab := pclnImage(0x100, funcs, nil)
+	le := binary.LittleEndian
+	// Set p.TestZeroEntry (idx 8) entryOff to 0 in both functab and _func so a
+	// zeroed funcval slot cannot match.
+	const zeroIdx = 8
+	le.PutUint32(mem[0x100+ftab+8*zeroIdx:], 0)
+	zeroFuncOff := le.Uint32(mem[0x100+ftab+8*zeroIdx+4:])
+	le.PutUint32(mem[0x100+ftab+int(zeroFuncOff):], 0)
+
+	putStr := func(off int, s string) uint64 {
+		copy(mem[off:], s)
+		return uint64(off)
+	}
+	putFV := func(off int, funcIdx int) uint64 {
+		le.PutUint64(mem[off:], uint64(funcIdx+1)<<16)
+		return uint64(off)
+	}
+	putEntry := func(off int, strPtr, strLen, fvPtr uint64) {
+		le.PutUint64(mem[off:], strPtr)
+		le.PutUint64(mem[off+8:], strLen)
+		le.PutUint64(mem[off+16:], fvPtr)
+	}
+
+	// Valid entries: p.TestA (idx 1), p_test.TestLongerName (idx 2), p_test.TestSame (idx 6).
+	putEntry(0x2000, putStr(0x3000, "TestA"), 5, putFV(0x4000, 1))
+	putEntry(0x2018, putStr(0x3010, "TestLongerName"), 14, putFV(0x4008, 2))
+	putEntry(0x2030, putStr(0x3030, "TestSame"), 8, putFV(0x4010, 6))
+
+	// Valid entry at exact end boundaries: entry at len-24, fv at len-32, str at len-39.
+	strEnd := len(mem) - 39
+	fvEnd := len(mem) - 32
+	entEnd := len(mem) - 24
+	putEntry(entEnd, putStr(strEnd, "TestEnd"), 7, putFV(fvEnd, 7))
+
+	// Helper with a funcval in memory but no {Name, F} entry must not match.
+	_ = putFV(0x4018, 4)
+
+	// Malformed entries targeting p.TestHelper (idx 3) and p.TestHelperAddr (idx 4) must not match.
+	fvHelper := putFV(0x4020, 3)
+	fvUnaligned := putFV(0x402c, 3) // valid PC at an unaligned offset (4-byte, not 8-byte)
+	strHelper := putStr(0x3050, "TestHelper")
+	strWrong := putStr(0x3070, "TestHelpeX")
+	putEntry(0x2100, strHelper, 10, 0)                               // nil funcval
+	putEntry(0x2118, strHelper, 10, fvUnaligned)                     // unaligned funcval holding valid PC
+	putEntry(0x2130, strHelper, 10, uint64(len(mem))-7)              // funcval past end
+	putEntry(0x2148, strHelper, 10, ^uint64(0)-7)                    // funcval uint64 overflow
+	putEntry(0x2160, strWrong, 10, fvHelper)                         // wrong string bytes
+	putEntry(0x2178, strHelper, 9, fvHelper)                         // wrong string length
+	putEntry(0x2190, uint64(len(mem))-9, 10, fvHelper)               // string past end
+	putEntry(0x21a8, ^uint64(0), 10, fvHelper)                       // string uint64 overflow
+	putEntry(0x21c0, putStr(0x3090, "TestHelperAddr"), 14, fvHelper) // mismatched funcval PC
+	putEntry(0x21d8, putStr(0x30b0, "TestZeroEntry"), 13, 0x4080)    // zero entryOff pointing to zeroed memory
+
+	shortName := func(sym string) (string, bool) {
+		for _, pfx := range []string{"p.", "p_test."} {
+			if name, ok := strings.CutPrefix(sym, pfx); ok {
+				return name, true
+			}
+		}
+		return "", false
+	}
+
+	got, err := FuncTableRegistered(pclnModule(mem, 0x100, len(mem)), shortName)
+	if err != nil {
+		t.Fatalf("FuncTableRegistered: %v", err)
+	}
+	want := map[string]bool{
+		"TestA":          true,
+		"TestLongerName": true,
+		"TestSame":       true,
+		"TestEnd":        true,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("FuncTableRegistered = %v, want %v", got, want)
+	}
+
+	// Empty candidate selection returns nil, nil.
+	none, err := funcTableRegistered(mem, func(string) (string, bool) { return "", false })
+	if err != nil || len(none) != 0 {
+		t.Errorf("empty shortName = %v, %v; want empty, nil", none, err)
+	}
+
+	// Bad wasm input fails closed with an error.
+	if _, err := FuncTableRegistered([]byte("bad"), shortName); err == nil {
+		t.Error("FuncTableRegistered(bad) = nil err, want error")
 	}
 }

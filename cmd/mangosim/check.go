@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"go.escoza.com/mangosim/compat"
 	"go.escoza.com/mangosim/diag"
 )
 
@@ -52,8 +53,8 @@ func checkCmd(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	p, err := planCheck(f)
-	if p.env.note != "" {
-		fmt.Fprintln(stderr, "# mangosim env:", p.env.note)
+	for _, n := range p.env.notes {
+		fmt.Fprintln(stderr, "# mangosim env:", n)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "mangosim check:", err)
@@ -134,7 +135,7 @@ func planCheck(f checkFlags) (checkPlan, error) {
 	if err != nil {
 		return checkPlan{}, err
 	}
-	e, err := computeEnv(sets, "", true, f.modfile)
+	e, err := computeEnv(sets, "", true, f.modfile, compat.Settings{Tags: f.tags}) // the structural check of the module under test reads the build's -tags
 	p := checkPlan{env: e, native: e.user, pkgs: f.pkgs, trace: f.trace}
 	if err != nil {
 		return p, err

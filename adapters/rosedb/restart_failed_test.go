@@ -84,15 +84,15 @@ func TestStartupEIOIsRestartFailedOpen(t *testing.T) {
 	// The same real trace, edited so the injected EIO no longer fits the
 	// failure by place or time (harness-checklist item 10): the kit does not
 	// trust the ack, and the dump-failed is a violation again.
-	const eioLine = "13.251104579 n0.4  disk: EIO read ino=5 off=0\n"
+	const eioLine = "13.251104579 n0.4  disk: EIO read ino=5 off=0 path=data/000000002.SEG\n"
 	if !strings.Contains(tr, eioLine) {
 		t.Fatalf("no line %q in the trace", eioLine)
 	}
 	for _, c := range []struct{ what, with string }{
 		{"no disk line", ""},
-		{"disk line earlier", "13.251104578 n0.4  disk: EIO read ino=5 off=0\n"},
-		{"disk line on another incarnation", "13.251104579 n0.3  disk: EIO read ino=5 off=0\n"},
-		{"disk line on the client", "13.251104579 n1.0  disk: EIO read ino=5 off=0\n"},
+		{"disk line earlier", "13.251104578 n0.4  disk: EIO read ino=5 off=0 path=data/000000002.SEG\n"},
+		{"disk line on another incarnation", "13.251104579 n0.3  disk: EIO read ino=5 off=0 path=data/000000002.SEG\n"},
+		{"disk line on the client", "13.251104579 n1.0  disk: EIO read ino=5 off=0 path=data/000000002.SEG\n"},
 	} {
 		er := checker.Check([]byte(strings.Replace(tr, eioLine, c.with, 1)), 1)
 		if !strings.Contains(strings.Join(checker.Texts(er.Violations), "\n"), `ack-without-effect: "dump-failed" (scope "harness")`) {

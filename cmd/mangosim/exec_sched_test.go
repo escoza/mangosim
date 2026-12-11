@@ -16,13 +16,22 @@ const (
 	wmreproDir  = "testdata/wmrepro"
 	wmreproSeed = 25 // fails with the sched set (random mode), found on go1.27.3
 	wmreproMsg  = "expected [1 2 3], actual [2 3 1]"
-	// wmreproPCTSeed fails under MANGOSIM_SCHED=pct:2 and passes under the
-	// default random mode. PCT keys priorities on goroutine ids, so the seed
+	// wmreproPCTSeed fails under MANGOSIM_SCHED=pct:2 and passes under
+	// MANGOSIM_SCHED=random. PCT keys priorities on goroutine ids, so the seed
 	// is tied to this fixture and -test.run (plan section 8). Found on
 	// go1.27.3 with
 	//	MANGOSIM_SCHED=pct:2 MANGOSIM_SEEDS=1:200 mangosim exec wm.wasm -test.run '^TestHandlerOrder$'
 	// (48 of 200 seeds fail under pct:2, 16 under random).
 	wmreproPCTSeed = 7
+	// wmreproRandOnlySeed fails under MANGOSIM_SCHED=random and passes under
+	// pct:3: the plan-no-sched row's plan and TestExecSchedDefault's fresh run
+	// name no sched mode, so their rc checks pin the order that ran (random)
+	// rather than a failure both orders give.
+	// Seeds 1:200 fail 16 under random and 45 under pct:3, and 26 is the
+	// lowest of the 13 that fail only under random. Measured on go1.27.3 with
+	//	MANGOSIM_SCHED=random MANGOSIM_SEEDS=1:200 mangosim exec wm.wasm -test.run '^TestHandlerOrder$'
+	// and the same with MANGOSIM_SCHED=pct:3.
+	wmreproRandOnlySeed = 26
 )
 
 // execSched runs the wmrepro fixture binary wasm with env (MANGOSIM_SEEDS,
@@ -96,7 +105,10 @@ func TestExecSchedWmrepro(t *testing.T) {
 		}
 	})
 	t.Run("on", func(t *testing.T) {
-		rc, rep, md, out := execSched(t, on, map[string]string{"MANGOSIM_SEEDS": "1:200"})
+		// An explicit random is the old-format row: no Exec["sched"], and the
+		// replay identical, so a recording with no sched entry still means
+		// random.
+		rc, rep, md, out := execSched(t, on, map[string]string{"MANGOSIM_SEEDS": "1:200", "MANGOSIM_SCHED": "random"})
 		if rc != 1 {
 			t.Fatalf("exit %d, want 1 (random order fails some seeds)\n%s", rc, out)
 		}
@@ -106,17 +118,61 @@ func TestExecSchedWmrepro(t *testing.T) {
 		if rep.Sched != host.SchedRandom || !strings.Contains(md, "sched: random") {
 			t.Errorf("report sched %q, report.md:\n%s", rep.Sched, md)
 		}
-		rec, h, tr := schedSeed(t, rep, wmreproSeed, out)
+		_, h, tr := schedSeed(t, rep, wmreproSeed, out)
 		if h.Sched != host.SchedRandom || !bytes.Contains(tr[:bytes.IndexByte(tr, '\n')], []byte(`"sched":"random"`)) {
 			t.Errorf("trace header sched %q", h.Sched)
 		}
 		if _, ok := h.Exec["sched"]; ok {
 			t.Errorf("default mode recorded in the header: Exec[sched] = %q", h.Exec["sched"])
 		}
-		// The trace replays to the identical failing trace.
-		var so, se bytes.Buffer
-		if rc, _ := replayFile(rec.Trace, "", "", &so, &se); rc != 1 || !strings.Contains(so.String(), "identical trace "+rec.TraceSHA256) {
-			t.Errorf("mangosim replay %s: rc %d\n%s%s", rec.Trace, rc, so.String(), se.String())
+		// Every failing seed replays to its identical failing trace with no
+		// MANGOSIM_SCHED: an absent header sched means random, for ever. Seed
+		// 25 alone does not pin this: its trace is byte-identical under pct:3
+		// too, and 13 of the 16 failing seeds replay rc 3 ("not identical")
+		// under a reader that defaults an absent sched to pct:3 (or to any
+		// fresh-run default other than random).
+		tt := testByName(rep, "TestHandlerOrder")
+		replayed := 0
+		for i := range tt.Seeds {
+			s := &tt.Seeds[i]
+			if s.Class != clsFail {
+				continue
+			}
+			var so, se bytes.Buffer
+			if rc, _ := replayFile(s.Trace, "", "", &so, &se); rc != 1 || !strings.Contains(so.String(), "identical trace "+s.TraceSHA256) {
+				t.Errorf("mangosim replay seed %d %s: rc %d\n%s%s", s.Seed, s.Trace, rc, so.String(), se.String())
+			}
+			replayed++
+		}
+		if replayed == 0 {
+			t.Fatal("no failing seed to replay")
+		}
+	})
+	t.Run("plan-no-sched", func(t *testing.T) {
+		// A plan recorded with no MANGOSIM_SCHED entry was recorded under
+		// random (resolveSched), even on a sched-set binary: the report says
+		// random and the trace header has no sched key, so the plan replays
+		// as random end to end, whatever the fresh-run default is.
+		// The seed fails only under random, so the rc check pins the order
+		// that ran, not merely a failure both orders give.
+		plan := filepath.Join(t.TempDir(), "plan.json")
+		p := &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: wmreproRandOnlySeed, Faults: []host.FaultEvent{}}
+		if err := os.WriteFile(plan, p.Marshal(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rc, rep, md, out := execSched(t, on, map[string]string{"MANGOSIM_PLAN": plan})
+		if rc != 1 {
+			t.Fatalf("exit %d, want 1 (random order fails seed %d)\n%s", rc, wmreproRandOnlySeed, out)
+		}
+		if rep.Sched != host.SchedRandom || !strings.Contains(md, "sched: random") {
+			t.Errorf("report sched %q, report.md:\n%s", rep.Sched, md)
+		}
+		_, h, _ := schedSeed(t, rep, wmreproRandOnlySeed, out)
+		if h.Sched != host.SchedRandom {
+			t.Errorf("trace header sched %q, want %q", h.Sched, host.SchedRandom)
+		}
+		if _, ok := h.Exec["sched"]; ok {
+			t.Errorf("plan with no sched entry recorded one: Exec[sched] = %q", h.Exec["sched"])
 		}
 	})
 	t.Run("fifo", func(t *testing.T) {
@@ -132,7 +188,7 @@ func TestExecSchedWmrepro(t *testing.T) {
 		}
 	})
 	t.Run("pct", func(t *testing.T) {
-		seeds := map[string]string{"MANGOSIM_SEEDS": "7:7"}
+		seeds := map[string]string{"MANGOSIM_SEEDS": "7:7", "MANGOSIM_SCHED": "random"}
 		if rc, _, _, out := execSched(t, on, seeds); rc != 0 {
 			t.Fatalf("seed %d random: exit %d, want 0 (it passes in random mode)\n%s", wmreproPCTSeed, rc, out)
 		}
@@ -158,8 +214,8 @@ func TestExecSchedWmrepro(t *testing.T) {
 		for _, c := range []struct{ wasm, sched, want string }{
 			{off, "pct:2", "built without the sched set"},
 			{off, "fifo", "built without the sched set"},
-			{on, "pct:17", `MANGOSIM_SCHED: sched "pct:17": want fifo, random or pct:<d>`},
-			{on, "lifo", "want fifo, random or pct:<d>"},
+			{on, "pct:17", `MANGOSIM_SCHED: sched "pct:17": want fifo, random, pct:<d>`},
+			{on, "lifo", "want fifo, random, pct:<d>"},
 		} {
 			env := map[string]string{"MANGOSIM_SEEDS": "1:1", "MANGOSIM_SCHED": c.sched, "MANGOSIM_OUT": t.TempDir()}
 			t.Chdir(dir)
@@ -203,6 +259,182 @@ func TestExecSchedPingPong(t *testing.T) {
 			}
 			t.Logf("%d seeds in %s", c.seeds, time.Since(start).Round(time.Millisecond))
 		})
+	}
+}
+
+// TestExecSchedDefault: a fresh run of a binary with the sched set and no
+// MANGOSIM_SCHED runs random (execSchedDefault): the report says random, the
+// trace header has no exec sched entry (the format of every random
+// recording), the replay is identical with no MANGOSIM_SCHED, and a run that
+// names random makes the same trace. Seed wmreproRandOnlySeed fails under
+// random and passes under pct:3, so the rc and the failing seed pin the order
+// that ran, not only the label: a pct:3 default fails here.
+func TestExecSchedDefault(t *testing.T) {
+	on := buildStdWasm(t, filepath.Join(testWd, wmreproDir), "sched")
+	seeds := fmt.Sprintf("%d:%d", wmreproRandOnlySeed, wmreproRandOnlySeed)
+	rc, rep, md, out := execSched(t, on, map[string]string{"MANGOSIM_SEEDS": seeds})
+	if rc != 1 {
+		t.Fatalf("seed %s, no MANGOSIM_SCHED: exit %d, want 1 (random fails it, pct:3 passes it)\n%s", seeds, rc, out)
+	}
+	if rep.Sched != host.SchedRandom || !strings.Contains(md, "sched: random") {
+		t.Errorf("report sched %q, report.md:\n%s", rep.Sched, md)
+	}
+	rec, h, _ := schedSeed(t, rep, wmreproRandOnlySeed, out)
+	if h.Sched != host.SchedRandom {
+		t.Errorf("trace header sched %q, want %q", h.Sched, host.SchedRandom)
+	}
+	if v, ok := h.Exec["sched"]; ok {
+		t.Errorf("default run recorded exec sched %q; random records none", v)
+	}
+	// The replay reads an absent entry as random: no MANGOSIM_SCHED.
+	var so, se bytes.Buffer
+	if rc, _ := replayFile(rec.Trace, "", "", &so, &se); rc != 1 || !strings.Contains(so.String(), "identical trace "+rec.TraceSHA256) {
+		t.Errorf("mangosim replay %s: rc %d\n%s%s", rec.Trace, rc, so.String(), se.String())
+	}
+	// Naming the default gives the same trace as leaving it unset.
+	rc, rep, _, out = execSched(t, on, map[string]string{"MANGOSIM_SEEDS": seeds, "MANGOSIM_SCHED": host.SchedRandom})
+	if rc != 1 {
+		t.Fatalf("seed %s random: exit %d, want 1\n%s", seeds, rc, out)
+	}
+	rec2, _, _ := schedSeed(t, rep, wmreproRandOnlySeed, out)
+	if rec2.TraceSHA256 != rec.TraceSHA256 {
+		t.Errorf("MANGOSIM_SCHED=random seed %d: trace %s, want %s (the default's)", wmreproRandOnlySeed, rec2.TraceSHA256, rec.TraceSHA256)
+	}
+}
+
+// TestResolveSched: one resolution site, after setSched. A plan with no
+// MANGOSIM_SCHED entry was recorded under random; a fresh run gets the
+// default, random, which no plan records; an explicit mode is kept.
+func TestResolveSched(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		planArgs []string
+		env      string
+		want     string
+		wantArgs []string
+		wantErr  string
+	}{
+		{"plan-no-sched", []string{"MANGOSIM_FAULTS=disk"}, "", host.SchedRandom, nil, ""},
+		{"plan-sched", []string{"MANGOSIM_FAULTS=disk", "MANGOSIM_SCHED=pct:3"}, "", "pct:3", []string{"MANGOSIM_SCHED=pct:3"}, ""},
+		{"fresh", nil, "", host.SchedRandom, nil, ""},
+		{"random", nil, "random", "random", nil, ""},
+		{"plan-env-differs", []string{"MANGOSIM_FAULTS=disk"}, "pct:3", "", nil, "differs from the plan"},
+		{"fifo", nil, "fifo", "fifo", []string{"MANGOSIM_SCHED=fifo"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := &execOpts{}
+			if c.planArgs != nil {
+				o.fullPlan = &host.Plan{Args: c.planArgs}
+				o.planFile = "p.json"
+			}
+			err := o.setSched(c.env)
+			if c.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+					t.Fatalf("MANGOSIM_SCHED=%q plan %q: err %v, want %q", c.env, c.planArgs, err, c.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.resolveSched()
+			if o.sched != c.want {
+				t.Errorf("sched %q, want %q", o.sched, c.want)
+			}
+			if got := strings.Join(o.schedArgs(), " "); got != strings.Join(c.wantArgs, " ") {
+				t.Errorf("schedArgs %q, want %q", got, c.wantArgs)
+			}
+		})
+	}
+}
+
+// TestHeaderSched pins the one reader of Header.Exec["sched"]: absent and ""
+// are random (the mode of every recording without an entry), an explicit mode
+// is kept exactly as written, and anything host.ParseSched refuses is refused
+// with its error, unwrapped. writeExecTrace records no sched entry for random,
+// so an explicit "random" comes only from a hand-edited header or a future
+// writer; it must still replay as random, not as the fresh-run default.
+func TestHeaderSched(t *testing.T) {
+	parseErr := func(s string) string {
+		_, err := host.ParseSched(s)
+		if err == nil {
+			return ""
+		}
+		return err.Error()
+	}
+	for _, c := range []struct {
+		name string
+		exec map[string]string
+		want string // the mode, when ParseSched accepts it
+	}{
+		{"absent", nil, ""},
+		{"empty", map[string]string{"sched": ""}, ""},
+		{"random", map[string]string{"sched": host.SchedRandom}, host.SchedRandom},
+		{"pct", map[string]string{"sched": "pct:3"}, "pct:3"},
+		{"fifo", map[string]string{"sched": "fifo"}, "fifo"},
+		{"bogus", map[string]string{"sched": "bogus"}, ""},
+		{"pct-no-depth", map[string]string{"sched": "pct:"}, ""},
+		{"random-trailing-space", map[string]string{"sched": "random "}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := c.exec["sched"] // "" when absent, which is what the reader sees
+			wantErr := parseErr(s)
+			got, err := headerSched(host.Header{Exec: c.exec})
+			if wantErr != "" {
+				if err == nil || err.Error() != wantErr {
+					t.Fatalf("headerSched(%q) = %q, %v; want ParseSched's error %q", s, got, err, wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("headerSched(%q): %v", s, err)
+			}
+			if got != c.want {
+				t.Errorf("headerSched(%q) = %q, want %q", s, got, c.want)
+			}
+		})
+	}
+}
+
+// TestExecSchedDefaultSaid: execSchedDefault is random, and the exec help,
+// docs/exec.md and the Action's README name it as the default and call no
+// other mode the default.
+func TestExecSchedDefaultSaid(t *testing.T) {
+	if execSchedDefault != host.SchedRandom {
+		t.Errorf("execSchedDefault = %q, want %q (Andrey, 2026-12-11)", execSchedDefault, host.SchedRandom)
+	}
+	i := strings.Index(execHelpFmt, "MANGOSIM_SCHED=MODE")
+	if i < 0 {
+		t.Fatal("exec help has no MANGOSIM_SCHED entry")
+	}
+	help := execHelpFmt[i:]
+	if j := strings.Index(help, "error for a binary without the set."); j >= 0 {
+		help = help[:j]
+	}
+	// Allowlist: the entry's one "(default" is the one right after random.
+	if n := strings.Count(help, "(default"); n != 1 || !strings.Contains(help, execSchedDefault+" (default") {
+		t.Errorf("exec help MANGOSIM_SCHED entry has %d \"(default\" and must have one, after %s:\n%s", n, execSchedDefault, help)
+	}
+	for _, c := range []struct{ file, row, want string }{
+		{"docs/exec.md", "| `MANGOSIM_SCHED` |", "| `" + execSchedDefault + "` |"},
+		{"action/README.md", "| `schedmode` |", "| `schedmode` | mangosim's `" + execSchedDefault + "` |"},
+	} {
+		doc, err := os.ReadFile(filepath.Join(moduleRoot(), c.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, line := range strings.Split(string(doc), "\n") {
+			if strings.HasPrefix(line, c.row) {
+				found = true
+				if !strings.Contains(line, c.want) {
+					t.Errorf("%s %s row does not name %s as the default:\n%s", c.file, c.row, execSchedDefault, line)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s has no %s row", c.file, c.row)
+		}
 	}
 }
 

@@ -1,6 +1,10 @@
 package disk
 
-import "strings"
+import (
+	"strings"
+
+	"go.escoza.com/mangosim/trace"
+)
 
 // The trace texts of the disk faults the host injects (host/fs.go derr and
 // fsync). These formats are the one source of truth: host/fs.go traces with
@@ -10,11 +14,11 @@ import "strings"
 // here?" (checker/restartfail.go) calls IsErrorTrace. host's TestDiskTraceFormats checks that every "disk: "
 // trace call of host is one of these formats.
 const (
-	TraceEIO             = "disk: EIO %s"                            // op
-	TraceENOSPC          = "disk: ENOSPC %s"                         // op
-	TraceEROFS           = "disk: EROFS %s"                          // op
-	TraceFsyncLost       = "disk: fsync ino=%d LOST"                 // a lost fsync: reported success, did not persist
-	TraceFsyncPendingEIO = "disk: fsync ino=%d EIO (pending errseq)" // an earlier writeback error, reported at fsync
+	TraceEIO             = "disk: EIO %s"                                    // op
+	TraceENOSPC          = "disk: ENOSPC %s"                                 // op
+	TraceEROFS           = "disk: EROFS %s"                                  // op
+	TraceFsyncLost       = "disk: fsync ino=%d LOST path=%s"                 // a lost fsync: reported success, did not persist
+	TraceFsyncPendingEIO = "disk: fsync ino=%d EIO (pending errseq) path=%s" // an earlier writeback error, reported at fsync
 )
 
 // FaultTraceFormats is every disk fault trace format, the set IsFaultTrace
@@ -33,14 +37,24 @@ func IsFaultTrace(text string) bool {
 	case "EIO", "ENOSPC", "EROFS":
 		return len(f) >= 3 // the op
 	case "fsync":
-		if len(f) < 4 || !strings.HasPrefix(f[2], "ino=") || len(f[2]) == len("ino=") {
+		rest, ok := strings.CutPrefix(text, "disk: fsync ino=")
+		if !ok {
 			return false
 		}
+		i := strings.IndexByte(rest, ' ')
+		if i <= 0 {
+			return false
+		}
+		tail := rest[i+1:]
 		switch {
-		case len(f) == 4 && f[3] == "LOST":
+		case tail == "LOST" || tail == "EIO (pending errseq)":
 			return true
-		case len(f) == 6 && f[3] == "EIO" && f[4] == "(pending" && f[5] == "errseq)":
-			return true
+		case strings.HasPrefix(tail, "LOST path="):
+			_, r, ok := trace.CutPath(tail[len("LOST path="):])
+			return ok && r == ""
+		case strings.HasPrefix(tail, "EIO (pending errseq) path="):
+			_, r, ok := trace.CutPath(tail[len("EIO (pending errseq) path="):])
+			return ok && r == ""
 		}
 	}
 	return false
@@ -54,5 +68,5 @@ func IsErrorTrace(text string) bool {
 		return false
 	}
 	f := strings.Fields(text)
-	return !(f[1] == "fsync" && f[len(f)-1] == "LOST")
+	return !(f[1] == "fsync" && f[3] == "LOST")
 }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go.escoza.com/mangosim/host"
 )
@@ -46,6 +47,45 @@ func shrinkkeySeed(t *testing.T) *execRecord {
 	}
 	t.Fatalf("no fault-fail seed with 2+ faults in 1:8\n%s", out)
 	return nil
+}
+
+// TestFailKeyTimeout: failKey keys a virtual-time timeout apart from a wall
+// one (decision 0046): the two classify cases that are virtual time are
+// keyVirtTimeout, the runErrOutcome wall timeout and the other classes keep
+// their bare class, and a plain fail keeps its locations. Each row is built
+// through classify or runErrOutcome, never by hand-setting the flag.
+func TestFailKeyTimeout(t *testing.T) {
+	tr := func(stop bool, lines ...string) *host.Result {
+		var b strings.Builder
+		for _, l := range lines {
+			b.WriteString("0.000000000 n0.0      " + l + "\n")
+		}
+		if stop {
+			b.WriteString("0.000000000 sim      stop\n")
+			b.WriteString("0.000000000 n0.0      exit 137\n")
+		}
+		return &host.Result{Trace: []byte(b.String())}
+	}
+	timeoutPanic := []string{"| === RUN   TestX", "| panic: test timed out after 10m0s", "| \trunning tests:", "| \t\tTestX (10m0s)", "exit 2"}
+	vlimit := tr(true, "| === RUN   TestX")
+	vlimit.VirtEnd = time.Minute
+	rows := []struct {
+		name string
+		oc   outcome
+		want string
+	}{
+		{"-test.timeout panic", classify(withErrMarks, "TestX", tr(false, timeoutPanic...), nil, "10m", "0s"), keyVirtTimeout},
+		{"MANGOSIM_VIRTUAL_LIMIT stop", classify(withErrMarks, "TestX", vlimit, nil, "10m", "0s"), keyVirtTimeout},
+		{"wall timeout", runErrOutcome(host.ErrStopped, "1s", "0s"), clsTimeout},
+		{"watchdog", runErrOutcome(&host.WatchdogError{Node: "n0.0", Virt: time.Second, Step: 1}, "1s", "1s"), clsWatchdog},
+		{"inconclusive", classify(withErrMarks, "TestX", tr(false, "| === RUN   TestX"), nil, "10m", "0s"), clsInconclusive},
+		{"plain fail", classify(withErrMarks, "TestX", tr(false, "| === RUN   TestX", "|     x_test.go:10: a", "| --- FAIL: TestX (0.01s)", "exit 1"), nil, "10m", "0s"), "fail (x_test.go:10)"},
+	}
+	for _, r := range rows {
+		if got := failKey("TestX", r.oc); got != r.want {
+			t.Errorf("%s: class %s (%s), key %q, want %q", r.name, r.oc.Class, r.oc.Reason, got, r.want)
+		}
+	}
 }
 
 // A bare "fail" key (no file:line, no panic, no trap) keeps only runs that

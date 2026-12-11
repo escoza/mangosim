@@ -224,7 +224,11 @@ func TestSkipNoOverlayStderr(t *testing.T) {
 
 // skipViolations scans src, named f in its diagnostics, and returns one
 // string per blanket skip line (t.Skip, t.Skipf, t.SkipNow) in a function
-// that calls an overlay or env-build producer; guards and skipAllow exempt.
+// that calls an overlay or env-build producer. The two guards, the skipAllow
+// table's own lines in skipViolations (they name skips), and an allowlisted
+// skip at a test's top level in short mode — its previous line exactly one tab
+// and "if testing.Short() {" and its code part exactly a skipAllow entry — are
+// exempt.
 func skipViolations(f, src string) []string {
 	// skipAllow: skips inside overlay-error functions that handle no overlay
 	// or env-build error, each with the reason.
@@ -252,14 +256,35 @@ func skipViolations(f, src string) []string {
 		for _, p := range producers {
 			prod = prod || strings.Contains(body, p)
 		}
+		// In skipViolations only the skipAllow table's own lines are exempt:
+		// they name skips, and nothing else in the scanner may.
+		tblStart, tblEnd := -1, -1
+		if fn == "skipViolations" {
+			for k, l := range lines[i:j] {
+				s := strings.TrimSpace(l)
+				if tblStart < 0 {
+					if s == "skipAllow := []string{" {
+						tblStart = k
+					}
+				} else if s == "}" {
+					tblEnd = k
+					break
+				}
+			}
+		}
 		for k, l := range lines[i:j] {
+			if tblStart >= 0 && k >= tblStart && k <= tblEnd {
+				continue
+			}
 			code, _, _ := strings.Cut(l, "//")
 			if guard || !prod || !skipRe.MatchString(code) {
 				continue
 			}
 			allowed := false
-			for _, a := range skipAllow {
-				allowed = allowed || strings.Contains(l, a)
+			if k > 0 && lines[i+k-1] == "\tif testing.Short() {" {
+				for _, a := range skipAllow {
+					allowed = allowed || strings.TrimSpace(code) == a
+				}
 			}
 			if !allowed {
 				out = append(out, fmt.Sprintf("%s:%d: %s: skip %q is not routed through skipNoOverlay/skipNoOverlayStderr and not in skipAllow", f, i+k+1, fn, strings.TrimSpace(l)))
@@ -275,9 +300,12 @@ func skipViolations(f, src string) []string {
 // stdEnvBuild, stdoverlay.Write, stdoverlay.Check, envCmd, computeEnv,
 // checkCmd, planCheck, checkRun) must be guarded — routed through
 // skipNoOverlay or skipNoOverlayStderr, whose Skipf lines are
-// the only ones allowed in such a function — or named in skipAllow with the
-// reason it handles no such error. A blanket skip under new wording fails
-// here instead of hiding a broken overlay on a pinned toolchain.
+// the only ones allowed in such a function — or an allowlisted skip in short
+// mode at the test's top level, whose previous line is exactly one tab and
+// "if testing.Short() {" and whose code part is exactly a skipAllow entry, so
+// it handles no such error. A blanket skip under new wording, or an
+// allowlisted wording in an error branch, fails here instead of hiding a
+// broken overlay on a pinned toolchain.
 func TestNoBlanketOverlaySkips(t *testing.T) {
 	files, err := filepath.Glob("*_test.go")
 	if err != nil {
@@ -301,10 +329,16 @@ func TestNoBlanketOverlaySkips(t *testing.T) {
 // at the first producer misses the rest), a guard Skipf exempt even inside a
 // producer function while the same skip in any other producer still
 // violates, a skip inside a comment (a comment makes no decision), an
-// allowlisted skip after an err != nil (passes by design), and a blanket
-// skip in a function whose only producer is stdoverlay.Write or
-// stdoverlay.Check, so dropping either producer from the scan fails. The
-// fixtures are
+// allowlisted skip after an err != nil (fails: it is not in short mode), an
+// allowlisted skip whose previous line is not exactly one tab and
+// "if testing.Short() {" — an || condition, a bare line, or the same if nested
+// in an error branch — or whose code part is not exactly an entry (fails), the
+// yield_test helper shape (a t.Helper() line before the short-mode if:
+// passes), a bare allowlisted skip whose previous line is the func line
+// (fails), a skip anywhere in skipViolations outside its skipAllow table
+// (fails: only the table lines are exempt), and a blanket skip in a function
+// whose only producer is stdoverlay.Write or stdoverlay.Check, so dropping
+// either producer from the scan fails. The fixtures are
 // files, not string literals here, because the real-file scan reads every
 // line of every *_test.go: fixture text that looks like a skip would itself
 // scan as a violation.
@@ -318,7 +352,9 @@ func TestSkipScanFixtures(t *testing.T) {
 		{file: "last", want: []string{"c"}},
 		{file: "guard", want: []string{"a"}},
 		{file: "comment", want: []string{}},
-		{file: "allowlist", want: []string{}},
+		{file: "allowlist", want: []string{"a", "b"}},
+		{file: "allowshort", want: []string{"orcond", "bare", "trailing", "nested"}},
+		{file: "self", want: []string{"skipViolations", "notScanner"}},
 		{file: "write", want: []string{"a"}}, // stdoverlay.Write's own fixture
 		{file: "check", want: []string{"a"}}, // stdoverlay.Check's own fixture
 	} {

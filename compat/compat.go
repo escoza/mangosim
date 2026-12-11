@@ -30,13 +30,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"go/build"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 )
@@ -94,14 +92,20 @@ type Module struct {
 	// it is reported in Skipped with the reason, and the build goes on
 	// without it. A pinned entry for the same path and version outranks an
 	// AnyVersion one.
-	AnyVersion bool                                   // match the module at every version of the build list
-	Guard      func(moduleDir string) (reason string) // AnyVersion check on the module dir; returns why the overlay does not apply, "" = applies
+	AnyVersion bool  // match the module at every version of the build list
+	Guard      Guard // AnyVersion check on the module dir, for the build's -tags; nil on a guarded entry = never applied
 
 	// required is set on a copy of the entry (replacedBy) applied to a
 	// module that a replace directive swaps for the same module at Version:
 	// the version the build list selects, which the overlay's own replace
 	// directive names so that it outranks the build list's. "" = Version.
 	required string
+
+	// main is set on the copy of an entry that mainMatch applied to the
+	// module under test. writeFound then overlays its files where the module
+	// is, its _test.go retags included, and writes no replace directive for
+	// it. false = a dependency's entry.
+	main bool
 }
 
 // req is the version of the build list that the overlay's replace directive
@@ -194,63 +198,6 @@ func lookup(path, version string) (m *Module, known bool, err error) {
 		return anyv.at(version), true, nil
 	}
 	return nil, known, nil
-}
-
-// guard runs m's Guard on the module directory dir: why the entry must not
-// be applied there, or "". An AnyVersion entry without a guard is never
-// applied.
-func (m *Module) guard(dir string) string {
-	if !m.AnyVersion {
-		return ""
-	}
-	if m.Guard == nil {
-		return "guard: the any-version entry has no guard"
-	}
-	return m.Guard(dir)
-}
-
-// NoWasip1Files is a Guard for an entry that adds the wasip1 files of the
-// package in the module's subdirectory sub ("unix" for golang.org/x/sys),
-// and so relies on upstream having none. It fails, naming the file, if the
-// go command would build a Go file of sub for GOOS=wasip1 GOARCH=wasm (name
-// suffix and //go:build or // +build lines evaluated by go/build, cgo off,
-// the release tags of this binary's Go), unless the file's base name is in
-// allow; if go/build cannot read or parse a file (the guard fails closed);
-// and if sub is not a directory. It reads only the directory and the files'
-// headers.
-//
-// allow lists upstream files that build for wasip1 but declare nothing the
-// overlay does. x/sys/unix has had one since 2024 (v0.31.0 through v0.49.0):
-// vgetrandom_unsupported.go, "!linux || !go1.24", whose one unexported
-// function the overlay must not declare. A file that is not in allow and
-// builds for wasip1, for instance a future "!linux" one, makes the entry
-// skipped, with its name in the note, instead of a build that fails on a
-// duplicate declaration.
-func NoWasip1Files(sub string, allow ...string) func(moduleDir string) string {
-	return func(moduleDir string) string {
-		d := filepath.Join(moduleDir, filepath.FromSlash(sub))
-		ents, err := os.ReadDir(d)
-		if err != nil {
-			return fmt.Sprintf("guard: no %s/ directory in the module (%v)", sub, err)
-		}
-		ctx := build.Default
-		ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled = "wasip1", "wasm", false
-		for _, e := range ents {
-			name := e.Name()
-			if e.IsDir() || !strings.HasSuffix(name, ".go") {
-				continue
-			}
-			rel := sub + "/" + name
-			ok, err := ctx.MatchFile(d, name)
-			if err != nil {
-				return fmt.Sprintf("guard: cannot tell whether upstream %s builds for wasip1: %v", rel, err)
-			}
-			if ok && !slices.Contains(allow, name) {
-				return fmt.Sprintf("guard: upstream %s builds for wasip1; the overlay assumes %s/ has no such file", rel, sub)
-			}
-		}
-		return ""
-	}
 }
 
 // Modules is every module version compat knows how to build for wasip1.
@@ -636,6 +583,18 @@ var Modules = []Module{
 		Pin:    map[string]string{"lookup_unix.go": "6b9caaf7be4a17bc7b24c601f7237145cf18410e1ee3b293846a5d2b31affdee"},
 		Census: []string{"treeverse/lakeFS"},
 	},
+	// moby/sys/user v0.4.1 (moby/go-archive v0.3.0 needs it, through its
+	// idtools): lookup_unix.go is the v0.4.0 one with the old "// +build"
+	// line dropped, so it shares that overlay directory and takes the same
+	// edit.
+	{
+		Path: "github.com/moby/sys/user", Version: "v0.4.1", Share: "v0.4.0",
+		Add:    []string{"lookup_wasip1.go"},
+		Kind:   "add",
+		Note:   "lookup_unix.go for wasip1 (the v0.4.0 entry's file): the lookups open /etc/passwd and /etc/group through os and fail with the open error where the node has no such file",
+		Pin:    map[string]string{"lookup_unix.go": "f70dab20902073f80aff86179c8b8bc460c8135978148dfa0d50d6a2d7a60196"},
+		Census: []string{"redpanda-data/connect", "weaviate/weaviate"},
+	},
 
 	// prometheus/procfs v0.10.1 (pebble/v2 v2.1.7 pins it, through
 	// client_golang): fs_statfs_type.go builds for wasip1 and needs
@@ -652,6 +611,74 @@ var Modules = []Module{
 		Note:   "fs_statfs_notype.go for wasip1 (isRealProc true, no statfs); fs_statfs_type.go retagged",
 		Census: []string{"cockroachdb/pebble"},
 	},
+
+	// azblob internal/shared (reach fix E, syscall coverage round 2): mmf_unix.go
+	// names the unixes, mmf_windows.go is chosen by file name and, from
+	// v1.8.1, mmf_js.go wants js, so Mmb has no definition on wasip1 and
+	// buffer_manager.go does not build. The four releases the census repos
+	// pin have byte-identical mmf_unix.go and buffer_manager.go, so they
+	// share one overlay directory.
+	azblob("v1.6.4", "dolthub/dolt", "juicedata/juicefs"),
+	azblob("v1.7.0", "velero-io/velero"),
+	azblob("v1.8.2", "redpanda-data/connect"),
+	azblob("v1.8.3", "kedacore/keda"),
+
+	// Reach fix F (syscall coverage round 2, PR 3): upstream's own answer for
+	// wasip1, in the three census repos this round clears.
+	//
+	// go-secure-stdlib/mlock v0.1.3 (openbao): mlock_unavail.go is upstream's
+	// own answer for a platform without Mlockall (Supported false, LockMemory
+	// nil). Its only constraint is `// +build darwin nacl netbsd plan9
+	// windows`, the platforms without Mlockall: an explicit list wasip1 is not
+	// on, and retag only appends !wasip1 to a constraint — compat has no edit
+	// that adds a platform to one — so the file joins the wasip1 build as the
+	// overlay copy mlock_unavail_wasip1.go (the azblob note's "Why not a
+	// retag"). Giving wasip1 mlock_unix.go instead would set supported true and
+	// make LockMemory call the x/sys overlay's no-op Mlockall: a lock nobody
+	// holds (the plan's rejected alternative; TestRetagMutants plants it).
+	{
+		Path: "github.com/hashicorp/go-secure-stdlib/mlock", Version: "v0.1.3",
+		Add:    []string{"mlock_unavail_wasip1.go"},
+		Kind:   "add",
+		Note:   "mlock_unavail.go for wasip1, as the overlay copy mlock_unavail_wasip1.go (upstream's own answer for a platform without Mlockall: Supported false, LockMemory nil; its constraint is // +build darwin nacl netbsd plan9 windows, the platforms without Mlockall, and retag only appends !wasip1 to a constraint)",
+		Pin:    map[string]string{"mlock_unavail.go": "4d16f82abeca1f97e3fda9c29f07052cb30068ae80dd4961b5612f6678e50b0b"},
+		Census: []string{"openbao/openbao"},
+	},
+	// adrg/xdg v0.4.0 (pachyderm): the base-directory tables are per platform,
+	// paths_unix.go and internal/pathutil/pathutil_unix.go are the unix ones,
+	// and neither names wasip1, so homeDir, initDirs, Exists and ExpandHome
+	// (the census errors, in pathutil.go's callers) have no definition; and a
+	// retag cannot join them, it only removes wasip1 from a constraint. They
+	// join as the overlay copies paths_wasip1.go and
+	// internal/pathutil/pathutil_wasip1.go.
+	{
+		Path: "github.com/adrg/xdg", Version: "v0.4.0",
+		Add:    []string{"paths_wasip1.go", "internal/pathutil/pathutil_wasip1.go"},
+		Kind:   "add",
+		Note:   "paths_unix.go and internal/pathutil/pathutil_unix.go for wasip1, as the overlay copies paths_wasip1.go and internal/pathutil/pathutil_wasip1.go (the XDG base-directory tables from $XDG_CONFIG_HOME, $XDG_DATA_HOME and $HOME, and Exists and ExpandHome from os.Stat; neither names wasip1 and retag only removes it from a constraint)",
+		Pin:    map[string]string{"paths_unix.go": "3f442df0cb70e09d2be8c20ff7f0350c65a1d78948bc67625a8b688de6adc77b", "internal/pathutil/pathutil_unix.go": "3a257f9fb21312accfd879a5109141da9f1a725348595e821f7ba50d285cdffa"},
+		Census: []string{"pachyderm/pachyderm"},
+	},
+	// prometheus/client_golang v1.21.0 (temporal): the process collector is
+	// declared per platform, and upstream's own wasip1 file of v1.21.0,
+	// process_collector_wasip1_js.go, is kept out of wasip1 builds by its
+	// _js file-name suffix (it asks for GOARCH=js), so canCollectProcess,
+	// processCollect and describe have no definition. v1.21.1 renamed it to
+	// process_collector_not_supported.go, whose name carries no suffix; that
+	// file is added for wasip1, pinned at the v1.21.0 file it mirrors.
+	{
+		Path: "github.com/prometheus/client_golang", Version: "v1.21.0",
+		Add:    []string{"prometheus/process_collector_not_supported.go"},
+		Pin:    map[string]string{"prometheus/process_collector_wasip1_js.go": "50ee937889697018164411b68822bd206139767e70dab1cbf3fb069dda0438dd"},
+		Kind:   "add",
+		Note:   "prometheus/process_collector_not_supported.go for wasip1 (v1.21.1's file, byte for byte: canCollectProcess false, the collector answers \"process metrics not supported on this platform\"), pinned at v1.21.0's process_collector_wasip1_js.go, whose _js name suffix keeps it out of wasip1 builds",
+		Census: []string{"temporalio/temporal"},
+	},
+
+	// Reach fix G (syscall coverage round 2, PR 7): gosigar and theine-go.
+	// Their constructors and what each entry mirrors are in reachg.go.
+	gosigar("v1.3.6", "pingcap/tidb"),
+	theine("v0.6.2", "openfga/openfga"),
 
 	// golang.org/x/sys/unix, every version: upstream has no wasip1 file in
 	// unix/, so no importer builds. One declarations file (the plan document,
@@ -700,6 +727,19 @@ func goleveldb(version string, census ...string) Module {
 		Note:   "file_storage_unix.go for wasip1, its Flock call on the mangosim flock table",
 		Census: census,
 		Pin:    map[string]string{"leveldb/storage/file_storage_unix.go": "0f750b7bb6522fff64a859f0b9c9b0ce8de7710139dff58e1ee16addac035b07"},
+	}
+}
+
+// azblob is the internal/shared entry for a release whose mmf_unix.go is the
+// d5518562... one.
+func azblob(version string, census ...string) Module {
+	return Module{
+		Path: "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob", Version: version, Share: "v1.8.3",
+		Add:    []string{"internal/shared/mmf_wasip1.go"},
+		Kind:   "add",
+		Note:   "internal/shared/mmf_wasip1.go for wasip1: Mmb, NewMMB (size zero bytes, a negative size EINVAL) and Delete (the buffer set to nil), the heap answer upstream gives js",
+		Pin:    map[string]string{"internal/shared/mmf_unix.go": "d5518562d80bc073e13e3c7dda2fc3451a60fc34d7375cd5bd3e5fc7dde21e79"},
+		Census: census,
 	}
 }
 
@@ -760,7 +800,7 @@ type listed struct {
 // the module cache (downloading them if needed). A module in the build list
 // at a version compat does not support is an error.
 func Resolve(goCmd, dir, modfile string) (map[*Module]string, error) {
-	found, _, _, err := resolve(goCmd, dir, modfile, true)
+	found, _, _, err := resolve(goCmd, dir, modfile, true, Settings{})
 	return found, err
 }
 
@@ -776,16 +816,17 @@ type dirRepl struct {
 
 // Skipped is a module of the build list that compat has an entry for, but
 // does not overlay: it is at another version than the entries' (Version), it
-// is the module being built (Main), or a replace directive swaps it for
-// another module, a version or a directory (Target), or the Guard of its
-// AnyVersion entry failed on the module directory (Note).
+// is the module being built and the entry's structural check failed on its
+// tree (Main, Note), a replace directive swaps it for another module, a
+// version or a directory (Target), or the Guard of its AnyVersion entry
+// failed on the module directory (Note).
 type Skipped struct {
 	Path      string // module path
 	Version   string // version in the build list; "" for the main module
 	Supported string // version compat has an entry for
 	Main      bool   // the module being built
 	Target    string // what the build list replaces Path with, "" if nothing
-	Note      string // why the AnyVersion entry's guard refused this version, why a vendor tree has none of the entry's directories, or (with Target) why no entry applies to the replacement; "" if none
+	Note      string // why the AnyVersion entry's guard refused this version, why a vendor tree has none of the entry's directories, (with Target) why no entry applies to the replacement, or (with Main) why the entry's structural check failed on the module under test; "" if none
 }
 
 // resolve is Resolve. Strict makes a known module at an unknown version an
@@ -795,8 +836,13 @@ type Skipped struct {
 //
 // dirs are the modules that a replace directive swaps for a directory given
 // by an absolute path, whether compat knows them or not. env is added to the
-// go commands' environment (GOWORK=off for a workspace, see workOff).
-func resolve(goCmd, dir, modfile string, strict bool, env ...string) (found map[*Module]string, skipped []Skipped, dirs []dirRepl, err error) {
+// go commands' environment (GOWORK=off for a workspace, see workOff). s are
+// the build's settings, whose -tags the structural check of the module under
+// test and the AnyVersion guard read as the go command does.
+// An entry whose overlay imports a package of a module compat has an entry
+// for is applied only when that module's entry is applied too
+// (withoutUnmet).
+func resolve(goCmd, dir, modfile string, strict bool, s Settings, env ...string) (found map[*Module]string, skipped []Skipped, dirs []dirRepl, err error) {
 	args := []string{"list", "-m", "-json"}
 	if modfile != "" {
 		args = append(args, "-modfile="+modfile)
@@ -863,7 +909,16 @@ func resolve(goCmd, dir, modfile string, strict bool, env ...string) (found map[
 			m.Version, m.Dir = r.Version, r.Dir
 		}
 		if m.Main {
-			skipped = append(skipped, Skipped{Path: m.Path, Supported: supported(m.Path), Main: true})
+			// The module under test has no version to pin. An entry for its
+			// path applies when the tree is the one it was written for
+			// (mainMatch, which fails closed), in place and only through
+			// the overlay; the Prep carries it as MainOverlay.
+			mm, _, why := mainMatch(m.Path, m.Dir, s)
+			if mm == nil {
+				skipped = append(skipped, Skipped{Path: m.Path, Supported: supported(m.Path), Main: true, Note: why})
+				continue
+			}
+			found[mm] = m.Dir
 			continue
 		}
 		if match == nil {
@@ -887,7 +942,7 @@ func resolve(goCmd, dir, modfile string, strict bool, env ...string) (found map[
 			}
 			m.Dir = d.Dir
 		}
-		if why := match.guard(m.Dir); why != "" {
+		if why := match.guard(m.Dir, s); why != "" {
 			if strict && !x7Only(m.Path) {
 				return nil, nil, nil, fmt.Errorf("%s@%s: overlay not applied: %s", m.Path, m.Version, why)
 			}
@@ -895,6 +950,26 @@ func resolve(goCmd, dir, modfile string, strict bool, env ...string) (found map[
 			continue
 		}
 		found[match] = m.Dir
+	}
+	// An overlay whose import of a module compat knows is not answered by
+	// that module's own overlay would fail a build that works without it.
+	why := func(path string) string {
+		for _, s := range skipped {
+			if s.Path != path {
+				continue
+			}
+			switch {
+			case s.Target != "":
+				return s.Path + "@" + s.Version + " is replaced by " + s.Target + " in the build list: " + s.Note
+			case s.Note != "":
+				return s.Note
+			}
+			return s.Path + " at " + s.Version + ", which has no entry; supported: " + s.Supported
+		}
+		return path + " is not in the build list"
+	}
+	if err := withoutUnmet(found, &skipped, strict, why); err != nil {
+		return nil, nil, nil, err
 	}
 	return found, skipped, dirs, nil
 }
@@ -969,7 +1044,7 @@ const VirtualRoot = "/mangosim-compat-virtual"
 // KeyFormat is part of every cache key over what this package writes (mangosim
 // env's compat directory): bump it when the code that writes an overlay
 // changes in a way SourcesHash does not see.
-const KeyFormat = "compat-2" // 2: a module replaced by itself at a version with an entry is overlaid
+const KeyFormat = "compat-5" // 2: a module replaced by itself at a version with an entry is overlaid; 3: the module under test is overlaid in place when its entry's structural check passes; 4: vendor mode is decided as the go command does (never in workspace mode, --mod= and quoted GOFLAGS read), an overlay whose import needs another entry is applied only with it, and the structural check reads the build's -tags; 5: the mangosim env key covers the build's -tags and -mod (one Settings value), so a dependency's guard verdict is not reused across tags
 
 // SourcesHash is the sha256 of what the overlays are made of: every file of
 // the _overlay tree (as writeFound reads it) and every entry of Modules with
@@ -1033,7 +1108,7 @@ func WriteGuest(goCmd, dir, modfile, out string, tests bool) (Build, error) {
 }
 
 func write(goCmd, dir, modfile, out string, tests bool, l layout) (Build, error) {
-	found, _, dirs, err := resolve(goCmd, dir, modfile, true)
+	found, _, dirs, err := resolve(goCmd, dir, modfile, true, Settings{})
 	if err != nil {
 		return Build{}, err
 	}
@@ -1084,7 +1159,10 @@ func within(dir, p string) bool {
 
 // writeFound writes the overlay for found in layout l. With l virtual it maps
 // dirs under VirtualRoot too; the other layouts leave dirs alone. A vendored
-// build edits the module directories in place and has no modfile.
+// build edits the module directories in place and has no modfile, and so does
+// the module under test (Module.main) in every layout: its files are overlaid
+// where they are, and it gets no copy, no virtual mapping and no replace
+// directive.
 //
 // at says where (see Place): the results name the final paths of what is
 // written, and the copies layout's replace directives are relative to dir
@@ -1106,7 +1184,7 @@ func writeFound(goCmd, dir, modfile string, at Place, tests bool, found map[*Mod
 		r, _ := filepath.Rel(from, p)
 		return filepath.Join(to, r)
 	}
-	inPlace := l == vendored
+	vendoredTree := l == vendored
 	vroot := filepath.FromSlash(VirtualRoot)
 	if l == virtual {
 		if _, err := os.Lstat(vroot); err == nil {
@@ -1126,8 +1204,15 @@ func writeFound(goCmd, dir, modfile string, at Place, tests bool, found map[*Mod
 	if !filepath.IsAbs(modfile) {
 		modfile = filepath.Join(dir, modfile)
 	}
+	// A modfile is written for what the build does not find where it is: a
+	// module copied or mapped elsewhere, or (in the guest layout) a directory
+	// replace. Only the module under test overlaid needs none of them.
+	writeMod := !vendoredTree && len(dirs) > 0
+	for m := range found {
+		writeMod = writeMod || !vendoredTree && !m.main
+	}
 	modOut := "" // the modfile, as written
-	if !inPlace {
+	if writeMod {
 		modOut = filepath.Join(out, "mangosim.mod")
 		bd.Modfile = named(out, at.Final, modOut)
 		if err := copyFile(modfile, modOut); err != nil {
@@ -1161,19 +1246,19 @@ func writeFound(goCmd, dir, modfile string, at Place, tests bool, found map[*Mod
 		base := m.Path + "@" + m.Version
 		cp := modDir // where the build sees the module (a named path)
 		w := modDir  // where its files are written
-		if l == virtual {
-			cp = filepath.Join(vroot, "mod", filepath.FromSlash(base))
-			if err := mapTree(modDir, cp, repl); err != nil {
-				return bd, err
+		if here := vendoredTree || m.main; !here {
+			if l == virtual {
+				cp = filepath.Join(vroot, "mod", filepath.FromSlash(base))
+				if err := mapTree(modDir, cp, repl); err != nil {
+					return bd, err
+				}
+			} else {
+				w = filepath.Join(at.ModOut, "mod", filepath.FromSlash(base))
+				cp = named(at.ModOut, at.ModFinal, w)
+				if err := copyTree(modDir, w); err != nil {
+					return bd, err
+				}
 			}
-		} else if !inPlace {
-			w = filepath.Join(at.ModOut, "mod", filepath.FromSlash(base))
-			cp = named(at.ModOut, at.ModFinal, w)
-			if err := copyTree(modDir, w); err != nil {
-				return bd, err
-			}
-		}
-		if !inPlace {
 			if _, err := os.Stat(filepath.Join(modDir, "go.mod")); err != nil {
 				// a pre-modules release (boltdb/bolt v1.3.1): a directory
 				// replacement needs a go.mod, as the module cache synthesises one
@@ -1194,64 +1279,11 @@ func writeFound(goCmd, dir, modfile string, at Place, tests bool, found map[*Mod
 			}
 			edit = append(edit, "-replace="+m.Path+"@"+m.req()+"="+target)
 		}
-		for _, rel := range m.Add {
-			if _, err := os.Stat(filepath.Join(modDir, filepath.FromSlash(rel))); err == nil {
-				return bd, fmt.Errorf("%s/%s: upstream has this file now; the overlay would replace it", base, rel)
-			}
-			b, err := fs.ReadFile(overlayFiles, path.Join("_overlay", m.src(), rel))
-			if err != nil {
-				return bd, err
-			}
-			if err := put(cp, base, rel, b); err != nil {
-				return bd, err
-			}
-		}
-		for rel, want := range m.Pin {
-			up, err := os.ReadFile(filepath.Join(modDir, filepath.FromSlash(rel)))
-			if err != nil {
-				return bd, err
-			}
-			if sum(up) != want {
-				return bd, fmt.Errorf("%s/%s: upstream sha256 %s, want %s", base, rel, sum(up), want)
-			}
-		}
-		for rel, want := range m.Replace {
-			up, err := os.ReadFile(filepath.Join(modDir, filepath.FromSlash(rel)))
-			if err != nil {
-				return bd, err
-			}
-			if sum(up) != want {
-				return bd, fmt.Errorf("%s/%s: upstream sha256 %s, want %s", base, rel, sum(up), want)
-			}
-			b, err := fs.ReadFile(overlayFiles, path.Join("_overlay", m.src(), rel))
-			if err != nil {
-				return bd, err
-			}
-			if err := put(cp, base, rel, b); err != nil {
-				return bd, err
-			}
-		}
-		for rel, rt := range m.Retag {
-			if rt.Test && !tests {
-				continue
-			}
-			up, err := os.ReadFile(filepath.Join(modDir, filepath.FromSlash(rel)))
-			if err != nil {
-				return bd, err
-			}
-			if sum(up) != rt.SHA256 {
-				return bd, fmt.Errorf("%s/%s: upstream sha256 %s, want %s", base, rel, sum(up), rt.SHA256)
-			}
-			b, err := retag(up, rt)
-			if err != nil {
-				return bd, fmt.Errorf("%s/%s: %v", base, rel, err)
-			}
-			if err := put(cp, base, rel, b); err != nil {
-				return bd, err
-			}
+		if err := writeEdits(m, modDir, cp, base, tests, put); err != nil {
+			return bd, err
 		}
 	}
-	if !inPlace {
+	if writeMod {
 		for _, r := range dirs {
 			v := filepath.Join(vroot, "replace", filepath.FromSlash(r.Path+"@"+r.Version))
 			if err := mapTree(r.Dir, v, repl); err != nil {
@@ -1279,84 +1311,68 @@ func writeFound(goCmd, dir, modfile string, at Place, tests bool, found map[*Mod
 	return bd, os.WriteFile(filepath.Join(out, "overlay.json"), js, 0o644)
 }
 
-func copyFile(src, dst string) error {
-	b, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(dst, b, 0o644)
-}
-
-// copyTree copies a module directory (regular files only; the module cache
-// has no symlinks) with writable permissions.
-func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+// writeEdits writes, through put, the overlay's version of every file entry
+// m edits in the module whose upstream bytes are in modDir, as the build sees
+// the module at cp (base names them): the Add files, the Replace files and
+// the retagged Retag files, after checking every Pin, Replace and Retag
+// against the upstream bytes. A _test.go Retag is written when tests is set
+// (go test compiles them) or m is the module under test, whose tests are the
+// ones run.
+func writeEdits(m *Module, modDir, cp, base string, tests bool, put func(cp, base, rel string, b []byte) error) error {
+	for _, rel := range m.Add {
+		if _, err := os.Stat(filepath.Join(modDir, filepath.FromSlash(rel))); err == nil {
+			return fmt.Errorf("%s/%s: upstream has this file now; the overlay would replace it", base, rel)
+		}
+		b, err := fs.ReadFile(overlayFiles, path.Join("_overlay", m.src(), rel))
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(src, p)
-		t := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(t, 0o755)
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		return copyFile(p, t)
-	})
-}
-
-// mapTree maps, in repl, every file of the module directory src at the same
-// relative path under the virtual directory dst, as the go command sees the
-// tree: through symbolic links, to files and to directories alike (a link
-// that closes a cycle and a dangling link are left out). It also leaves out
-// what is not part of the module: nested modules (a directory with its own
-// go.mod) and version control directories.
-func mapTree(src, dst string, repl map[string]string) error {
-	return mapDir(src, dst, repl, nil)
-}
-
-// mapDir is mapTree for the directory p (on disk, maybe reached through a
-// link) at the virtual path v; walking holds the resolved paths of the
-// directories that contain it.
-func mapDir(p, v string, repl map[string]string, walking []string) error {
-	real, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		return err
-	}
-	for _, w := range walking {
-		if w == real {
-			return nil
+		if err := put(cp, base, rel, b); err != nil {
+			return err
 		}
 	}
-	walking = append(walking, real)
-	ents, err := os.ReadDir(p)
-	if err != nil {
-		return err
-	}
-	for _, e := range ents {
-		sp, sv := filepath.Join(p, e.Name()), filepath.Join(v, e.Name())
-		fi, err := os.Stat(sp)
+	for rel, want := range m.Pin {
+		up, err := os.ReadFile(filepath.Join(modDir, filepath.FromSlash(rel)))
 		if err != nil {
+			return err
+		}
+		if sum(up) != want {
+			return fmt.Errorf("%s/%s: upstream sha256 %s, want %s", base, rel, sum(up), want)
+		}
+	}
+	for rel, want := range m.Replace {
+		up, err := os.ReadFile(filepath.Join(modDir, filepath.FromSlash(rel)))
+		if err != nil {
+			return err
+		}
+		if sum(up) != want {
+			return fmt.Errorf("%s/%s: upstream sha256 %s, want %s", base, rel, sum(up), want)
+		}
+		b, err := fs.ReadFile(overlayFiles, path.Join("_overlay", m.src(), rel))
+		if err != nil {
+			return err
+		}
+		if err := put(cp, base, rel, b); err != nil {
+			return err
+		}
+	}
+	for rel, rt := range m.Retag {
+		if rt.Test && !tests && !m.main {
 			continue
 		}
-		switch {
-		case fi.IsDir():
-			switch e.Name() {
-			case ".git", ".hg", ".svn", ".bzr":
-				continue
-			}
-			if _, err := os.Stat(filepath.Join(sp, "go.mod")); err == nil {
-				continue
-			}
-			if err := mapDir(sp, sv, repl, walking); err != nil {
-				return err
-			}
-		case fi.Mode().IsRegular():
-			repl[sv] = sp
+		up, err := os.ReadFile(filepath.Join(modDir, filepath.FromSlash(rel)))
+		if err != nil {
+			return err
+		}
+		if sum(up) != rt.SHA256 {
+			return fmt.Errorf("%s/%s: upstream sha256 %s, want %s", base, rel, sum(up), rt.SHA256)
+		}
+		b, err := retag(up, rt)
+		if err != nil {
+			return fmt.Errorf("%s/%s: %v", base, rel, err)
+		}
+		if err := put(cp, base, rel, b); err != nil {
+			return err
 		}
 	}
 	return nil

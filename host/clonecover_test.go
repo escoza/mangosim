@@ -106,6 +106,7 @@ var simCloneShared = map[string]string{
 	"cfg.RunSpec.Arm":            "nil by construction: armInit refuses Config.Arm with a Branch",
 	"cfg.Harness.Compiler":       "shared on purpose: the compile cache and pool; run re-derives comp from it",
 	"cfg.Harness.watchdogCPU":    "shared on purpose: injected clock, read-only",
+	"cfg.Harness.leakHook":       "shared on purpose: in-package test hook, read-only",
 	"cfg.Harness.DiskTap":        "nil by construction: checkForkAdjust refuses Config.DiskTap with a Branch, so a snapshot's source run holds none",
 }
 

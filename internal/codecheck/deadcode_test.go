@@ -24,6 +24,11 @@ package codecheck
 // row without a reason, a module the tool refuses, and a binary that is not
 // the pinned tool. It never skips.
 //
+// The tool is built, not installed: `go build` in a scratch module that
+// requires the pinned version. The first build runs with GOPROXY=off and
+// needs only the module cache; only when that fails does a second build run
+// with the caller's GOPROXY. A box with a warm cache needs no network.
+//
 // To regenerate after a deliberate change (keeps existing reasons; a new dead
 // key gets "# why: TODO", which fails until a reason is written):
 //
@@ -55,10 +60,12 @@ const (
 	// reviewed change that regenerates both files.
 	deadcodeModule  = "golang.org/x/tools"
 	deadcodeVersion = "v0.53.0"
-	// deadcodeSum is the mod hash `go version -m` gives the binary.
+	// deadcodeSum is the hash `go version -m` prints on the binary's mod
+	// line, the pin of the built tool.
 	deadcodeSum = "h1:T3bIVp3zjHG9/aEiFk6BXxFh5/Vcbk7JA5hRq1cG8IU="
-	// deadcodePath is the tool's package path. It is installed into a
-	// temporary GOBIN for each test run; nothing is added to a go.mod.
+	// deadcodePath is the tool's package path, and what the binary's path
+	// line must say. It is built in a scratch module for each test run;
+	// nothing is added to a go.mod of the tree.
 	deadcodePath = deadcodeModule + "/cmd/deadcode"
 
 	// deadcodeAllowFile is the dead layer, "key  # why: reason" per line.
@@ -91,16 +98,16 @@ type deadReport struct {
 	D0 []string
 }
 
-// goFlagsWithoutMod splits GOFLAGS into its fields and drops every -mod
-// flag, in either form: `go install pkg@version` refuses it.
+// goFlagsWithoutMod splits GOFLAGS into its fields and drops every -mod and
+// -modfile flag, in either form: the build sets its own.
 func goFlagsWithoutMod(goflags string) []string {
 	var out []string
 	fields := strings.Fields(goflags)
 	for i := 0; i < len(fields); i++ {
 		switch {
-		case fields[i] == "-mod":
+		case fields[i] == "-mod", fields[i] == "-modfile":
 			i++ // its value is the next field
-		case strings.HasPrefix(fields[i], "-mod="):
+		case strings.HasPrefix(fields[i], "-mod="), strings.HasPrefix(fields[i], "-modfile="):
 		default:
 			out = append(out, fields[i])
 		}
@@ -108,23 +115,52 @@ func goFlagsWithoutMod(goflags string) []string {
 	return out
 }
 
-// deadEnv returns env with GOFLAGS and GOBIN replaced: GOFLAGS without any
-// -mod flag (the last GOFLAGS of env wins, as for the go command) and GOBIN
-// set to gobin.
-func deadEnv(env []string, gobin string) []string {
-	goflags := ""
-	out := make([]string, 0, len(env)+2)
+// lastVar returns the value of the last entry of env named name, the one
+// the go command uses, or "" when env has none.
+func lastVar(env []string, name string) string {
+	v := ""
 	for _, kv := range env {
-		k, v, _ := strings.Cut(kv, "=")
-		switch k {
-		case "GOFLAGS":
-			goflags = v
-		case "GOBIN":
+		if k, value, _ := strings.Cut(kv, "="); k == name {
+			v = value
+		}
+	}
+	return v
+}
+
+// buildEnv returns env made ready for the build: GOFLAGS is the last GOFLAGS
+// of env without any -mod or -modfile flag and with -mod=mod, so the go
+// command may write the scratch module's go.sum; GOBIN is dropped (the build's
+// -o names the binary); GOWORK is dropped and GOWORK=off appended, so the
+// scratch module is built outside any workspace of the caller; GOPROXY is
+// goproxy, one entry at the end, none when goproxy is "" (the go command's
+// default). Every other variable is kept, in order.
+func buildEnv(env []string, goproxy string) []string {
+	out := make([]string, 0, len(env)+3)
+	for _, kv := range env {
+		switch k, _, _ := strings.Cut(kv, "="); k {
+		case "GOFLAGS", "GOBIN", "GOWORK", "GOPROXY":
 		default:
 			out = append(out, kv)
 		}
 	}
-	return append(out, "GOFLAGS="+strings.Join(goFlagsWithoutMod(goflags), " "), "GOBIN="+gobin)
+	out = append(out, "GOFLAGS="+strings.Join(append(goFlagsWithoutMod(lastVar(env, "GOFLAGS")), "-mod=mod"), " "))
+	out = append(out, "GOWORK=off")
+	if goproxy != "" {
+		out = append(out, "GOPROXY="+goproxy)
+	}
+	return out
+}
+
+// offlineEnv returns env for the build from the module cache alone: GOPROXY=off,
+// so the go command fails unless the cache holds the tool and its modules.
+func offlineEnv(env []string) []string {
+	return buildEnv(env, "off")
+}
+
+// networkEnv returns env for the build that may reach a module proxy: the
+// caller's GOPROXY, and none when the caller set none.
+func networkEnv(env []string) []string {
+	return buildEnv(env, lastVar(env, "GOPROXY"))
 }
 
 // findModLine returns the tab-separated fields of the mod line of the output
@@ -148,38 +184,118 @@ func pinError(fields []string, sum string) error {
 	return fmt.Errorf("the installed binary is not the pinned tool: its mod line is %q, want %q", strings.Join(fields, " "), strings.Join(want, " "))
 }
 
-// installDeadcode installs the pinned tool into gobin and fails the test
-// unless `go version -m` gives the binary the mod line that sum pins.
-func installDeadcode(t testing.TB, gobin, sum string) string {
-	t.Helper()
-	if err := os.MkdirAll(gobin, 0o755); err != nil {
-		t.Fatal(err)
+// versionLine returns the tab-separated fields of the first line of out, the
+// output of `go version -m`, whose first field is key, and the line after it
+// ("" when it is the last). found is false when out has no such line.
+func versionLine(out, key string) (fields []string, next string, found bool) {
+	lines := strings.Split(out, "\n")
+	for i, l := range lines {
+		if fields = strings.Split(strings.TrimLeft(l, " \t"), "\t"); fields[0] == key {
+			if i+1 < len(lines) {
+				next = lines[i+1]
+			}
+			return fields, next, true
+		}
 	}
-	cmd := exec.Command("go", "install", deadcodePath+"@"+deadcodeVersion)
-	cmd.Dir, cmd.Env = t.TempDir(), deadEnv(os.Environ(), gobin)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go install %s@%s: %v\n%s", deadcodePath, deadcodeVersion, err, out)
+	return nil, "", false
+}
+
+// versionPinError returns nil when out, the output of `go version -m` on a
+// built tool, shows the pinned tool and nothing in its place: the path line
+// is deadcodePath alone, the mod line is deadcodeModule at deadcodeVersion
+// with the hash sum (findModLine, pinError), and no replacement line (`=>`)
+// follows the mod line.
+func versionPinError(out, sum string) error {
+	path, _, found := versionLine(out, "path")
+	if !found {
+		return fmt.Errorf("the installed binary is not the pinned tool: no path line in the output of go version -m:\n%s", out)
 	}
-	bin := filepath.Join(gobin, "deadcode")
-	out, err := exec.Command("go", "version", "-m", bin).Output()
+	if len(path) != 2 || path[1] != deadcodePath {
+		return fmt.Errorf("the installed binary is not the pinned tool: its path line is %q, want %q", strings.Join(path, " "), deadcodePath)
+	}
+	fields, err := findModLine(out)
 	if err != nil {
-		t.Fatalf("go version -m %s: %v", bin, err)
-	}
-	fields, err := findModLine(string(out))
-	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if err := pinError(fields, sum); err != nil {
+		return err
+	}
+	if _, next, _ := versionLine(out, "mod"); strings.HasPrefix(strings.TrimLeft(next, " \t"), "=>") {
+		return fmt.Errorf("the installed binary is not the pinned tool: its mod line is replaced: %q", next)
+	}
+	return nil
+}
+
+// cmdRunner runs name with args in dir under env and returns what the command
+// printed on stdout and stderr with its error (nil: it exited 0). It is the
+// seam of the build and of the pin check: production runs the commands
+// (execRunner), a test answers from a script.
+type cmdRunner func(dir string, env []string, name string, args ...string) (string, error)
+
+// execRunner is cmdRunner over os/exec: the command runs once, in dir under
+// env, and its combined output comes back.
+func execRunner(dir string, env []string, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Dir, cmd.Env = dir, env
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// deadcodeGoMod is the go.mod of the scratch module the tool is built in: it
+// requires the pinned version and nothing else. With -mod=mod the go command
+// raises the go line and writes the go.sum itself.
+const deadcodeGoMod = "module example.invalid/dctool\n\ngo 1.21\n\nrequire " + deadcodeModule + " " + deadcodeVersion + "\n"
+
+// buildDeadcode builds the pinned tool with run in dir, a scratch directory,
+// and returns the binary. The first build runs with GOPROXY=off and needs
+// nothing but the module cache; only when it fails does a second build run
+// with the caller's GOPROXY. env is the caller's environment; each build gets
+// its own made from it (offlineEnv, networkEnv). When both fail so does
+// buildDeadcode, with each attempt's error and output.
+func buildDeadcode(run cmdRunner, dir string, env []string) (string, error) {
+	gomod := filepath.Join(dir, "go.mod")
+	if err := os.WriteFile(gomod, []byte(deadcodeGoMod), 0o644); err != nil {
+		return "", fmt.Errorf("write %s: %w", gomod, err)
+	}
+	bin := filepath.Join(dir, "deadcode")
+	offlineOut, offlineErr := run(dir, offlineEnv(env), "go", "build", "-o", bin, deadcodePath)
+	if offlineErr == nil {
+		return bin, nil
+	}
+	netOut, netErr := run(dir, networkEnv(env), "go", "build", "-o", bin, deadcodePath)
+	if netErr == nil {
+		return bin, nil
+	}
+	return "", errors.Join(
+		fmt.Errorf("go build %s with GOPROXY=off (the module cache): %w\n%s", deadcodePath, offlineErr, offlineOut),
+		fmt.Errorf("go build %s with the caller's GOPROXY: %w\n%s", deadcodePath, netErr, netOut))
+}
+
+// installDeadcode builds the pinned tool with run in a scratch directory and
+// fails the test unless `go version -m` gives the binary the lines that sum
+// pins (versionPinError). It returns the binary.
+func installDeadcode(t testing.TB, run cmdRunner, sum string) string {
+	t.Helper()
+	env := os.Environ()
+	bin, err := buildDeadcode(run, t.TempDir(), env)
+	if err != nil {
+		t.Fatalf("building the pinned tool: %v", err)
+	}
+	out, err := run(filepath.Dir(bin), env, "go", "version", "-m", bin)
+	if err != nil {
+		t.Fatalf("go version -m %s: %v\n%s", bin, err, out)
+	}
+	if err := versionPinError(out, sum); err != nil {
 		t.Fatal(err)
 	}
 	return bin
 }
 
-// deadcodeTool installs the pinned tool into a temporary GOBIN and returns
-// the binary.
+// deadcodeTool builds the pinned tool in a scratch directory and returns the
+// binary.
 func deadcodeTool(t testing.TB) string {
 	t.Helper()
-	return installDeadcode(t, t.TempDir(), deadcodeSum)
+	return installDeadcode(t, execRunner, deadcodeSum)
 }
 
 // The tool's two refusals of a module, each printed alone on stderr with
@@ -1035,6 +1151,50 @@ func TestDeadcodePin(t *testing.T) {
 	}
 }
 
+// TestDeadcodePinLines checks versionPinError, the reader of the whole output
+// of `go version -m` on a built tool, on top of the mod line TestDeadcodePin
+// covers: the path line must be the tool's alone, and no replacement may
+// follow the mod line.
+func TestDeadcodePinLines(t *testing.T) {
+	const (
+		path  = "\tpath\tgolang.org/x/tools/cmd/deadcode\n"
+		good  = "\tmod\tgolang.org/x/tools\tv0.53.0\t" + deadcodeSum + "\n"
+		other = "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+		notP  = "is not the pinned tool"
+	)
+	for _, c := range []struct {
+		name string
+		out  string
+		sum  string
+		okay bool
+		// text is a fragment the error must hold; "" asks for none.
+		text string
+	}{
+		{"the pinned tool", "/x/bin/deadcode: go1.27.3\n" + path + good + "\tdeps\n", deadcodeSum, true, ""},
+		{"the path line after the mod line", good + path, deadcodeSum, true, ""},
+		{"a replacement after another line", path + "\tdep\tgolang.org/x/mod\tv0.43.0\th1:x=\n\t=>\t./mod\t(devel)\n" + good, deadcodeSum, true, ""},
+		{"no path line", good, deadcodeSum, false, notP},
+		{"an empty output", "", deadcodeSum, false, notP},
+		{"another path", "\tpath\tgolang.org/x/tools/cmd/gopls\n" + good, deadcodeSum, false, notP},
+		{"a path that extends the tool's", "\tpath\tgolang.org/x/tools/cmd/deadcode/testdata\n" + good, deadcodeSum, false, notP},
+		{"a path of three fields", "\tpath\tgolang.org/x/tools/cmd/deadcode\textra\n" + good, deadcodeSum, false, notP},
+		{"another version", path + "\tmod\tgolang.org/x/tools\tv0.54.0\t" + deadcodeSum + "\n", deadcodeSum, false, notP},
+		{"another hash", path + "\tmod\tgolang.org/x/tools\tv0.53.0\t" + other + "\n", deadcodeSum, false, notP},
+		{"another sum asked for", path + good, other, false, notP},
+		{"a replacement after the mod line", path + good + "\t=>\t./rep\t(devel)\n", deadcodeSum, false, notP},
+		{"no mod line", path + "\tdeps\n", deadcodeSum, false, ""},
+	} {
+		err := versionPinError(c.out, c.sum)
+		if (err == nil) != c.okay {
+			t.Errorf("%s: err = %v, want okay = %v", c.name, err, c.okay)
+			continue
+		}
+		if c.text != "" && !strings.Contains(err.Error(), c.text) {
+			t.Errorf("%s: err = %q, want it to hold %q", c.name, err, c.text)
+		}
+	}
+}
+
 // TestDeadcodePinRejected starts this test binary again with
 // CODECHECK_DEADCODE_PIN_HELPER=1: the helper installs the pinned tool and
 // asks for a hash it does not have, and must fail rather than return.
@@ -1053,11 +1213,14 @@ func TestDeadcodePinHelper(t *testing.T) {
 	if os.Getenv("CODECHECK_DEADCODE_PIN_HELPER") != "1" {
 		return
 	}
-	installDeadcode(t, t.TempDir(), "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	installDeadcode(t, execRunner, "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 }
 
-// TestDeadcodeEnv checks the environment of the install: GOFLAGS without a
-// -mod flag, in either form, and GOBIN replaced.
+// TestDeadcodeEnv checks the environments of the build: GOFLAGS without a
+// -mod or -modfile flag, in either form, and with -mod=mod; GOPROXY=off alone
+// for the offline build and the caller's last GOPROXY for the other; GOBIN
+// and GOWORK dropped, one GOWORK=off appended; every other variable kept in
+// order.
 func TestDeadcodeEnv(t *testing.T) {
 	for _, c := range []struct {
 		in   string
@@ -1070,7 +1233,11 @@ func TestDeadcodeEnv(t *testing.T) {
 		{"-mod vendor -p=2", []string{"-p=2"}, "-mod and its value in two fields"},
 		{"-p=2 -mod", []string{"-p=2"}, "a -mod with no value, the last field"},
 		{"-mod=", nil, "an empty value"},
-		{"-modx=1 -modfile=x.mod -p 2", []string{"-modx=1", "-modfile=x.mod", "-p", "2"}, "a longer name and other flags stay"},
+		{"-modx=1 -modfile=x.mod -p 2", []string{"-modx=1", "-p", "2"}, "a longer name and other flags stay, -modfile is dropped"},
+		{"-modfile=/x/go.mod -v", []string{"-v"}, "-modfile=value is dropped, other flags stay"},
+		{"-modfile /x/go.mod -v", []string{"-v"}, "-modfile and its value in two fields are dropped"},
+		{"-modcacherw -mod=vendor", []string{"-modcacherw"}, "-modcacherw is not a -mod flag"},
+		{"-modfile", nil, "a -modfile with no value, the last field"},
 		{"-mo", []string{"-mo"}, "a prefix of the name is another flag"},
 		{"-p=2\t-mod=vendor\n-trimpath", []string{"-p=2", "-trimpath"}, "tabs and newlines separate fields"},
 	} {
@@ -1078,10 +1245,236 @@ func TestDeadcodeEnv(t *testing.T) {
 			t.Errorf("goFlagsWithoutMod(%q) = %q, want %q (%s)", c.in, got, c.want, c.why)
 		}
 	}
-	got := deadEnv([]string{"PATH=/bin", "GOFLAGS=-p=2 -mod=mod", "GOBIN=/old", "HOME=/h", "GOFLAGS=-p=4 -mod=vendor"}, "/tmp/bin")
-	want := []string{"PATH=/bin", "HOME=/h", "GOFLAGS=-p=4", "GOBIN=/tmp/bin"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("deadEnv = %q, want %q", got, want)
+	const proxy, other = "GOPROXY=https://proxy.example.invalid", "GOPROXY=https://other.example.invalid"
+	for _, c := range []struct {
+		name string
+		in   []string
+		off  []string
+		net  []string
+		why  string
+	}{
+		{"the CI flags and a proxy",
+			[]string{"PATH=/bin", "GOFLAGS=-p=2 -mod=vendor", proxy, "HOME=/h"},
+			[]string{"PATH=/bin", "HOME=/h", "GOFLAGS=-p=2 -mod=mod", "GOWORK=off", "GOPROXY=off"},
+			[]string{"PATH=/bin", "HOME=/h", "GOFLAGS=-p=2 -mod=mod", "GOWORK=off", proxy},
+			"-mod=vendor is dropped and -mod=mod added"},
+		{"-mod and its value in two fields",
+			[]string{"GOFLAGS=-mod mod -p=2", proxy},
+			[]string{"GOFLAGS=-p=2 -mod=mod", "GOWORK=off", "GOPROXY=off"},
+			[]string{"GOFLAGS=-p=2 -mod=mod", "GOWORK=off", proxy},
+			"the two-field form is dropped in both"},
+		{"two GOFLAGS, the last wins",
+			[]string{"GOFLAGS=-p=2 -mod=mod", "GOFLAGS=-trimpath", proxy},
+			[]string{"GOFLAGS=-trimpath -mod=mod", "GOWORK=off", "GOPROXY=off"},
+			[]string{"GOFLAGS=-trimpath -mod=mod", "GOWORK=off", proxy},
+			"as for the go command"},
+		{"GOPROXY given twice",
+			[]string{other, "GOFLAGS=-p=2", proxy},
+			[]string{"GOFLAGS=-p=2 -mod=mod", "GOWORK=off", "GOPROXY=off"},
+			[]string{"GOFLAGS=-p=2 -mod=mod", "GOWORK=off", proxy},
+			"one entry, the last one for the network build"},
+		{"GOPROXY absent",
+			[]string{"PATH=/bin", "GOFLAGS=-p=2"},
+			[]string{"PATH=/bin", "GOFLAGS=-p=2 -mod=mod", "GOWORK=off", "GOPROXY=off"},
+			[]string{"PATH=/bin", "GOFLAGS=-p=2 -mod=mod", "GOWORK=off"},
+			"off is added; the network build gets none (the go command's default)"},
+		{"GOBIN is dropped, the other variables keep their order",
+			[]string{"Z=1", "GOBIN=/old", "A=2", proxy, "GOFLAGS=-p=2 -mod=vendor", "GOBIN=/newer"},
+			[]string{"Z=1", "A=2", "GOFLAGS=-p=2 -mod=mod", "GOWORK=off", "GOPROXY=off"},
+			[]string{"Z=1", "A=2", "GOFLAGS=-p=2 -mod=mod", "GOWORK=off", proxy},
+			"the build's -o names the binary"},
+		{"no flags, no proxy, nothing else",
+			nil,
+			[]string{"GOFLAGS=-mod=mod", "GOWORK=off", "GOPROXY=off"},
+			[]string{"GOFLAGS=-mod=mod", "GOWORK=off"},
+			"the empty environment"},
+		{"GOWORK is dropped, one off entry",
+			[]string{"GOWORK=/w/go.work", "GOFLAGS=-p=2"},
+			[]string{"GOFLAGS=-p=2 -mod=mod", "GOWORK=off", "GOPROXY=off"},
+			[]string{"GOFLAGS=-p=2 -mod=mod", "GOWORK=off"},
+			"the scratch module is built outside any workspace"},
+		{"GOWORK absent",
+			[]string{"PATH=/bin", "GOFLAGS=-p=2"},
+			[]string{"PATH=/bin", "GOFLAGS=-p=2 -mod=mod", "GOWORK=off", "GOPROXY=off"},
+			[]string{"PATH=/bin", "GOFLAGS=-p=2 -mod=mod", "GOWORK=off"},
+			"off is added even when the caller has none"},
+		{"GOWORK given twice",
+			[]string{"GOWORK=/a/go.work", "GOWORK=/b/go.work", "GOFLAGS=-p=2"},
+			[]string{"GOFLAGS=-p=2 -mod=mod", "GOWORK=off", "GOPROXY=off"},
+			[]string{"GOFLAGS=-p=2 -mod=mod", "GOWORK=off"},
+			"one entry, off, whatever the caller had"},
+	} {
+		if got := offlineEnv(c.in); !reflect.DeepEqual(got, c.off) {
+			t.Errorf("%s: offlineEnv = %q, want %q", c.name, got, c.off)
+		}
+		if got := networkEnv(c.in); !reflect.DeepEqual(got, c.net) {
+			t.Errorf("%s: networkEnv = %q, want %q (%s)", c.name, got, c.net, c.why)
+		}
+	}
+}
+
+// runStep is one scripted answer of runScript.
+type runStep struct {
+	// Out is what the command printed.
+	Out string
+	// Err is the command's error; nil is success.
+	Err error
+}
+
+// runScript is a cmdRunner that answers each call with its next step and
+// records the call: a call past the last step fails the test at once, so a
+// build that asks for more than the script says cannot pass.
+type runScript struct {
+	// t fails the test on a call past steps.
+	t testing.TB
+	// steps are the answers, one per call, in order.
+	steps []runStep
+	// dirs holds the working directory of every call so far, in order.
+	dirs []string
+	// envs holds the environment of every call so far, in order.
+	envs [][]string
+	// args holds the command and its arguments of every call so far, in order.
+	args [][]string
+}
+
+// run is cmdRunner: it answers with the next step and records the call.
+func (s *runScript) run(dir string, env []string, name string, args ...string) (string, error) {
+	s.t.Helper()
+	s.dirs = append(s.dirs, dir)
+	s.envs = append(s.envs, env)
+	s.args = append(s.args, append([]string{name}, args...))
+	if len(s.dirs) > len(s.steps) {
+		s.t.Fatalf("call %d (%s %s) has no step: the build ran once more than scripted", len(s.dirs), name, strings.Join(args, " "))
+	}
+	st := s.steps[len(s.dirs)-1]
+	return st.Out, st.Err
+}
+
+// buildArgs are the command buildDeadcode runs: go build -o <dir>/deadcode
+// <deadcodePath>, as one script's args row shows it.
+func buildArgs(dir string) []string {
+	return []string{"go", "build", "-o", filepath.Join(dir, "deadcode"), deadcodePath}
+}
+
+// checkBuildCall fails the test unless call i of s (from 0) was the build of
+// the tool, with its go.mod written in its directory, and returns the
+// environment it ran under.
+func checkBuildCall(t testing.TB, s *runScript, i int) []string {
+	t.Helper()
+	if i >= len(s.dirs) {
+		t.Fatalf("call %d was never made (%d calls)", i, len(s.dirs))
+	}
+	if want := buildArgs(s.dirs[i]); !reflect.DeepEqual(s.args[i], want) {
+		t.Errorf("call %d: args = %q, want %q", i, s.args[i], want)
+	}
+	gomod, err := os.ReadFile(filepath.Join(s.dirs[i], "go.mod"))
+	if err != nil {
+		t.Fatalf("call %d: the scratch module's go.mod: %v", i, err)
+	}
+	if string(gomod) != deadcodeGoMod {
+		t.Errorf("call %d: go.mod = %q, want %q", i, gomod, deadcodeGoMod)
+	}
+	return s.envs[i]
+}
+
+// hasVar reports whether env holds the entry kv.
+func hasVar(env []string, kv string) bool {
+	for _, e := range env {
+		if e == kv {
+			return true
+		}
+	}
+	return false
+}
+
+// TestDeadcodeBuild checks buildDeadcode against a script, with no go and no
+// network: one offline build when it works, the network build only after an
+// offline failure, and both attempts' output in the error when both fail.
+func TestDeadcodeBuild(t *testing.T) {
+	const proxy = "GOPROXY=https://proxy.example.invalid"
+	env := []string{"PATH=/bin", "GOFLAGS=-p=2 -mod=vendor", proxy}
+
+	t.Run("offline", func(t *testing.T) {
+		s := &runScript{t: t, steps: []runStep{{}}}
+		bin, err := buildDeadcode(s.run, t.TempDir(), env)
+		if len(s.dirs) != 1 {
+			t.Fatalf("the runner was called %d times, want once (offline success): %q", len(s.dirs), s.args)
+		}
+		if err != nil || bin != filepath.Join(s.dirs[0], "deadcode") {
+			t.Fatalf("buildDeadcode = %q, %v; want the binary and no error", bin, err)
+		}
+		if got := checkBuildCall(t, s, 0); !hasVar(got, "GOPROXY=off") || !hasVar(got, "GOFLAGS=-p=2 -mod=mod") || hasVar(got, proxy) {
+			t.Errorf("the offline build ran with %q; want GOPROXY=off, GOFLAGS=-p=2 -mod=mod and no other GOPROXY", got)
+		}
+	})
+
+	t.Run("fallback", func(t *testing.T) {
+		offlineErr := errors.New("exit status 1")
+		s := &runScript{t: t, steps: []runStep{{Out: "go: module lookup disabled by GOPROXY=off", Err: offlineErr}, {}}}
+		bin, err := buildDeadcode(s.run, t.TempDir(), env)
+		if len(s.dirs) != 2 {
+			t.Fatalf("the runner was called %d times, want twice (offline failure, then the network): %q", len(s.dirs), s.args)
+		}
+		if err != nil || bin != filepath.Join(s.dirs[0], "deadcode") {
+			t.Fatalf("buildDeadcode = %q, %v; want the binary and no error", bin, err)
+		}
+		checkBuildCall(t, s, 0)
+		if got := checkBuildCall(t, s, 1); !hasVar(got, proxy) || hasVar(got, "GOPROXY=off") || !hasVar(got, "GOFLAGS=-p=2 -mod=mod") {
+			t.Errorf("the second build ran with %q; want the caller's %s, no GOPROXY=off, GOFLAGS=-p=2 -mod=mod", got, proxy)
+		}
+		if s.dirs[0] != s.dirs[1] {
+			t.Errorf("the two builds ran in different directories %q and %q", s.dirs[0], s.dirs[1])
+		}
+	})
+
+	t.Run("both fail", func(t *testing.T) {
+		offlineErr, netErr := errors.New("exit status 1"), errors.New("exit status 2")
+		const offlineOut, netOut = "go: module lookup disabled by GOPROXY=off", "go: dial tcp: lookup proxy.example.invalid: no such host"
+		s := &runScript{t: t, steps: []runStep{{Out: offlineOut, Err: offlineErr}, {Out: netOut, Err: netErr}}}
+		bin, err := buildDeadcode(s.run, t.TempDir(), env)
+		if err == nil || bin != "" {
+			t.Fatalf("buildDeadcode = %q, %v; want no binary and an error", bin, err)
+		}
+		if len(s.dirs) != 2 {
+			t.Fatalf("the runner was called %d times, want twice", len(s.dirs))
+		}
+		for _, want := range []struct{ name, line string }{
+			{"offline", "go build " + deadcodePath + " with GOPROXY=off (the module cache): " + offlineErr.Error() + "\n" + offlineOut},
+			{"network", "go build " + deadcodePath + " with the caller's GOPROXY: " + netErr.Error() + "\n" + netOut},
+		} {
+			if !strings.Contains(err.Error(), want.line) {
+				t.Errorf("the error lacks the %s attempt's label, error and output; want %q in:\n%s", want.name, want.line, err)
+			}
+		}
+		if !errors.Is(err, offlineErr) || !errors.Is(err, netErr) {
+			t.Errorf("the error does not wrap both attempts' errors (%%w):\n%s", err)
+		}
+	})
+}
+
+// TestDeadcodeBuildOffline proves a warm module cache needs no network: the
+// first build, with the real runner, warms the cache of a cold box; the
+// second runs through a runner that fails the test on a second build attempt,
+// and still succeeds and passes the pin.
+func TestDeadcodeBuildOffline(t *testing.T) {
+	installDeadcode(t, execRunner, deadcodeSum)
+	builds := 0
+	guarded := func(dir string, env []string, name string, args ...string) (string, error) {
+		t.Helper()
+		if name == "go" && len(args) > 0 && args[0] == "build" {
+			builds++
+			if builds > 1 {
+				t.Fatalf("the second build needed attempt %d (a network fallback), with env %q", builds, env)
+			}
+			if !hasVar(env, "GOPROXY=off") {
+				t.Fatalf("the first attempt of the second build ran with %q; want GOPROXY=off", env)
+			}
+		}
+		return execRunner(dir, env, name, args...)
+	}
+	installDeadcode(t, guarded, deadcodeSum)
+	if builds != 1 {
+		t.Errorf("the second build made %d builds, want 1", builds)
 	}
 }
 

@@ -1,6 +1,6 @@
 (*Sim).applyBranch	0	"sim"	"branch seed=%d"	seed
-(*Sim).armCheck	0	"sim"	"faults armed"	-
-(*Sim).armCheck	1	"sim"	"faults disarmed"	-
+(*Sim).armOff	0	"sim"	"faults disarmed"	-
+(*Sim).armOn	0	"sim"	"faults armed"	-
 (*Sim).closeLinux	0	"net"	"conn=%d close by %s: RST (unread %dB)"	ep.conn, ep.owner.name, len(ep.rbuf)
 (*Sim).closeLinux	1	"net"	"conn=%d close by %s: FIN"	ep.conn, ep.owner.name
 (*Sim).countSpin	0	n.name	"spinyield %v"	s.cfg.SpinYield
@@ -18,6 +18,7 @@
 (*Sim).crashEnd	4	n.name	"crash scope: %d files, %d bytes survive in %s"	files, bytes, guestStr("/" + c.dir)
 (*Sim).crashReport	0	n.name	"disk crash: %v"	rep
 (*Sim).crashShut	0	c.node.name	"crash scope: closed dir=%s with no crash: %s"	guestStr("/" + c.dir), why
+(*Sim).cutHalfOpen	0	"net"	"conn=%d HALF-OPEN %dB n%d->n%d (op %d)"	ep.conn, n, ep.owner.id, p.owner.id, op
 (*Sim).deliverRST	0	"net"	"conn=%d RST to %s"	p.conn, p.owner.name
 (*Sim).dial	0	n.name	"dial %s refused"	guestStr(addr)
 (*Sim).dial	1	n.name	"dial %s conn=%d fd=%d syn@%v"	guestStr(addr), cid, fd, time.Duration(at)
@@ -60,6 +61,7 @@
 (*Sim).fireTimer	0	"net"	"conn=%d %s timeout at %s"	ep.conn, what, ep.owner.name
 (*Sim).fireTimer	1	"net"	"conn=%d %s lost to partition (tick %d)"	ep.conn, what, k
 (*Sim).fireTimer	2	"net"	"conn=%d %s answered by RST from %s%s"	ep.conn, what, from, ep.peer.owner.name
+(*Sim).halfOpenWrite	0	"net"	"conn=%d half-open discard (%dB from %s)"	ep.conn, n, ep.owner.name
 (*Sim).heldAtArrival	0	"net"	"conn=%d DROP %s n%d->n%d (behind a retransmit given up)"	ep.conn, segName(e.kind), from, to
 (*Sim).heldAtArrival	1	"net"	"conn=%d DROP %s n%d->n%d (held %d times by partitions)"	ep.conn, segName(e.kind), from, to, e.held
 (*Sim).heldAtArrival	2	"net"	"held %s n%d->n%d by partition (in flight) until %v"	segName(e.kind), from, to, time.Duration(heal)
@@ -82,7 +84,6 @@
 (*Sim).mangosimPipe	0	n.name	"pipe fd=%d,%d"	r, w
 (*Sim).nosys	0	who	"unsupported %s%s returns ENOSYS"	prefix, name
 (*Sim).nosys	1	who	"unsupported %s%s is not implemented: the host ends the guest"	prefix, name
-(*Sim).openProber	0	"net"	"conn=%d probe open to %s syn@%v"	cid, l.key, time.Duration(at)
 (*Sim).partDrop	0	"net"	"conn=%d DROP %dB n%d->n%d (%s)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, why
 (*Sim).partDrop	1	"net"	"conn=%d resend %dB n%d->n%d due %v (behind the resend chain)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, time.Duration(ep.retxAt)
 (*Sim).partDrop	2	"net"	"conn=%d resend %dB n%d->n%d due %v (RTO)"	ep.conn, len(e.buf), ep.owner.id, e.b.owner.id, time.Duration(t)
@@ -90,6 +91,7 @@
 (*Sim).pathLink	0	n.name	"link %s %s: EXDEV (no hard links)"	guestStr(op), guestStr(np)
 (*Sim).planFaults	0	"sim"	"plan partition %v %v..%v"	side, from, from + dur
 (*Sim).planFaults	1	"sim"	"plan kill n%d at %v restart %v"	nd, at, at + down
+(*Sim).probeArrive	0	"net"	"conn=%d probe open to %s syn@%v"	c.conn, l.key, time.Duration(s.now)
 (*Sim).probeClose	0	"net"	"conn=%d probe close (%s)"	c.conn, why
 (*Sim).probeDeliver	0	"net"	"conn=%d probe discard %dB (further data discarded silently)"	p.conn, n
 (*Sim).probeReset	0	"net"	"conn=%d probe close (%s)"	c.conn, "server RST"
@@ -118,8 +120,8 @@
 (*Sim).synLost	1	"net"	"conn=%d SYN lost to partition (send %d)"	c.conn, e.idx + 1
 (*Sim).synLost	2	"net"	"conn=%d SYN to powered-off %s lost (send %d)"	c.conn, srv.owner.name, e.idx + 1
 (*Sim).synLost	3	"net"	"conn=%d SYN-ACK lost to partition (send %d)"	c.conn, e.idx + 1
-(*Sim).syncDone	0	n.name	"disk: fsync ino=%d LOST"	in.Ino
-(*Sim).syncDone	1	n.name	"disk: fsync ino=%d EIO (pending errseq)"	in.Ino
+(*Sim).syncDone	0	n.name	"disk: fsync ino=%d LOST path=%s"	in.Ino, trace.FormatPath(n.fs.Path(in))
+(*Sim).syncDone	1	n.name	"disk: fsync ino=%d EIO (pending errseq) path=%s"	in.Ino, trace.FormatPath(n.fs.Path(in))
 (*Sim).traceCrossFile	0	who	"CROSS-FILE %s"	line
 (*Sim).udpArrive	0	"net"	"udp DROP %dB to %s (no socket)"	len(e.buf) - udpHdr, e.addr
 (*Sim).udpArrive	1	"net"	"udp DROP %dB to %s (partition)"	len(e.buf) - udpHdr, e.addr

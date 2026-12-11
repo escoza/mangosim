@@ -129,7 +129,8 @@ func TestSYNReturnCutClientCloses(t *testing.T) {
 	nc := retNet(true)
 	nc.Partitions = []Partition{retCut(time.Second, 4500*time.Millisecond)}
 	r := npRun(t, npBound(t, npCfg(1, "dialc", nc, 20*time.Second, []string{"-at", "2s", "-linger", "10s"})))
-	if got, ok := r.Final[0]; ok {
+	f, _ := finalsFor(t, r, 2)
+	if got, ok := f[0]; ok {
 		t.Errorf("n0 FINAL %q, want none (no accept)\n%s", got, tail(r.Trace, 30))
 	}
 	wantTrace(t, "close during a return cut", r, synAckLost(1), true)

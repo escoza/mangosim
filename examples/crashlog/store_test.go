@@ -1,0 +1,464 @@
+package crashlog
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"go.escoza.com/mangosim/mangosim/crashtest"
+)
+
+// TestCrashLog runs crashtest.RunLog's seeded append and Sync workload
+// against the log. It passes natively (no crash is injected) and, with the
+// correct log, on every seed under mangosim exec. MANGOSIM_DEMO_BUG names a
+// planted bug (nosync, roll-early, nocrc, strict-open), which still passes
+// natively and fails under mangosim exec on the seeds that exercise the
+// broken rule.
+//
+// The workload's MaxValue is 16 KiB, well above a 4 KiB page: the simulator's
+// crash image tears an unsynced append only at a page boundary, so with the
+// default 512-byte records most appends cannot tear and nocrc and strict-open
+// are almost never caught. The 64 KiB segments make a roll, and so the
+// roll-early bug, common. With these settings and MANGOSIM_SEEDS=1:50, every
+// planted bug fails on its own rule and the correct log passes:
+//
+//	MANGOSIM_DEMO_BUG=nosync MANGOSIM_SEEDS=1:50 go test -count=1 -timeout 0 -exec 'mangosim exec' ./examples/crashlog
+//	go test -count=1 ./examples/crashlog
+func TestCrashLog(t *testing.T) {
+	bug, err := ParseBug(os.Getenv("MANGOSIM_DEMO_BUG"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashtest.RunLog(t, crashtest.LogWorkload{MaxValue: 16 << 10, Open: func(dir string) (crashtest.LogStore, error) {
+		s, err := Open(dir, bug, 64<<10)
+		if err != nil {
+			return crashtest.LogStore{}, err
+		}
+		return crashtest.LogStore{Append: s.Append, Records: s.Records, Close: s.Close, Sync: s.Sync}, nil
+	}})
+}
+
+// TestParseBug checks the five accepted names and that anything else is
+// refused with the whole expected message, which names all four bugs.
+func TestParseBug(t *testing.T) {
+	for _, s := range []string{"", "nosync", "roll-early", "nocrc", "strict-open"} {
+		b, err := ParseBug(s)
+		if err != nil {
+			t.Fatalf("ParseBug(%q): %v", s, err)
+		}
+		if string(b) != s {
+			t.Fatalf("ParseBug(%q) = %q", s, b)
+		}
+	}
+	const want = `crashlog: unknown bug %q: want one of "", "nosync", "roll-early", "nocrc", "strict-open"`
+	for _, s := range []string{"1", "NoSync", "nosync "} {
+		_, err := ParseBug(s)
+		if err == nil {
+			t.Fatalf("ParseBug(%q) accepted it", s)
+		}
+		if got, exp := err.Error(), fmt.Sprintf(want, s); got != exp {
+			t.Errorf("ParseBug(%q) error = %q, want %q", s, got, exp)
+		}
+	}
+}
+
+// TestOpenRejectsSegmentSize checks that Open refuses a non-positive segment
+// size with the whole expected message.
+func TestOpenRejectsSegmentSize(t *testing.T) {
+	dir := t.TempDir()
+	_, err := Open(dir, BugNone, 0)
+	if err == nil {
+		t.Fatal("Open accepted segment size 0")
+	}
+	want := fmt.Sprintf("crashlog: open %s: segment size 0 is not positive", dir)
+	if got := err.Error(); got != want {
+		t.Errorf("Open error = %q, want %q", got, want)
+	}
+}
+
+// TestMissingSegment checks that a gap in the segment indices is an error: the
+// log holds no record after a missing segment, so Open refuses with the whole
+// expected message.
+func TestMissingSegment(t *testing.T) {
+	dir := t.TempDir()
+	for _, i := range []int{0, 2} {
+		if err := os.WriteFile(filepath.Join(dir, segName(i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := Open(dir, BugNone, 1<<20)
+	if err == nil {
+		t.Fatal("Open accepted a missing segment")
+	}
+	want := fmt.Sprintf("crashlog: open %s: segment %s is missing", dir, segName(1))
+	if got := err.Error(); got != want {
+		t.Errorf("Open error = %q, want %q", got, want)
+	}
+}
+
+// TestRoundTripAcrossRoll appends records that roll the segment several times,
+// reopens the log, and checks that every record is what was appended, both
+// before and after one more append.
+func TestRoundTripAcrossRoll(t *testing.T) {
+	dir := t.TempDir()
+	var recs [][]byte
+	for i := range 6 {
+		recs = append(recs, bytes.Repeat([]byte{byte('a' + i)}, 10+i*7))
+	}
+	writeAll(t, dir, 64, BugNone, recs)
+	if names, err := segmentNames(dir); err != nil || len(names) < 2 {
+		t.Fatalf("segmentNames = %q, %v; want at least 2 segments", names, err)
+	}
+	s, err := Open(dir, BugNone, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRecords(t, s, recs)
+	extra := []byte("after-reopen")
+	if err := s.Append(extra); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir, BugNone, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	wantRecords(t, s, append(recs, extra))
+}
+
+// TestCutTail checks a last segment whose final record is short: the correct
+// log drops it and keeps the clean prefix, a later append follows the
+// truncated file, and strict-open refuses the same tail.
+func TestCutTail(t *testing.T) {
+	build := func(t *testing.T) (dir, path string, recs [][]byte) {
+		t.Helper()
+		dir, recs = t.TempDir(), threeRecords()
+		writeAll(t, dir, 1<<20, BugNone, recs)
+		path = filepath.Join(dir, segName(0))
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(path, fi.Size()-3); err != nil {
+			t.Fatal(err)
+		}
+		return dir, path, recs
+	}
+	t.Run("keeps-prefix", func(t *testing.T) {
+		dir, path, recs := build(t)
+		s, err := Open(dir, BugNone, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantRecords(t, s, recs[:2])
+		extra := []byte("after-cut")
+		if err := s.Append(extra); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Sync(); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := int64(recordLen(recs[0]) + recordLen(recs[1]) + recordLen(extra)); fi.Size() != want {
+			t.Fatalf("segment is %d bytes after the append; want %d", fi.Size(), want)
+		}
+		s, err = Open(dir, BugNone, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		wantRecords(t, s, append(recs[:2], extra))
+	})
+	t.Run("strict-open", func(t *testing.T) {
+		dir, path, recs := build(t)
+		_, err := Open(dir, BugStrictOpen, 1<<20)
+		if err == nil {
+			t.Fatal("Open accepted a torn tail")
+		}
+		want := fmt.Sprintf("crashlog: %s: torn record at offset %d", path, recordLen(recs[0])+recordLen(recs[1]))
+		if got := err.Error(); got != want {
+			t.Errorf("Open error = %q, want %q", got, want)
+		}
+	})
+}
+
+// TestFlippedByte checks a last segment whose final record's payload byte is
+// flipped: the correct log drops the record, nocrc keeps it, and strict-open
+// refuses it.
+func TestFlippedByte(t *testing.T) {
+	build := func(t *testing.T) (dir, path string, recs [][]byte, off int) {
+		t.Helper()
+		dir, recs = t.TempDir(), threeRecords()
+		writeAll(t, dir, 1<<20, BugNone, recs)
+		path = filepath.Join(dir, segName(0))
+		off = recordLen(recs[0]) + recordLen(recs[1]) + lenLen // the last payload's first byte
+		flipByte(t, path, off)
+		return dir, path, recs, off
+	}
+	t.Run("drops", func(t *testing.T) {
+		dir, _, recs, _ := build(t)
+		s, err := Open(dir, BugNone, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		wantRecords(t, s, recs[:2])
+	})
+	t.Run("nocrc-keeps", func(t *testing.T) {
+		dir, _, recs, _ := build(t)
+		s, err := Open(dir, BugNoCRC, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		flipped := slices.Clone(recs[2])
+		flipped[0] ^= 0xff
+		wantRecords(t, s, append(recs[:2], flipped))
+	})
+	t.Run("strict-open", func(t *testing.T) {
+		dir, path, recs, _ := build(t)
+		_, err := Open(dir, BugStrictOpen, 1<<20)
+		if err == nil {
+			t.Fatal("Open accepted a bad tail")
+		}
+		want := fmt.Sprintf("crashlog: %s: bad record at offset %d", path, recordLen(recs[0])+recordLen(recs[1]))
+		if got := err.Error(); got != want {
+			t.Errorf("Open error = %q, want %q", got, want)
+		}
+	})
+}
+
+// TestBadRecordShapes builds a log whose last record is malformed in each way
+// parseRecords sees — a header cut to fewer than its 4 length bytes, a payload
+// short of the length its header declares, a payload byte flipped so the
+// checksum fails — and checks each shape against three builds: the correct
+// store drops the damaged tail and keeps the clean prefix, nocrc accepts the
+// damaged bytes as a record, and strict-open refuses the open. The simulator's
+// crash image tears an unsynced append at a page boundary, which leaves exactly
+// these shapes, and nocrc's acceptance of the short ones is what makes its bug
+// reachable through the user's path.
+func TestBadRecordShapes(t *testing.T) {
+	recs := threeRecords()
+	start := recordLen(recs[0]) + recordLen(recs[1]) // the damaged record's offset
+	flipped := slices.Clone(recs[2])
+	flipped[0] ^= 0xff
+	trunc := func(size int64) func(t *testing.T, path string) {
+		return func(t *testing.T, path string) {
+			if err := os.Truncate(path, size); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	shapes := []struct {
+		name     string
+		damage   func(t *testing.T, path string)
+		nocrcRec []byte // the record nocrc returns for the damaged tail
+		problem  string // the word strict-open's refusal names the shape with
+	}{
+		{
+			name:     "header-short",
+			damage:   trunc(int64(start + 2)), // 2 of the 4 length bytes survive
+			nocrcRec: binary.LittleEndian.AppendUint32(nil, uint32(len(recs[2])))[:2],
+			problem:  "torn",
+		},
+		{
+			name:     "payload-short",
+			damage:   trunc(int64(start + lenLen + len(recs[2]) - 1)), // 9 of the 10 payload bytes survive
+			nocrcRec: recs[2][:9],
+			problem:  "torn",
+		},
+		{
+			name:     "checksum-wrong",
+			damage:   func(t *testing.T, path string) { flipByte(t, path, start+lenLen) },
+			nocrcRec: flipped,
+			problem:  "bad",
+		},
+	}
+	for _, sh := range shapes {
+		t.Run(sh.name, func(t *testing.T) {
+			for _, b := range []struct {
+				name string
+				bug  Bug
+			}{{"correct", BugNone}, {"nocrc", BugNoCRC}, {"strict-open", BugStrictOpen}} {
+				t.Run(b.name, func(t *testing.T) {
+					dir := t.TempDir()
+					writeAll(t, dir, 1<<20, BugNone, recs)
+					path := filepath.Join(dir, segName(0))
+					sh.damage(t, path)
+					s, err := Open(dir, b.bug, 1<<20)
+					if b.bug == BugStrictOpen {
+						if err == nil {
+							t.Fatalf("Open accepted a %s last record", sh.name)
+						}
+						want := fmt.Sprintf("crashlog: %s: %s record at offset %d", path, sh.problem, start)
+						if got := err.Error(); got != want {
+							t.Errorf("Open error = %q, want %q", got, want)
+						}
+						return
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer s.Close()
+					want := slices.Clone(recs[:2])
+					if b.bug == BugNoCRC {
+						want = append(want, sh.nocrcRec)
+					}
+					wantRecords(t, s, want)
+				})
+			}
+		})
+	}
+}
+
+// TestEarlierSegmentBad checks that a bad record in a segment that is not the
+// last is an error, while nocrc accepts it and keeps reading.
+func TestEarlierSegmentBad(t *testing.T) {
+	dir := t.TempDir()
+	recs := [][]byte{bytes.Repeat([]byte("x"), 40), bytes.Repeat([]byte("y"), 40)}
+	writeAll(t, dir, 64, BugNone, recs)
+	path := filepath.Join(dir, segName(0))
+	flipByte(t, path, lenLen) // the first record's first payload byte
+	_, err := Open(dir, BugNone, 64)
+	if err == nil {
+		t.Fatal("Open accepted a bad record in an earlier segment")
+	}
+	want := fmt.Sprintf("crashlog: %s: bad record at offset 0", path)
+	if got := err.Error(); got != want {
+		t.Errorf("Open error = %q, want %q", got, want)
+	}
+	s, err := Open(dir, BugNoCRC, 64)
+	if err != nil {
+		t.Fatalf("nocrc Open: %v", err)
+	}
+	defer s.Close()
+	if got, err := s.Records(); err != nil || len(got) != 2 {
+		t.Fatalf("nocrc Records = %d records, %v; want 2", len(got), err)
+	}
+}
+
+// TestTornEarlierSegment checks that a short last record in a segment that is
+// not the last ends that segment's records without an error: the next segment
+// follows, so the reopen holds the clean prefix and then the later records,
+// with a hole between them.
+func TestTornEarlierSegment(t *testing.T) {
+	dir := t.TempDir()
+	recs := [][]byte{bytes.Repeat([]byte("x"), 40), bytes.Repeat([]byte("y"), 40)}
+	writeAll(t, dir, 64, BugNone, recs)
+	path := filepath.Join(dir, segName(0))
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, fi.Size()-3); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, BugNone, 64)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+	wantRecords(t, s, recs[1:])
+}
+
+// TestRollSyncs checks that a roll fsyncs the old segment before the new one,
+// so a mutant that drops the old segment's fsync fails here.
+func TestRollSyncs(t *testing.T) {
+	s, err := Open(t.TempDir(), BugNone, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var synced []string
+	s.syncFile = func(f *os.File) error {
+		synced = append(synced, filepath.Base(f.Name()))
+		return f.Sync()
+	}
+	for range 2 { // 48 bytes each: the second rolls
+		if err := s.Append(bytes.Repeat([]byte("z"), 40)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{segName(0), segName(1)}
+	if !slices.Equal(synced, want) {
+		t.Fatalf("a roll fsynced %q; want %q (the old segment, then the new one)", synced, want)
+	}
+}
+
+// threeRecords returns three 10-byte records.
+func threeRecords() [][]byte {
+	var recs [][]byte
+	for i := range 3 {
+		recs = append(recs, bytes.Repeat([]byte{byte('a' + i)}, 10))
+	}
+	return recs
+}
+
+// writeAll writes recs to a fresh log in dir and closes it.
+func writeAll(t *testing.T, dir string, segSize int, bug Bug, recs [][]byte) {
+	t.Helper()
+	s, err := Open(dir, bug, segSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range recs {
+		if err := s.Append(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// wantRecords checks that s holds want, in order.
+func wantRecords(t *testing.T, s *Store, want [][]byte) {
+	t.Helper()
+	got, err := s.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("Records returned %d records, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if !bytes.Equal(got[i], want[i]) {
+			t.Fatalf("record %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+// flipByte inverts the byte at off in the file at path.
+func flipByte(t *testing.T, path string, off int) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[off] ^= 0xff
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// recordLen is the length of the record holding rec.
+func recordLen(rec []byte) int { return lenLen + len(rec) + crcLen }

@@ -549,7 +549,7 @@ func TestExecHostConfigNeedsCompiler(t *testing.T) {
 			_ = (&execPlan{o: &execOpts{}}).hostConfig(context.Background(), host.CrashSeeded, 1, nil, nil, nil)
 		},
 		"execRun.hostConfig": func() {
-			_ = (&execRun{}).hostConfig(context.Background(), host.CrashSeeded, nil, nil)
+			_ = (&execRun{}).hostConfig(context.Background(), host.CrashSeeded, nil, nil, nil)
 		},
 	}
 	for name, call := range calls {

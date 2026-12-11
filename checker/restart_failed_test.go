@@ -166,3 +166,135 @@ func TestSummaryKitOnlyVsRaft(t *testing.T) {
 		t.Errorf("empty trace summary %q", s)
 	}
 }
+
+// TestRestartFailedSupervisedCutoff pins Bug 2 directly in checker: a trailing
+// incarnation cut off mid-retryEIO (backed RETRY within retryCutoffWindow of
+// StopAt/host-kill exit 137, or cut off mid-rollback within restartDiskWindow,
+// with no SERVER up, no FATAL, no EV, no other exit) does not strip final
+// status from an earlier backed restart-failed incarnation.
+func TestRestartFailedSupervisedCutoff(t *testing.T) {
+	build := func(tail string) *KitReport {
+		var x tr
+		x.ev(18500*ms, 0, "ack", "scope", HarnessScope, "id", "restart-failed-open")
+		backing(&x, 18500*ms, 0, 0)
+		x.b.WriteString(tail)
+		x.ev(19900*ms, 1, "ack", "scope", HarnessScope, "id", "dump-failed")
+		x.b.WriteString("20.000000000 n1.0  exit 0\n")
+		return x.kit(KitConfig{})
+	}
+	for _, tc := range []struct {
+		name      string // test case name
+		tail      string // later incarnation trace lines
+		wantClean bool   // true when dump-failed must be excused (0 violations)
+	}{
+		{
+			"cutoff at exact 1s retryCutoffWindow",
+			"19.000000000 n0.1  spawn\n" +
+				"19.000000000 n0.1  disk: EIO open /data/bucket.Meta\n" +
+				"19.000000000 n0.1  | RETRY open try 1 after open /data: I/O error\n" +
+				"20.000000000 n0.1  exit 137\n",
+			true,
+		},
+		{
+			"two trailing cutoffs (host kill then StopAt) with deciding retry in middle",
+			"18.600000000 n0.1  spawn\n" +
+				"18.600000000 n0.1  disk: EIO open /data/bucket.Meta\n" +
+				"18.600000000 n0.1  | RETRY open try 1 after open /data: I/O error\n" +
+				"18.900000000 n0.1  KILL\n" +
+				"18.900000000 n0.1  exit 137\n" +
+				"18.950000000 n0.2  spawn\n" +
+				"18.950000000 n0.2  disk: EIO open /data/bucket.Meta\n" +
+				"18.950000000 n0.2  | RETRY open try 1 after open /data: I/O error\n" +
+				"19.450000000 n0.2  disk: EIO open /data/bucket.Meta\n" +
+				"19.450000000 n0.2  | RETRY open try 2 after open /data: I/O error\n" +
+				"19.950000000 n0.2  disk: EIO open /data/bucket.Meta\n" +
+				"19.950000000 n0.2  | RETRY open try 3 after open /data: I/O error\n" +
+				"20.000000000 n0.2  exit 137\n",
+			true,
+		},
+		{
+			"cutoff mid-rollback within 300ms",
+			"19.700000000 n0.1  spawn\n" +
+				"19.700000000 n0.1  disk: EIO write ino=3 off=0 len=43 landed=0\n" +
+				"20.000000000 n0.1  exit 137\n",
+			true,
+		},
+		{
+			"1ns past 1s retryCutoffWindow",
+			"18.999999999 n0.1  spawn\n" +
+				"18.999999999 n0.1  disk: EIO open /data/bucket.Meta\n" +
+				"18.999999999 n0.1  | RETRY open try 1 after open /data: I/O error\n" +
+				"20.000000000 n0.1  exit 137\n",
+			false,
+		},
+		{
+			"RETRY without host disk error",
+			"19.500000000 n0.1  spawn\n" +
+				"19.500000000 n0.1  | RETRY open try 1 after open /data: I/O error\n" +
+				"20.000000000 n0.1  exit 137\n",
+			false,
+		},
+		{
+			"SERVER up before exit 137",
+			"19.000000000 n0.1  spawn\n" +
+				"19.000000000 n0.1  disk: EIO open /data/bucket.Meta\n" +
+				"19.000000000 n0.1  | RETRY open try 1 after open /data: I/O error\n" +
+				"19.500000000 n0.1  | SERVER up sync true seg 65536\n" +
+				"20.000000000 n0.1  exit 137\n",
+			false,
+		},
+		{
+			"FATAL before exit 137",
+			"19.500000000 n0.1  spawn\n" +
+				"19.500000000 n0.1  disk: EIO open /data/bucket.Meta\n" +
+				"19.500000000 n0.1  | RETRY open try 1 after open /data: I/O error\n" +
+				"19.999000000 n0.1  | FATAL open /data: crc error\n" +
+				"20.000000000 n0.1  exit 137\n",
+			false,
+		},
+		{
+			"self exit 137 mid-run without host kill",
+			"19.000000000 n0.1  spawn\n" +
+				"19.000000000 n0.1  disk: EIO open /data/bucket.Meta\n" +
+				"19.000000000 n0.1  | RETRY open try 1 after open /data: I/O error\n" +
+				"19.200000000 n0.1  exit 137\n",
+			false,
+		},
+		// Review #2023 r3 B2: a startup hung for seconds (a liveness bug)
+		// that sees one disk error, or its first RETRY, near StopAt or a
+		// host kill is not cut off mid-retry.
+		{
+			"hung 7s then one disk EIO near StopAt",
+			"13.000000000 n0.1  spawn\n" +
+				"19.900000000 n0.1  disk: EIO read ino=4 off=0 len=4096\n" +
+				"20.000000000 n0.1  exit 137\n",
+			false,
+		},
+		{
+			"hung 6.5s then first RETRY near StopAt",
+			"13.000000000 n0.1  spawn\n" +
+				"19.500000000 n0.1  disk: EIO open /data/bucket.Meta\n" +
+				"19.500000000 n0.1  | RETRY open try 1 after open /data: I/O error\n" +
+				"20.000000000 n0.1  exit 137\n",
+			false,
+		},
+		{
+			"hung 3s then disk EIO and host kill",
+			"13.000000000 n0.1  spawn\n" +
+				"15.900000000 n0.1  disk: EIO read ino=4 off=0 len=4096\n" +
+				"16.000000000 n0.1  KILL\n" +
+				"16.000000000 n0.1  exit 137\n",
+			false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := build(tc.tail)
+			if tc.wantClean {
+				wantViol(t, r)
+				wantWarn(t, r, "restart-failed-open")
+			} else {
+				wantViol(t, r, `ack-without-effect: "dump-failed" (scope "harness") acknowledged`)
+			}
+		})
+	}
+}

@@ -195,6 +195,7 @@ func TestSyncCostForkWaitsToEnd(t *testing.T) {
 		c.Disk = disk.Mode{FS: fs}
 		at := 50*time.Millisecond + 500*time.Microsecond
 		c.Branch = &Branch{At: at, Seed: 2}
+		c.Ctx = wallCtx(t, 30*time.Second)
 		_, err := TakeSnapshot(spinwriteWasm(t), c)
 		var hw *HostWaitError
 		if !errors.Is(err, ErrNoBranchPoint) || !errors.As(err, &hw) || hw.Node != "n0.0" || hw.Tag != subDisk || hw.From < at || hw.End != time.Second {
@@ -486,7 +487,7 @@ func TestSyncCostStateMatrix(t *testing.T) {
 					r := smRun(t, fs, call, func(c *Config) { c.Disk.LostFsyncProb = 1 })
 					var at []time.Duration
 					for _, l := range kfLines(r.Trace) {
-						if l.who == "n0.0" && strings.HasPrefix(l.msg, "disk: fsync ino=") && strings.HasSuffix(l.msg, " LOST") && l.at >= w && l.at <= ack {
+						if l.who == "n0.0" && strings.HasPrefix(l.msg, "disk: fsync ino=") && strings.Contains(l.msg, " LOST path=") && l.at >= w && l.at <= ack {
 							at = append(at, l.at)
 						}
 					}

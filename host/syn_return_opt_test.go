@@ -149,7 +149,8 @@ func TestSYNReturnStates(t *testing.T) {
 		nc.Partitions = []Partition{retCut(time.Second, 6*time.Second)}
 		r := npRun(t, npBound(t, npCfg(1, "dial", nc, 20*time.Second, []string{"-at", "2s"},
 			Kill{Node: 1, At: 3500 * time.Millisecond})))
-		if got, ok := r.Final[0]; ok {
+		f, _ := finalsFor(t, r, 2)
+		if got, ok := f[0]; ok {
 			t.Errorf("n0 FINAL %q, want none (no accept)\n%s", got, tail(r.Trace, 30))
 		}
 		wantTrace(t, t.Name(), r, synAckLost(2), true)

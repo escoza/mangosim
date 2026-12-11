@@ -16,7 +16,7 @@ import (
 // names are unique and non-empty, and the order is the golden one (cmd/mangosim
 // iterates it; the former init() registry produced this order).
 func TestSetsTable(t *testing.T) {
-	golden := []string{"fastpath", "net", "exec", "sched", "syscall", "yield"}
+	golden := []string{"fastpath", "net", "exec", "sched", "syscall", "yield", "leak"}
 	var got []string
 	seen := map[string]bool{}
 	for _, s := range Sets {

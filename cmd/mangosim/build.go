@@ -171,7 +171,7 @@ func buildCmd(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 			// the environment's own GOFLAGS (the census sets -mod=mod) stay
-			o.Env = []string{"GOFLAGS=" + strings.TrimSpace(os.Getenv("GOFLAGS")+" "+flags)}
+			o.Env = []string{"GOFLAGS=" + diagGOFLAGS(os.Getenv("GOFLAGS"), flags)}
 		}
 		o.Env = append(append(o.Env, env...), dprep.Env()...)
 		rep, err := diag.Diagnose(o, pkgs)
@@ -303,6 +303,14 @@ func buildCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "mangosim: built %s %s\n", path, how)
 	return 0
+}
+
+// diagGOFLAGS is the GOFLAGS of mangosim build's diagnosis: the environment's
+// own GOFLAGS (the census sets -mod=mod), then flags, trimmed at goflagsSep,
+// the bytes the go command splits at, so a flag that starts or ends with
+// another Unicode space reaches the go command as the user's go reads it.
+func diagGOFLAGS(env, flags string) string {
+	return strings.Trim(env+" "+flags, goflagsSep)
 }
 
 // outIsDir says whether go build -o out writes into a directory: out is an

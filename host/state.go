@@ -275,6 +275,23 @@ type node struct {
 	// spin counts host calls since the node last really blocked
 	// (Config.SpinYield; spinyield.go). 0 after any block.
 	spin int
+	// monoReads counts the guest's monotonic clock reads (clock_time_get
+	// clock 1, clockTimeGet) since the node last really blocked (poll_oneoff
+	// blocking, a host wait other than a spin wait, proc_wait); a spin wait
+	// is part of the spin, so it keeps the count. The runtime's
+	// scheduling-latency tracking reads the monotonic clock on every 8th
+	// goroutine switch out of _Grunning, whether or not a timer is pending,
+	// so a long streak is goroutines rescheduling: the stall evidence
+	// Result.MaxMonoReads and StoppedError.MaxMonoReads report to exec's
+	// spin-stall hint, and a long run of goroutine handoffs grows it too.
+	// The
+	// monotonic read of a time.Now (right after its realtime read, realRead)
+	// is not counted: a loop over the wall clock is no evidence of a timer.
+	// Metadata only, nothing traces it (H1, R15).
+	monoReads int
+	// realRead: the node's last clock_time_get read the realtime clock
+	// (clock 0), so a monotonic read next is time.Now's (monoReads).
+	realRead bool
 	// tid is the OS thread id the guest goroutine is locked to
 	// (Config.Watchdog armed, bindThread; atomic: the sampler reads it); 0 =
 	// not bound (unarmed, or not started yet).
@@ -378,6 +395,24 @@ type endpoint struct {
 	// proberData: prober only; true once the first server write was traced
 	// as discarded so later writes drop silently. false = none yet.
 	proberData bool
+	// proberOp: prober only; arm stream 5 accept index (0-based) for FNetProbe
+	// recording at SYN delivery or untaken accounting; 0 = accept #0.
+	proberOp int
+	// proberSettled: prober only; true once SYN delivery recorded FNetProbe
+	// (probeArrive) or cancellation/refusal/run-end settled it as untaken
+	// (probeUntaken). false = SYN delivery still pending.
+	proberSettled bool
+	// halfOpen: FNetHalfOpen cut this connection (halfopen.go): the peer
+	// vanished, nothing is delivered in either direction, and the TCP timers
+	// run on to ETIMEDOUT (a close, reset or dead owner still ends them).
+	// false = a normal connection.
+	halfOpen bool
+	// halfOpenAt is when FNetHalfOpen fired, virtual ns; 0 = not half-open.
+	halfOpenAt int64
+	// halfOpenData: true once the first post-cut write was traced as
+	// discarded (FmtConnHalfOpenDiscard), so later ones are silent.
+	// false = none yet.
+	halfOpenData bool
 }
 
 // noteCut raises ep.cutTo to t, one place for every partition-imposed

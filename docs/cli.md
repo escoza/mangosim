@@ -217,7 +217,7 @@ Flags:
 - `-restart-interval duration`: with `-restart-on-exit`, the window of virtual time in which `-restart-max` restarts are counted (0 = the whole run).
 - `-restart-max int`: with -restart-on-exit, restarts per server over the run, or per -restart-interval window when it is set (0 = 1)
 - `-restart-on-exit`: supervisor restart: a server whose guest exits by itself with a failure code (not 0, not 137) restarts `-restart-delay` later, at most `-restart-max` times per server, as systemd Restart=on-failure would.
-- `-schedmode string`: run-queue order of a guest built with the `sched` set: `random` (default), `fifo` (Go's own order) or `pct:<d>` (PCT with d change points, 0..16). `-sched` is the trace-steps flag, not this one.
+- `-schedmode string`: run-queue order of a guest built with the `sched` set: `random` (default), `fifo` (Go's own order), `pct:<d>` (PCT with d change points, 0..16) or `pct:<d>/<h>` (the same, change points spread over the first h picks, 1 <= h < 1048576). `-sched` is the trace-steps flag, not this one.
 - `-seed uint`: failing seed to shrink (its seeded faults are the starting plan) (default 1)
 - `-servers int`: raft servers (3 or 5) (default 3)
 - `-spinyield duration`: virtual time a node blocks after every 1024 host calls without a real block, e.g. 50ms (a syscall spin cannot freeze time; 0 = off, max 1s)
@@ -300,7 +300,7 @@ Flags:
 - `-restart-interval duration`: with `-restart-on-exit`, the window of virtual time in which `-restart-max` restarts are counted (0 = the whole run).
 - `-restart-max int`: with -restart-on-exit, restarts per server over the run, or per -restart-interval window when it is set (0 = 1)
 - `-restart-on-exit`: supervisor restart: a server whose guest exits by itself with a failure code (not 0, not 137) restarts `-restart-delay` later, at most `-restart-max` times per server, as systemd Restart=on-failure would.
-- `-schedmode string`: run-queue order of a guest built with the `sched` set: `random` (default), `fifo` (Go's own order) or `pct:<d>` (PCT with d change points, 0..16). `-sched` is the trace-steps flag, not this one.
+- `-schedmode string`: run-queue order of a guest built with the `sched` set: `random` (default), `fifo` (Go's own order), `pct:<d>` (PCT with d change points, 0..16) or `pct:<d>/<h>` (the same, change points spread over the first h picks, 1 <= h < 1048576). `-sched` is the trace-steps flag, not this one.
 - `-seed-timeout duration`: wall time one seed may run before it is stopped and recorded as an errored seed ("wall limit:"); checked at scheduler steps, so a guest that does not yield is not bounded by it (see -seed-timeout-preempt); 0 = no limit (default 10m0s)
 - `-seed-timeout-preempt`: enforce -seed-timeout with termination checks compiled into the guest: also stops a guest spinning without yielding, at about 1.5-1.9x the guest's run time
 - `-seeds string`: seed range a:b (inclusive)
@@ -378,7 +378,7 @@ Flags:
 - `-restart-max int`: with -restart-on-exit, restarts per server over the run, or per -restart-interval window when it is set (0 = 1)
 - `-restart-on-exit`: supervisor restart: a server whose guest exits by itself with a failure code (not 0, not 137) restarts `-restart-delay` later, at most `-restart-max` times per server, as systemd Restart=on-failure would.
 - `-sched`: trace scheduler steps
-- `-schedmode string`: run-queue order of a guest built with the `sched` set: `random` (default), `fifo` (Go's own order) or `pct:<d>` (PCT with d change points, 0..16). `-sched` is the trace-steps flag, not this one.
+- `-schedmode string`: run-queue order of a guest built with the `sched` set: `random` (default), `fifo` (Go's own order), `pct:<d>` (PCT with d change points, 0..16) or `pct:<d>/<h>` (the same, change points spread over the first h picks, 1 <= h < 1048576). `-sched` is the trace-steps flag, not this one.
 - `-seed uint`: seed for a single run (default 1)
 - `-servers int`: raft servers (3 or 5) (default 3)
 - `-spinyield duration`: virtual time a node blocks after every 1024 host calls without a real block, e.g. 50ms (a syscall spin cannot freeze time; 0 = off, max 1s)
@@ -475,7 +475,7 @@ Flags:
 - `-restart-on-exit`: supervisor restart: a server whose guest exits by itself with a failure code (not 0, not 137) restarts `-restart-delay` later, at most `-restart-max` times per server, as systemd Restart=on-failure would.
 - `-resume string`: continue the search in this earlier -out dir (its guide.json and log.jsonl); writes the whole log to -out
 - `-runs int`: stop after this many runs
-- `-schedmode string`: run-queue order of a guest built with the `sched` set: `random` (default), `fifo` (Go's own order) or `pct:<d>` (PCT with d change points, 0..16). `-sched` is the trace-steps flag, not this one.
+- `-schedmode string`: run-queue order of a guest built with the `sched` set: `random` (default), `fifo` (Go's own order), `pct:<d>` (PCT with d change points, 0..16) or `pct:<d>/<h>` (the same, change points spread over the first h picks, 1 <= h < 1048576). `-sched` is the trace-steps flag, not this one.
 - `-servers int`: raft servers (3 or 5) (default 3)
 - `-spinyield duration`: virtual time a node blocks after every 1024 host calls without a real block, e.g. 50ms (a syscall spin cannot freeze time; 0 = off, max 1s)
 - `-stop duration`: virtual run length (default 20s)
@@ -515,6 +515,19 @@ Flags:
 
 - `-json`: print the registry as JSON
 - `-masks string`: print the mask names of the known rows of this target, one per line
+
+## mangosim init (experimental)
+
+Writes a crash test into `<dir>/crash_test.go`, with the store calls left as marked blanks to fill in. The package name is read from the directory's non-test `.go` files; an existing `crash_test.go` is never overwritten.
+
+```text
+usage: mangosim init crash [-shape kv] [-dir <package dir>]
+```
+
+Flags:
+
+- `-dir string`: package directory to write crash_test.go into (default ".")
+- `-shape string`: crash-test shape to write (kv)
 
 ## mangosim targets (experimental)
 
@@ -558,7 +571,7 @@ Flags:
 - `-raft-seeds int`: raft seeds at j=1 (the j>1 row runs 5x as many per worker) (default 12)
 - `-raft-wasm string`: prebuilt raft guest (default: build ./raftguest with -modfile targets/raft/modfiles/raft-4c8f61a.mod)
 - `-reps int`: repetitions for the native-vs-sim rows (best taken) (default 3)
-- `-schedmode string`: run-queue order for every row: `fifo`, `random` or `pct:<d>` (default: each guest's own order). An explicit mode needs a guest built with the `sched` set, so pass one with `-raft-wasm` or `-kv-wasm`. On the stock bench build, which has none, `fifo` or `pct:<d>` is an error for the raft rows (`random` is accepted), and the kv rows print a note and run their own order.
+- `-schedmode string`: run-queue order for every row: `fifo`, `random`, `pct:<d>` or `pct:<d>/<h>` (default: each guest's own order). An explicit mode needs a guest built with the `sched` set, so pass one with `-raft-wasm` or `-kv-wasm`. On the stock bench build, which has none, `fifo`, `pct:<d>` or `pct:<d>/<h>` is an error for the raft rows (`random` is accepted), and the kv rows print a note and run their own order.
 - `-src string`: the mangosim module directory (guests are built from here) (default ".")
 - `-wakes`: also print poll_oneoff and wakeup statistics for raft, kv and the net-bound run (extra pass over -prof-seeds seeds)
 

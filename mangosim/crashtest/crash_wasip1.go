@@ -27,5 +27,6 @@ func crashArm(dir string) uint32 {
 func crashMark() int64 { return mangosimCrashMark() }
 
 // crashEnd closes the scope: k >= 1 for a crash, 0 for no crash under
-// CrashPlan, -1 for no crash otherwise, below -1 for a failed graft.
+// CrashPlan, -1 for no crash otherwise, -2 when the run is CrashSeeded and
+// the scope counted no disk operation, below -2 for a failed graft.
 func crashEnd() int64 { return mangosimCrashEnd() }

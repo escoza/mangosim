@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+--- stderr
+usage: mangosim init crash [-shape kv] [-dir <package dir>]
+Writes <dir>/crash_test.go for the shape: a seeded workload, a power loss at a seeded disk operation, a reopen, and a check against a model. The store calls are left as marked blanks to fill in. Shapes: kv.
+  -dir string
+    	package directory to write crash_test.go into (default ".")
+  -shape string
+    	crash-test shape to write (kv) (default "kv")

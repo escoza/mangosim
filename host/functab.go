@@ -55,6 +55,32 @@ const (
 // than one, or a table that does not fit in memory is an error, so a caller
 // fails closed.
 func FuncTableNames(wasm []byte) ([]string, error) {
+	mem, err := funcTableMem(wasm)
+	if err != nil {
+		return nil, err
+	}
+	return funcTableNames(mem)
+}
+
+// FuncTableRegistered reports which functions in wasm's Go function table that
+// shortName maps to a non-empty test name are statically registered in the
+// module's initial memory in Go's testing registration table layout: an
+// 8-byte-aligned {Name string, F *funcval} entry (shared by
+// testing.InternalTest, InternalFuzzTarget, and InternalExample) where Name
+// equals the mapped short name and *F holds the function's Go wasm PC
+// (entryOff << 16). Non-test helpers and compile-only Examples have no such
+// registration entry even when present in pclntab.
+func FuncTableRegistered(wasm []byte, shortName func(sym string) (string, bool)) (map[string]bool, error) {
+	mem, err := funcTableMem(wasm)
+	if err != nil {
+		return nil, err
+	}
+	return funcTableRegistered(mem, shortName)
+}
+
+// funcTableMem decodes wasm's data segments into its initial linear memory
+// image, failing closed on any non-wasm input or missing/corrupt data section.
+func funcTableMem(wasm []byte) ([]byte, error) {
 	if len(wasm) < 8 || !bytes.Equal(wasm[:4], []byte("\x00asm")) {
 		// Not the words of exec's non-wasm refusal (errNotWasm): a file
 		// with the 4-byte magic passes that refusal and fails here.
@@ -68,11 +94,7 @@ func FuncTableNames(wasm []byte) ([]string, error) {
 	if scan.dataSec == nil {
 		return nil, errors.New("no Go function table: the module has no data section")
 	}
-	mem, err := buildInitImage(scan, info.minPages)
-	if err != nil {
-		return nil, err
-	}
-	return funcTableNames(mem)
+	return buildInitImage(scan, info.minPages)
 }
 
 // funcTableNames reads the function table from mem, a module's initial
@@ -90,6 +112,73 @@ func funcTableNames(mem []byte) ([]string, error) {
 		return nil, err
 	}
 	return names, nil
+}
+
+// funcTableRegistered resolves candidate functions from pclntab in mem via
+// shortName and scans mem for static {Name string, F *funcval} registrations.
+func funcTableRegistered(mem []byte, shortName func(sym string) (string, bool)) (map[string]bool, error) {
+	h, err := findPCHeader(mem)
+	if err != nil {
+		return nil, err
+	}
+	candPC := map[uint64]string{}
+	var minLen, maxLen uint64
+	err = walkFuncTable(mem, h, func(sym string, f uint64) {
+		name, ok := shortName(sym)
+		if !ok || name == "" {
+			return
+		}
+		entry := uint64(binary.LittleEndian.Uint32(mem[f:]))
+		if entry == 0 {
+			return
+		}
+		candPC[entry<<16] = name
+		n := uint64(len(name))
+		if minLen == 0 || n < minLen {
+			minLen = n
+		}
+		if n > maxLen {
+			maxLen = n
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(candPC) == 0 {
+		return nil, nil
+	}
+	return findRegisteredFuncs(mem, candPC, minLen, maxLen), nil
+}
+
+// findRegisteredFuncs scans mem at 8-byte alignment for 24-byte
+// {Name.ptr, Name.len, F} triples matching candPC (pc -> short name), where F
+// points to an 8-byte-aligned funcval holding pc and
+// mem[Name.ptr:Name.ptr+Name.len] equals candPC[pc].
+func findRegisteredFuncs(mem []byte, candPC map[uint64]string, minLen, maxLen uint64) map[string]bool {
+	reg := map[string]bool{}
+	memLen := uint64(len(mem))
+	for off := uint64(0); off+24 <= memLen; off += 8 {
+		strLen := binary.LittleEndian.Uint64(mem[off+8:])
+		if strLen < minLen || strLen > maxLen {
+			continue
+		}
+		fvPtr := binary.LittleEndian.Uint64(mem[off+16:])
+		if fvPtr == 0 || fvPtr&7 != 0 || fvPtr > memLen || memLen-fvPtr < 8 {
+			continue
+		}
+		name, ok := candPC[binary.LittleEndian.Uint64(mem[fvPtr:])]
+		if !ok || uint64(len(name)) != strLen {
+			continue
+		}
+		strPtr := binary.LittleEndian.Uint64(mem[off:])
+		if strPtr > memLen || strLen > memLen-strPtr {
+			continue
+		}
+		if string(mem[strPtr:strPtr+strLen]) == name {
+			reg[name] = true
+		}
+	}
+	return reg
 }
 
 // locateGoFuncs returns the wasm function indices of wasm_pc_f_loop and

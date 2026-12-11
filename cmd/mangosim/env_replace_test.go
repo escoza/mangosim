@@ -76,12 +76,12 @@ func TestEnvKeyCoversReplacedDirGoMod(t *testing.T) {
 		}
 		return ""
 	}
-	if x := execCompat(bin1, env1); x.stale {
+	if x := execCompat(bin1, env1, ""); x.stale {
 		t.Errorf("before the edit: mangosim exec says stale (%s)", x.changed)
 	}
 
 	writeLib("v0.15.0")
-	if x := execCompat(bin1, env1); !x.stale || x.changed != "../lib/go.mod" {
+	if x := execCompat(bin1, env1, ""); !x.stale || x.changed != "../lib/go.mod" {
 		t.Errorf("after editing ../lib/go.mod: mangosim exec stale %v (changed %q), want stale with ../lib/go.mod", x.stale, x.changed)
 	}
 	_, gf, cdir2 := envCompat(t, m)
@@ -109,7 +109,7 @@ func TestEnvKeyCoversReplacedDirGoMod(t *testing.T) {
 
 	// A go.sum appearing in the replaced directory is an edit too.
 	os.WriteFile(filepath.Join(lib, "go.sum"), []byte("x\n"), 0o644)
-	if x := execCompat(bin1, env1); x.changed != "../lib/go.mod and ../lib/go.sum" {
+	if x := execCompat(bin1, env1, ""); x.changed != "../lib/go.mod and ../lib/go.sum" {
 		t.Errorf("after ../lib/go.sum appeared: mangosim exec changed %q", x.changed)
 	}
 	if _, _, cdir3 := envCompat(t, m); cdir3 == cdir2 {

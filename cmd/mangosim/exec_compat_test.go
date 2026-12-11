@@ -3,14 +3,17 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 
+	"go.escoza.com/mangosim/compat"
 	"go.escoza.com/mangosim/host"
 )
 
@@ -74,7 +77,7 @@ func TestExecCompatState(t *testing.T) {
 	binPlain := binWith("example.com/y@v1.0.0 => ../y", "example.com/z@v1.0.0 => ./mod/example.com/z@v1.0.0")
 	check := func(name string, wasm []byte, goflags, applied string, stale bool, changed string) {
 		t.Helper()
-		x := execCompat(wasm, env(goflags))
+		x := execCompat(wasm, env(goflags), "")
 		if x.applied != applied || x.stale != stale || x.changed != changed {
 			t.Errorf("%s: got %+v, want applied %q stale %v changed %q", name, x, applied, stale, changed)
 		}
@@ -106,6 +109,153 @@ func TestExecCompatState(t *testing.T) {
 	check("go.mod edited", binK, ours, list, true, "go.mod")
 	os.Remove(gomod)
 	check("go.mod removed", binK, ours, list, true, "go.mod")
+}
+
+// TestExecCompatMainOverlay: the overlay the shell's mangosim env applied to
+// the module under test is the report's whatever the binary's build info
+// shows of the dependencies, since -overlay leaves nothing there: the env
+// patches the whole graph and a binary of a package that links none of the
+// overlaid dependencies records none, and still names the overlay of its own
+// module (applied "none", or "unknown" for a vendor tree's env). A binary of
+// another module takes no overlay from that env.
+func TestExecCompatMainOverlay(t *testing.T) {
+	mod := t.TempDir()
+	gomod := filepath.Join(mod, "go.mod")
+	modBytes := []byte("module m\n\ngo 1.24\n")
+	os.WriteFile(gomod, modBytes, 0o644)
+	os.WriteFile(filepath.Join(mod, "lock_unix.go"), []byte("//go:build !windows\n\npackage m\n"), 0o644)
+	pin := fileSHA(t, filepath.Join(mod, "lock_unix.go"))
+	mo := &compat.MainOverlay{Path: "m", Matched: "v1.0.0", Files: []compat.OverlayFile{{Action: "retag", Path: "lock_unix.go"}}, Pins: map[string]string{"lock_unix.go": pin}}
+	cdir := filepath.Join(t.TempDir(), "mangosim", "compat-0abc-cache") // as mangosim env's cache fallback names it
+	os.MkdirAll(cdir, 0o755)
+	// an env that overlaid the module under test and copied a dependency
+	src := compatSource{Key: "k", Modfile: gomod, ModfileSHA256: sha256Hex(modBytes), Applied: []string{"m@v1.0.0", "example.com/y@v1.0.0"},
+		Overlay: filepath.Join(cdir, "overlay.json"), MangosimMod: filepath.Join(cdir, "mangosim.mod"), MainOverlay: mo}
+	js, _ := json.Marshal(src)
+	os.WriteFile(filepath.Join(cdir, "source.json"), js, 0o644)
+	// a vendor tree's env: the module under test and a vendored dependency
+	vdir := t.TempDir()
+	vsrc := src
+	vsrc.Overlay, vsrc.MangosimMod = filepath.Join(vdir, "overlay.json"), ""
+	js, _ = json.Marshal(vsrc)
+	os.WriteFile(filepath.Join(vdir, "source.json"), js, 0o644)
+	// both overlays name the module's file as go test spelled the module there
+	ov := func(root, module string) string {
+		t.Helper()
+		o := filepath.Join(root, "overlay.json")
+		oj, _ := json.Marshal(struct{ Replace map[string]string }{map[string]string{filepath.Join(module, "lock_unix.go"): o}})
+		os.WriteFile(o, oj, 0o644)
+		return o
+	}
+	src.Overlay, vsrc.Overlay = ov(cdir, mod), ov(vdir, mod)
+	for f, s := range map[string]compatSource{filepath.Join(cdir, "source.json"): src, filepath.Join(vdir, "source.json"): vsrc} {
+		js, _ := json.Marshal(s)
+		os.WriteFile(f, js, 0o644)
+	}
+	ours := "-mod=mod -modfile=" + src.MangosimMod + " -overlay=" + filepath.Join(cdir, "merged-x.json")
+	env := func(goflags string) func(string) string {
+		return func(k string) string {
+			if k == "GOFLAGS" {
+				return goflags
+			}
+			return ""
+		}
+	}
+	depCopy := " => ./.mangosim/compat-k/mod/example.com/y@v1.0.0"
+	binNone := binWith()                                // a package that links no overlaid dependency
+	binDep := binWith("example.com/y@v1.0.0" + depCopy) // one that links the copied dependency
+	binOther := binWith("example.com/y@v1.0.0" + depCopy)
+	biOther, _ := wasmBuildInfo(binOther)
+	biOther.Main.Path = "m2" // a package of another module
+	binOther = fakeWasm(biOther)
+	for _, c := range []struct {
+		name, applied string
+		bin           []byte
+		goflags       string
+		mainOverlay   bool
+	}{
+		{"copies, the binary links no overlaid dependency", "none", binNone, ours, true},
+		{"copies, the binary links the dependency", "example.com/y@v1.0.0", binDep, ours, true},
+		{"vendor tree's env, the binary shows no compat", "unknown", binNone, "-overlay=" + vsrc.Overlay, true},
+		{"another module's binary", "example.com/y@v1.0.0", binOther, ours, false},
+	} {
+		x := execCompat(c.bin, env(c.goflags), mod)
+		if x.applied != c.applied || (x.mainOverlay != nil) != c.mainOverlay || x.stale || (!c.mainOverlay && x.mainOverlayWhy != "") {
+			t.Errorf("%s: got %+v, want applied %q, mainOverlay %v, not stale", c.name, x, c.applied, c.mainOverlay)
+		}
+		if c.mainOverlay && !sameOverlay(x.mainOverlay, mo) {
+			t.Errorf("%s: mainOverlay %+v, want the env's %+v", c.name, x.mainOverlay, mo)
+		}
+	}
+	// The module spelled as go test did when the overlay was made is the one
+	// the claim is made for; under another spelling of the same directory (a
+	// symlink at the eval, then cd "$(pwd -P)") the keys match nothing, so
+	// the binary was built without the overlay: no claim, and the reason.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(mod, link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	for name, bin := range map[string][]byte{"the binary links none": binNone, "the binary links the dependency": binDep} {
+		for _, envFlags := range []string{ours, "-overlay=" + vsrc.Overlay} {
+			x := execCompat(bin, env(envFlags), link)
+			if x.mainOverlay != nil || x.mainOverlayWhy == "" || !strings.Contains(x.mainOverlayWhy, "names the module's files under "+mod+", and go test built this package's from "+link) || x.stale {
+				t.Errorf("another spelling, %s: got %+v, want no mainOverlay and the reason", name, x)
+			}
+		}
+	}
+	// A binary whose compat copies are another env's (another key, the
+	// cache fallback of another directory, a mangosim build guest) was built
+	// however that env said: this shell's main module overlay is not its.
+	otherDir := filepath.Join(t.TempDir(), "mangosim", "compat-fedcba9876543210-cache") // an absolute fallback dir, as mangosim env's cache names one
+	os.MkdirAll(otherDir, 0o755)
+	os.WriteFile(filepath.Join(otherDir, "source.json"), []byte("{}"), 0o644)
+	for name, bin := range map[string][]byte{
+		"another key":              binWith("example.com/y@v1.0.0 => ./.mangosim/compat-other/mod/example.com/y@v1.0.0"),
+		"another cache dir":        binWith("example.com/y@v1.0.0 => " + filepath.Join(otherDir, "mod", "example.com", "y@v1.0.0")),
+		"not a module the env has": binWith("example.com/w@v1.0.0 => ./.mangosim/compat-k/mod/example.com/w@v1.0.0"),
+		"a mangosim build guest":   binWith("example.com/y@v1.0.0 => " + compat.VirtualRoot + "/mod/example.com/y@v1.0.0"),
+	} {
+		x := execCompat(bin, env(ours), mod)
+		if x.mainOverlay != nil || !strings.Contains(x.mainOverlayWhy, "compat copies that are not this env's") || x.stale {
+			t.Errorf("%s: got %+v, want no mainOverlay and the other-env reason", name, x)
+		}
+	}
+	// a pinned file of the module under test edited since the eval
+	os.WriteFile(filepath.Join(mod, "lock_unix.go"), []byte("//go:build !windows\n\npackage m\n// x\n"), 0o644)
+	for name, bin := range map[string][]byte{"the binary links none": binNone, "the binary links the dependency": binDep} {
+		if x := execCompat(bin, env(ours), mod); !x.stale || x.changed != "lock_unix.go" || !sameOverlay(x.mainOverlay, mo) {
+			t.Errorf("pinned file edited, %s: got %+v, want stale with lock_unix.go", name, x)
+		}
+	}
+	if x := execCompat(binNone, env("-overlay="+vsrc.Overlay), mod); !x.stale || x.changed != "lock_unix.go" || x.applied != "unknown" || !sameOverlay(x.mainOverlay, mo) {
+		t.Errorf("pinned file edited, vendor tree's env: got %+v, want stale with lock_unix.go", x)
+	}
+	// a pinned file that cannot be read counts as changed
+	os.Remove(filepath.Join(mod, "lock_unix.go"))
+	if x := execCompat(binNone, env(ours), mod); !x.stale || x.changed != "lock_unix.go" {
+		t.Errorf("pinned file removed: got %+v, want stale with lock_unix.go", x)
+	}
+	// a pinned file that cannot be read for another reason (here: a directory
+	// stands where it was) counts as changed too
+	os.Mkdir(filepath.Join(mod, "lock_unix.go"), 0o755)
+	if x := execCompat(binNone, env(ours), mod); !x.stale || x.changed != "lock_unix.go" {
+		t.Errorf("pinned file replaced by a directory: got %+v, want stale with lock_unix.go", x)
+	}
+	// An overlay of the env that cannot be read is not a claim: the env says
+	// it overlaid the module under test, but exec cannot check the keys, so it
+	// must not claim the overlay was built in.
+	os.Remove(src.Overlay)
+	if x := execCompat(binNone, env(ours), mod); x.mainOverlay != nil || !strings.Contains(x.mainOverlayWhy, "cannot be read") {
+		t.Errorf("unreadable env overlay: got %+v, want no mainOverlay and the reason", x)
+	}
+}
+
+// sameOverlay reports whether a and b describe the same overlay (nil is nil).
+func sameOverlay(a, b *compat.MainOverlay) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Path == b.Path && a.Matched == b.Matched && slices.Equal(a.Files, b.Files) && maps.Equal(a.Pins, b.Pins)
 }
 
 // TestExecCompatFromBinary: the compat list mangosim exec records is the test

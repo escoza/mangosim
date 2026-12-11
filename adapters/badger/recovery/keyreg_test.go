@@ -52,8 +52,8 @@ func keyRegRun(t *testing.T, fs disk.FSProfile, lat, stop time.Duration, faults 
 	}
 	out, _ := harness.Run(t, 1, o)
 	trace := string(out.Result.Trace)
-	if fl := out.Result.DiskFaults; len(fl) != 1 || fl[0].Op != keyRegOp || fl[0].What != "fsync ino=5" {
-		t.Fatalf("n0:%d no longer is the KEYREGISTRY stand-in fsync (injected %v): re-derive it from the trace's \"disk: EIO fsync ino=5\" line", keyRegOp, fl)
+	if fl := out.Result.DiskFaults; len(fl) != 1 || fl[0].Op != keyRegOp || fl[0].What != "fsync ino=5 path=data/KEYREGISTRY" {
+		t.Fatalf("n0:%d no longer is the KEYREGISTRY stand-in fsync (injected %v): re-derive it from the trace's \"disk: EIO fsync ino=5 path=data/KEYREGISTRY\" line", keyRegOp, fl)
 	}
 	return trace, out
 }

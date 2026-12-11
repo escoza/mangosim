@@ -17,6 +17,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -257,6 +258,21 @@ func main() {
 		netServe(os.Args[2])
 	case "flock":
 		flockMode()
+	case "sysprocattr":
+		// TestProcSysProcAttr: one self-exec per name in argv[2:], with
+		// SysProcAttr set as the name says ("nil" leaves it nil, and
+		// "setsid+pgid" sets two fields)
+		for _, name := range os.Args[2:] {
+			c := self("echo", name)
+			a, err := sysProcAttr(name)
+			if err != nil {
+				res("sysprocattr %s %v", name, err)
+				continue
+			}
+			c.SysProcAttr = a
+			out, err := c.Output()
+			res("sysprocattr %s out=%q err=%v enosys=%v", name, out, err, errors.Is(err, syscall.ENOSYS))
+		}
 	default:
 		res("unknown mode %s", mode)
 	}
@@ -266,6 +282,42 @@ func self(args ...string) *exec.Cmd {
 	c := exec.Command(os.Args[0], args...)
 	c.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
 	return c
+}
+
+// sysProcAttr is the SysProcAttr the "sysprocattr" mode's name asks for:
+// nil for "nil", zero for "zero", else the Linux fields the name names,
+// "+"-joined ("setpgid+pgid" sets both; Pgid to 7). Each field is set by
+// name through reflect, not a composite literal, because exectest must
+// build without the exec set too (plain wasip1 declares no SysProcAttr
+// fields): host TestLocateGoFuncsMatchesNames and
+// TestRewriteGoWasmGuestsIdentity build it plain, cmd/mangosim
+// TestBuildStdExec with -std none and fastpath. A build without the field
+// reports it instead of spawning. The composite-literal form is
+// cmd/mangosim TestExecSysProcAttr's fixture.
+func sysProcAttr(name string) (*syscall.SysProcAttr, error) {
+	switch name {
+	case "nil":
+		return nil, nil
+	case "zero":
+		return &syscall.SysProcAttr{}, nil
+	}
+	a := &syscall.SysProcAttr{}
+	for _, part := range strings.Split(name, "+") {
+		field := map[string]string{"setsid": "Setsid", "setpgid": "Setpgid", "pgid": "Pgid"}[part]
+		if field == "" {
+			return nil, fmt.Errorf("unknown name %q", part)
+		}
+		f := reflect.ValueOf(a).Elem().FieldByName(field)
+		switch {
+		case !f.IsValid():
+			return nil, fmt.Errorf("SysProcAttr has no field %s", field)
+		case f.Kind() == reflect.Bool:
+			f.SetBool(true)
+		default:
+			f.SetInt(7)
+		}
+	}
+	return a, nil
 }
 
 func res(f string, a ...any) { fmt.Printf("RESULT "+f+"\n", a...) }

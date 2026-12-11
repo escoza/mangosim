@@ -6,6 +6,7 @@ exit 3
 mangosim exec: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict: 2 tests x seeds 1:2 (faults none): 1 inconclusive, 1 stable-pass
 mangosim exec:   inconclusive  TestSkip: t.Skip: noverdict_test.go:24: needs a real network
 mangosim exec:     replay: mangosim replay $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestSkip/1/trace.txt
+mangosim exec:     view:   mangosim view $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestSkip/1/trace.txt
 mangosim exec: unsupported: 0
 mangosim exec: report $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/report.md
 mangosim exec: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict: NO VERDICT (exit 3): 0 failed, 1 skipped (every test that did not pass called t.Skip); see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#skipped-tests

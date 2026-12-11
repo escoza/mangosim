@@ -499,7 +499,7 @@ func TestExecClockEpochCrashHelper(t *testing.T) {
 		if c := (&execPlan{o: &execOpts{epoch: dec}, comp: host.DefaultCompiler()}).hostConfig(context.Background(), m, 1, nil, nil, nil); !c.Epoch.Equal(dec) || c.Crash != m {
 			t.Errorf("execPlan.hostConfig(%v): Epoch %v Crash %v, want %v and %v", m, c.Epoch, c.Crash, dec, m)
 		}
-		if c := (&execRun{epoch: dec, comp: host.DefaultCompiler(), h: host.Header{}}).hostConfig(context.Background(), m, nil, nil); !c.Epoch.Equal(dec) || c.Crash != m {
+		if c := (&execRun{epoch: dec, comp: host.DefaultCompiler(), h: host.Header{}}).hostConfig(context.Background(), m, nil, nil, nil); !c.Epoch.Equal(dec) || c.Crash != m {
 			t.Errorf("execRun.hostConfig(%v): Epoch %v Crash %v, want %v and %v", m, c.Epoch, c.Crash, dec, m)
 		}
 	}

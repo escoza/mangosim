@@ -41,6 +41,8 @@ const serverUpText = "SERVER up"
 //   - a call that builds the text from constants at run time:
 //     strings.Join([]string{"SERVER", "up"}, " ") and strings.ToUpper("server up");
 //   - a name, which is not folded: const sp = " up" with fmt.Println("SERVER" + sp);
+//   - a "+" chain that starts with a name, so no constant part holds the text:
+//     sep + "SERVER " + "up", which Go groups as (sep + "SERVER ") + "up";
 //   - text from pieces that are not constants: "SERVER " + u, u a run-time value.
 //
 // guestMutants has a row per form above, and its "not covered" rows pass the
@@ -160,6 +162,10 @@ var guestMutants = []struct {
 	// One line is reported once.
 	{"parenthesized literal", after(`fmt.Println(("SERVER up (nsqd.Main returned)"))`), refused, 1},
 	{"two constants on one line", after(`fmt.Println("SERVER up (nsqd.Main returned)", "SERVER up again")`), refused, 1},
+	// Two lines hold the text: the scan reports each line once, and the
+	// count is the lines that hold it, not the constants.
+	{"two lines, each once", after(`fmt.Println("SERVER up (nsqd.Main returned)")`, `fmt.Println("SERVER up again")`), refused, 2},
+	{"two lines, the second with two constants", after(`fmt.Println("SERVER up (nsqd.Main returned)")`, `fmt.Println("SERVER up again", "SERVER up a third time")`), refused, 2},
 	// Execution order is not source order (#1957's review, B1): each form
 	// holds the text in a constant the scan sees, before Main or across it.
 	{"ready line before Main", before(`fmt.Println("SERVER up (nsqd.Main returned)")`), refused, 1},
@@ -167,6 +173,7 @@ var guestMutants = []struct {
 	{"closure called later", append(before(`up := func() { fmt.Println("SERVER up (nsqd.Main returned)") }`), after(`up()`)...), refused, 1},
 	{"deferred print of a name", before(`readyText := "SERVER up (nsqd.Main returned)"`, `defer fmt.Println(readyText)`), refused, 1},
 	{"goto back across Main", append(before("again:", `fmt.Println("SERVER up (nsqd.Main returned)")`), after("goto again")...), refused, 1},
+	{"one line before Main and one after", append(before(`fmt.Println("SERVER up early")`), after(`fmt.Println("SERVER up (nsqd.Main returned)")`)...), refused, 2},
 	{"a copy of a name", append(before(`readyText := "SERVER up (nsqd.Main returned)"`, `readyToo := readyText`), after(`fmt.Println(readyToo)`)...), refused, 1},
 	{"a slice element", append(before(`readyText := []string{"SERVER up (nsqd.Main returned)"}`), after(`fmt.Println(readyText[0])`)...), refused, 1},
 	{"a struct field", append(before(`readyText := struct{ s string }{"SERVER up (nsqd.Main returned)"}`), after(`fmt.Println(readyText.s)`)...), refused, 1},
@@ -187,6 +194,7 @@ var guestMutants = []struct {
 	{"not covered: strings.ToUpper of a lower-case constant", after(`fmt.Println(strings.ToUpper("server up (nsqd.main returned)"))`), clean, 0},
 	{"not covered: a named constant", append(before(`const sp = " up"`), after(`fmt.Println("SERVER" + sp)`)...), clean, 0},
 	{"not covered: a run-time piece", after(`suffix := " up"`, `fmt.Println("SERVER" + suffix)`), clean, 0},
+	{"not covered: a chain that starts with a name", after(`sep := ""`, `fmt.Println(sep + "SERVER " + "up")`), clean, 0},
 	// A source the scan cannot read fails closed.
 	{"unparsable", []edit{{park, "select {("}}, failClosed, 0},
 	{"no package clause", []edit{{"package main", ""}}, failClosed, 0},

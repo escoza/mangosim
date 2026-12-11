@@ -32,6 +32,14 @@ var (
 // buildSets builds the wasip1 package pkg (a path relative to this
 // directory) with -trimpath and the stdoverlay sets (none: a plain build).
 func buildSets(pkg string, sets ...stdoverlay.Set) ([]byte, error) {
+	return buildSetsEdit(pkg, nil, sets...)
+}
+
+// buildSetsEdit is buildSets with edit applied to every replaced file of the
+// sets (a nil edit means no edit). It builds the wasip1 package pkg (a path
+// relative to this directory) with -trimpath and the stdoverlay sets (none: a
+// plain build).
+func buildSetsEdit(pkg string, edit func(stdoverlay.Set, string, []byte) ([]byte, error), sets ...stdoverlay.Set) ([]byte, error) {
 	dir, err := os.MkdirTemp("", "mangosim-syscalltest")
 	if err != nil {
 		return nil, err
@@ -44,7 +52,7 @@ func buildSets(pkg string, sets ...stdoverlay.Set) ([]byte, error) {
 	var b stdoverlay.Build
 	b.Go = gocmd
 	if len(sets) > 0 {
-		if b, err = stdoverlay.Write(stdoverlay.Options{Go: gocmd}, filepath.Join(dir, "ov"), sets...); err != nil {
+		if b, err = stdoverlay.Write(stdoverlay.Options{Go: gocmd, Edit: edit}, filepath.Join(dir, "ov"), sets...); err != nil {
 			return nil, err
 		}
 	}
@@ -70,6 +78,25 @@ func syscallWasm(t *testing.T) []byte {
 		t.Fatal(sysErr)
 	}
 	return sysW
+}
+
+// syscallExecWasm builds host/testdata/syscalltest with the syscall and
+// exec sets, once per process: os.Pipe is the exec set's syscall_pipe.
+var (
+	sysExecOnce sync.Once
+	sysExecW    []byte
+	sysExecErr  error
+)
+
+func syscallExecWasm(t *testing.T) []byte {
+	t.Helper()
+	sysExecOnce.Do(func() {
+		sysExecW, sysExecErr = buildSets("./testdata/syscalltest", stdoverlay.Syscall, stdoverlay.Exec)
+	})
+	if sysExecErr != nil {
+		t.Fatal(sysExecErr)
+	}
+	return sysExecW
 }
 
 func sysCfg(seed uint64, mode string) Config {
@@ -190,6 +217,26 @@ func TestSyscallRdev(t *testing.T) {
 		// The disk holds no /dev/null: only path_open serves it (the null
 		// device), so a path stat finds nothing, as before the set.
 		"rdev devnull path stat=stat /dev/null: no such file or directory",
+	}
+	if got := results(r, "n0.0"); !slices.Equal(got, want) {
+		t.Fatalf("results\n%q\nwant\n%q\n%s", got, want, tail(r.Trace, 20))
+	}
+}
+
+// TestSyscallRdevPipe: a pipe's Stat_t.Rdev is 0. The guest is built with
+// the syscall and exec sets: the syscall set's Rdev rule is under test, and
+// os.Pipe needs the exec set (the syscall set alone has no pipe syscall).
+// The cells are not in the rdev mode because that guest is built with the
+// syscall set alone, where os.Pipe returns ENOSYS.
+func TestSyscallRdevPipe(t *testing.T) {
+	r, err := Run(syscallExecWasm(t), sysCfg(1, "rdevpipe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"rdevpipe pipe err=<nil>",
+		"rdevpipe stat chardev=false rdev=0x0",
+		"rdevpipe fstat err=<nil> rdev=0x0",
 	}
 	if got := results(r, "n0.0"); !slices.Equal(got, want) {
 		t.Fatalf("results\n%q\nwant\n%q\n%s", got, want, tail(r.Trace, 20))

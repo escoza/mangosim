@@ -7,6 +7,8 @@
 // and TestOpen_MultipleGoroutines opens from goroutines that wait for the
 // lock to be released. So: a second read-write open of an open database is
 // refused while the first holds the lock, and allowed after the first closes;
+// so is a read-only one, whose shared lock conflicts with the writer's
+// exclusive one;
 // a read-only open shares the lock (two read-only opens hold it at once, a
 // read-write one times out while a reader holds it, and one succeeds once the
 // readers close; a read-only one times out while a writer holds it, and
@@ -34,6 +36,12 @@ func TestReachBboltLock(t *testing.T) {
 	_, err = bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
 	if !errors.Is(err, bolt.ErrTimeout) {
 		t.Fatalf("second Open while the first holds the lock: %v, want ErrTimeout", err)
+	}
+	// A read-only open takes the shared lock, and the shared lock conflicts
+	// with the exclusive one the first open holds: refused with ErrTimeout,
+	// never granted beside it.
+	if _, err := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second, ReadOnly: true}); !errors.Is(err, bolt.ErrTimeout) {
+		t.Fatalf("read-only Open while the first holds the lock: %v, want ErrTimeout", err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)

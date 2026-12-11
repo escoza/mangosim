@@ -241,7 +241,7 @@ func TestStoreUnreadableNeverAlone(t *testing.T) {
 	for i, tr := range fixtures {
 		r := CheckKit(tr, KitConfig{})
 		evs, _ := ParseEvents(tr)
-		base, _ := ackHasEffect(evs, lastIncarnations(tr), restartBacked(tr), dumpExcuseBlocker(tr, evs) == "", nil)
+		base, _ := ackHasEffect(evs, lastIncarnations(tr), restartBacked(tr), dumpExcuseBlocker(tr, evs) == "", nil, nil)
 		var kept []string
 		prev := ""
 		for _, v := range r.Violations {
@@ -308,7 +308,7 @@ func TestStoreUnreadableNoReadyLine(t *testing.T) {
 		up   string
 		want []string
 	}{
-		// n0.1 only spawned, hung in its open: serverNotDown reads n0.1 up
+		// n0.1 only spawned, hung in its open: serverNotDown names n0.1 up
 		// (its fallback), but the class still names n0.0's exit 1.
 		{"later incarnation only spawned", suEdit(suNoReady, "", nil), "n0.1", []string{suNoReadyWant}},
 		// n0.1 ready before the ack: the node now has a ready line, n0.1 is

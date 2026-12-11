@@ -137,7 +137,7 @@ func RunE(seed uint64, o sim.RaftOptions) (*scenario.Outcome, *check.Report, err
 	if err != nil {
 		return nil, nil, err
 	}
-	return out, check.Check(out.Result.Trace, check.Config{Servers: 1}), nil
+	return out, check.Check(out.Result.Trace, check.Config{Servers: 1, FsyncErr: o.FsyncErr}), nil
 }
 
 // WantUndecided asserts the kit verdict is bad and its one ack violation is the

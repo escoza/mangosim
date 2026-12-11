@@ -322,7 +322,7 @@ func RunForkWith(sn *host.Snapshot, seed uint64, o sim.RaftOptions, adjust func(
 
 func check(cfg host.Config, seed uint64, r *host.Result, o sim.RaftOptions) *Outcome {
 	tc := time.Now()
-	rep := checker.Check(r.Trace, cfg.Servers)
+	rep := checker.CheckWith(r.Trace, cfg.Servers, checker.KitConfig{FsyncErr: o.FsyncErr})
 	rep.HostBound = shard.MemCapReasons(r.MemCapHit) // a host bound killed a guest: never clean, for every Inconclusive() reader
 	if o.Prof != nil {
 		o.Prof.AddCheck(time.Since(tc))

@@ -46,7 +46,7 @@ func TestUsageShortAndAll(t *testing.T) {
 	if !strings.HasPrefix(full, head) || !strings.HasPrefix(full[len(head):], usageExperimental) || strings.Count(full, usageExperimental) != 1 || strings.Count(full, "\ncommands:\n") != 1 || !strings.Contains(full, usageKV) || !strings.HasSuffix(full, "flags of that mode:\n") {
 		t.Fatalf("-all usage is not the short form's lines, then the experimental group once, the kv mode and the flags title:\n%s", full)
 	}
-	for _, name := range []string{"test", "exec", "env", "replay", "view", "build", "check", "shrink", "sweep", "nightly", "hashes", "knownbug", "targets", "bench", "guide", "raftsim", "report", "serve", "version"} {
+	for _, name := range []string{"test", "exec", "env", "replay", "view", "build", "check", "shrink", "sweep", "nightly", "hashes", "knownbug", "init", "targets", "bench", "guide", "raftsim", "report", "serve", "version"} {
 		found := false
 		for _, c := range commands {
 			if c.name != name {
@@ -73,7 +73,7 @@ func TestUsageShortAndAll(t *testing.T) {
 			t.Errorf("subcommand %s is not in the command table", name)
 		}
 	}
-	if len(commands) != 19 {
+	if len(commands) != 20 {
 		t.Errorf("%d commands; a new one needs a test entry above", len(commands))
 	}
 }

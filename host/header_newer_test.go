@@ -15,7 +15,7 @@ import (
 
 // A header is refused as newer when its version, or its embedded plan's, is
 // above what this release reads, before any other check; a negative version
-// is a bad header; absent, 0 and 1 read as version 1. This release reads
+// is a bad header; absent, null, 0 and 1 read as version 1. This release reads
 // header version 2 (the streams key) and plan versions 1 to 3, and writes
 // header version 2 and plan version 3. Each row runs through ReadTraceFile for a rerun and
 // through CheckTraceVersion on the line alone. Every row carries this
@@ -31,6 +31,8 @@ func TestTraceVersionRows(t *testing.T) {
 		{"absent", `{` + base + `}`, ""},
 		{"version -1", `{"version":-1,` + base + `}`, "bad trace header: version -1"},
 		{"version 0", `{"version":0,` + base + `}`, ""},
+		{"version null", `{"version":null,` + base + `}`, ""},
+		{"version null, plan version 4", `{"version":null,` + base + `,"plan":{"format":"mangosim-fault-plan","version":4,"seed":1,"faults":[]}}`, "trace header: recorded by a newer mangosim (embedded plan version 4, this one reads up to 3); replay it with the release that recorded it (host h1)"},
 		{"version 1", `{"version":1,` + base + `}`, ""},
 		{"version 2", `{"version":2,` + base + `}`, ""},
 		{"version 3", `{"version":3,` + base + `}`, newer + "3, this one reads up to 2); replay it with the release that recorded it (host h1)"},
@@ -54,6 +56,7 @@ func TestTraceVersionRows(t *testing.T) {
 		{"plan version 1", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":1,"seed":1,"faults":[]}}`, ""},
 		{"plan version 0", `{` + base + `,"plan":{"seed":1,"faults":[]}}`, ""},
 		{"plan null", `{` + base + `,"plan":null}`, ""},
+		{"plan version null", `{` + base + `,"plan":{"format":"mangosim-fault-plan","version":null,"seed":1,"faults":[]}}`, ""},
 		{"version a string", `{"version":"2",` + base + `}`, "bad trace header: "},
 		{"version a float", `{"version":2.5,` + base + `}`, "bad trace header: "},
 		{"not JSON", `version 2`, "bad trace header: "},

@@ -34,6 +34,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/nutsdb/nutsdb"
@@ -53,7 +54,33 @@ const (
 	// dumpWindow bounds the dump phase: the client decides "dumped" or "failed"
 	// at most dumpWindow after -dump, so the outcome is in the trace before the
 	// run's stop (20 s by default, -dump 19 s). A fault-free dump takes ~15 ms.
+	// The last retry sleep of the loop runs to the deadline, and one final try
+	// at the deadline (dumpFinalTry) covers the gap: a server that comes up
+	// there is dumped, not dump-failed untried.
 	dumpWindow = 900 * time.Millisecond
+	// dumpLimit caps the deadline when the clients overrun their stop (the
+	// window then starts at the overrun, badger's shape), so that deadline plus
+	// the final try's dumpFinalTry stays inside the run's 20 s stop. With the
+	// default -dump 19 s the deadline is 19.9 s either way. The cap only binds
+	// a window the overrun moved: it never applies below dumpAt+dumpWindow,
+	// because the phase cannot begin before -dump, so a -dump past the cap
+	// (explicit -args, or sim's liveness args -dump end+1s) must keep its full
+	// window instead of being capped to a deadline that is already spent.
+	// The effective cap is max(dumpLimit, dumpAt+dumpWindow).
+	dumpLimit = 19900 * time.Millisecond
+	// dumpFinalTry bounds the one final /dump try at the deadline, after the
+	// retry loop's last sleep has run to it. A dump that answers takes ~15 ms;
+	// a try that has not answered within dumpFinalTry counts as failed, so the
+	// outcome, one way or the other, is in the trace by
+	// deadline+dumpFinalTry <= the run's stop.
+	dumpFinalTry = 100 * time.Millisecond
+	// openAttempts and openRetryDelay bound the stand-in for a supervisor
+	// restart: a start that fails on an injected EIO is tried again, 4 tries
+	// 500 ms apart (1.5 s), well inside the time the workload has left. Only an
+	// EIO is retried: any other open error is nutsdb's finding and stays a
+	// FATAL on the first try.
+	openAttempts   = 4
+	openRetryDelay = 500 * time.Millisecond
 )
 
 var keys = []string{"k0", "k1"}
@@ -64,23 +91,23 @@ func main() {
 	role := flag.String("role", "server", "server | client")
 	flag.String("read", "mix", "unused, passed by the scenario")
 	flag.Bool("getput", false, "unused, passed by the scenario")
-	bug := flag.String("bug", "", "planted bug: nosync (SyncEnable off: ack before fsync)")
+	bug := flag.String("bug", "", "planted bug: nosync (SyncEnable off: ack before fsync) | failreopen (non-EIO open failure once data exists)")
 	seg := flag.Int64("seg", 64<<10, "nutsdb SegmentSize in bytes (small: exercises rotation)")
 	start := flag.Duration("client-start", 2*time.Second, "when the clients start")
 	stop := flag.Duration("client-stop", 16*time.Second, "when the clients stop issuing")
 	dump := flag.Duration("dump", 19*time.Second, "when the client asks the server to reopen and dump")
 	flag.Parse()
-	if *n != 1 || (*role == "client") != (*id == *n) || (*bug != "" && *bug != "nosync") {
+	if *n != 1 || (*role == "client") != (*id == *n) || (*bug != "" && *bug != "nosync" && *bug != "failreopen") {
 		// The sweep must be run with -servers 1; anything else is a usage error
 		// that would make the run vacuous, so it is loud (guestFatalRules).
-		fmt.Println("FATAL usage: want -servers 1, node 0 = server, node 1 = client, -bug nosync|empty:", os.Args[1:])
+		fmt.Println("FATAL usage: want -servers 1, node 0 = server, node 1 = client, -bug nosync|failreopen|empty:", os.Args[1:])
 		os.Exit(2)
 	}
 	var err error
 	if *role == "client" {
-		err = runClient(*start, *stop, *dump)
+		err = runClient(*start, *stop, *dump, httpPort)
 	} else {
-		err = runServer(*bug != "nosync", *seg)
+		err = runServer(*bug, *seg)
 	}
 	if err != nil {
 		fmt.Println("FATAL", err)
@@ -100,10 +127,59 @@ type server struct {
 	dumped  bool                     // the dump at dumpAt has run
 	dumpN   int                      // journal entries found by the dump
 	dumpErr error                    // error from the dump reopen, nil if none
-	fault   func(stage string) error // test seam: replaces a nil result of the real call with a non-nil error ("buckets" = ensureBuckets in open, "journal" = the journal db.View in reopenAndDump, "sync <file>" = one data file's fsync in syncData); nil = production, no fault
+	fault   func(stage string) error // test seam: replaces a nil result of the real call with a non-nil error ("buckets" = ensureBuckets in open, "close" = db.Close after a buckets EIO in open, "journal" = the journal db.View in reopenAndDump, "sync <file>" = one data file's fsync in syncData); nil = production, no fault
 }
 
+// isEIO reports whether err is the injected disk error. nutsdb wraps some of
+// its errors with %v, which hides the errno from errors.Is, so the errno text
+// counts too ("I/O error" on stock wasip1, "input/output error" on Linux).
+func isEIO(err error) bool {
+	return err != nil && (errors.Is(err, syscall.EIO) ||
+		strings.Contains(err.Error(), "I/O error") ||
+		strings.Contains(err.Error(), "input/output error"))
+}
+
+// retryEIO runs f up to openAttempts times, waiting openRetryDelay between
+// tries, for as long as it fails with an EIO. Any other error, or the last
+// EIO, is returned as it is.
+func retryEIO(what string, f func() error) error {
+	return retryWith(what, f, time.Sleep)
+}
+
+// noRetryError wraps an error that retryWith must return immediately without
+// retrying, even if the underlying error is an EIO.
+type noRetryError struct {
+	err error // underlying error returned to the caller; non-nil
+}
+
+func (e noRetryError) Error() string { return e.err.Error() }
+func (e noRetryError) Unwrap() error { return e.err }
+
+// retryWith is retryEIO with the wait injected, so a unit test does not sleep.
+func retryWith(what string, f func() error, sleep func(time.Duration)) error {
+	var err error
+	for try := 0; try < openAttempts; try++ {
+		if try > 0 {
+			fmt.Println("RETRY", what, "try", try, "after", err)
+			sleep(openRetryDelay)
+		}
+		var nr noRetryError
+		if err = f(); !isEIO(err) || errors.As(err, &nr) {
+			return err
+		}
+	}
+	return err
+}
+
+// open opens the database at s.dir for server startup, retrying an injected
+// EIO as a supervisor would (see retryEIO). The /dump reopen calls openOnce
+// directly so the client's 250 ms retry loop within dumpWindow handles
+// transient EIOs without holding s.mu.Lock() across 500 ms sleeps.
 func (s *server) open() error {
+	return retryEIO("open", s.openOnce)
+}
+
+func (s *server) openOnce() error {
 	db, err := nutsdb.Open(nutsdb.DefaultOptions, nutsdb.WithDir(s.dir),
 		nutsdb.WithSyncEnable(s.sync), nutsdb.WithSegmentSize(s.seg))
 	if err != nil {
@@ -116,7 +192,24 @@ func (s *server) open() error {
 	if err == nil && s.fault != nil {
 		err = s.fault("buckets") // stands in for a real ensureBuckets failure
 	}
-	return err
+	if isEIO(err) {
+		// Close before a retry reopens the directory; if Close fails, s.isOpen
+		// stays true and we return the close error without retrying Open on a
+		// live db. A non-EIO failure is not retried and leaves s.db open for
+		// the next /dump.
+		cerr := db.Close()
+		if cerr == nil && s.fault != nil {
+			cerr = s.fault("close") // stands in for a real Close failure
+		}
+		if cerr != nil {
+			return noRetryError{fmt.Errorf("open %s: close after buckets EIO: %w", s.dir, cerr)}
+		}
+		s.isOpen = false
+	}
+	if err != nil {
+		return fmt.Errorf("open %s: %w", s.dir, err)
+	}
+	return nil
 }
 
 func (s *server) ensureBuckets() error {
@@ -132,9 +225,50 @@ func (s *server) ensureBuckets() error {
 	})
 }
 
-func runServer(syncOn bool, seg int64) error {
+// restartFailedPrefix starts the id of the harness ack that names a start that
+// failed on an injected disk error (checker.RestartFailedPrefix; the guest
+// cannot import the checker).
+const restartFailedPrefix = "restart-failed-"
+
+// nameRestartFailure is called with the error that makes the server exit at
+// start, after open() used up its tries. The harness ack "restart-failed-open"
+// lets the kit tell a store that was never read back from a lost write; the
+// check package believes it only where the trace has the FATAL and exit 1 at
+// this instant and the host EIO within restartDiskWindow before it on this
+// node and incarnation (which never printed SERVER up). Any other error is not
+// named, so it stays a plain FATAL and the client's "dump-failed" stays a
+// violation.
+func nameRestartFailure(err error) {
+	if isEIO(err) {
+		mangosim.Event("ack", "scope", "harness", "id", restartFailedPrefix+"open")
+	}
+}
+
+func runServer(bug string, seg int64) error {
+	syncOn := bug != "nosync"
 	s := &server{sync: syncOn, seg: seg, dir: dataDir}
+	if bug == "failreopen" {
+		// Synthetic non-EIO open failure through the existing fault seam: once
+		// the journal already holds an entry (reopen after puts were acked),
+		// fail the open with a non-EIO error so it is never retried or excused.
+		s.fault = func(stage string) error {
+			if stage != "buckets" {
+				return nil
+			}
+			hasEntry := false
+			_ = s.db.View(func(tx *nutsdb.Tx) error {
+				ks, err := tx.GetKeys(jBucket)
+				hasEntry = err == nil && len(ks) > 0
+				return nil
+			})
+			if hasEntry {
+				return errors.New("planted failreopen: synthetic non-EIO open error")
+			}
+			return nil
+		}
+	}
 	if err := s.open(); err != nil {
+		nameRestartFailure(err)
 		return err
 	}
 	l, err := simnet.Net{}.Listen(httpPort)
@@ -261,13 +395,14 @@ func (s *server) get(w http.ResponseWriter, q *http.Request) {
 
 // dumpH closes and reopens the database, reads the journal and emits an effect
 // event for every entry in it (once per run; a repeated request replays the
-// first answer). A failed reopen is retried by the next request, and its
-// error goes to the trace as one "DUMPERR <err>" line (the checkers ignore it).
+// first answer). A failed reopen is retried by the client's 250 ms dump loop
+// within dumpWindow (reopenAndDump calls openOnce without sleeping under
+// s.mu.Lock()), and its error goes to the trace as one "DUMPERR <err>" line.
 func (s *server) dumpH(w http.ResponseWriter, q *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.dumped {
-		s.dumpN, s.dumpErr = s.reopenAndDump()
+		s.dumpN, s.dumpErr = s.reopenAndDump(q.Context())
 		s.dumped = s.dumpErr == nil
 		if s.dumpErr != nil {
 			fmt.Println("DUMPERR", s.dumpErr)
@@ -280,14 +415,14 @@ func (s *server) dumpH(w http.ResponseWriter, q *http.Request) {
 	fmt.Fprintf(w, "journal=%d", s.dumpN)
 }
 
-func (s *server) reopenAndDump() (int, error) {
+func (s *server) reopenAndDump(ctx context.Context) (int, error) {
 	if s.isOpen {
 		if err := s.db.Close(); err != nil {
 			return 0, fmt.Errorf("close: %w", err)
 		}
 		s.isOpen = false
 	}
-	if err := s.open(); err != nil {
+	if err := s.openOnce(); err != nil {
 		return 0, err
 	}
 	var ids []string
@@ -310,6 +445,9 @@ func (s *server) reopenAndDump() (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("read journal: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	sort.Strings(ids)
 	for _, id := range ids {
 		mangosim.Event("effect", "scope", scope, "id", id)
@@ -324,15 +462,16 @@ type recorder struct {
 	puts int        // put op ids invoked
 	acks []string   // put op ids acknowledged, in order; their kit ack events are held until the dump
 	gets int        // gets issued
+	port int        // simnet port the client addresses the server on (n0:<port>); httpPort in production, a held free port in the native dump-loop test
 }
 
-func runClient(start, stop, dumpAt time.Duration) error {
+func runClient(start, stop, dumpAt time.Duration, port int) error {
 	t0 := time.Now()
 	hc := &http.Client{
 		Transport: &http.Transport{DialContext: simnet.Net{}.Dial, MaxIdleConnsPerHost: 2},
 		Timeout:   opTimeout,
 	}
-	rec := &recorder{}
+	rec := &recorder{port: port}
 	// The run is undecided from the first moment: this harness ack only gets its
 	// effect once the dump has an outcome (all held acks released, or the named
 	// "dump-failed"), so a run that stops anywhere before that (before the first
@@ -360,17 +499,37 @@ func runClient(start, stop, dumpAt time.Duration) error {
 	//   - undecided (the run stopped first, or the guest is late or crashed): the
 	//     harness ack "dump-undecided" emitted at the client's start never gets
 	//     its effect, so the run cannot pass without a result.
-	deadline := dumpAt + dumpWindow
-	dumpOK := false
-	for try := 0; !dumpOK && time.Since(t0) < deadline; try++ {
-		body, code, err := callWithin(hc, "/dump", nil, min(opTimeout, deadline-time.Since(t0)))
+	deadline := min(max(dumpAt, time.Since(t0))+dumpWindow, max(dumpLimit, dumpAt+dumpWindow))
+	dumpOK, tries := false, 0
+	for !dumpOK && time.Since(t0) < deadline {
+		body, code, err := callWithin(hc, port, "/dump", nil, min(opTimeout, deadline-time.Since(t0)))
 		if err == nil && code == 200 {
 			dumpOK = true
 			fmt.Println("CLIENT dump", body)
 			break
 		}
-		fmt.Println("CLIENT dump retry", try, code, err)
+		fmt.Println("CLIENT dump retry", tries, code, err)
+		tries++
 		time.Sleep(max(0, min(250*time.Millisecond, deadline-time.Since(t0))))
+	}
+	if !dumpOK && tries > 0 {
+		// One final try at the deadline. The loop's last sleep runs to the
+		// deadline and leaves without a try, so a server that comes up in that
+		// gap was reported dump-failed untried (measured on seed 1: tries to
+		// 19.876 s, deadline 19.9 s, a server up at 19.89 s stayed dump-failed).
+		// tries > 0 means the loop's every action ended by the deadline, so
+		// this try starts at or before it and its outcome, one way or the
+		// other, is in the trace by deadline+dumpFinalTry <= the run's stop.
+		// With tries == 0 the window was already over when the dump phase began
+		// (the clients overrun their stop past dumpLimit): the window is spent,
+		// no try re-opens it.
+		body, code, err := callWithin(hc, port, "/dump", nil, min(opTimeout, dumpFinalTry))
+		if err == nil && code == 200 {
+			dumpOK = true
+			fmt.Println("CLIENT dump", body)
+		} else {
+			fmt.Println("CLIENT dump retry", tries, code, err)
+		}
 	}
 	rec.mu.Lock()
 	puts, acked := rec.puts, len(rec.acks)
@@ -386,7 +545,9 @@ func runClient(start, stop, dumpAt time.Duration) error {
 	}
 	// Only here, after every held ack is out or the failure is named.
 	mangosim.Event("effect", "scope", "harness", "id", "dump-undecided")
-	if acked == 0 {
+	// Only when the dump returned: with no dump, "dump-failed" already names the
+	// run, and the kit excuses it where the server never started (restart-failed).
+	if acked == 0 && dumpOK {
 		mangosim.Event("ack", "scope", "harness", "id", "no-acked-put")
 	}
 	// Final reads of both keys, after the reopen: recorded as ordinary gets, so
@@ -401,13 +562,13 @@ func runClient(start, stop, dumpAt time.Duration) error {
 	return nil
 }
 
-func call(hc *http.Client, path string, q map[string]string) (string, int, error) {
-	return callWithin(hc, path, q, opTimeout)
+func call(hc *http.Client, port int, path string, q map[string]string) (string, int, error) {
+	return callWithin(hc, port, path, q, opTimeout)
 }
 
 // callWithin is call with a per-request timeout of at most d.
-func callWithin(hc *http.Client, path string, q map[string]string, d time.Duration) (string, int, error) {
-	u := "http://n0:" + fmt.Sprint(httpPort) + path
+func callWithin(hc *http.Client, port int, path string, q map[string]string, d time.Duration) (string, int, error) {
+	u := "http://n0:" + fmt.Sprint(port) + path
 	if len(q) > 0 {
 		var kv []string
 		for k, v := range q {
@@ -455,7 +616,7 @@ func (r *recorder) put(hc *http.Client, id, key string, t0 time.Time, stop time.
 	r.mu.Unlock()
 	mangosim.Event("kv.inv", "id", id, "op", "put", "key", key, "val", id)
 	for time.Since(t0) < stop {
-		_, code, err := call(hc, "/put", map[string]string{"key": key, "val": id})
+		_, code, err := call(hc, r.port, "/put", map[string]string{"key": key, "val": id})
 		if err == nil && code == 200 {
 			mangosim.Event("kv.ok", "id", id)
 			r.mu.Lock()
@@ -473,7 +634,7 @@ func (r *recorder) get(hc *http.Client, id, key string) {
 	r.gets++
 	r.mu.Unlock()
 	mangosim.Event("kv.inv", "id", id, "op", "get", "key", key)
-	body, code, err := call(hc, "/get", map[string]string{"key": key})
+	body, code, err := call(hc, r.port, "/get", map[string]string{"key": key})
 	switch {
 	case err != nil:
 		mangosim.Event("kv.info", "id", id)

@@ -197,7 +197,7 @@ This shell ran `eval "$(mangosim env)"` in one module (`/src/a`, module path `xs
 
 The fix is in the message: rerun `eval "$(mangosim env)"` in the module you test, in this shell or a new one. The eval replaces what the earlier one exported. A test of a package outside the main module is not refused from any module's shell: a standard-library package (`go test -exec 'mangosim exec' unicode/utf16`), or a dependency's. When the second path is a directory followed by `(no go.mod above it)`, `go test` ran in a directory outside every module, so no eval was made for it.
 
-A shell whose `GOFLAGS` carry the `-modfile` of a mangosim env but not the variable `MANGOSIM_ENV_GOMOD`, which names the module that `-modfile` is for, is refused the same way, with this line (the path is the `-modfile`'s, here the one an eval in `/src/a` exports):
+A shell whose `GOFLAGS` carry a file of a mangosim env (its `-modfile`, or the `-overlay` of an env that wrote no modfile: a vendor tree, the module under test alone) but not the variable `MANGOSIM_ENV_GOMOD`, which names the module that overlay is for, is refused the same way, with this line (the path is the file's, here the `-modfile` an eval in `/src/a` exports; an overlay-only env names `-overlay=.../compat-<key>/overlay.json`). In another checkout of the same module the keys of such an overlay name the first checkout's files, which `go test` there misses: the run would build without the overlay and report it:
 
 ```
 mangosim exec: the GOFLAGS of this shell carry the -modfile /src/a/.mangosim/compat-<key>/mangosim.mod of a mangosim env, but not the module it is for (MANGOSIM_ENV_GOMOD is unset or empty): rerun eval "$(mangosim env)"
@@ -369,6 +369,7 @@ $ MANGOSIM_SEEDS=1:5 go test -count=1 -exec 'mangosim exec' -run '^TestSleep' ./
 mangosim exec: go.escoza.com/mangosim/examples/boundary: 2 tests x seeds 1:5 (faults none): 1 stable-fail, 1 stable-pass
 mangosim exec:   stable-fail   TestSleepOvershoots failing seeds [1 2 3 4 5]
 mangosim exec:     replay: mangosim replay /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/boundary/TestSleepOvershoots/1/trace.txt
+mangosim exec:     view:   mangosim view /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/boundary/TestSleepOvershoots/1/trace.txt
 mangosim exec: unsupported: 0
 mangosim exec: report /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/boundary/report.md
 FAIL
@@ -399,7 +400,30 @@ Start the clock on a date the certificate is valid on, at or after its notBefore
 MANGOSIM_CLOCK_EPOCH=2026-12-01T00:00:00Z go test -count=1 -exec 'mangosim exec' ./nsqd
 ```
 
-`-count=1` stops `go test` from reusing a cached result, since the test binary does not read the variable itself. The setting is recorded in each trace header, so a replay or a shrink uses it whatever the shell has. The file times the guest sees move with it; the monotonic clock and timers do not. `MANGOSIM_CLOCK_PHASE=seed` does not help here: its latest start is 2026-06-30.
+`go test` does not cache a run under `-exec`, so the changed variable always takes effect; `-count=1` does no harm. The setting is recorded in each trace header, so a replay or a shrink uses it whatever the shell has. The file times the guest sees move with it; the monotonic clock and timers do not. `MANGOSIM_CLOCK_PHASE=seed` does not help here: its latest start is 2026-06-30.
+
+## A test fails with `sqlite3: disk I/O error`
+
+```
+    db_test.go:21: create table: sqlite3: disk I/O error
+--- FAIL: TestOpen (0.00s)
+mangosim exec: example.com/me/db: 12 tests x seeds 1:20 (faults none): 12 stable-fail
+mangosim exec: hint: TestOpen prints sqlite3's disk I/O error, and the test binary's github.com/ncruces/go-sqlite3 was built without file locking: ...
+```
+
+`github.com/ncruces/go-sqlite3` builds for wasip1 unchanged, but there it has file locking only in its `sqlite3_dotlk` build. Without that build tag the driver compiles its `vfs/lock_other.go` instead, whose `Lock` fails on every call, so every test that opens a file database fails on its first statement with `sqlite3: disk I/O error`, on every seed, while the same test passes natively. An in-memory database (`:memory:`) never takes a lock, so tests that use only that pass without the tag.
+
+Build the test binary with the tag:
+
+```sh
+go test -tags sqlite3_dotlk -exec 'mangosim exec' ./...
+```
+
+In a shell that ran `eval "$(mangosim env)"`, give the tag to `mangosim env` itself instead, appending it to the `GOFLAGS` that eval exported (`eval "$(GOFLAGS="$GOFLAGS -tags=sqlite3_dotlk" mangosim env)"`; a prefix on `eval` does not reach the command substitution, which runs first): appending to `$GOFLAGS` rather than replacing it keeps your own flags, which `mangosim env` keeps first in what it exports.
+
+Two alternatives do not work. `?nolock` in the database URI takes no lock, so the error goes away, but SQLite then silently keeps the rollback journal: `PRAGMA journal_mode=wal` leaves the mode at `delete`. And `-tags sqlite3_flock`, the driver's other locking build, does not compile for wasip1. The settings to use with the `sqlite3_dotlk` build (journal mode, single connection, stale lock files, the disk model) are under [No cgo](concepts.md#limits-of-the-platform).
+
+When a non-passing test prints `disk I/O error` and the test binary's Go function table has the driver's `Lock` but not `osGetSharedLock` (the function only the `sqlite3_dotlk` build compiles), `mangosim exec` adds the `hint:` line to the summary and to `report.md` (`hint` in `report.json`). The hint is report text only: it does not change any test's class, roll-up or exit code, and the missing `os/exec` overlay and clock epoch hints take priority.
 
 ## A `sched` guest fails with an unknown import `mangosim.sched_seed`
 

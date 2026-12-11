@@ -21,6 +21,11 @@ constant (`trace`'s `TestNoLiteral` refuses a literal). The three
 silent-prober formats (`FmtConnProbeOpen`, `FmtConnProbeDiscard`,
 `FmtConnProbeClose`) are emitted only in probed runs (`Arm.ProbeProb > 0`
 or a `net-probe` plan event), so unprobed `-hashes` baselines are unchanged.
+The two half-open formats (`FmtConnHalfOpen`, `FmtConnHalfOpenDiscard`,
+`host/halfopen.go`) are emitted only in runs with a `net-halfopen` plan
+event or `Arm.HalfOpenProb > 0`, and a cut writes the existing
+`FmtConnTimeout` twice (its two timer chains), so every baseline without a
+cut is unchanged (`TestHalfOpenOffIsByteIdentical`, hashcheck).
 
 ## Interface
 

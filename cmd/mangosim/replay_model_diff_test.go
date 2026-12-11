@@ -63,7 +63,7 @@ func TestExecDiskModel(t *testing.T) {
 		}
 	}
 	x := &execRun{model: disk.Model{FS: disk.FSXFS}, comp: host.DefaultCompiler()}
-	if c := x.hostConfig(context.Background(), host.CrashSeeded, nil, nil); c.Disk.FS != disk.FSXFS {
+	if c := x.hostConfig(context.Background(), host.CrashSeeded, nil, nil, nil); c.Disk.FS != disk.FSXFS {
 		t.Errorf("re-run config FS = %v, want the recorded xfs", c.Disk.FS)
 	}
 	var o execOpts

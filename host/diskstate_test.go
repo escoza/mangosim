@@ -222,7 +222,7 @@ func TestPlanRoundTripDiskKinds(t *testing.T) {
 		t.Fatalf("parsed plan replays differently: %s vs %s", a.TraceHash, b.TraceHash)
 	}
 	got := strings.Join(FaultLines(a.Trace), "\n")
-	for _, w := range []string{"DISK FULL until 270ms", "DISK FULL cleared", "BAD RANGE ino=2 [1024,4096) until 470ms",
+	for _, w := range []string{"DISK FULL until 270ms", "DISK FULL cleared", "BAD RANGE ino=2 path=data [1024,4096) until 470ms",
 		"FS READ-ONLY until the end", "FS SHUTDOWN until the end"} {
 		if !strings.Contains(got, w) {
 			t.Fatalf("fault lines lack %q:\n%s", w, got)

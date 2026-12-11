@@ -30,16 +30,15 @@ import (
 )
 
 type Result struct {
-	Trace     []byte         // the run's full trace text, every traced line in order
-	TraceHash string         // hex sha256 of Trace
-	Final     map[int]string // last FINAL line per node
-	Diverged  bool           // false only when every node prints a FINAL line and all match node 0's
-	Steps     int            // scheduler steps (instance resumptions)
-	Events    int            // scheduler events popped from the queue and fired
-	Wall      time.Duration  // total, including Compile
-	Compile   time.Duration  // wazero compile (near zero when cached in-process)
-	VirtEnd   time.Duration  // virtual ns on the sim clock at the end of the run
-	Disks     []*disk.FS     // final per-node disks
+	Trace     []byte        // the run's full trace text, every traced line in order
+	TraceHash string        // hex sha256 of Trace
+	Nodes     int           // the node count the run used: Config.Nodes after its 0 -> 3 default
+	Steps     int           // scheduler steps (instance resumptions)
+	Events    int           // scheduler events popped from the queue and fired
+	Wall      time.Duration // total, including Compile
+	Compile   time.Duration // wazero compile (near zero when cached in-process)
+	VirtEnd   time.Duration // virtual ns on the sim clock at the end of the run
+	Disks     []*disk.FS    // final per-node disks
 	// GuestMem is the largest linear memory (bytes) among the guests still
 	// running at the end of the run. Linear memory never shrinks, so this is
 	// their peak.
@@ -55,11 +54,14 @@ type Result struct {
 	// ArmedAt is when Config.Arm's fault window opened (-1: never, or no
 	// Arm); OpFaults are the op faults injected after it, in order.
 	ArmedAt  time.Duration
-	OpFaults []FaultEvent // op faults injected after arming, in op order (ArmedAt); nil = none
-	// PlanUntaken are Arm.Ops's disk-enospc events whose op could not take
-	// ENOSPC (the -fs profile or the op rules it out), each with its plan
-	// ID, in op order; they were dropped to OK. nil = none. A caller that
-	// replays an unedited plan refuses such a run (mangosim exec exits 2).
+	OpFaults []FaultEvent // op faults injected after arming, in injection order (SYN arrival for FNetProbe; ArmedAt); nil = none
+	// PlanUntaken are Arm.Ops's op-fault events whose op could not take that
+	// fault (disk-enospc when the -fs profile or op rules it out; net-halfopen
+	// on a pre-SYN or a prober's segment; net-probe whose SYN never reached
+	// its listener), each with its plan ID, in the order they settle (op
+	// order for disk and segment ops; probers at run end); they were dropped
+	// to no fault. nil = none. A caller that replays an unedited plan refuses
+	// such a run (mangosim exec exits 2).
 	PlanUntaken []FaultEvent
 	// DiskModel names the disks' fault models (disk.Models, e.g.
 	// "fsync=posix torn=posix") and StrictTags is the union of the
@@ -93,6 +95,20 @@ type Result struct {
 	// in emulatedTables order. nil = the guest read none. Metadata, never
 	// traced (H1, R15): the guest itself saw the values.
 	Emulated []string
+	// MaxPendWait is the largest remaining virtual wait, at the end of the
+	// run, of a clock subscription (poll_oneoff tag 0) a guest was blocked
+	// in (maxPendWait): a wait whose deadline the clock never reached
+	// because a runnable goroutine kept it frozen. 0 = the run ended with no
+	// pending clock wait. Metadata, never traced (H1, R15).
+	MaxPendWait time.Duration
+	// MaxMonoReads is the largest count of monotonic clock reads one guest
+	// incarnation made without really blocking once, at the end of the run
+	// (maxMonoReads, node.monoReads): goroutines rescheduling (the runtime's
+	// scheduling-latency tracking reads the clock on every 8th switch out of
+	// _Grunning), the spin-stall evidence for a run whose runtime never
+	// entered poll_oneoff. 0 = no such read since the last block. Metadata,
+	// never traced (H1, R15).
+	MaxMonoReads int64
 }
 
 // ---- tracing ----
@@ -300,6 +316,9 @@ func (fresh Sim) run(mod *Module, from *Snapshot) (*Result, error) {
 	if err := checkCrashImport(mod.fixedBytes, fresh.cfg.Crash); err != nil {
 		return nil, err
 	}
+	if err := checkSchedSpan(mod.fixedBytes, fresh.cfg); err != nil {
+		return nil, err
+	}
 	wall := time.Now()
 	cfg := fresh.cfg
 	var s *Sim
@@ -433,24 +452,104 @@ func (fresh Sim) run(mod *Module, from *Snapshot) (*Result, error) {
 }
 
 // result finishes the run. A stopped run has no result (its trace is cut at
-// an arbitrary point), only the error.
+// an arbitrary point), only the error, which StoppedError wraps with the
+// clock metadata a report hint reads.
 func (s *Sim) result(wall time.Time, compile time.Duration) (*Result, error) {
 	starved := s.stopWatchdog()
+	pend := s.maxPendWait()
+	spins := s.maxMonoReads()
 	r := s.finish(wall, compile)
 	if s.stopped {
 		cause := context.Cause(s.ctx)
 		if s.wch.wallHit {
 			cause = fmt.Errorf("%w (%v)", ErrWallLimit, s.cfg.WallLimit)
 		}
-		return nil, fmt.Errorf("%w after %v of wall time (virtual %v, %d steps): %w%s", ErrStopped, time.Since(wall).Round(time.Millisecond), time.Duration(s.now), s.steps, cause, starved)
+		return nil, &StoppedError{err: fmt.Errorf("%w after %v of wall time (virtual %v, %d steps): %w%s", ErrStopped, time.Since(wall).Round(time.Millisecond), time.Duration(s.now), s.steps, cause, starved), MaxPendWait: pend, VirtNow: time.Duration(s.now), MaxMonoReads: spins}
 	}
 	// Here, not in finish: a stopped run also runs finish, and its disks are
 	// cut at an arbitrary point, so it gets no end capture.
 	if t := s.cfg.DiskTap; t != nil {
 		t.End(s.nodeNames(), s.now, s.disks)
 	}
+	r.MaxPendWait = pend
+	r.MaxMonoReads = spins
 	return r, nil
 }
+
+// maxPendWait is the largest remaining virtual wait, at the moment of the
+// call, of a clock subscription (wasi.go poll_oneoff sub tag 0) a guest is
+// blocked in: its deadline lies past s.now and has not fired. A guest whose
+// goroutines stay runnable keeps such a wait pending forever (the clock
+// freezes while a runnable goroutine exists), which is the measured evidence
+// behind exec's spin-stall hint; a run the guest ended on its own keeps it
+// only when it really stalled. Node and child-process incarnations both
+// count. Metadata only: nothing traces it (H1, R15).
+func (s *Sim) maxPendWait() time.Duration {
+	var best int64
+	for _, ns := range [][]*node{s.nodes, s.procs.procs} {
+		for _, n := range ns {
+			if n == nil || n.state != stBlocked {
+				continue
+			}
+			for _, sb := range n.subs {
+				if sb.tag != 0 {
+					continue
+				}
+				best = max(best, sb.deadline-s.now)
+			}
+		}
+	}
+	return time.Duration(best)
+}
+
+// maxMonoReads is the largest count of monotonic clock reads, at the moment
+// of the call, that one node or child-process incarnation made without
+// really blocking once (node.monoReads: the count never restarts at a spin
+// wait). During a runnable-goroutine stall the guest runtime never enters
+// poll_oneoff (a runnable goroutine keeps the scheduler busy), so no clock
+// subscription is ever pending and maxPendWait reads 0; the runtime's
+// scheduling-latency tracking reads the monotonic clock on every 8th
+// goroutine switch out of _Grunning, so this streak is the stall evidence
+// there, and a long run of goroutine handoffs grows it too.
+// Metadata only: nothing traces it (H1, R15).
+func (s *Sim) maxMonoReads() int64 {
+	var best int64
+	for _, ns := range [][]*node{s.nodes, s.procs.procs} {
+		for _, n := range ns {
+			if n == nil {
+				continue
+			}
+			best = max(best, int64(n.monoReads))
+		}
+	}
+	return best
+}
+
+// StoppedError wraps a stopped run's ErrStopped error with the clock
+// metadata exec's spin-stall hint reads (maxPendWait and maxMonoReads, at
+// the stop). Error and Unwrap are the wrapped error's own, so every reader
+// of the text, and errors.Is(err, ErrStopped), sees exactly what it saw
+// before; the fields are out of band and never traced (H1, R15).
+type StoppedError struct {
+	err error // the stopped-run error (ErrStopped-wrapped), unwrapped by Unwrap
+	// MaxPendWait is Result.MaxPendWait's stopped-run value: the largest
+	// remaining virtual wait of a pending clock subscription at the stop
+	// (maxPendWait); 0 = none was pending.
+	MaxPendWait time.Duration
+	// VirtNow is the sim clock, virtual ns, at the stop. It varies with the
+	// host's speed whenever the guest mixes computing with waiting, so it is
+	// metadata for a hint's gate, never printed and never in report.json.
+	VirtNow time.Duration
+	// MaxMonoReads is Result.MaxMonoReads's stopped-run value: the largest
+	// count of monotonic clock reads one incarnation made without really
+	// blocking, at the stop (maxMonoReads); 0 = none since the last block.
+	MaxMonoReads int64
+}
+
+func (e *StoppedError) Error() string { return e.err.Error() }
+
+// Unwrap reaches the wrapped ErrStopped error (errors.Is, errors.As).
+func (e *StoppedError) Unwrap() error { return e.err }
 
 // nodeNames is the trace name of each node's current incarnation, by node
 // id, as the disk tap's End call names s.disks.
@@ -485,7 +584,7 @@ func (s *Sim) finish(wall time.Time, compile time.Duration) *Result {
 			s.terminate(n)
 		}
 	}
-	res := &Result{Trace: s.trace.Bytes(), Steps: s.steps, Events: s.events, VirtEnd: time.Duration(s.now), Disks: s.disks, FastCalls: s.fp.fastCalls, FastBytes: s.fp.fastBytes, Unsupported: s.unsup, ArmedAt: s.arm.armedAt(),
+	res := &Result{Trace: s.trace.Bytes(), Nodes: cfg.Nodes, Steps: s.steps, Events: s.events, VirtEnd: time.Duration(s.now), Disks: s.disks, FastCalls: s.fp.fastCalls, FastBytes: s.fp.fastBytes, Unsupported: s.unsup, ArmedAt: s.arm.armedAt(),
 		DiskModel: disk.Models(s.disks), StrictTags: disk.StrictTags(s.disks), DiskFaults: s.diskFaults}
 	// Each "disk crash:" line was one disk.FS.Crash, which the disk counts
 	// (Stats.Crashes). A fork's disks carry the count of the run it forked
@@ -494,6 +593,7 @@ func (s *Sim) finish(wall time.Time, compile time.Duration) *Result {
 		res.DiskCrashes += d.Stats.Crashes
 	}
 	if s.arm != nil {
+		s.finishProbers()
 		res.OpFaults, res.PlanUntaken = s.arm.injected, s.arm.untaken
 	}
 	if s.crash != nil && s.crash.injected != nil { // a crash-point of a run without Arm
@@ -504,7 +604,6 @@ func (s *Sim) finish(wall time.Time, compile time.Duration) *Result {
 	res.MemCapHit, res.PeakMemPages = s.mem.memCapHit, uint32(s.mem.memPeak>>16)
 	res.Emulated = s.emulated()
 	res.TraceHash = hex.EncodeToString(sum[:])
-	res.Final, res.Diverged = finals(res.Trace, cfg.Nodes)
 	res.Wall = time.Since(wall)
 	res.Compile = compile
 	if cfg.Prof != nil {
@@ -597,6 +696,9 @@ func (s *Sim) loop() {
 			n := runnable[s.schedRng.IntN(len(runnable))]
 			s.step(n)
 			continue
+		}
+		if len(s.evq) > 0 && s.evq[0].kind == evSYN && s.evq[0].a.prober {
+			s.pruneDeadProbers(stop)
 		}
 		next := int64(-1)
 		if len(s.evq) > 0 {
@@ -725,33 +827,6 @@ func fnv(b []byte) uint32 {
 		h *= 16777619
 	}
 	return h
-}
-
-// finals extracts the last FINAL line of each node and checks convergence.
-func finals(trace []byte, nodes int) (map[int]string, bool) {
-	out := map[int]string{}
-	for _, line := range strings.Split(string(trace), "\n") {
-		i := strings.Index(line, "| FINAL ")
-		if i < 0 {
-			continue
-		}
-		var id, inc int
-		f := strings.Fields(line)
-		if len(f) < 2 || strings.Contains(f[1], "/") {
-			continue // a child process ("n0.0/p4", proc.go) is not its node
-		}
-		fmt.Sscanf(f[1], "n%d.%d", &id, &inc)
-		out[id] = line[i+len("| FINAL "):]
-	}
-	if len(out) != nodes {
-		return out, true
-	}
-	for i := 1; i < nodes; i++ {
-		if out[i] != out[0] {
-			return out, true
-		}
-	}
-	return out, false
 }
 
 // virtNow is the sim clock in virtual ns (disk.FS.Clock).

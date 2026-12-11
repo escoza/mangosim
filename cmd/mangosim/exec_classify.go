@@ -112,6 +112,20 @@ type outcome struct {
 	Fault         bool      // a fault was injected before the verdict
 	Skipped       bool      // the test called t.Skip (Class is inconclusive); false for every other outcome
 	Errs          errBlocks // the run's t.Error and t.Fatal blocks (readErrBlocks), for faultSurfaced; the zero value tags nothing
+	// Verdict is scanVerdict's verdict over the same output ("PASS",
+	// "FAIL", "SKIP"; "" = none): a run that reached one already has its own
+	// ending, which no resource bound rewrites (spinStallBound). "" for a run
+	// the host stopped (no output reaches classify).
+	Verdict string
+	// FailedEarly is scanVerdict's failed-early flag over the same output:
+	// the test logged a failure before its end, which no resource bound
+	// rewrites either (spinStallBound). false for a run the host stopped.
+	FailedEarly bool
+	// virtTimeout is whether a clsTimeout is a virtual-time timeout (the two
+	// classify cases: the -test.timeout panic, and MANGOSIM_VIRTUAL_LIMIT
+	// reached with the test still running); false for a wall timeout and
+	// every other class.
+	virtTimeout bool
 }
 
 // errBlocks is the t.Error and t.Fatal blocks of one run's output and the
@@ -416,15 +430,18 @@ func classify(marks errMarks, test string, r *host.Result, runErr error, timeout
 	out := g.asWritten()
 	o := outcome{Out: g, Exit: exit, Fault: fault, Errs: readErrBlocks(marks, test, out)}
 	verdict, skipMsg, panicLine, failedEarly := scanVerdict(marks, test, out)
+	o.Verdict, o.FailedEarly = verdict, failedEarly
 	switch {
 	case goTimeoutPanic(out):
 		o.Class, o.Reason = clsTimeout, "-test.timeout fired in virtual time"
+		o.virtTimeout = true
 		return o
 	case exit < 0 && stopped && verdict != "FAIL":
 		// exec-runner.md: a timeout is the limit reached with the test still
 		// running. A test that already printed --- FAIL has finished: its
 		// verdict stands (below), even if the binary then outlives the limit.
 		o.Class, o.Reason = clsTimeout, fmt.Sprintf("virtual time reached MANGOSIM_VIRTUAL_LIMIT (%v) with the test still running", r.VirtEnd)
+		o.virtTimeout = true
 		return o
 	case exit < 0 && !(stopped && verdict == "FAIL"):
 		o.Class, o.Reason = clsInconclusive, "the guest neither exited nor reached the virtual limit"
@@ -610,6 +627,79 @@ func scanVerdict(marks errMarks, test string, out []string) (verdict, skipMsg, p
 	}
 	failedEarly = failedEarly || (!framed || !bool(marks) || ambiguous) && failureOutput(out) != ""
 	return
+}
+
+// isNoTestsProbe reports whether (r, runErr) is the trace of a test binary
+// whose m.Run() ran and found no registered tests: no run error, exit 0, not
+// stopped at the virtual limit, no host error or unsupported/memcap stop, a
+// closing PASS verdict (framed with an unescaped ^V when requireFrame is true,
+// i.e. -test.v=test2json) with no panic, the "testing: warning: no tests to
+// run" line, and no "=== RUN " line. When runErr is non-nil it returns false
+// and a wrapped error so the listing fails closed instead of passing. It also
+// returns the set of top-level test names that printed "=== RUN   <name>" so
+// declaredFallback can tell which candidates m.Run() actually executed.
+func isNoTestsProbe(marks errMarks, requireFrame bool, r *host.Result, runErr error) (noTests bool, ran map[string]bool, err error) {
+	if runErr != nil {
+		return false, nil, fmt.Errorf("listing tests: %w", runErr)
+	}
+	if r == nil || r.Unsupported != nil || len(r.MemCapHit) > 0 {
+		return false, nil, nil
+	}
+	g, exit, stopped, _, hostErr := guestLines(r.Trace)
+	plain := g.plain()
+	ran = probeRanTests(plain)
+	if exit != 0 || stopped || hostErr != "" {
+		return false, ran, nil
+	}
+	raw := g.asWritten()
+	verdict, _, panicLine, _ := scanVerdict(marks, "", raw)
+	if verdict != "PASS" || panicLine != "" {
+		return false, ran, nil
+	}
+	if requireFrame && !hasFramedPass(raw) {
+		return false, ran, nil
+	}
+	warned := false
+	for _, l := range plain {
+		if strings.Contains(l, "=== RUN ") {
+			return false, ran, nil
+		}
+		if strings.Contains(l, "testing: warning: no tests to run") {
+			warned = true
+		}
+	}
+	return warned, ran, nil
+}
+
+// hasFramedPass reports whether raw holds a closing PASS verdict framed by an
+// unescaped ^V marker (execVerdictMarker), as testing writes under
+// -test.v=test2json. An unframed "PASS" (for example from a child subprocess
+// forwarded by TestMain) or an escaped ^[^VPASS is rejected.
+func hasFramedPass(raw []string) bool {
+	for _, l := range raw {
+		if j := lastMark(l, execVerdictMarker[0]); j >= 0 && l[j+1:] == "PASS" {
+			return true
+		}
+	}
+	return false
+}
+
+// probeRanTests extracts the top-level test names from "=== RUN   <name>"
+// lines in plain guest output (subtest suffixes after "/" are stripped).
+func probeRanTests(plain []string) map[string]bool {
+	var ran map[string]bool
+	for _, l := range plain {
+		if _, after, ok := strings.Cut(l, "=== RUN   "); ok {
+			name, _, _ := strings.Cut(strings.TrimSpace(after), "/")
+			if name != "" {
+				if ran == nil {
+					ran = map[string]bool{}
+				}
+				ran[name] = true
+			}
+		}
+	}
+	return ran
 }
 
 // errLine is scanVerdict's per-line mark test, shared with the keep-disk tap

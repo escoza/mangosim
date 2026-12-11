@@ -96,7 +96,11 @@ target() {
                GUEST_ARGS=(-faults 0 -sync always -eio 0.00002 -args "-wl stepdown,wq mask=stall,nb1fix") ;;
     nutsdb)    DEF_ROOT=$sweep_base/sweep-nutsdb; DEF_SLOTS=1; DEF_CHUNK=4000; PKG=./adapters/nutsdb; WASMNAME=nutsdb.wasm
                MAX_GB_DEF=20
-               GUEST_ARGS=(-servers 1 -faults 4 -mix kill=3,power=3,slowdisk=1,clock=1 -eio 0.0002 -torn -tornprofile ordered) ;;
+               # -restart-on-exit -restart-max 3: as bbolt and badger below (the same unread-fail-stop class, acked
+               # restart-failed-open): a start that fails on an injected disk error after the guest's own retries is
+               # retried, so the store is read back and judged; the kit keeps the restart-failed warning either way,
+               # as the bbolt comment says.
+               GUEST_ARGS=(-servers 1 -faults 4 -mix kill=3,power=3,slowdisk=1,clock=1 -eio 0.0002 -torn -tornprofile ordered -restart-on-exit -restart-max 3) ;;
     # bbolt: built through adapters/bbolt/build.sh (sweep_build). -fs ext4 is the real-filesystem crash profile (file
     # fsync commits the new name, as bbolt's own init fdatasync does on ext4 and XFS; the guest is unmodified bbolt).
     # Under the posix disk model bbolt never fsyncs my.db's directory entry, so about half the seeds lose every acked

@@ -102,6 +102,8 @@ guest. Anything not listed is undefined: a build error names it.
 | `Fallocate` (mode 0) | real | WASI `fd_allocate`, posix_fallocate; other modes `EOPNOTSUPP` |
 | `Open` ... `Rmdir`, `Fsync`, `Stat`, `Get*id` | real | `syscall` |
 | `Access` | emulated | a stat, owner bits |
+| `Major`, `Minor`, `Mkdev` | pure function | bit arithmetic of Linux's 64-bit device number (x/sys `dev_linux.go`); computes a value from its arguments, keeps no state; no file, no host call, no trace line |
+| `Umask` | emulated in the guest | a per-process mask tracked in guest memory (default `0o022`, kept as `mask & 0777` as Linux's kernel keeps it, set returns the old one, as `umask(2)` does); nothing applies it to a created mode, whichever package opened the file |
 | `Madvise`, `Mlock*`, `Munlock*` | no-op | |
 | `Getrlimit`, `Setrlimit` | emulated | `mangosim.xsys_getrlimit`, `xsys_setrlimit` |
 | `Uname` | emulated | `mangosim.xsys_uname` |

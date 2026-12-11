@@ -88,6 +88,7 @@ func (fs *FS) Crash() CrashReport {
 		in := fs.inodes[ino]
 		in.cache = map[int64]struct{}{} // power loss empties the page cache
 		in.errSeq, in.errSeen = 0, 0    // a reloaded inode has a fresh errseq
+		in.unlinkedPath = ""            // unlinked open handles do not survive power loss
 		if in.Dir {
 			in.ents = map[string]uint64{}
 			for n, c := range in.durEnts {

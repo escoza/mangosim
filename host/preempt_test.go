@@ -128,11 +128,10 @@ func TestCtxStopsSpinningGuest(t *testing.T) {
 	}
 	// After stopped runs, a guest that finishes still runs to the same trace
 	// with and without a context, and its runtime is pooled again. The guest
-	// is compiled before the minute starts (warmSpin).
+	// is compiled by warmSpin first, so each finishing run below gets a
+	// minute of its own and none of them spends it on compiling.
 	warmSpin(t, comp, true)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	fin := spinCfg("never", ctx)
+	fin := spinCfg("never", wallCtx(t, time.Minute))
 	fin.Compiler = comp
 	a, err := Run(wasm, fin)
 	if err != nil {
@@ -144,10 +143,12 @@ func TestCtxStopsSpinningGuest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.TraceHash != b.TraceHash || len(a.Final) != 2 {
-		t.Fatalf("finishing guest: ctx %s vs none %s, final %v", a.TraceHash, b.TraceHash, a.Final)
+	f, _ := finalsFor(t, a, 2)
+	if a.TraceHash != b.TraceHash || len(f) != 2 {
+		t.Fatalf("finishing guest: ctx %s vs none %s, final %v", a.TraceHash, b.TraceHash, f)
 	}
 	finWD := fin
+	finWD.Ctx = wallCtx(t, time.Minute)
 	finWD.Watchdog = 2 * time.Second // armed, it changes no trace of a run that finishes
 	w, err := Run(wasm, finWD)
 	if err != nil {
