@@ -66,6 +66,14 @@ var (
 	// go-diskqueue logs it and starts the queue empty. Groups: time, node,
 	// queue name.
 	metaEIORE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.\d+\s+\| nsqd ERROR: DISKQUEUE\((\S+)\) failed to retrieveMetaData - .*input/output error`)
+	// nsqd starting a disk queue whose metadata file does not parse
+	// (go-diskqueue v1.1.0 retrieveMetaData: fmt.Fscanf over the renamed
+	// <queue>.diskqueue.meta.dat, whose pages a power loss dropped after the
+	// failed fsync of its temp file): the three errors Fscanf returns on a
+	// token that is no integer, on a file cut short and on an empty one. Any
+	// other reason is not this shape (fail closed). Groups: time, node,
+	// queue name.
+	metaTornRE = regexp.MustCompile(`(?m)^(\d+\.\d{9}) n(\d+)\.\d+\s+\| nsqd ERROR: DISKQUEUE\((\S+)\) failed to retrieveMetaData - (?:expected integer|unexpected EOF|EOF)$`)
 	// The host's trace of an injected EIO on a read (host/fs.go fileRead's
 	// derr): the fault the guest's read syscall hit, with the inode and the
 	// offset of the first faulting byte, logged before the error the guest

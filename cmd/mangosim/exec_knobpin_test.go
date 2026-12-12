@@ -214,9 +214,10 @@ func TestPinnableRows(t *testing.T) {
 // TestSetKnobsRows: setKnobs adopts the environment's value when there is no
 // plan or the plan carries no pins, adopts the plan's pins when the
 // environment is empty, accepts an environment that repeats them byte for
-// byte, and refuses any other value with the plan-versus-environment message.
-// A plan with two MANGOSIM_KNOBS arguments reads the last, and so does one
-// whose only such argument is not its last argument.
+// byte, refuses any other environment value with the plan-versus-environment
+// message, and validates the resolved value with knob.Validate. A plan with
+// two MANGOSIM_KNOBS arguments reads the last, and so does one whose only
+// such argument is not its last argument.
 func TestSetKnobsRows(t *testing.T) {
 	const planFile = "p.json"
 	for _, c := range []struct {
@@ -239,6 +240,11 @@ func TestSetKnobsRows(t *testing.T) {
 		{true, []string{"MANGOSIM_KNOBS=a=1", "MANGOSIM_FAULTS=disk"}, "", "a=1"},
 		{true, []string{"MANGOSIM_FAULTS=disk", "MANGOSIM_KNOBS=off"}, "off", "off"},
 		{true, []string{"MANGOSIM_FAULTS=disk", "MANGOSIM_KNOBS=off"}, "draw", "MANGOSIM_KNOBS=draw differs from the plan p.json (off); drop it"},
+		{false, nil, "a=x", `knob: MANGOSIM_KNOBS: want off, draw or name=<int>: "a=x"`},
+		{true, nil, "a=x", `knob: MANGOSIM_KNOBS: want off, draw or name=<int>: "a=x"`},
+		{true, []string{"MANGOSIM_FAULTS=disk", "MANGOSIM_KNOBS=a=x"}, "", `knob: MANGOSIM_KNOBS: want off, draw or name=<int>: "a=x"`},
+		{true, []string{"MANGOSIM_FAULTS=disk", "MANGOSIM_KNOBS=a=x"}, "a=x", `knob: MANGOSIM_KNOBS: want off, draw or name=<int>: "a=x"`},
+		{true, []string{"MANGOSIM_FAULTS=disk", "MANGOSIM_KNOBS=a=x"}, "draw", "MANGOSIM_KNOBS=draw differs from the plan p.json (a=x); drop it"},
 	} {
 		o := &execOpts{}
 		if c.plan {
@@ -598,6 +604,65 @@ func TestExecKnobsPlanPins(t *testing.T) {
 	if gt.Seeds[0].TraceSHA256 != rec.TraceSHA256 {
 		t.Errorf("(g) the old plan's re-run made trace %s, want the recorded %s", gt.Seeds[0].TraceSHA256, rec.TraceSHA256)
 	}
+}
+
+// TestExecKnobsRefusesBadValue: a malformed MANGOSIM_KNOBS from the
+// environment or from a MANGOSIM_PLAN is refused with exit 2 and the exact
+// knob.Validate message before the guest runs or writes its report
+// directory; a valid pin list still runs and resolves from=pin.
+func TestExecKnobsRefusesBadValue(t *testing.T) {
+	wasm := buildTestWasm(t, knobsDir)
+	const wantErr = `mangosim exec: knob: MANGOSIM_KNOBS: want off, draw or name=<int>: "a=x"` + "\n"
+
+	plan := &host.Plan{
+		Format:  host.PlanFormat,
+		Version: host.PlanVersion,
+		Target:  "exec:TestKnobsFail",
+		Seed:    1,
+		Args:    []string{"MANGOSIM_FAULTS=disk", knobsEnv + "=a=x"},
+		Faults:  []host.FaultEvent{},
+	}
+	planFile := filepath.Join(t.TempDir(), "bad.json")
+	if err := os.WriteFile(planFile, plan.Marshal(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string            // subtest name
+		env  map[string]string // environment passed to mangosim exec (without MANGOSIM_OUT)
+	}{
+		{"env", map[string]string{knobsEnv: "a=x", "MANGOSIM_CACHE": "off"}},
+		{"plan", map[string]string{"MANGOSIM_PLAN": planFile, "MANGOSIM_CACHE": "off"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := t.TempDir()
+			env := maps.Clone(tc.env)
+			env["MANGOSIM_OUT"] = out
+			rc, _, se := runExecStderr(t, knobsDir, wasm, env, "-test.run=^TestKnobsFail$")
+			if rc != 2 || se != wantErr {
+				t.Fatalf("exit %d, stderr %q; want exit 2 and %q", rc, se, wantErr)
+			}
+			entries, err := os.ReadDir(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Errorf("the refused run wrote into MANGOSIM_OUT: %v", entries)
+			}
+		})
+	}
+
+	t.Run("valid-control", func(t *testing.T) {
+		tt, out := runKnobs(t, wasm, "TestKnobsFail", "1:1", map[string]string{knobsEnv: "a=3"})
+		if len(tt.Seeds) != 1 {
+			t.Fatalf("recorded %d seeds, want 1\n%s", len(tt.Seeds), out)
+		}
+		got := knobLinesByName(knobLines(mustRead(t, tt.Seeds[0].Trace)))
+		want := map[string]knobLine{"a": {value: "3", from: "pin"}}
+		if !maps.Equal(got, want) {
+			t.Errorf("knob lines %v, want %v", got, want)
+		}
+	})
 }
 
 // stripKnobArg writes a copy of the plan at planFile without its

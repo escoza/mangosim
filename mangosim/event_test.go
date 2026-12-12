@@ -1,6 +1,7 @@
 package mangosim
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -22,6 +23,20 @@ func TestFormat(t *testing.T) {
 	} {
 		if got := Format(c.kind, c.kv...); got != c.want {
 			t.Errorf("Format(%q, %v) = %q, want %q", c.kind, c.kv, got, c.want)
+		}
+	}
+}
+
+// TestEventNativeNoMarker verifies that native (!wasip1) builds write plain
+// "EV <kind> ...\n" with no record-separator marker byte.
+func TestEventNativeNoMarker(t *testing.T) {
+	for rep := 0; rep < 2; rep++ {
+		got := stdout(t, func() { Event("effect", "id", "pay-1") })
+		if want := "EV effect id=pay-1\n"; got != want {
+			t.Errorf("rep %d: Event stdout = %q, want %q", rep, got, want)
+		}
+		if strings.Contains(got, "\x1e") {
+			t.Errorf("rep %d: native Event wrote marker byte: %q", rep, got)
 		}
 	}
 }

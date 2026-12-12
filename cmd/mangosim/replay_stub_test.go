@@ -60,15 +60,15 @@ func TestReplayRunStubbedReason(t *testing.T) {
 		run     func(run runOnce, so, se *bytes.Buffer) int
 	}{
 		{"replayRun", "", func(run runOnce, so, se *bytes.Buffer) int {
-			rc, _ := replayRun(h, body, "", run, so)
+			rc, _ := replayRun(h, body, "", "", run, so)
 			return rc
 		}},
 		{"replayRun, other machine", machine, func(run runOnce, so, se *bytes.Buffer) int {
-			rc, _ := replayRun(h, body, machine, run, so)
+			rc, _ := replayRun(h, body, machine, "", run, so)
 			return rc
 		}},
 		{"replayExecWith", "", func(run runOnce, so, se *bytes.Buffer) int {
-			return replayExecWith(h, body, func() (runOnce, error) { return run, nil }, so, se)
+			return replayExecWith(h, body, func() (runOnce, string, error) { return run, "", nil }, so, se)
 		}},
 	}
 	for _, f := range forms {
@@ -125,7 +125,7 @@ func TestReplayExecOpenErrorQuoted(t *testing.T) {
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			var so, se bytes.Buffer
-			rc := replayExecWith(host.Header{Target: "exec:T"}, nil, func() (runOnce, error) { return nil, errors.New(r.err) }, &so, &se)
+			rc := replayExecWith(host.Header{Target: "exec:T"}, nil, func() (runOnce, string, error) { return nil, "", errors.New(r.err) }, &so, &se)
 			if rc != 2 || so.Len() != 0 {
 				t.Errorf("exit %d stdout %q, want 2 and no stdout", rc, so.String())
 			}

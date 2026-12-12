@@ -447,3 +447,134 @@ func TestVendorReplaced(t *testing.T) {
 		})
 	}
 }
+
+// WorkspaceFiles lists the go.work, go.work.sum (when present), and each used
+// module's go.mod and go.sum (when present), sorted and absolute; nil outside
+// workspace mode; and fails closed when go.work cannot be loaded.
+func TestWorkspaceFiles(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"go.work":      "go 1.24\n\nuse (\n\t./b\n\t./a\n)\n",
+		"a/go.mod":     "module example.com/a\n\ngo 1.24\n",
+		"a/sub/sub.go": "package sub\n",
+		"b/go.mod":     "module example.com/b\n\ngo 1.24\n",
+	})
+	aDir := filepath.Join(root, "a")
+	aSub := filepath.Join(aDir, "sub")
+	bDir := filepath.Join(root, "b")
+
+	// Outside workspace mode (GOWORK=off): nil, nil.
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFLAGS", "-mod=mod")
+	got, err := compat.WorkspaceFiles(goCmd, aDir)
+	if err != nil || got != nil {
+		t.Fatalf("GOWORK=off: got %v, %v; want nil, nil", got, err)
+	}
+
+	// Workspace active, even with GOFLAGS=-mod=mod (which workspace mode refuses):
+	// returns sorted absolute paths from both module root and subdir.
+	t.Setenv("GOWORK", "")
+	want := []string{
+		filepath.Join(aDir, "go.mod"),
+		filepath.Join(bDir, "go.mod"),
+		filepath.Join(root, "go.work"),
+	}
+	slices.Sort(want)
+	for _, dir := range []string{aDir, aSub} {
+		got, err := compat.WorkspaceFiles(goCmd, dir)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("WorkspaceFiles(%s) = %v, %v; want %v", dir, got, err, want)
+		}
+	}
+
+	// go.work.sum and a module's go.sum are included once present.
+	writeFiles(t, root, map[string]string{
+		"go.work.sum": "example.com/x v0.0.0 h1:abc=\n",
+		"b/go.sum":    "example.com/y v0.0.0 h1:def=\n",
+	})
+	wantWithSum := append(slices.Clone(want), filepath.Join(bDir, "go.sum"), filepath.Join(root, "go.work.sum"))
+	slices.Sort(wantWithSum)
+	if got, err := compat.WorkspaceFiles(goCmd, aDir); err != nil || !slices.Equal(got, wantWithSum) {
+		t.Errorf("with sums: got %v, %v; want %v", got, err, wantWithSum)
+	}
+
+	// go env -w GOFLAGS=-mod=mod (GOENV file with GOFLAGS unset in env):
+	// WorkspaceFiles still succeeds because it passes GOFLAGS=-mod=readonly.
+	goenv := filepath.Join(t.TempDir(), "go.env")
+	if err := os.WriteFile(goenv, []byte("GOFLAGS=-mod=mod\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOENV", goenv)
+	t.Setenv("GOFLAGS", "")
+	os.Unsetenv("GOFLAGS")
+	if got, err := compat.WorkspaceFiles(goCmd, aDir); err != nil || !slices.Equal(got, wantWithSum) {
+		t.Errorf("with GOENV GOFLAGS=-mod=mod: got %v, %v; want %v", got, err, wantWithSum)
+	}
+
+	// Malformed go.work fails closed.
+	bad := t.TempDir()
+	writeFiles(t, bad, map[string]string{
+		"go.work":  "go 1.24\n\nuse (\n",
+		"a/go.mod": "module example.com/a\n\ngo 1.24\n",
+	})
+	if got, err := compat.WorkspaceFiles(goCmd, filepath.Join(bad, "a")); err == nil {
+		t.Errorf("malformed go.work: got %v, nil; want error", got)
+	}
+}
+
+// CheckWorkspace returns "" outside workspace mode and when workOff agrees,
+// returns Prepare's refusal note when workOff disagrees, and fails closed when
+// the go command cannot run.
+func TestCheckWorkspace(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"go.work":  "go 1.24\n\nuse (\n\t./a\n\t./b\n)\n",
+		"a/go.mod": "module example.com/a\n\ngo 1.24\n",
+		"a/a.go":   "package a\n",
+		"b/go.mod": "module example.com/b\n\ngo 1.24\n",
+		"b/b.go":   "package b\n",
+	})
+	aDir := filepath.Join(root, "a")
+	bDir := filepath.Join(root, "b")
+	sc := compat.Scope{Pkgs: []string{"./..."}}
+
+	// Outside workspace mode: "".
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFLAGS", "")
+	if note := sc.CheckWorkspace(goCmd, aDir, ""); note != "" {
+		t.Errorf("GOWORK=off: CheckWorkspace = %q, want empty", note)
+	}
+
+	// Workspace mode where a does not import b: agrees ("").
+	t.Setenv("GOWORK", "")
+	if note := sc.CheckWorkspace(goCmd, aDir, ""); note != "" {
+		t.Errorf("agreeing workspace: CheckWorkspace = %q, want empty", note)
+	}
+
+	// Adding an import of b makes CheckWorkspace refuse with Prepare's exact Note.
+	writeFiles(t, root, map[string]string{
+		"a/use.go": "package a\n\nimport _ \"example.com/b\"\n",
+	})
+	note := sc.CheckWorkspace(goCmd, aDir, "")
+	p := sc.Prepare(goCmd, aDir, "", t.TempDir())
+	if note == "" || note != p.Note || !strings.Contains(note, "example.com/b would be nothing (not in the build list) instead of directory "+bDir) {
+		t.Errorf("refusing workspace: CheckWorkspace = %q, Prepare.Note = %q", note, p.Note)
+	}
+
+	// With GOWORK=off and an explicit alt.mod that replaces example.com/b
+	// (while a/go.mod does not), CheckWorkspace must still return "" instead of
+	// running workOff against "off" and reporting a mismatch.
+	writeFiles(t, root, map[string]string{
+		"a/alt.mod": "module example.com/a\n\ngo 1.24\n\nrequire example.com/b v0.0.0\n\nreplace example.com/b => ../b\n",
+	})
+	t.Setenv("GOWORK", "off")
+	if note := sc.CheckWorkspace(goCmd, aDir, filepath.Join(aDir, "alt.mod")); note != "" {
+		t.Errorf("GOWORK=off with alt.mod: CheckWorkspace = %q, want empty", note)
+	}
+
+	// Missing go command fails closed (non-empty note).
+	t.Setenv("GOWORK", "")
+	if note := sc.CheckWorkspace(filepath.Join(root, "no-such-go"), aDir, ""); note == "" {
+		t.Errorf("missing go command: CheckWorkspace returned empty, want error note")
+	}
+}

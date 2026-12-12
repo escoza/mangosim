@@ -218,24 +218,27 @@ func TestEnvDropHasFlag(t *testing.T) {
 
 // The compat key covers every input of compat.Prepare and no absolute path.
 func TestEnvCompatKey(t *testing.T) {
-	base := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "")
+	base := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil)
 	if len(base) != 16 {
 		t.Fatalf("key %q", base)
 	}
-	if again := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, ""); again != base {
+	if again := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil); again != base {
 		t.Errorf("key not stable: %s %s", base, again)
 	}
+	if emptyWS := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", []workspaceFile{}); emptyWS != base {
+		t.Errorf("empty workspace slice changed key: %s vs %s", emptyWS, base)
+	}
 	for name, k := range map[string]string{
-		"go.mod":       compatKey("go1.27.3", "go.mod", []byte("module m\n// x\n"), []byte("sum\n"), compat.Settings{}, nil, nil, ""),
-		"go.sum":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum2\n"), compat.Settings{}, nil, nil, ""),
-		"no go.sum":    compatKey("go1.27.3", "go.mod", []byte("module m\n"), nil, compat.Settings{}, nil, nil, ""),
-		"go version":   compatKey("go1.27.4", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, ""),
-		"modfile path": compatKey("go1.27.3", "alt.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, ""),
-		"-mod":         compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{Mod: "readonly"}, nil, nil, ""),
-		"-tags":        compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{Tags: "gccgo"}, nil, nil, ""),
-		"vendor":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, []byte("# x v1\n"), nil, ""),
-		"bytes moved":  compatKey("go1.27.3", "go.mod", []byte("module m\nsum"), []byte("\n"), compat.Settings{}, nil, nil, ""),
-		"main files":   compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "abc"),
+		"go.mod":       compatKey("go1.27.3", "go.mod", []byte("module m\n// x\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil),
+		"go.sum":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum2\n"), compat.Settings{}, nil, nil, "", nil),
+		"no go.sum":    compatKey("go1.27.3", "go.mod", []byte("module m\n"), nil, compat.Settings{}, nil, nil, "", nil),
+		"go version":   compatKey("go1.27.4", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil),
+		"modfile path": compatKey("go1.27.3", "alt.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil),
+		"-mod":         compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{Mod: "readonly"}, nil, nil, "", nil),
+		"-tags":        compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{Tags: "gccgo"}, nil, nil, "", nil),
+		"vendor":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, []byte("# x v1\n"), nil, "", nil),
+		"bytes moved":  compatKey("go1.27.3", "go.mod", []byte("module m\nsum"), []byte("\n"), compat.Settings{}, nil, nil, "", nil),
+		"main files":   compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "abc", nil),
 	} {
 		if k == base {
 			t.Errorf("key does not change with %s", name)
@@ -245,7 +248,7 @@ func TestEnvCompatKey(t *testing.T) {
 	// The go.mod and go.sum of each directory a replace directive names; its
 	// absolute directory (Dir) is not in the key, its Path as written is.
 	key := func(r ...replacedDir) string {
-		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, r, "")
+		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, r, "", nil)
 	}
 	lib := replacedDir{Path: "../lib", Dir: "/a/lib", ModSHA256: "m1", SumSHA256: "s1"}
 	two := replacedDir{Path: "../two", Dir: "/a/two", ModSHA256: "m2"}
@@ -275,6 +278,32 @@ func TestEnvCompatKey(t *testing.T) {
 	// Hash fields are delimited: moving bytes between them changes the key.
 	if key(replacedDir{Path: "a", ModSHA256: "bc"}) == key(replacedDir{Path: "ab", ModSHA256: "c"}) {
 		t.Error("key: replaced path and hash not delimited")
+	}
+
+	// Workspace files: relative Path and SHA256 are in the key; absolute File
+	// is not, so the key stays independent of the checkout location.
+	wsKey := func(ws ...workspaceFile) string {
+		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", ws)
+	}
+	gw := workspaceFile{Path: "../go.work", File: "/a/go.work", SHA256: "w1"}
+	modB := workspaceFile{Path: "../b/go.mod", File: "/a/b/go.mod", SHA256: "b1"}
+	withWS := wsKey(gw)
+	if withWS == base {
+		t.Error("key does not change with a workspace file")
+	}
+	movedWS := gw
+	movedWS.File = "/elsewhere/go.work"
+	if wsKey(movedWS) != withWS {
+		t.Error("key changes with the workspace file's absolute path")
+	}
+	if wsKey(workspaceFile{Path: "../go.work", SHA256: "w2"}) == withWS || wsKey(workspaceFile{Path: "../other.work", SHA256: "w1"}) == withWS {
+		t.Error("key does not change with workspace file path or hash")
+	}
+	if wsKey(gw, modB) == withWS || wsKey(gw, modB) == wsKey(modB) {
+		t.Error("key does not cover every workspace file")
+	}
+	if wsKey(workspaceFile{Path: "a", SHA256: "bc"}) == wsKey(workspaceFile{Path: "ab", SHA256: "c"}) {
+		t.Error("key: workspace path and hash not delimited")
 	}
 }
 
@@ -493,18 +522,531 @@ func TestEnvCompatFailsClosedOnBadModfile(t *testing.T) {
 	}
 }
 
-// In workspace mode the compat overlay is not applied, and stderr says why;
-// stdout is the standard library lines.
-func TestEnvCompatWorkspaceNote(t *testing.T) {
+// xsysWorkspace writes xsysFixture under ws/m and runs `go mod tidy` with
+// GOWORK=off so m/go.sum is present for workspace mode (which refuses -mod=mod).
+func xsysWorkspace(t *testing.T, ws, ver string) string {
+	t.Helper()
+	m := xsysFixture(t, ws, "m", ver)
+	c := exec.Command("go", "mod", "tidy")
+	c.Dir = m
+	c.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("go mod tidy in %s: %v\n%s", m, err, out)
+	}
+	return m
+}
+
+// In workspace mode when the module builds the same without go.work, mangosim
+// env sets the go.work aside with GOWORK=off, applies the compat overlay, and
+// prints the set-aside note on stderr (including on a cache hit).
+func TestEnvCompatWorkspaceSetAside(t *testing.T) {
+	offlineEnv(t)
+	t.Setenv("GOWORK", "")
+	ver := xsysEnvVersion(t)
+	ws := t.TempDir()
+	m := xsysWorkspace(t, ws, ver)
+	gw := filepath.Join(ws, "go.work")
+	if err := os.WriteFile(gw, []byte("go 1.24\n\nuse ./m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantNote := "# mangosim env: compat: " + gw + " set aside (GOWORK=off) to apply the overlays: this module's build list is the same without it\n"
+	rc, so, se := runEnv(t, m, "-std", "none")
+	if rc != 0 {
+		t.Fatalf("workspace: exit %d\n%s\nstderr %s", rc, so, se)
+	}
+	if !strings.Contains(so, "-modfile=") {
+		t.Errorf("stdout lacks -modfile:\n%s", so)
+	}
+	if !strings.Contains("\n"+so, "\nexport GOWORK=off\n") {
+		t.Errorf("stdout lacks export GOWORK=off:\n%s", so)
+	}
+	if !strings.Contains("\n"+so, "\nexport "+envUserGoworkVar+"=''\n") {
+		t.Errorf("stdout lacks export %s='':\n%s", envUserGoworkVar, so)
+	}
+	if se != wantNote {
+		t.Errorf("stderr =\n%q\nwant\n%q", se, wantNote)
+	}
+	gf := envVars(t, so)["GOFLAGS"]
+	mf := regexp.MustCompile(`-modfile=(\S+)`).FindStringSubmatch(gf)
+	if mf == nil {
+		t.Fatalf("GOFLAGS %q has no -modfile", gf)
+	}
+	var src compatSource
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(mf[1]), "source.json"))
+	if err != nil || json.Unmarshal(b, &src) != nil {
+		t.Fatalf("source.json: %v", err)
+	}
+	if src.Workspace != gw || len(src.WorkspaceFiles) < 2 {
+		t.Errorf("source.json workspace=%q files=%+v, want %q and >=2 files", src.Workspace, src.WorkspaceFiles, gw)
+	}
+	// Cache hit still exports GOWORK=off and still prints the exact set-aside note.
+	rc2, so2, se2 := runEnv(t, m, "-std", "none")
+	if rc2 != 0 || so2 != so || se2 != wantNote {
+		t.Errorf("cache hit: exit %d\nstdout match=%v\nstderr=%q\nwant=%q", rc2, so2 == so, se2, wantNote)
+	}
+}
+
+// When the workspace adds a module the build needs under -tags foo (the wsonly
+// half of TestBuildCompatWorkspace), mangosim env refuses the set-aside,
+// reports the whole "not set aside" note on stderr, and prints neither
+// GOWORK=off nor -modfile.
+func TestEnvCompatWorkspaceRefused(t *testing.T) {
+	offlineEnv(t)
+	t.Setenv("GOWORK", "")
+	ver := xsysEnvVersion(t)
+	ws := t.TempDir()
+	m := xsysWorkspace(t, ws, ver)
+	gw := filepath.Join(ws, "go.work")
+	wsonly := filepath.Join(ws, "wsonly")
+	for p, body := range map[string]string{
+		gw:                              "go 1.24\n\nuse (\n\t./m\n\t./wsonly\n)\n",
+		filepath.Join(wsonly, "go.mod"): "module example.com/wsonly\n\ngo 1.24\n",
+		filepath.Join(wsonly, "w.go"):   "package wsonly\n",
+		filepath.Join(m, "foo.go"):      "//go:build foo\n\npackage xsysmod\n\nimport _ \"example.com/wsonly\"\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GOFLAGS", "-mod=mod -tags=foo")
+	rc, so, se := runEnv(t, m, "-std", "none")
+	wantRefused := "# mangosim env: compat overlay not applied: workspace mode (" + gw + "), which -modfile cannot be combined with; not set aside with GOWORK=off: example.com/wsonly would be nothing (not in the build list) instead of directory " + wsonly + "\n"
+	if rc != 0 {
+		t.Fatalf("refused workspace: exit %d\n%s\nstderr %s", rc, so, se)
+	}
+	if strings.Contains(so, "GOWORK=off") || strings.Contains(so, "-modfile") || strings.Contains(so, envUserGoworkVar) {
+		t.Errorf("refused workspace exported GOWORK=off, -modfile, or %s:\n%s", envUserGoworkVar, so)
+	}
+	if se != wantRefused {
+		t.Errorf("stderr =\n%q\nwant\n%q", se, wantRefused)
+	}
+	// Control without -tags=foo: wsonly is not compiled, so set-aside succeeds.
+	t.Setenv("GOFLAGS", "-mod=mod")
+	rc2, so2, se2 := runEnv(t, m, "-std", "none")
+	wantAside := "# mangosim env: compat: " + gw + " set aside (GOWORK=off) to apply the overlays: this module's build list is the same without it\n"
+	if rc2 != 0 || !strings.Contains(so2, "-modfile=") || !strings.Contains("\n"+so2, "\nexport GOWORK=off\n") || se2 != wantAside {
+		t.Errorf("control without -tags=foo: exit %d\nstdout:\n%s\nstderr:\n%q", rc2, so2, se2)
+	}
+	// Caller-supplied settings.Tags (as mangosim check passes -tags outside
+	// GOFLAGS) must also reach CheckWorkspace and refuse.
+	ceTags, err := compatEnv("go", m, "", "-mod=mod", stdoverlay.Build{}, compat.Settings{Tags: "foo"})
+	if err != nil || ceTags.workspace != "" || ceTags.prep.Build.Overlay != "" || len(ceTags.notes) != 1 || !strings.Contains(ceTags.notes[0], "not set aside with GOWORK=off: example.com/wsonly") {
+		t.Errorf("settings.Tags=foo: err=%v workspace=%q overlay=%q notes=%q", err, ceTags.workspace, ceTags.prep.Build.Overlay, ceTags.notes)
+	}
+}
+
+// The compat directory of a workspace changes when go.work or a used module's
+// go.mod changes; a source file change re-runs the workspace proof and reuses
+// the directory only when the proof still agrees; editing go.work or a used
+// module's go.mod also marks the earlier env stale in mangosim exec.
+func TestEnvCompatWorkspaceKey(t *testing.T) {
+	offlineEnv(t)
+	t.Setenv("GOWORK", "")
+	ver := xsysEnvVersion(t)
+	ws := t.TempDir()
+	m := xsysWorkspace(t, ws, ver)
+	gw := filepath.Join(ws, "go.work")
+	other := filepath.Join(ws, "other")
+	for p, body := range map[string]string{
+		gw:                               "go 1.24\n\nuse (\n\t./m\n\t./other\n)\n",
+		filepath.Join(other, "go.mod"):   "module example.com/other\n\ngo 1.24\n",
+		filepath.Join(other, "other.go"): "package other\n\nvar X = 1\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, gf1, cdir1 := envCompat(t, m, "-std", "none")
+	var src1 compatSource
+	if b, err := os.ReadFile(filepath.Join(cdir1, "source.json")); err != nil || json.Unmarshal(b, &src1) != nil {
+		t.Fatalf("source.json: %v", err)
+	}
+	bin1 := binWith("golang.org/x/sys@" + ver + " => ./.mangosim/compat-" + src1.Key + "/mod/golang.org/x/sys@" + ver)
+	env1 := func(k string) string {
+		if k == "GOFLAGS" {
+			return gf1
+		}
+		return ""
+	}
+	if x := execCompat(bin1, env1, ""); x.stale {
+		t.Errorf("before edits: mangosim exec says stale (%s)", x.changed)
+	}
+
+	// 1. Adding a comment line to go.work gives another compat directory.
+	if err := os.WriteFile(gw, []byte("go 1.24\n// comment\n\nuse (\n\t./m\n\t./other\n)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if x := execCompat(bin1, env1, ""); !x.stale || x.changed != "../go.work" {
+		t.Errorf("after editing go.work: stale=%v changed=%q, want stale with ../go.work", x.stale, x.changed)
+	}
+	_, _, cdir2 := envCompat(t, m, "-std", "none")
+	if cdir2 == cdir1 {
+		t.Errorf("adding a comment to go.work reused %s", cdir1)
+	}
+
+	// 2. Changing the go line of a used module's go.mod gives another directory.
+	if err := os.WriteFile(filepath.Join(other, "go.mod"), []byte("module example.com/other\n\ngo 1.23\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if x := execCompat(bin1, env1, ""); !x.stale || x.changed != "../go.work and ../other/go.mod" {
+		t.Errorf("after editing other/go.mod: stale=%v changed=%q, want ../go.work and ../other/go.mod", x.stale, x.changed)
+	}
+	_, _, cdir3 := envCompat(t, m, "-std", "none")
+	if cdir3 == cdir2 || cdir3 == cdir1 {
+		t.Errorf("changing other/go.mod reused %s (cdir1=%s cdir2=%s)", cdir3, cdir1, cdir2)
+	}
+
+	// 3. A source file change re-runs the proof, and the directory is reused
+	// only when the proof still agrees.
+	st3, err := os.Stat(filepath.Join(cdir3, "overlay.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "other.go"), []byte("package other\n\nvar X = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	extra := filepath.Join(m, "extra.go")
+	if err := os.WriteFile(extra, []byte("package xsysmod\n\nvar Y = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, cdir4 := envCompat(t, m, "-std", "none")
+	if cdir4 != cdir3 {
+		t.Errorf("source change keeping proof valid moved compat dir from %s to %s", cdir3, cdir4)
+	}
+	if st4, err := os.Stat(filepath.Join(cdir4, "overlay.json")); err != nil || !st3.ModTime().Equal(st4.ModTime()) {
+		t.Errorf("source change keeping proof valid rewrote overlay.json (%v)", err)
+	}
+	// Now make extra.go import the other workspace module without touching
+	// go.work or any go.mod: the proof must re-run and refuse, not reuse cdir3.
+	if err := os.WriteFile(extra, []byte("package xsysmod\n\nimport _ \"example.com/other\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rcRef, soRef, seRef := runEnv(t, m, "-std", "none")
+	wantRef := "not set aside with GOWORK=off: example.com/other would be nothing (not in the build list) instead of directory " + other
+	if rcRef != 0 || strings.Contains(soRef, "GOWORK=off") || strings.Contains(soRef, "-modfile") || !strings.Contains(seRef, wantRef) {
+		t.Errorf("source change breaking proof: exit %d\nstdout:\n%s\nstderr:\n%q\nwant stderr containing %q", rcRef, soRef, seRef, wantRef)
+	}
+	// Reverting the import lets the proof agree again and reuses cdir3.
+	if err := os.WriteFile(extra, []byte("package xsysmod\n\nvar Y = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, cdir5 := envCompat(t, m, "-std", "none")
+	if cdir5 != cdir3 {
+		t.Errorf("reverting source change moved compat dir from %s to %s", cdir3, cdir5)
+	}
+}
+
+// B1: a cached workspace set-aside must never skip the proof. After eval1 sets
+// go.work aside and populates the cache, an edit that changes what workOff
+// resolves (an added source import or a go.work replace target's go.mod) must
+// make eval2 on the same cache print the exact refusal of a fresh eval and no
+// GOWORK=off.
+func TestEnvCompatWorkspaceCacheReproves(t *testing.T) {
+	writeTree := func(t *testing.T, files map[string]string) {
+		t.Helper()
+		for p, body := range files {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	checkRefusesLikeFresh := func(t *testing.T, m, wantSub string) {
+		t.Helper()
+		rc2, so2, se2 := runEnv(t, m, "-std", "none")
+		if rc2 != 0 {
+			t.Fatalf("cached eval2: exit %d\nstdout:\n%s\nstderr:\n%s", rc2, so2, se2)
+		}
+		if strings.Contains(so2, "GOWORK=off") || strings.Contains(so2, "-modfile") || strings.Contains(so2, envUserGoworkVar) {
+			t.Errorf("cached eval2 exported GOWORK=off, -modfile, or %s:\n%s", envUserGoworkVar, so2)
+		}
+		if !strings.Contains(se2, wantSub) {
+			t.Errorf("cached eval2 stderr =\n%q\nwant substring %q", se2, wantSub)
+		}
+		t.Setenv("XDG_CACHE_HOME", t.TempDir())
+		rcF, soF, seF := runEnv(t, m, "-std", "none")
+		if rcF != 0 || so2 != soF || se2 != seF {
+			t.Errorf("cached eval2 differed from fresh eval (rcF=%d):\ncached stdout:\n%s\nfresh stdout:\n%s\ncached stderr:\n%q\nfresh stderr:\n%q", rcF, so2, soF, se2, seF)
+		}
+	}
+
+	ver := xsysEnvVersion(t)
+
+	t.Run("import_of_replaced_workspace_module", func(t *testing.T) {
+		offlineEnv(t)
+		t.Setenv("GOWORK", "")
+		ws := t.TempDir()
+		m := xsysWorkspace(t, ws, ver)
+		wsonly := filepath.Join(ws, "wsonly")
+		wsold := filepath.Join(ws, "wsold")
+		writeTree(t, map[string]string{
+			filepath.Join(ws, "go.work"):    "go 1.24\n\nuse (\n\t./m\n\t./wsonly\n)\n",
+			filepath.Join(wsonly, "go.mod"): "module example.com/wsonly\n\ngo 1.24\n",
+			filepath.Join(wsonly, "w.go"):   "package wsonly\n",
+			filepath.Join(wsold, "go.mod"):  "module example.com/wsonly\n\ngo 1.24\n",
+			filepath.Join(wsold, "w.go"):    "package wsonly\n",
+		})
+		gm, err := os.ReadFile(filepath.Join(m, "go.mod"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		gm = append(gm, []byte("\nrequire example.com/wsonly v0.0.0\n\nreplace example.com/wsonly => ../wsold\n")...)
+		if err := os.WriteFile(filepath.Join(m, "go.mod"), gm, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rc1, so1, se1 := runEnv(t, m, "-std", "none")
+		if rc1 != 0 || !strings.Contains("\n"+so1, "\nexport GOWORK=off\n") || !strings.Contains(so1, "-modfile=") {
+			t.Fatalf("eval1 did not set go.work aside: exit %d\nstdout:\n%s\nstderr:\n%s", rc1, so1, se1)
+		}
+		if err := os.WriteFile(filepath.Join(m, "use.go"), []byte("package xsysmod\n\nimport _ \"example.com/wsonly\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		checkRefusesLikeFresh(t, m, "not set aside with GOWORK=off: example.com/wsonly would be directory "+wsold+" instead of directory "+wsonly)
+	})
+
+	t.Run("import_of_unrequired_workspace_module", func(t *testing.T) {
+		offlineEnv(t)
+		t.Setenv("GOWORK", "")
+		ws := t.TempDir()
+		m := xsysWorkspace(t, ws, ver)
+		wsonly := filepath.Join(ws, "wsonly")
+		writeTree(t, map[string]string{
+			filepath.Join(ws, "go.work"):    "go 1.24\n\nuse (\n\t./m\n\t./wsonly\n)\n",
+			filepath.Join(wsonly, "go.mod"): "module example.com/wsonly\n\ngo 1.24\n",
+			filepath.Join(wsonly, "w.go"):   "package wsonly\n",
+		})
+		rc1, so1, se1 := runEnv(t, m, "-std", "none")
+		if rc1 != 0 || !strings.Contains("\n"+so1, "\nexport GOWORK=off\n") || !strings.Contains(so1, "-modfile=") {
+			t.Fatalf("eval1 did not set go.work aside: exit %d\nstdout:\n%s\nstderr:\n%s", rc1, so1, se1)
+		}
+		if err := os.WriteFile(filepath.Join(m, "use.go"), []byte("package xsysmod\n\nimport _ \"example.com/wsonly\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		checkRefusesLikeFresh(t, m, "not set aside with GOWORK=off: example.com/wsonly would be nothing (not in the build list) instead of directory "+wsonly)
+	})
+
+	t.Run("gowork_replace_target_gomod_edit", func(t *testing.T) {
+		offlineEnv(t)
+		t.Setenv("GOWORK", "")
+		ws := t.TempDir()
+		lib1 := filepath.Join(ws, "lib1")
+		lib2 := filepath.Join(ws, "lib2")
+		depfork := filepath.Join(ws, "depfork")
+		other := filepath.Join(ws, "other")
+		writeTree(t, map[string]string{
+			filepath.Join(lib1, "go.mod"):    "module example.com/lib\n\ngo 1.24\n",
+			filepath.Join(lib1, "lib.go"):    "package lib\n",
+			filepath.Join(lib2, "go.mod"):    "module example.com/lib\n\ngo 1.24\n",
+			filepath.Join(lib2, "lib.go"):    "package lib\n",
+			filepath.Join(depfork, "go.mod"): "module example.com/dep\n\ngo 1.24\n",
+			filepath.Join(depfork, "dep.go"): "package dep\n",
+			filepath.Join(other, "go.mod"):   "module example.com/other\n\ngo 1.24\n\nrequire example.com/dep v0.0.0\n",
+			filepath.Join(other, "other.go"): "package other\n",
+		})
+		m := xsysFixture(t, ws, "m", ver)
+		gm, err := os.ReadFile(filepath.Join(m, "go.mod"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		gm = append(gm, []byte("\nrequire example.com/lib v0.1.0\n\nreplace example.com/lib v0.1.0 => ../lib1\n")...)
+		writeTree(t, map[string]string{
+			filepath.Join(m, "go.mod"):     string(gm),
+			filepath.Join(m, "use_lib.go"): "package xsysmod\n\nimport _ \"example.com/lib\"\n",
+		})
+		c := exec.Command("go", "mod", "tidy")
+		c.Dir = m
+		c.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("go mod tidy in %s: %v\n%s", m, err, out)
+		}
+		writeTree(t, map[string]string{
+			filepath.Join(ws, "go.work"): "go 1.24\n\nuse (\n\t./m\n\t./other\n)\n\nreplace (\n\texample.com/dep => ./depfork\n\texample.com/lib v0.1.0 => ./lib1\n\texample.com/lib v0.2.0 => ./lib2\n)\n",
+		})
+		rc1, so1, se1 := runEnv(t, m, "-std", "none")
+		if rc1 != 0 || !strings.Contains("\n"+so1, "\nexport GOWORK=off\n") || !strings.Contains(so1, "-modfile=") {
+			t.Fatalf("eval1 did not set go.work aside: exit %d\nstdout:\n%s\nstderr:\n%s", rc1, so1, se1)
+		}
+		// Edit only depfork/go.mod (go.work and every used module's go.mod are
+		// untouched): workspace MVS now selects example.com/lib v0.2.0 => lib2,
+		// while GOWORK=off still selects v0.1.0 => lib1.
+		if err := os.WriteFile(filepath.Join(depfork, "go.mod"), []byte("module example.com/dep\n\ngo 1.24\n\nrequire example.com/lib v0.2.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		checkRefusesLikeFresh(t, m, "not set aside with GOWORK=off: example.com/lib would be directory "+lib1+" instead of directory "+lib2)
+	})
+
+	t.Run("import_behind_settings_tags", func(t *testing.T) {
+		offlineEnv(t)
+		t.Setenv("GOWORK", "")
+		ws := t.TempDir()
+		m := xsysWorkspace(t, ws, ver)
+		wsonly := filepath.Join(ws, "wsonly")
+		writeTree(t, map[string]string{
+			filepath.Join(ws, "go.work"):    "go 1.24\n\nuse (\n\t./m\n\t./wsonly\n)\n",
+			filepath.Join(wsonly, "go.mod"): "module example.com/wsonly\n\ngo 1.24\n",
+			filepath.Join(wsonly, "w.go"):   "package wsonly\n",
+		})
+		// Populate the cache for settings.Tags="foo" (as mangosim check passes
+		// -tags outside GOFLAGS) while wsonly is not yet imported.
+		ce1, err := compatEnv("go", m, "", "-mod=mod", stdoverlay.Build{}, compat.Settings{Tags: "foo"})
+		if err != nil || ce1.workspace == "" || ce1.prep.Build.Overlay == "" {
+			t.Fatalf("eval1 with settings.Tags=foo did not set aside: err=%v ws=%q ov=%q notes=%q", err, ce1.workspace, ce1.prep.Build.Overlay, ce1.notes)
+		}
+		// Add a tagged file importing wsonly: cached eval2 must pass settings.Tags
+		// to CheckWorkspace and refuse, not reuse the cached set-aside.
+		if err := os.WriteFile(filepath.Join(m, "foo.go"), []byte("//go:build foo\n\npackage xsysmod\n\nimport _ \"example.com/wsonly\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ce2, err := compatEnv("go", m, "", "-mod=mod", stdoverlay.Build{}, compat.Settings{Tags: "foo"})
+		if err != nil || ce2.workspace != "" || ce2.prep.Build.Overlay != "" || len(ce2.notes) != 1 || !strings.Contains(ce2.notes[0], "not set aside with GOWORK=off: example.com/wsonly") {
+			t.Errorf("cached eval2 with settings.Tags=foo: err=%v ws=%q ov=%q notes=%q", err, ce2.workspace, ce2.prep.Build.Overlay, ce2.notes)
+		}
+	})
+}
+
+// B2: a vendored module with the caller's GOWORK=off gives the same vendor-mode
+// output as outside workspace mode (origin/main's output), even when a go.work
+// sits above the module.
+func TestEnvCompatVendorGoworkOff(t *testing.T) {
 	offlineEnv(t)
 	ver := xsysEnvVersion(t)
 	ws := t.TempDir()
-	m := xsysFixture(t, ws, "m", ver)
-	os.WriteFile(filepath.Join(ws, "go.work"), []byte("go 1.24\n\nuse ./m\n"), 0o644)
-	rc, so, se := runEnv(t, m, "-std", "none")
-	if rc != 0 || strings.Contains(so, "-modfile") || !strings.Contains(se, "# mangosim env: compat overlay not applied: workspace mode (") {
-		t.Errorf("workspace: exit %d\n%s\nstderr %s", rc, so, se)
+	v := xsysFixture(t, ws, "v", ver)
+	for _, args := range [][]string{{"mod", "tidy"}, {"mod", "vendor"}} {
+		c := exec.Command("go", args...)
+		c.Dir = v
+		c.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("go %v: %v\n%s", args, err, out)
+		}
 	}
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOWORK", "")
+	rcBase, soBase, seBase := runEnv(t, v, "-std", "none")
+	if rcBase != 0 || seBase != "" || strings.Contains(soBase, "-modfile") || !strings.Contains(soBase, "-overlay=") {
+		t.Fatalf("baseline vendor: exit %d\nstdout:\n%s\nstderr:\n%q", rcBase, soBase, seBase)
+	}
+	mdirBase := moduleCopies(t, v)
+
+	// Place a go.work above the vendored module, then run with caller GOWORK=off:
+	// output must match the non-workspace baseline identically (same cache).
+	if err := os.WriteFile(filepath.Join(ws, "go.work"), []byte("go 1.24\n\nuse ./v\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOWORK", "off")
+	rcOff, soOff, seOff := runEnv(t, v, "-std", "none")
+	if rcOff != 0 || seOff != "" || soOff != soBase {
+		t.Errorf("vendored module with GOWORK=off (same cache): exit %d\nstdout:\n%s\nwant:\n%s\nstderr:\n%q", rcOff, soOff, soBase, seOff)
+	}
+
+	// Same check on a cold cache and without .mangosim: vendor mode is still
+	// chosen, the same compat key is computed, .mangosim/compat-<key> is kept,
+	// and no GOWORK or marker is exported.
+	if err := os.RemoveAll(filepath.Join(v, compatSubdir)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	rcCold, soCold, seCold := runEnv(t, v, "-std", "none")
+	if rcCold != 0 || seCold != "" || strings.Contains(soCold, "GOWORK") || strings.Contains(soCold, envUserGoworkVar) || strings.Contains(soCold, "-modfile") || !strings.Contains(soCold, "-overlay=") {
+		t.Fatalf("vendored module with GOWORK=off (cold cache): exit %d\nstdout:\n%s\nstderr:\n%q", rcCold, soCold, seCold)
+	}
+	if got := moduleCopies(t, v); got != mdirBase {
+		t.Errorf("cold cache module copies = %s, want %s", got, mdirBase)
+	}
+	if !strings.Contains(soCold, "(module copies in "+mdirBase+")") {
+		t.Errorf("cold cache stdout lacks vendor module copies comment for %s:\n%s", mdirBase, soCold)
+	}
+}
+
+// go env -w GOFLAGS=-mod=mod inside a workspace degrades to the refusal note
+// with rc 0 (as prepare does), instead of failing rc 2 in WorkspaceFiles.
+func TestEnvCompatWorkspaceGoEnvModMod(t *testing.T) {
+	offlineEnv(t)
+	ver := xsysEnvVersion(t)
+	ws := t.TempDir()
+	m := xsysWorkspace(t, ws, ver)
+	gw := filepath.Join(ws, "go.work")
+	if err := os.WriteFile(gw, []byte("go 1.24\n\nuse ./m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	goenv := filepath.Join(t.TempDir(), "go.env")
+	if err := os.WriteFile(goenv, []byte("GOFLAGS=-mod=mod\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOENV", goenv)
+	t.Setenv("GOWORK", "")
+	t.Setenv("GOFLAGS", "")
+	os.Unsetenv("GOFLAGS")
+	rc, so, se := runEnv(t, m, "-std", "none")
+	if rc != 0 {
+		t.Fatalf("go env -w GOFLAGS=-mod=mod in workspace: exit %d, want 0\nstdout:\n%s\nstderr:\n%s", rc, so, se)
+	}
+	if strings.Contains(so, "GOWORK=off") || strings.Contains(so, "-modfile") || strings.Contains(so, envUserGoworkVar) {
+		t.Errorf("exported GOWORK=off, -modfile, or %s:\n%s", envUserGoworkVar, so)
+	}
+	wantPrefix := "# mangosim env: compat overlay not applied: workspace mode (" + gw + "), which -modfile cannot be combined with; not set aside with GOWORK=off:"
+	if !strings.Contains(se, wantPrefix) || !strings.Contains(se, "-mod may only be set to readonly or vendor when in workspace mode") {
+		t.Errorf("stderr =\n%q\nwant prefix %q and workspace -mod refusal", se, wantPrefix)
+	}
+}
+
+// TestEnvWorkspaceApplied (acceptance): a package in a go.work workspace module
+// calling unix.Flock (beside a second workspace module not in its ./...) passes
+// under eval "$(mangosim env)" && go test -exec 'mangosim exec', and ends
+// [setup failed] with -compat none.
+func TestEnvWorkspaceApplied(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds x/sys for wasip1 in a workspace and runs go test -exec")
+	}
+	offlineEnv(t)
+	t.Setenv("GOWORK", "")
+	ver := xsysEnvVersion(t)
+	ws := t.TempDir()
+	m := xsysWorkspace(t, ws, ver)
+	other := filepath.Join(ws, "other")
+	gw := filepath.Join(ws, "go.work")
+	for p, body := range map[string]string{
+		gw:                               "go 1.24\n\nuse (\n\t./m\n\t./other\n)\n",
+		filepath.Join(other, "go.mod"):   "module example.com/other\n\ngo 1.24\n",
+		filepath.Join(other, "other.go"): "package other\n\nvar X = 1\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := buildMangosim(t)
+	so, _, _ := envCompat(t, m)
+	if !strings.Contains("\n"+so, "\nexport GOWORK=off\n") {
+		t.Fatalf("mangosim env did not export GOWORK=off:\n%s", so)
+	}
+	out, ok := evalGoTest(t, m, so, bin, t.TempDir(), "-v", "-run", "TestFlock|TestNoMangosimDir", ".")
+	if !ok || !regexp.MustCompile(`(?m)^ok\s+xsysmod\b`).MatchString(out) || !strings.Contains(out, "--- PASS: TestNoMangosimDir") {
+		t.Fatalf("workspace with compat: want ok and TestNoMangosimDir passed\n%s", out)
+	}
+	t.Logf("workspace with compat:\n%s", out)
+
+	// Control: -compat none in workspace mode (no -mod=mod, which workspace mode refuses) fails [setup failed].
+	t.Setenv("GOFLAGS", "")
+	rc, none, se := runEnv(t, m, "-compat", "none")
+	if rc != 0 || strings.Contains(none, "-modfile") || strings.Contains(none, "GOWORK=off") {
+		t.Fatalf("-compat none: exit %d\n%s%s", rc, none, se)
+	}
+	out, ok = evalGoTest(t, m, none, bin, t.TempDir(), "-run", "TestFlock", ".")
+	if ok || !strings.Contains(out, "[setup failed]") || !strings.Contains(out, "build constraints exclude all Go files") {
+		t.Errorf("-compat none in workspace: want [setup failed] and build constraints exclude all Go files\n%s", out)
+	}
+	t.Logf("workspace -compat none:\n%s", out)
 }
 
 // envCompat runs mangosim env (default sets) in the fixture dir and returns its

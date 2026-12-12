@@ -81,7 +81,7 @@ func ParseBug(s string) (Bug, error) {
 // Store is an append-only log whose records live in segment files in dir.
 type Store struct {
 	dir      string               // the directory the segments live in
-	segSize  int                  // the size a segment may reach before a roll
+	segSize  int                  // the size in bytes a segment may reach before a roll
 	bug      Bug                  // the planted bug; BugNone is the correct store
 	f        *os.File             // the current segment, open for appending
 	seg      int                  // the current segment's index

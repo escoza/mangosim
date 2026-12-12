@@ -14,6 +14,30 @@
 # moved (trace hash, verdict or classes). Those steps run `check <target>` as
 # their gate.
 #
+# When a pin moves: a pin is a function of the guest module's data layout too,
+# not only of the code the change touched. A plant that adds nothing but a
+# 64 KiB array and its init to package mangosim (one new file,
+# gosim2/mangosim/zz_layout_probe.go: `var layoutProbe = [1 << 16]byte{1}` and
+# `func init() { layoutProbe[len(layoutProbe)-1]++ }`; no host call, no draw)
+# moved nsq on 30 of its 30 pinned seeds and nats on 3 of 20 (seeds 2, 4, 9),
+# while bbolt (0 of 30) and badger (0 of 30) did not move (job thl-plant; the
+# main control thl-main passed all four). A 1 MiB plant moved the same seeds
+# of the same targets (job thl-plant1m), so the moved-seed set does not change
+# with the plant's size.
+# The first differing line of nsq seed 1 is class 3: every event before it is
+# equal, and the same 1092B /stats?format=json response, at the same virtual
+# time, has another payload hash. nsqd's stats body carries runtime.MemStats
+# (heap_objects, heap_idle/in_use/released_bytes, next_gc_bytes, gc runs),
+# which moves with the heap layout; the guest decodes only start_time and
+# topics, so the verdict stays ok and only the trace hash moves. nats seed 2's
+# first differing line is the same class (a 183B server message, other bytes,
+# same events before).
+# So a pin that moves under the plant says nothing about your change: add the
+# plant to main and run `check <target>` on both before blaming it. Re-record
+# only what a change really moves, with the record form in Env below:
+#   env TH_MAIN_SHA=<full main sha> bash scripts/targethash.sh record <target>
+# in a dispatch copy.
+#
 # A base target is a target of sweep_lib.sh minus its variants (VARIANTS below).
 # Not every variant shares its base target's guest and judge: etcdraft-full and
 # nats-clock1h do (no build field differs, only GUEST_ARGS); raft-main

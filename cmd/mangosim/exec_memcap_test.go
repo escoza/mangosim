@@ -363,7 +363,7 @@ func TestExecMemCapReal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			x, err := loadExecRun(tt.Seeds[0].Trace, h, "", io.Discard)
+			x, err := loadExecRun(tt.Seeds[0].Trace, h, "", execHostWarn, io.Discard)
 			if err != nil {
 				t.Fatalf("loadExecRun: %v", err)
 			}

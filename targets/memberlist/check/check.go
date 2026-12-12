@@ -1195,13 +1195,14 @@ func Check(tr []byte, cfg Config) *Report {
 				}
 			case len(f) == 2 && f[0] == "MEMBERS":
 				// The guest snapshots Members() and prints the line in two steps
-				// (adapters/memberlist/guest/main.go), and memberlist v0.7.0
-				// removes a leaving node from its node map before the leave event
-				// fires, so a MEMBERS line printed at the same instant as this
+				// (adapters/memberlist/guest/main.go), and memberlist v0.7.0 sets
+				// a leaving node's state to StateLeft or StateDead under nodeLock
+				// before the leave event fires while Members() omits DeadOrLeft
+				// nodes, so a MEMBERS line printed at the same instant as this
 				// process's own EVENT leave line can hold a list taken before the
-				// leave. That is not a resurrection: judge a line only strictly
-				// after the leave it follows, and keep gone[x] armed, so a later
-				// line still listing the node is one.
+				// state change. That is not a resurrection: judge a line only
+				// strictly after the leave it follows, and keep gone[x] armed, so
+				// a later line still listing the node is one.
 				for _, name := range strings.Split(f[1], ",") {
 					if x, ok := nodeID(name); ok {
 						if at, seen := gone[x]; seen && g.at > at {

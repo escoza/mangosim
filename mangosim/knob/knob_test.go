@@ -235,6 +235,39 @@ func TestKnobPins(t *testing.T) {
 	}
 }
 
+// TestKnobValidate: Validate accepts empty, off, draw and valid pin lists
+// and refuses every malformed form with the exact message parseMode uses
+// for a guest panic.
+func TestKnobValidate(t *testing.T) {
+	for _, tc := range []struct {
+		v    string // MANGOSIM_KNOBS value passed to Validate
+		want string // whole error string, or "" when accepted
+	}{
+		{"", ""},
+		{"off", ""},
+		{"draw", ""},
+		{"a=3", ""},
+		{"draw,a=3", ""},
+		{"a=x", `knob: MANGOSIM_KNOBS: want off, draw or name=<int>: "a=x"`},
+		{"a", `knob: MANGOSIM_KNOBS: want off, draw or name=<int>: "a"`},
+		{"a=3,", `knob: MANGOSIM_KNOBS: want off, draw or name=<int>: "a=3,"`},
+		{"=3", `knob: MANGOSIM_KNOBS: want off, draw or name=<int>: "=3"`},
+		{"draw,draw", `knob: MANGOSIM_KNOBS: draw comes first, before the pins: "draw,draw"`},
+		{"a=3,a=4", `knob: MANGOSIM_KNOBS: a pinned twice, to 3 and 4`},
+		{"a=3,draw", `knob: MANGOSIM_KNOBS: draw comes first, before the pins: "a=3,draw"`},
+		{"a =3", `knob: MANGOSIM_KNOBS: want off, draw or name=<int>: "a =3"`},
+	} {
+		err := Validate(tc.v)
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if got != tc.want {
+			t.Errorf("Validate(%q) = %q, want %q", tc.v, got, tc.want)
+		}
+	}
+}
+
 // TestKnobEventLine: the line of a pinned knob and of a drawn one, whole.
 func TestKnobEventLine(t *testing.T) {
 	p := newHarness("a=3", 5)
@@ -423,6 +456,72 @@ func TestKnobLockHolds(t *testing.T) {
 	}
 	if h.seeds != 1 || !slices.Equal(h.events, []string{"EV knob name=a value=425 from=draw"}) {
 		t.Errorf("a asked for by two goroutines at once: %d seed calls and the events %q; want 1 seed call and a's one line", h.seeds, h.events)
+	}
+}
+
+// TestKnobLockHeldThroughEmit: the first resolution holds mu not only across
+// the seed draw but through the memo write and the emit call, so a second
+// caller asking while the event line is written waits and sees the memo
+// instead of drawing (or pinning) again and writing a second line for the
+// name. The harness's emit is replaced with one that records the line,
+// signals when it is running and then blocks until the test says go:
+// goroutine 1 is held inside emit, and mu is taken there — a resolve that
+// lets mu go before the emit (unlocking before the memo write, unlocking
+// just before emit, or running emit after the unlock) lets the test take it
+// from under the running emit. Two rows: the draw path, and MANGOSIM_KNOBS
+// pinning a, whose path writes the memo and emits under the same lock.
+func TestKnobLockHeldThroughEmit(t *testing.T) {
+	for _, tc := range []struct {
+		// what is run: the draw or the pin.
+		what string
+		// knobs is MANGOSIM_KNOBS.
+		knobs string
+		// want is the value both callers see.
+		want int
+		// wantEV is the one event line the two calls write.
+		wantEV string
+		// wantSeeds is the seed draws the two calls cost.
+		wantSeeds int
+	}{
+		{"draw", "draw", 425, "EV knob name=a value=425 from=draw", 1},
+		{"pin", "a=3", 3, "EV knob name=a value=3 from=pin", 0},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			h := newHarness(tc.knobs, 5)
+			entered := make(chan struct{}, 2)
+			release := make(chan struct{})
+			h.st.emit = func(kind string, kv ...any) {
+				h.events = append(h.events, mangosim.Format(kind, kv...))
+				entered <- struct{}{}
+				<-release
+			}
+			vals := make([]int, 2)
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				vals[0] = h.st.intOf("a", 1, 1000, 7)
+			}()
+			<-entered // goroutine 1 is inside emit
+			if h.st.mu.TryLock() {
+				h.st.mu.Unlock()
+				close(release)
+				t.Fatalf("the test took mu while goroutine 1 was inside emit; resolve does not hold it through the memo write and the event line")
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				vals[1] = h.st.intOf("a", 1, 1000, 7)
+			}()
+			close(release)
+			wg.Wait()
+			if vals[0] != tc.want || vals[1] != vals[0] {
+				t.Errorf("a asked for by two goroutines at once under %q: %d and %d; want %d for both", tc.knobs, vals[0], vals[1], tc.want)
+			}
+			if h.seeds != tc.wantSeeds || !slices.Equal(h.events, []string{tc.wantEV}) {
+				t.Errorf("a asked for by two goroutines at once under %q: %d seed calls and the events %q; want %d and %q", tc.knobs, h.seeds, h.events, tc.wantSeeds, tc.wantEV)
+			}
+		})
 	}
 }
 

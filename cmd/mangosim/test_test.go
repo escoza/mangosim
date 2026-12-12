@@ -49,12 +49,23 @@ func TestReplayRefusals(t *testing.T) {
 	// refused only with -strict-host; otherwise a warning, and the replay goes
 	// on (and here fails on the stand-in wasm, which is not a refusal).
 	bad = cur
-	bad.Host = "exe:deadbeef"
-	if code, msg := run(bad, "-strict-host"); code != 2 || !strings.Contains(msg, "host: trace has exe:deadbeef") {
+	bad.Host = "exe:deadbeef0000"
+	if code, msg := run(bad, "-strict-host"); code != 2 || !strings.Contains(msg, "host: trace has exe:deadbeef0000") || strings.Contains(msg, "not a host identity") {
 		t.Fatalf("host mismatch, strict: %d %q", code, msg)
 	}
-	if _, msg := run(bad); strings.Contains(msg, "refusing to replay") || !strings.Contains(msg, "warning: this mangosim differs") || !strings.Contains(msg, "host changed from exe:deadbeef to ") {
+	if _, msg := run(bad); strings.Contains(msg, "refusing to replay") || !strings.Contains(msg, "warning: this mangosim differs") || !strings.Contains(msg, "host changed from exe:deadbeef0000 to ") {
 		t.Fatalf("host mismatch, default: %q", msg)
+	}
+	// A malformed host (not a form host.HostVersion writes, here an 8-digit
+	// exe: digest) stays a soft difference on the raft path, quoted and tagged
+	// so the user sees its bytes.
+	bad = cur
+	bad.Host = "exe:deadbeef"
+	if code, msg := run(bad, "-strict-host"); code != 2 || !strings.Contains(msg, `host: trace has "exe:deadbeef"`) || !strings.Contains(msg, "(not a host identity mangosim writes)") {
+		t.Fatalf("malformed host, strict: %d %q", code, msg)
+	}
+	if _, msg := run(bad); strings.Contains(msg, "refusing to replay") || !strings.Contains(msg, "warning: this mangosim differs") || !strings.Contains(msg, `host changed from "exe:deadbeef" to `) {
+		t.Fatalf("malformed host, default: %q", msg)
 	}
 	// A Go toolchain that differs.
 	bad = cur

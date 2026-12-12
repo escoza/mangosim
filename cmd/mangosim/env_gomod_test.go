@@ -82,10 +82,11 @@ func TestEnvVarsGomodPairing(t *testing.T) {
 
 // TestEnvExportsGomod: mangosim env exports MANGOSIM_ENV_GOMOD, the absolute
 // go.mod of the module around the working directory, exactly when GOFLAGS
-// gets its -modfile: from the root and from below it, and with the caller's
-// own -modfile as the base (the value is still the module's go.mod). With
-// nothing to patch, with -compat none and in workspace mode there is no
-// -modfile and the variable is unset.
+// gets its -modfile (or compat -overlay): from the root and from below it,
+// with the caller's own -modfile as the base (the value is still the module's
+// go.mod), and in a workspace whose go.work is set aside. With nothing to
+// patch, with -compat none and in a workspace whose go.work is refused there
+// is no -modfile and the variable is unset.
 func TestEnvExportsGomod(t *testing.T) {
 	if testing.Short() {
 		t.Skip("copies x/sys")
@@ -102,6 +103,15 @@ func TestEnvExportsGomod(t *testing.T) {
 	ws := t.TempDir()
 	w := xsysFixture(t, ws, "m", ver)
 	envWrite(t, ws, "go.work", "go 1.24\n\nuse ./m\n")
+	wsRef := t.TempDir()
+	wRef := xsysFixture(t, wsRef, "m", ver)
+	if err := os.MkdirAll(filepath.Join(wsRef, "wsonly"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	envWrite(t, wsRef, "go.work", "go 1.24\n\nuse (\n\t./m\n\t./wsonly\n)\n")
+	envWrite(t, wsRef, "wsonly/go.mod", "module example.com/wsonly\n\ngo 1.24\n")
+	envWrite(t, wsRef, "wsonly/w.go", "package wsonly\n")
+	envWrite(t, wRef, "w.go", "package xsysmod\n\nimport _ \"example.com/wsonly\"\n")
 	v := xsysFixture(t, parent, "v", ver)
 	for _, args := range [][]string{{"mod", "tidy"}, {"mod", "vendor"}} {
 		c := exec.Command("go", args...)
@@ -122,7 +132,8 @@ func TestEnvExportsGomod(t *testing.T) {
 		{"the caller's own -modfile", a, "-mod=mod -modfile=alt.mod", nil, filepath.Join(a, "go.mod")},
 		{"a module with nothing to patch", plainModule(t), "", nil, ""},
 		{"-compat none", a, "", []string{"-compat", "none"}, ""},
-		{"workspace mode", w, "", nil, ""},
+		{"workspace mode (set aside)", w, "", nil, filepath.Join(w, "go.mod")},
+		{"workspace mode (refused)", wRef, "", nil, ""},
 		{"a vendor tree: compat's -overlay, no -modfile", v, "-mod=vendor", nil, filepath.Join(v, "go.mod")},
 	} {
 		t.Setenv("GOFLAGS", "-mod=mod")

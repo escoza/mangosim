@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"embed"
 	"errors"
 	"flag"
@@ -14,14 +15,23 @@ import (
 	"strings"
 )
 
-// initData holds the crash-test templates of mangosim init, one per shape.
+// initData holds the crash-test templates and AGENTS.md section of mangosim init.
 //
 //go:embed initdata/crash_kv.go.tmpl
+//go:embed initdata/crash_log.go.tmpl
+//go:embed initdata/agents_crash.md
 var initData embed.FS
 
 // initToken is the only token init replaces in a shape's template: the
 // package name the test file is written into.
 const initToken = "__PACKAGE__"
+
+// initAgentsFile is the embedded AGENTS.md body; initAgentsBegin/End frame it.
+const (
+	initAgentsFile  = "initdata/agents_crash.md"
+	initAgentsBegin = "<!-- mangosim:crash begin -->"
+	initAgentsEnd   = "<!-- mangosim:crash end -->"
+)
 
 // initShape is one row of initShapes: a kind of crash test `mangosim init
 // crash` can write.
@@ -35,6 +45,7 @@ type initShape struct {
 // initShapes is the shape table: add a row with its template for a new shape.
 var initShapes = []initShape{
 	{name: "kv", template: "initdata/crash_kv.go.tmpl", testFunc: "TestCrashKV", blank: "openCrashKV"},
+	{name: "log", template: "initdata/crash_log.go.tmpl", testFunc: "TestCrashLog", blank: "openCrashLog"},
 }
 
 // initArgs is the typed value initParse returns: the words of `mangosim init
@@ -52,9 +63,15 @@ type initRequest struct {
 	pkg   string    // the package name read from the directory
 	path  string    // the file to create: <dir>/crash_test.go
 	bytes []byte    // the template with pkg filled in
+
+	agentsPath  string      // module root's AGENTS.md path; empty when no go.mod was found
+	agentsExist bool        // whether agentsPath existed at plan time; false creates it
+	agentsOld   []byte      // AGENTS.md bytes read at plan time; nil when absent or no go.mod
+	agentsNew   []byte      // AGENTS.md bytes to write; nil when no go.mod was found
+	agentsMode  os.FileMode // permission bits for AGENTS.md (0o644 when absent); 0 when unchanged
 }
 
-// initCmd is `mangosim init crash [-shape kv] [-dir <package dir>]`: it
+// initCmd is `mangosim init crash [-shape kv|log] [-dir <package dir>]`: it
 // writes a crash test into <dir>/crash_test.go and prints the next steps.
 // Exit 0 on success and on -h, 2 on a refusal (nothing is written), 1 when
 // the write fails.
@@ -74,7 +91,7 @@ func initCommand(args []string, stdout, stderr io.Writer, run func(initRequest) 
 		return rc
 	}
 	if len(args) == 0 || args[0] != "crash" {
-		fmt.Fprintln(stderr, "mangosim init: usage: mangosim init crash [-shape "+initShapeNames()+"] [-dir <package dir>]")
+		fmt.Fprintln(stderr, "mangosim init: usage: mangosim init crash [-shape "+initShapeNames("|")+"] [-dir <package dir>]")
 		return 2
 	}
 	a, rc := initParse(args[1:], stderr)
@@ -101,11 +118,11 @@ func initParse(args []string, stderr io.Writer) (initArgs, int) {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var a initArgs
-	fs.StringVar(&a.shape, "shape", initShapes[0].name, "crash-test shape to write ("+initShapeNames()+")")
+	fs.StringVar(&a.shape, "shape", initShapes[0].name, "crash-test shape to write ("+initShapeNames(", ")+")")
 	fs.StringVar(&a.dir, "dir", ".", "package directory to write crash_test.go into")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: mangosim init crash [-shape "+initShapeNames()+"] [-dir <package dir>]")
-		fmt.Fprintln(stderr, "Writes <dir>/crash_test.go for the shape: a seeded workload, a power loss at a seeded disk operation, a reopen, and a check against a model. The store calls are left as marked blanks to fill in. Shapes: "+initShapeNames()+".")
+		fmt.Fprintln(stderr, "usage: mangosim init crash [-shape "+initShapeNames("|")+"] [-dir <package dir>]")
+		fmt.Fprintln(stderr, "Writes <dir>/crash_test.go for the shape: a seeded workload, a power loss at a seeded disk operation, a reopen, and a check against a model. The store calls are left as marked blanks to fill in. Shapes: "+initShapeNames(", ")+". It also adds or replaces the mangosim:crash section of the module root's AGENTS.md.")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -132,11 +149,11 @@ func initParse(args []string, stderr io.Writer) (initArgs, int) {
 // initPlan checks a request and builds what initRun writes. Every refusal
 // happens here, before the file is created: an unknown shape, a -dir that is
 // not a directory, an existing crash_test.go, and a directory whose non-test
-// .go files do not name exactly one package.
+// .go files do not name exactly one package, or a malformed AGENTS.md.
 func initPlan(a initArgs) (initRequest, error) {
 	shape, ok := initShapeOf(a.shape)
 	if !ok {
-		return initRequest{}, fmt.Errorf("unknown shape %q (shapes: %s)", a.shape, initShapeNames())
+		return initRequest{}, fmt.Errorf("unknown shape %q (shapes: %s)", a.shape, initShapeNames(", "))
 	}
 	dir := filepath.Clean(a.dir)
 	info, err := os.Stat(dir)
@@ -160,13 +177,122 @@ func initPlan(a initArgs) (initRequest, error) {
 	if n := strings.Count(string(tmpl), initToken); n != 1 {
 		return initRequest{}, fmt.Errorf("template %s: %s appears %d times, want 1", shape.template, initToken, n)
 	}
-	return initRequest{
+	req := initRequest{
 		shape: shape,
 		dir:   dir,
 		pkg:   pkg,
 		path:  path,
 		bytes: []byte(strings.Replace(string(tmpl), initToken, pkg, 1)),
-	}, nil
+	}
+	if err := initPlanAgents(&req); err != nil {
+		return initRequest{}, err
+	}
+	return req, nil
+}
+
+// initReadAgents reads a regular AGENTS.md via Lstat (refusing symlinks and
+// directories). A missing file returns exist=false and mode 0o644.
+func initReadAgents(path string) ([]byte, os.FileMode, bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, 0o644, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("%s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, false, fmt.Errorf("%s: not a regular file", path)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("%s: %w", path, err)
+	}
+	return b, info.Mode().Perm(), true, nil
+}
+
+// initPlanAgents populates req's AGENTS.md fields from the nearest go.mod at
+// or above req.dir; missing go.mod leaves agentsPath empty.
+func initPlanAgents(req *initRequest) error {
+	root, err := filepath.Abs(req.dir)
+	if err != nil {
+		return fmt.Errorf("%s: module root: %w", req.dir, err)
+	}
+	for info, err := os.Stat(filepath.Join(root, "go.mod")); err != nil || info.IsDir(); info, err = os.Stat(filepath.Join(root, "go.mod")) {
+		parent := filepath.Dir(root)
+		if parent == root {
+			return nil
+		}
+		root = parent
+	}
+	body, err := initData.ReadFile(initAgentsFile)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", initAgentsFile, err)
+	}
+	path := filepath.Join(root, "AGENTS.md")
+	old, mode, exist, err := initReadAgents(path)
+	if err != nil {
+		return err
+	}
+	next, err := initAgentsBytes(path, old, exist, body)
+	if err != nil {
+		return err
+	}
+	req.agentsPath, req.agentsExist, req.agentsOld, req.agentsNew, req.agentsMode = path, exist, old, next, mode
+	return nil
+}
+
+// initAgentsBytes replaces the marked mangosim:crash section in old or appends
+// one, keeping surrounding bytes unchanged. Marker errors name path and line.
+func initAgentsBytes(path string, old []byte, exist bool, body []byte) ([]byte, error) {
+	nl := "\n"
+	if i := bytes.IndexByte(old, '\n'); i > 0 && old[i-1] == '\r' {
+		nl = "\r\n"
+	}
+	text := strings.TrimSuffix(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n") + "\n"
+	section := []byte(strings.ReplaceAll(initAgentsBegin+"\n"+text+initAgentsEnd+"\n", "\n", nl))
+	if !exist || len(old) == 0 {
+		return section, nil
+	}
+	var beginLine, endLine, beginStart, endEnd int
+	for pos, lineNo := 0, 1; pos < len(old); lineNo++ {
+		next := len(old)
+		if i := bytes.IndexByte(old[pos:], '\n'); i >= 0 {
+			next = pos + i + 1
+		}
+		line := old[pos:next]
+		content := strings.TrimSuffix(string(line), "\n")
+		if len(content) < len(line) {
+			content = strings.TrimSuffix(content, "\r")
+		}
+		switch content {
+		case initAgentsBegin:
+			if beginLine != 0 {
+				return nil, fmt.Errorf("%s:%d: duplicate %s marker (first at line %d)", path, lineNo, initAgentsBegin, beginLine)
+			}
+			beginLine, beginStart = lineNo, pos
+		case initAgentsEnd:
+			if endLine != 0 {
+				return nil, fmt.Errorf("%s:%d: duplicate %s marker (first at line %d)", path, lineNo, initAgentsEnd, endLine)
+			}
+			endLine, endEnd = lineNo, next
+		}
+		pos = next
+	}
+	switch {
+	case beginLine != 0 && endLine == 0:
+		return nil, fmt.Errorf("%s:%d: %s without matching %s", path, beginLine, initAgentsBegin, initAgentsEnd)
+	case beginLine == 0 && endLine != 0:
+		return nil, fmt.Errorf("%s:%d: %s without matching %s", path, endLine, initAgentsEnd, initAgentsBegin)
+	case beginLine != 0 && endLine < beginLine:
+		return nil, fmt.Errorf("%s:%d: %s before %s (line %d)", path, endLine, initAgentsEnd, initAgentsBegin, beginLine)
+	case beginLine != 0:
+		return append(append(append([]byte(nil), old[:beginStart]...), section...), old[endEnd:]...), nil
+	}
+	out := append([]byte(nil), old...)
+	if old[len(old)-1] != '\n' {
+		out = append(out, nl...)
+	}
+	return append(append(out, nl...), section...), nil
 }
 
 // initPackage reads the package name of dir from the non-test files the go
@@ -211,7 +337,7 @@ func initPackage(dir string) (string, error) {
 }
 
 // initRun creates p.path with O_EXCL and writes p.bytes; an error after the
-// create removes the file it created.
+// create removes the file it created (and any temp file for AGENTS.md).
 func initRun(p initRequest) error {
 	f, err := os.OpenFile(p.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -226,6 +352,48 @@ func initRun(p initRequest) error {
 		os.Remove(p.path)
 		return fmt.Errorf("%s: close: %w", p.path, err)
 	}
+	if p.agentsPath != "" {
+		if err := initWriteAgents(p); err != nil {
+			os.Remove(p.path)
+			return err
+		}
+	}
+	return nil
+}
+
+// initWriteAgents confirms p.agentsPath matches initPlan, then atomically
+// writes p.agentsNew with p.agentsMode via a temp file in the same directory.
+func initWriteAgents(p initRequest) (err error) {
+	cur, _, exist, err := initReadAgents(p.agentsPath)
+	if err != nil {
+		return fmt.Errorf("%s: changed since plan: %w", p.agentsPath, err)
+	}
+	if exist != p.agentsExist || !bytes.Equal(cur, p.agentsOld) {
+		return fmt.Errorf("%s: changed since plan", p.agentsPath)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p.agentsPath), ".AGENTS.md.*")
+	if err != nil {
+		return fmt.Errorf("%s: temp file: %w", p.agentsPath, err)
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		tmp.Close()
+		if err != nil {
+			os.Remove(tmpName)
+		}
+	}()
+	if _, err = tmp.Write(p.agentsNew); err != nil {
+		return fmt.Errorf("%s: write: %w", p.agentsPath, err)
+	}
+	if err = tmp.Chmod(p.agentsMode); err != nil {
+		return fmt.Errorf("%s: chmod: %w", p.agentsPath, err)
+	}
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("%s: close: %w", p.agentsPath, err)
+	}
+	if err = os.Rename(tmpName, p.agentsPath); err != nil {
+		return fmt.Errorf("%s: rename: %w", p.agentsPath, err)
+	}
 	return nil
 }
 
@@ -234,6 +402,13 @@ func initRun(p initRequest) error {
 func initReport(w io.Writer, p initRequest) {
 	pkg := initPackagePath(p.dir)
 	fmt.Fprintf(w, "wrote %s\n", p.path)
+	if p.agentsPath == "" {
+		fmt.Fprintf(w, "no go.mod at or above %s: AGENTS.md not changed\n", p.dir)
+	} else if p.agentsExist {
+		fmt.Fprintf(w, "updated %s (section mangosim:crash)\n", p.agentsPath)
+	} else {
+		fmt.Fprintf(w, "wrote %s (section mangosim:crash)\n", p.agentsPath)
+	}
 	fmt.Fprintf(w, "next: fill in %s in that file, then run\n", p.shape.blank)
 	fmt.Fprintf(w, "  go test -race -count=1 -run '^%s$' %s\n", p.shape.testFunc, pkg)
 	fmt.Fprintln(w, `  eval "$(mangosim env)"`)
@@ -264,12 +439,12 @@ func initShapeOf(name string) (initShape, bool) {
 	return initShape{}, false
 }
 
-// initShapeNames lists the names of initShapes, comma-separated, for the help
-// text and the unknown-shape refusal.
-func initShapeNames() string {
+// initShapeNames lists the names of initShapes separated by sep, for the usage
+// line ("|") and for the help prose and unknown-shape refusal (", ").
+func initShapeNames(sep string) string {
 	names := make([]string, len(initShapes))
 	for i, s := range initShapes {
 		names[i] = s.name
 	}
-	return strings.Join(names, ", ")
+	return strings.Join(names, sep)
 }

@@ -89,6 +89,7 @@ SPEC.md, then open only the files it names.
 | examples/controller/guest | Command guest is one node of the controller example: node 0 is the API server, node 1 runs the controller. | — |
 | examples/crashkv | Package crashkv is a log-structured key-value store whose test, TestCrashKV, checks with crashtest.RunKV that every acknowledged Put and Delete survives a power loss, that a reopen reads only bytes the store wrote, and that a removal stays removed. | — |
 | examples/crashlog | Package crashlog is a segmented append-only log whose test, TestCrashLog, checks with crashtest.RunLog that every record an acknowledged Sync covers survives a power loss, that a reopen reads only bytes the log wrote, and that a reopen after a crash succeeds. | — |
+| examples/crashqueue | Package crashqueue is a durable FIFO queue whose test, TestCrashQueue, checks with crashtest.RunQueue that every message an acknowledged Sync covers survives a power loss, that an acknowledged Pop does not come back, that a reopen reads only bytes the queue wrote, and that a reopen after a crash succeeds. | — |
 | examples/crashstore | Package crashstore is an append-only key store whose test, TestStoreSurvivesPowerLoss, checks with crashtest.CrashRecover that every key Put acknowledged survives a power loss. | — |
 | examples/flaky | Package flaky is gallery (g): a fetch that races a backend goroutine against a deadline timer. | — |
 | examples/grpcpool (module) | Package grpcpool is gallery example (b): a pool of stock grpc-go clients calling a service that restarts, over the simulated network. | — |
@@ -113,6 +114,7 @@ SPEC.md, then open only the files it names.
 | internal/exporttree | Package exporttree tells a test whether it runs in this repository's tree or in the public export (scripts/export.sh), which leaves out paths some tests read. | — |
 | internal/gitignore | Package gitignore gives a directory a .gitignore of the single line "*" (git then leaves the directory's files alone) when the directory has none, so that the directories mangosim fills inside a user's module stay out of git status. | — |
 | internal/goenv | Package goenv finds the go command running this code and the facts about it that the deprecated runtime.GOROOT used to give (Go 1.24): the command on PATH (exec.LookPath) and its GOROOT (`go env GOROOT`). | — |
+| internal/knobparse | Package knobparse parses the MANGOSIM_KNOBS value: the one grammar (off, draw, and name=<int> pins with an optional leading draw) that package mangosim/knob resolves its tunables by and cmd/mangosim reads a plan's pins with. | — |
 | internal/raftcmd | Package raftcmd runs the hashicorp/raft guest under the deterministic host and checks each run (linearizability + raft invariants). | — |
 | knownbug | Package knownbug is the registry of bugs a sweep has already found, and the matching of a violating seed against it. | — |
 | kv | Package kv is a tiny 3-node replicated key/value store over net/http. | — |

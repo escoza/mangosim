@@ -9,7 +9,8 @@ import (
 )
 
 // stdout runs f with os.Stdout replaced by a pipe and returns what it wrote.
-// os.Stdout is put back however f ends.
+// os.Stdout is put back however f ends; a goroutine drains the pipe so writes
+// larger than the OS pipe buffer never block.
 func stdout(t *testing.T, f func()) string {
 	t.Helper()
 	r, w, err := os.Pipe()
@@ -19,14 +20,24 @@ func stdout(t *testing.T, f func()) string {
 	old := os.Stdout
 	os.Stdout = w
 	defer func() { os.Stdout = old }()
+	type readRes struct {
+		b   []byte // bytes read from the pipe
+		err error  // read error, if any
+	}
+	ch := make(chan readRes, 1)
+	go func() {
+		b, err := io.ReadAll(r)
+		ch <- readRes{b, err}
+	}()
 	f()
 	w.Close()
 	os.Stdout = old
-	b, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
+	res := <-ch
+	r.Close()
+	if res.err != nil {
+		t.Fatal(res.err)
 	}
-	return string(b)
+	return string(res.b)
 }
 
 // The markers are Event lines, compared whole: Op writes op.begin and, once

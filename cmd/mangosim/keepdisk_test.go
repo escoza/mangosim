@@ -602,12 +602,12 @@ func TestKeepDiskNeverOpenedIsError(t *testing.T) {
 	t.Chdir(filepath.Join(testWd, keepdiskFixture))
 	var so bytes.Buffer
 	se.Reset()
-	rc := replayExecKept(h, body, req, func(*keepRun) (runOnce, error) {
-		x, err := loadExecRun(trace, h, "", &se)
+	rc := replayExecKept(h, body, req, func(*keepRun) (runOnce, string, error) {
+		x, err := loadExecRun(trace, h, "", execHostWarn, &se)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		return x.run, nil // the request is dropped
+		return x.run, x.hostWarn, nil // the request is dropped
 	}, &so, &se)
 	if rc != 2 || !strings.Contains(se.String(), "was not applied by this replay kind") {
 		t.Errorf("exec kind that drops the request: rc=%d\n%s%s", rc, so.String(), se.String())

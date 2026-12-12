@@ -1443,7 +1443,7 @@ func (f analysisFix) noFlag(t *testing.T) {
 // no network package, no os/exec, no clock.
 var reportImportsAllowed = map[string]bool{
 	"bytes": true, "context": true, "crypto/sha256": true, "encoding/hex": true, "encoding/json": true, "errors": true,
-	"flag": true, "fmt": true, "io": true, "os": true, "path/filepath": true, "regexp": true, "runtime": true,
+	"flag": true, "fmt": true, "io": true, "io/fs": true, "os": true, "path/filepath": true, "regexp": true, "runtime": true,
 	"runtime/debug": true, "sort": true, "strconv": true, "strings": true, "go.escoza.com/mangosim/host": true, "go.escoza.com/mangosim/viewer": true,
 	// replayBundle takes the capture's parsed setting (keepdisk 4a): the package reads no clock, no network and no os/exec.
 	"go.escoza.com/mangosim/internal/diskkeep": true,

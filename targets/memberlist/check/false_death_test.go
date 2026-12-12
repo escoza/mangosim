@@ -221,14 +221,16 @@ func TestResurrection(t *testing.T) {
 }
 
 // The guest snapshots Members() and prints the MEMBERS line in two steps, and
-// memberlist v0.7.0 removes a leaving node before the leave event fires, so a
-// MEMBERS line printed at the same instant as the observer's own EVENT leave
-// line can hold a list taken before the leave (real shape: triage-ml-1210340
-// lines 521-522, EVENT leave node4 and a MEMBERS line still listing node4,
-// both at 5.450848933 on n0.0). That is not a resurrection; a line strictly
-// after the leave, or a later line after a same-instant one, still listing
-// the leaver is. An EVENT join is not a snapshot: the same-instant exemption
-// does not reach the re-admission branch.
+// memberlist v0.7.0 sets a leaving node's state to StateLeft or StateDead under
+// nodeLock before the leave event fires while Members() omits DeadOrLeft nodes,
+// so a MEMBERS line printed at the same instant as the observer's own EVENT
+// leave line can hold a list taken before the state change (real shape:
+// triage-ml-1210340 lines 521-522, EVENT leave node4 and a MEMBERS line still
+// listing node4, both at 5.450848933 on n0.0). That is not a resurrection for
+// that leaver; a line strictly after the leave, a later line after a
+// same-instant one, or another already-armed leaver on the same line is still
+// judged. An EVENT join is not a snapshot: the same-instant exemption does not
+// reach the re-admission branch.
 func TestResurrectionSameInstant(t *testing.T) {
 	// at the leave instant exactly: the snapshot predates the leave
 	wantClean(t, check(t, leaver().host(10500*time.Millisecond, "n1.0", "| MEMBERS node0,node1,node2")))
@@ -248,6 +250,59 @@ func TestResurrectionSameInstant(t *testing.T) {
 	}
 	// a join at the leave instant: still a re-admission
 	wantClass(t, check(t, leaver().host(10500*time.Millisecond, "n1.0", "| EVENT join node2")), "resurrection")
+}
+
+// TestResurrectionSameInstantTwoLeavers: a same-instant exemption for one
+// leaver on a MEMBERS line does not skip judging another already-armed leaver
+// on the same line, in any member order, and does not disarm the same-instant
+// leaver. When both leavers are strictly after their leaves on one line, both
+// are judged.
+func TestResurrectionSameInstantTwoLeavers(t *testing.T) {
+	twoLeavers := func() *tb {
+		b := newTB().drop("  | MEMBERS").
+			host(5*time.Second, "n1.0", "| LEAVE start").
+			host(5*time.Second, "n1.0", "| EVENT leave node1 state=left inc=2").
+			host(5*time.Second, "n1.0", "| LEFT").
+			host(5*time.Second, "n1.0", "| STAYOUT").
+			host(10*time.Second, "n2.0", "| LEAVE start").
+			host(10*time.Second, "n2.0", "| EVENT leave node2 state=left inc=2").
+			host(10*time.Second, "n2.0", "| LEFT").
+			host(10*time.Second, "n2.0", "| STAYOUT")
+		for _, w := range []string{"n0.0", "n1.0", "n2.0"} {
+			b.host(time.Second, w, "| MEMBERS node0,node1,node2")
+		}
+		return b.
+			host(5500*time.Millisecond, "n0.0", "| EVENT leave node1 state=left inc=2").
+			host(5500*time.Millisecond, "n2.0", "| EVENT leave node1 state=left inc=2").
+			host(10500*time.Millisecond, "n0.0", "| EVENT leave node2 state=left inc=2").
+			host(59*time.Second, "n0.0", "| MEMBERS node0")
+	}
+	wantClean(t, check(t, twoLeavers()))
+	wantClean(t, check(t, twoLeavers().host(10500*time.Millisecond, "n0.0", "| MEMBERS node0,node2")))
+	for _, list := range []string{"node0,node1,node2", "node2,node1,node0", "node2,node0,node1"} {
+		r := check(t, twoLeavers().host(10500*time.Millisecond, "n0.0", "| MEMBERS "+list))
+		wantClass(t, r, "resurrection")
+		got := strings.Join(checker.Texts(r.Violations), ";")
+		if len(r.Violations) != 1 || !strings.Contains(got, "resurrection: n0.0 lists node1 at 10.5s") {
+			t.Fatalf("same-instant node2 with armed node1 (%s): got %v, want 1 violation on node1 at 10.5s", list, r.Violations)
+		}
+	}
+	// same-instant line flagging node1, then 1 ns later listing node2: both are judged
+	r := check(t, twoLeavers().
+		host(10500*time.Millisecond, "n0.0", "| MEMBERS node2,node1,node0").
+		host(10500*time.Millisecond+time.Nanosecond, "n0.0", "| MEMBERS node0,node2"))
+	got := strings.Join(checker.Texts(r.Violations), ";")
+	if len(r.Violations) != 2 || !strings.Contains(got, "resurrection: n0.0 lists node1 at 10.5s") || !strings.Contains(got, "resurrection: n0.0 lists node2 at 10.500000001s") {
+		t.Fatalf("same-instant then 1 ns later: got %v, want node1 at 10.5s and node2 at 10.500000001s", r.Violations)
+	}
+	// both armed leavers strictly after their leaves on one line: both are judged
+	for _, list := range []string{"node0,node1,node2", "node2,node1,node0"} {
+		r := check(t, twoLeavers().host(10500*time.Millisecond+time.Nanosecond, "n0.0", "| MEMBERS "+list))
+		got := strings.Join(checker.Texts(r.Violations), ";")
+		if len(r.Violations) != 2 || !strings.Contains(got, "resurrection: n0.0 lists node1 at 10.500000001s") || !strings.Contains(got, "resurrection: n0.0 lists node2 at 10.500000001s") {
+			t.Fatalf("both strictly after leave (%s): got %v, want both node1 and node2 at 10.500000001s", list, r.Violations)
+		}
+	}
 }
 
 // An event line outside the guest's format is refused (malformed-event, a

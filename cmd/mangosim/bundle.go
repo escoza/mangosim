@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -258,32 +259,33 @@ func writeBundle(dir string, doc *viewer.Report, data map[bundleRole][]byte) err
 	return nil
 }
 
-// readBundleFile reads bundle file f of dir: a regular file (not a link, a
-// FIFO or a device) of at most f.max bytes. Every read of a bundle file in
-// this file goes through it, from one call site (TestBundleReadsThroughHelper).
-func readBundleFile(dir string, f bundleFile) ([]byte, error) {
-	p := filepath.Join(dir, f.name)
-	fi, err := os.Lstat(p)
+// readBundleFile reads bundle file f of fsys: a regular file (not a link, a
+// FIFO, a device or a directory) of at most f.max bytes and, when wantSize >= 0,
+// of exactly wantSize bytes. The checks run on fs.Lstat, before the open (R22),
+// so a link, a FIFO, a device or a file of the wrong size is refused unread.
+// Every read of a bundle file in bundle.go and serve.go goes through it; in
+// bundle.go from one call site (TestBundleReadsThroughHelper).
+func readBundleFile(fsys fs.FS, f bundleFile, wantSize int64) ([]byte, error) {
+	fi, err := fs.Lstat(fsys, f.name)
 	if err != nil {
-		return nil, fmt.Errorf("%s: bundle file %s: %w", dir, f.name, err)
+		return nil, fmt.Errorf("bundle file %s: %w", f.name, err)
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: bundle file %s is not a regular file", dir, f.name)
+		return nil, fmt.Errorf("bundle file %s is not a regular file", f.name)
 	}
 	// At the stat, so an oversized (or sparse) file is refused unread.
 	if err := bundleFits(f, fi.Size()); err != nil {
-		return nil, fmt.Errorf("%s: %w", dir, err)
+		return nil, err
 	}
-	r, err := os.Open(p)
+	if wantSize >= 0 && fi.Size() != wantSize {
+		return nil, fmt.Errorf("bundle file %s is %d bytes; the document records %d", f.name, fi.Size(), wantSize)
+	}
+	r, err := fsys.Open(f.name)
 	if err != nil {
-		return nil, fmt.Errorf("%s: bundle file %s: %w", dir, f.name, err)
+		return nil, fmt.Errorf("bundle file %s: %w", f.name, err)
 	}
 	defer r.Close()
-	b, err := readCapped(r, f)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", dir, err)
-	}
-	return b, nil
+	return readCapped(r, f)
 }
 
 // bundleFits is nil when n bytes fit bundle file f (n <= f.max), else the
@@ -411,18 +413,19 @@ func parseTraceChecked(raw []byte, use host.TraceUse) (host.Header, []byte, erro
 func loadBundleChecked(dir string, use host.TraceUse) (*bundle, error) {
 	b := &bundle{dir: dir}
 	listed := 0 // the document's files rows checked so far
+	fsys := os.DirFS(dir)
 	// Table order: the document, then trace.txt (its header says which
 	// other files this bundle holds), then the rest.
 	for _, f := range bundleFiles {
 		if f.role != roleDoc && !bundleHas(f.role, b.h) {
 			continue
 		}
-		data, err := readBundleFile(dir, f)
+		data, err := readBundleFile(fsys, f, -1)
 		if f.role == roleDoc && errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("%w (no %s in %s)", errNotBundle, f.name, dir)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", dir, err)
 		}
 		switch f.role {
 		case roleDoc:
@@ -515,21 +518,21 @@ func (b *bundle) checkFile(f bundleFile, data []byte, i int) error {
 // package directory found by the exec lookup from the working directory. Exit
 // codes are mangosim replay's for an exec trace: 0 passes now, 1 reproduced, 2
 // refused, 3 differs or not a failure.
-func replayBundle(dir string, keep *diskkeep.Request, stdout, stderr io.Writer) int {
-	rc, _ := reproduceBundleKeep(dir, keep, stdout, stderr)
+func replayBundle(dir string, policy execHostPolicy, keep *diskkeep.Request, stdout, stderr io.Writer) int {
+	rc, _ := reproduceBundleKeep(dir, policy, keep, stdout, stderr)
 	return keepGuard(keep, rc, stderr)
 }
 
 // reproduceBundle is replayBundle, also returning the run's outcome (the zero
 // outcome when it is refused before running): report's default bundle check.
 func reproduceBundle(dir string, stdout, stderr io.Writer) (int, outcome) {
-	return reproduceBundleKeep(dir, nil, stdout, stderr)
+	return reproduceBundleKeep(dir, execHostWarn, nil, stdout, stderr)
 }
 
-// reproduceBundleKeep is reproduceBundle with replay's disk capture (keep, nil
-// when off): the bundle's own trace is the recorded body, and the tree is
-// ended after the verdict (keepRun).
-func reproduceBundleKeep(dir string, keep *diskkeep.Request, stdout, stderr io.Writer) (int, outcome) {
+// reproduceBundleKeep is reproduceBundle with policy and replay's disk capture
+// (keep, nil when off): the bundle's own trace is the recorded body, and the
+// tree is ended after the verdict (keepRun).
+func reproduceBundleKeep(dir string, policy execHostPolicy, keep *diskkeep.Request, stdout, stderr io.Writer) (int, outcome) {
 	b, err := loadBundle(dir, host.TraceForRerun) // replayBundle and report's bundle check rerun the trace
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim replay: %v\n", err)
@@ -540,7 +543,7 @@ func reproduceBundleKeep(dir string, keep *diskkeep.Request, stdout, stderr io.W
 	if bundleHas(roleZone, b.h) {
 		zone = filepath.Join(dir, bundleName(roleZone))
 	}
-	x, err := loadExecRunBundle(tr, b.h, filepath.Join(dir, bundleName(roleWasm)), zone, stderr)
+	x, err := loadExecRunBundle(tr, b.h, filepath.Join(dir, bundleName(roleWasm)), zone, policy, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim replay: %v\n", err)
 		if errors.Is(err, errBuildDiffers) {
@@ -550,17 +553,18 @@ func reproduceBundleKeep(dir string, keep *diskkeep.Request, stdout, stderr io.W
 		}
 		return 2, outcome{}
 	}
-	machine := osNote(b.doc.Tool, runtime.GOOS, runtime.GOARCH)
-	if machine != "" {
-		fmt.Fprintf(stdout, "mangosim replay: %s\n", machine)
-	}
 	kr := newKeepRun(keep)
 	run, err := kr.attach(x, x.h, b.body)
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim replay: %v\n", termSafeErr(err))
 		return 2, outcome{}
 	}
-	rc, oc := replayRun(x.h, b.body, machine, run, stdout)
+	hostNote := printHostWarn(x.hostWarn, stderr)
+	machine := osNote(b.doc.Tool, runtime.GOOS, runtime.GOARCH)
+	if machine != "" {
+		fmt.Fprintf(stdout, "mangosim replay: %s\n", machine)
+	}
+	rc, oc := replayRun(x.h, b.body, machine, hostNote, run, stdout)
 	return kr.finish(rc, stdout, stderr), oc
 }
 
@@ -569,6 +573,14 @@ func reproduceBundleKeep(dir string, keep *diskkeep.Request, stdout, stderr io.W
 // verdict line through a stub run (RR4).
 type runOnce func(context.Context, host.CrashMode, *host.Plan) (*host.Result, outcome)
 
+// appendReplayNote appends "; "+note to line when note is non-empty.
+func appendReplayNote(line, note string) string {
+	if note == "" {
+		return line
+	}
+	return line + "; " + note
+}
+
 // replayRun runs h's exec test once as it was recorded (run): its plan and
 // its crash helper mode, both from the header (headerCrashMode; the mode is
 // never inferred from the plan: a run under a fault profile recorded a plan
@@ -576,9 +588,11 @@ type runOnce func(context.Context, host.CrashMode, *host.Plan) (*host.Result, ou
 // the trace with body and prints the result: the one verdict printer of both
 // replay forms (the bundle, and replayExec for a trace file), with their exit
 // codes (replayExecExit), returning the outcome too. A non-empty machine
-// (osNote) is appended to the "trace differs" line. The target and the
+// (osNote) is appended to the "trace differs" line; a non-empty hostNote
+// (host.ReplayHostUnverifiableNote) ends every verdict line, so an identical
+// trace never prints an unqualified "reproduced". The target and the
 // guest's reason are printed through termSafe.
-func replayRun(h host.Header, body []byte, machine string, run runOnce, stdout io.Writer) (int, outcome) {
+func replayRun(h host.Header, body []byte, machine, hostNote string, run runOnce, stdout io.Writer) (int, outcome) {
 	target := termSafe(h.Target)
 	crash, err := headerCrashMode(h)
 	if err != nil {
@@ -591,21 +605,19 @@ func replayRun(h host.Header, body []byte, machine string, run runOnce, stdout i
 	if r == nil {
 		// Nothing was compared, so this is never "reproduced" (1), not even
 		// for a wall timeout: replay-confirmation tooling must not count it.
-		fmt.Fprintln(stdout, noTraceLine(target, h.Seed, oc))
+		fmt.Fprintln(stdout, appendReplayNote(noTraceLine(target, h.Seed, oc), hostNote))
 		return 3, oc
 	}
 	if r.TraceHash != hex.EncodeToString(want[:]) {
-		fmt.Fprintf(stdout, "mangosim replay: %s seed %d: trace differs (got %s, want %s); class now %s", target, h.Seed, r.TraceHash, hex.EncodeToString(want[:]), oc.Class)
-		if machine != "" {
-			fmt.Fprintf(stdout, "; %s", machine)
-		}
-		fmt.Fprintln(stdout)
+		line := fmt.Sprintf("mangosim replay: %s seed %d: trace differs (got %s, want %s); class now %s", target, h.Seed, r.TraceHash, hex.EncodeToString(want[:]), oc.Class)
+		line = appendReplayNote(appendReplayNote(line, machine), hostNote)
+		fmt.Fprintln(stdout, line)
 		return 3, oc
 	}
-	fmt.Fprintln(stdout, identicalLine(target, h.Seed, r.TraceHash, oc))
+	fmt.Fprintln(stdout, appendReplayNote(identicalLine(target, h.Seed, r.TraceHash, oc), hostNote))
 	rc, note := replayExecExit(oc.Class)
 	if note != "" {
-		fmt.Fprintf(stdout, "mangosim replay: %s seed %d: %s\n", target, h.Seed, note)
+		fmt.Fprintln(stdout, appendReplayNote(fmt.Sprintf("mangosim replay: %s seed %d: %s", target, h.Seed, note), hostNote))
 	}
 	return rc, oc
 }

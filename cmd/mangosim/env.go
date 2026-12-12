@@ -90,9 +90,12 @@ func stdSetNames(sets []stdoverlay.Set) string {
 // (exported exactly with compat's -modfile; a vendor tree gets none), and
 // mangosim exec refuses under it a test binary of another module
 // (execEnvModule), which go test would otherwise build with this module's
-// module graph. With
-// -compat none, outside a module, in workspace mode or with no patched
-// module, the output is the standard library one.
+// module graph. In a go.work workspace, when compat proves the module builds
+// the same without the workspace, mangosim env also exports GOWORK=off and
+// MANGOSIM_ENV_USER_GOWORK (the caller's GOWORK before it, restored on a
+// second eval) and notes the set-aside on stderr; otherwise it applies no
+// compat overlay and reports why. With -compat none, outside a module or with
+// no patched module, the output is the standard library one.
 //
 // The cache directory is <user cache dir>/mangosim/std-<key>, where the key
 // (stdoverlay.Key) covers the toolchain, every set's pins and sources, and
@@ -159,13 +162,14 @@ type guestEnv struct {
 	user     string   // the caller's own GOFLAGS (userGoflags), never an earlier eval's
 	goflags  string   // the GOFLAGS of the guest build (envGoflags)
 	kvs      []string // KEY=VALUE pairs of the export lines, in order (envPairs, then the MANGOSIM_ENV_* variables); nil after an error
+	unset    []string // variable names emitted as "unset K" after kvs (clearing envUserGoworkVar after an earlier eval); nil = none
 	comments []string // shell comments for stdout, without the "# mangosim env: " prefix
-	notes    []string // for stderr, one "# mangosim env: " line each: why no compat overlay, a caveat, or what was (not) done to the module under test; nil = none
+	notes    []string // for stderr, one "# mangosim env: " line each: why no compat overlay, a caveat, a go.work set-aside, or what was (not) done to the module under test; nil = none
 	goCmd    string   // the go tool of the guest build: "go", or the shadow GOROOT's
 }
 
-// lines is the stdout of mangosim env: the comments, then one export line per
-// pair.
+// lines is the stdout of mangosim env: the comments, then one export or unset
+// line per pair and any explicit unsets.
 func (e guestEnv) lines() []string {
 	var out []string
 	for _, l := range e.comments {
@@ -178,6 +182,9 @@ func (e guestEnv) lines() []string {
 		}
 		out = append(out, "export "+shellKV(kv))
 	}
+	for _, k := range e.unset {
+		out = append(out, "unset "+k)
+	}
 	return out
 }
 
@@ -185,16 +192,22 @@ func (e guestEnv) lines() []string {
 // standard library overlay of sets (in dir, or the cache), the compat
 // overlay when withCompat (modfile is its base modfile, "" = GOFLAGS' or
 // go.mod), and the environment that uses both. It reads GOFLAGS only through
-// userGoflags, so an evaluated shell gives what a bare one does. After an
-// error the result holds what was known before it (the note, the comments).
+// userGoflags and restores an earlier eval's GOWORK=off through goworkUndo, so
+// an evaluated shell gives what a bare one does. After an error the result
+// holds what was known before it (the note, the comments).
 func computeEnv(sets []stdoverlay.Set, dir string, withCompat bool, modfile string, settings compat.Settings) (guestEnv, error) {
 	// Every go command mangosim env runs (go env, the compat overlay's go list)
-	// runs with the caller's own toolchain and GOFLAGS, not those that an
-	// earlier eval in this shell exported (shadowUndo, userGoflags).
+	// runs with the caller's own toolchain, GOWORK and GOFLAGS, not those that
+	// an earlier eval in this shell exported (shadowUndo, goworkUndo, userGoflags).
 	var e guestEnv
 	undo := shadowUndo(os.Getenv)
 	for _, kv := range undo {
 		defer setenvFor(kv)()
+	}
+	_, hadUserGowork := os.LookupEnv(envUserGoworkVar)
+	gwUndo, gwUndoOK := goworkUndo(os.LookupEnv)
+	if gwUndoOK {
+		defer setenvFor(gwUndo)()
 	}
 	file := ""
 	fromFile := goflagsFromFile(os.Getenv)
@@ -249,6 +262,9 @@ func computeEnv(sets []stdoverlay.Set, dir string, withCompat bool, modfile stri
 		e.comments = append(e.comments, "GOFLAGS "+f+" sets the compiler's own -trimpath, which overrides the go command's: test binaries keep the checkout's path")
 	}
 	e.kvs = append(e.kvs, shadowPairs(b, undo, os.Getenv)...)
+	gwKVs, gwUnset := goworkPairs(ce.workspace, gwUndo, gwUndoOK, hadUserGowork, os.Getenv)
+	e.kvs = append(e.kvs, gwKVs...)
+	e.unset = append(e.unset, gwUnset...)
 	e.goCmd = b.Go
 	if e.goCmd == "" {
 		e.goCmd = "go"
@@ -312,12 +328,45 @@ func shadowPairs(b stdoverlay.Build, undo []string, getenv func(string) string) 
 	return append(undo, envGorootVar+"=", envUserGorootVar+"=", envUserGotoolchainVar+"=")
 }
 
+// goworkUndo is, as a KEY=VALUE pair (empty value: unset) and ok, the caller's
+// GOWORK before an earlier mangosim env in this shell exported GOWORK=off
+// (envUserGoworkVar), only while GOWORK is still "off". ok is false when no
+// earlier eval set GOWORK=off or the caller changed GOWORK since.
+func goworkUndo(lookup func(string) (string, bool)) (kv string, ok bool) {
+	user, had := lookup(envUserGoworkVar)
+	if !had {
+		return "", false
+	}
+	if cur, _ := lookup("GOWORK"); cur != "off" {
+		return "", false
+	}
+	return "GOWORK=" + user, true
+}
+
+// goworkPairs is the export pairs and unset names for GOWORK and
+// envUserGoworkVar (getenv is read with goworkUndo applied): when workspace is
+// non-empty, GOWORK=off and the caller's GOWORK in envUserGoworkVar; otherwise,
+// when an earlier eval set envUserGoworkVar (hadPrev), the undo (if GOWORK was
+// still "off") and envUserGoworkVar unset; else nothing.
+func goworkPairs(workspace, undoKV string, undoOK, hadPrev bool, getenv func(string) string) (kvs, unset []string) {
+	if workspace != "" {
+		return []string{"GOWORK=off", envUserGoworkVar + "=" + getenv("GOWORK")}, nil
+	}
+	if !hadPrev {
+		return nil, nil
+	}
+	if undoOK {
+		kvs = append(kvs, undoKV)
+	}
+	return kvs, []string{envUserGoworkVar}
+}
+
 // unsetKey reports whether an empty value of the variable k in
-// guestEnv.kvs is printed as unset (shadowPairs': what an earlier eval set,
-// and the caller had not).
+// guestEnv.kvs is printed as unset (shadowPairs' and goworkPairs': what an
+// earlier eval set, and the caller had not).
 func unsetKey(k string) bool {
 	switch k {
-	case "GOROOT", "GOTOOLCHAIN", envGorootVar, envUserGorootVar, envUserGotoolchainVar, envUserGoflagsFileVar, envGomodVar:
+	case "GOROOT", "GOTOOLCHAIN", "GOWORK", envGorootVar, envUserGorootVar, envUserGotoolchainVar, envUserGoflagsFileVar, envGomodVar:
 		return true
 	}
 	return false
@@ -391,6 +440,10 @@ const (
 	// envGomodVar is the go.mod of the module compat's -modfile in GOFLAGS is for
 	// (exported exactly with it, unset otherwise); execEnvModule reads it.
 	envGomodVar = "MANGOSIM_ENV_GOMOD"
+	// envUserGoworkVar is the caller's GOWORK before mangosim env exported
+	// GOWORK=off to set a go.work aside (exported exactly with GOWORK=off, unset
+	// otherwise); goworkUndo reads it on a later eval in the same shell.
+	envUserGoworkVar = "MANGOSIM_ENV_USER_GOWORK"
 )
 
 // goflagsFromFile reports whether the caller's own GOFLAGS (userGoflags) are

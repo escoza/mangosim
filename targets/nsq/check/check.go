@@ -32,11 +32,14 @@
 //   - excused losses (Report.Excused): nsq's documented caveat for
 //     --mem-queue-size 0 is an OS or IO subsystem failure. A lost message that
 //     a power loss (caveats.lost), a metadata read error on its queue
-//     (caveats.metaLost) or a data-file read error on the queue that held it
-//     (caveats.readLost: only a message the trace's write-file lines place in
-//     the abandoned file and that the trace does not show t's reader past
-//     (passed), at most K of them, K the tail depth go-diskqueue logged for
-//     that one error; or caveats.syncLost: a failed fsync of the
+//     (caveats.metaLost), the torn metadata a failed fsync of the queue's
+//     metadata temp file and a power loss after it left (caveats.metaTornLost:
+//     the parse error the restarted nsqd logs, for a message acked before that
+//     power loss and held then) or a data-file read error on the queue that
+//     held it (caveats.readLost: only a message the trace's write-file lines
+//     place in the abandoned file and that the trace does not show t's reader
+//     past (passed), at most K of them, K the tail depth go-diskqueue logged
+//     for that one error; or caveats.syncLost: a failed fsync of the
 //     topic's data file, the node's next power loss and a zero-size read of
 //     that file, for a message acked into it before that power loss whose
 //     record no later write acked before the failed sync shows fsynced) covers,

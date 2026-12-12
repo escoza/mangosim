@@ -43,7 +43,9 @@ not run a simulation, own an invariant, or reach the network.
   `run.json` (format `ReportFormat`, `mangosim-report/1`) is the
   `Report` struct encoded as JSON, and `Report` with its parts
   (`ReportText`, `ReportTool`, `ReportHashes`, `ReportKV`, `ReportFile`,
-  `ReportTrace`) is the only statement of that format. Every scalar is a
+  `ReportTrace`) is the only statement of that format. The user-facing field
+  table is `docs/report-format.md`, held to `Report` by
+  `TestReportFormatDocMatchesStruct`. Every scalar is a
   JSON string or bool (64-bit integers carry `,string`), every list is an
   array of objects (`TestReportFieldsAreStrings`). `DecodeReport` is the
   one strict reader: one JSON value, an object, a known format (else

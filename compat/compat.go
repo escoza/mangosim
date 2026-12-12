@@ -829,6 +829,19 @@ type Skipped struct {
 	Note      string // why the AnyVersion entry's guard refused this version, why a vendor tree has none of the entry's directories, (with Target) why no entry applies to the replacement, or (with Main) why the entry's structural check failed on the module under test; "" if none
 }
 
+// dirEnv returns os.Environ() with PWD set to the absolute path of dir,
+// followed by extra. os/exec updates PWD to cmd.Dir only when cmd.Env is nil;
+// with a non-nil cmd.Env and a stale inherited PWD, the go command falls back
+// to the kernel's symlink-resolved directory and reports resolved module paths
+// that miss overlay keys under a symlinked path (such as macOS's /var).
+func dirEnv(dir string, extra ...string) []string {
+	env := os.Environ()
+	if abs, err := filepath.Abs(dir); err == nil {
+		env = append(env, "PWD="+abs)
+	}
+	return append(env, extra...)
+}
+
 // resolve is Resolve. Strict makes a known module at an unknown version an
 // error (the X2 behaviour); otherwise it is reported in skipped and the other
 // modules are still resolved, which is what `mangosim build` wants: it patches
@@ -850,7 +863,7 @@ func resolve(goCmd, dir, modfile string, strict bool, s Settings, env ...string)
 	args = append(args, "all")
 	cmd := exec.Command(goCmd, args...)
 	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), "GOOS=", "GOARCH=", "GOFLAGS=-mod=mod"), env...)
+	cmd.Env = append(dirEnv(dir, "GOOS=", "GOARCH=", "GOFLAGS=-mod=mod"), env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -1044,7 +1057,7 @@ const VirtualRoot = "/mangosim-compat-virtual"
 // KeyFormat is part of every cache key over what this package writes (mangosim
 // env's compat directory): bump it when the code that writes an overlay
 // changes in a way SourcesHash does not see.
-const KeyFormat = "compat-5" // 2: a module replaced by itself at a version with an entry is overlaid; 3: the module under test is overlaid in place when its entry's structural check passes; 4: vendor mode is decided as the go command does (never in workspace mode, --mod= and quoted GOFLAGS read), an overlay whose import needs another entry is applied only with it, and the structural check reads the build's -tags; 5: the mangosim env key covers the build's -tags and -mod (one Settings value), so a dependency's guard verdict is not reused across tags
+const KeyFormat = "compat-6" // 2: a module replaced by itself at a version with an entry is overlaid; 3: the module under test is overlaid in place when its entry's structural check passes; 4: vendor mode is decided as the go command does (never in workspace mode, --mod= and quoted GOFLAGS read), an overlay whose import needs another entry is applied only with it, and the structural check reads the build's -tags; 5: the mangosim env key covers the build's -tags and -mod (one Settings value), so a dependency's guard verdict is not reused across tags; 6: go subprocesses in resolve and workOff carry PWD=dir, so a module reached through a symlink gets overlay keys matching the go command's path spelling
 
 // SourcesHash is the sha256 of what the overlays are made of: every file of
 // the _overlay tree (as writeFound reads it) and every entry of Modules with

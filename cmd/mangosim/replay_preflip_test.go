@@ -163,7 +163,7 @@ func preflipExecRun(t *testing.T, name, dir string) *execRun {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := loadExecRun(filepath.Join("testdata", "preflip", name), execHeaderForReplay(t, want, wasm, filepath.Join(testWd, dir)), wasmPath, io.Discard)
+	x, err := loadExecRun(filepath.Join("testdata", "preflip", name), execHeaderForReplay(t, want, wasm, filepath.Join(testWd, dir)), wasmPath, execHostWarn, io.Discard)
 	if err != nil {
 		t.Fatalf("loadExecRun of the fixture (the header path replayExec and shrink -exec share): %v", err)
 	}

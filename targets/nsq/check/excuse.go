@@ -133,10 +133,11 @@ func stuckWhy(trace []byte, servers int) string {
 // excuse moves the nsq-scope ack-without-effect violations that nsq's
 // documented caveat covers out of Violations into Excused, each with its
 // reason: first every loss that a power loss (caveats.lost), a metadata read
-// error (caveats.metaLost), a data-file read error on the file that held
-// the message (caveats.readLost) or, last, a power loss while the message's
-// OK was on the wire (caveats.inFlightLost) covers, then up to putDrops of
-// the rest,
+// error (caveats.metaLost), the torn metadata a failed metadata-temp fsync
+// and a power loss left (caveats.metaTornLost), a data-file read error on the
+// file that held the message (caveats.readLost) or, last, a power loss while
+// the message's OK was on the wire (caveats.inFlightLost) covers, then up to
+// putDrops of the rest,
 // one per put drop nsqd logged (an input/output error, or a no space left on
 // device the host itself traced an ENOSPC for). A loss the earlier rules
 // already excused does not spend rule 5's budget: its own reason stands on
@@ -163,6 +164,9 @@ func (r *Report) excuse(trace []byte, servers int) {
 		why := pl.lost(m[1])
 		if why == "" {
 			why = pl.metaLost(m[1])
+		}
+		if why == "" {
+			why = pl.metaTornLost(m[1])
 		}
 		if why == "" {
 			why = pl.readLost(m[1])

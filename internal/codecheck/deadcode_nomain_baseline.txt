@@ -109,6 +109,14 @@ examples/crashlog:segIndex
 examples/crashlog:segName
 examples/crashlog:segmentNames
 examples/crashlog:syncDir
+examples/crashqueue:Open
+examples/crashqueue:ParseBug
+examples/crashqueue:Store.Close
+examples/crashqueue:Store.Pop
+examples/crashqueue:Store.Push
+examples/crashqueue:Store.Sync
+examples/crashqueue:parseRecords
+examples/crashqueue:syncDir
 examples/flaky:Fetch
 examples/flaky:FetchWithin
 examples/matrix:Arm.String

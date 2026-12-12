@@ -687,6 +687,468 @@ func TestMetaEIOIsTimeAndSiteBound(t *testing.T) {
 	}
 }
 
+// The torn-metadata rows' base: a failed fsync of t's metadata temp file, a
+// plain kill and the power loss that dropped the renamed metadata's pages,
+// the restarted nsqd's parse error, and losses a (acked before the power
+// loss), c (acked while the server was down, between the power loss and the
+// restart) and b (acked after the parse error), all before the decision.
+var (
+	fsyncLine = "3.000000000 n0.0  disk: EIO fsync ino=9 path=data/t.diskqueue.meta.dat.123456789.tmp"
+	tornLine  = "5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - expected integer"
+	// chFsyncLine and tornChLine are those two lines on the channel's queue,
+	// tornXLine the parse error on a topic named x (the holds rows).
+	chFsyncLine = "3.000000000 n0.0  disk: EIO fsync ino=9 path=data/t:ch.diskqueue.meta.dat.7.tmp"
+	tornChLine  = "5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t:ch) failed to retrieveMetaData - expected integer"
+	tornXLine   = "5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(x) failed to retrieveMetaData - expected integer"
+)
+
+var tornBase = []string{
+	"1.000000000 n0.0  spawn",
+	"2.000000000 n1.0  | EV pub.ok id=a",
+	fsyncLine,
+	"3.500000000 n0.0  KILL",
+	"4.000000000 n0.0  KILL (power loss)",
+	"4.500000000 n1.0  | EV pub.ok id=c",
+	"5.000000000 n0.1  spawn",
+	tornLine,
+	"6.000000000 n1.0  | EV pub.ok id=b",
+	"20.000000000 n1.0  | CLIENT dump drained after 3",
+}
+
+const (
+	tornWhy = "n0 could not read its disk queue t metadata (torn by the power loss at 4.000000000s) at 5.100000000s, between the pub.ok and the consume decision"
+	// tornWhyCh is tornWhy with the channel's queue (the parse error of t:ch
+	// after its creation, TestCaveatsTornMetaLostEdges's holds row).
+	tornWhyCh = "n0 could not read its disk queue t:ch metadata (torn by the power loss at 4.000000000s) at 5.100000000s, between the pub.ok and the consume decision"
+	// tornWhyLate is tornWhy with the second event's time (the qualifying
+	// event after a bad one, the torn walk's not-first-only row).
+	tornWhyLate = "n0 could not read its disk queue t metadata (torn by the power loss at 4.000000000s) at 5.200000000s, between the pub.ok and the consume decision"
+)
+
+// tornMetas' binding: the base shape's one event, its power loss and restart,
+// and every companion whose absence or displacement drops the line. Each
+// negative row names the mutant whose requirement it removes.
+func TestCaveatsTornMetaBinding(t *testing.T) {
+	n := func(ls []string) int { return len(newCaveats(lines(ls...), 1).torn) }
+	e := newCaveats(lines(tornBase...), 1).torn
+	if len(e) != 1 || e[0].node != 0 || e[0].queue != topicQueue || e[0].when != "5.100000000" ||
+		e[0].power.when != "4.000000000" || !e[0].power.power || e[0].restart.at != 5e9 {
+		t.Fatalf("control: the base shape binds %+v, want one event of t with the power loss at 4s and the restart at 5s (kills restart-walk-first)", e)
+	}
+	for _, reason := range []string{"unexpected EOF", "EOF"} {
+		line := "5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - " + reason
+		if got := n(replace(tornBase, "expected integer", line)); got != 1 {
+			t.Errorf("the %q spelling: %d events, want 1", reason, got)
+		}
+	}
+	// The power loss walk takes the last of the node's power losses strictly
+	// before the line, so an fsync between two of them binds to the later one.
+	between := replace(replace(tornBase, "disk: EIO fsync", "3.750000000 n0.0  disk: EIO fsync ino=9 path=data/t.diskqueue.meta.dat.123456789.tmp"),
+		"3.500000000 n0.0  KILL", "3.500000000 n0.0  KILL (power loss)")
+	be := newCaveats(lines(between...), 1).torn
+	if len(be) != 1 || be[0].power.when != "4.000000000" {
+		t.Errorf("the fsync between two power losses: %+v, want one event naming the later loss (kills power-walk-first)", be)
+	}
+	for _, c := range []struct {
+		name string
+		ls   []string
+	}{
+		{"no power loss of the node (kills binding-chain)", dropLines(tornBase, "KILL (power loss)")},
+		{"the power loss of another node", replace(tornBase, "4.000000000 n0.0  KILL (power loss)", "4.000000000 n1.0  KILL (power loss)")},
+		{"the power loss at the torn line's time, not strictly before", replace(tornBase, "4.000000000 n0.0  KILL (power loss)", "5.100000000 n0.0  KILL (power loss)")},
+		{"no spawn before the power loss, not started (kills started-req)", dropLines(tornBase, "1.000000000 n0.0  spawn")},
+		{"the parse error before the restart's spawn (kills restart-req)", replace(tornBase, "5.100000000 n0.1", "4.900000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - expected integer")},
+		{"no fsync line at all (kills fsync-req)", dropLines(tornBase, "disk: EIO fsync")},
+		{"the fsync at the power loss's time, not strictly before", replace(tornBase, "3.000000000 n0.0  disk: EIO fsync", "4.000000000 n0.0  disk: EIO fsync ino=9 path=data/t.diskqueue.meta.dat.123456789.tmp")},
+		{"the fsync after the power loss, before the line (kills fsync-before-line)", replace(tornBase, "3.000000000 n0.0  disk: EIO fsync", "4.500000000 n0.0  disk: EIO fsync ino=9 path=data/t.diskqueue.meta.dat.123456789.tmp")},
+		{"the fsync of the channel's meta temp file (kills fsync-path)", replace(tornBase, fsyncLine, chFsyncLine)},
+		{"the fsync of a data file", replace(tornBase, fsyncLine, "3.000000000 n0.0  disk: EIO fsync ino=9 path=data/t.diskqueue.000000.dat")},
+		{"the fsync line without a path", replace(tornBase, fsyncLine, "3.000000000 n0.0  disk: EIO fsync ino=9")},
+		{"the fsync path with a non-digit middle", replace(tornBase, fsyncLine, "3.000000000 n0.0  disk: EIO fsync ino=9 path=data/t.diskqueue.meta.dat.12x3.tmp")},
+		{"the fsync path of a topic repeating the pattern", replace(tornBase, fsyncLine, "3.000000000 n0.0  disk: EIO fsync ino=9 path=data/t.diskqueue.meta.dat.123.diskqueue.meta.dat.456.tmp")},
+		{"the fsync line on another node", replace(tornBase, "3.000000000 n0.0  disk", "3.000000000 n1.0  disk: EIO fsync ino=9 path=data/t.diskqueue.meta.dat.123456789.tmp")},
+		{"an EIO reason line (kills any-reason)", replace(tornBase, "expected integer", "5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - read /data/t.diskqueue.meta.dat: input/output error")},
+		{"another reason, no such file", replace(tornBase, "expected integer", "5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - no such file or directory")},
+		{"trailing text after the reason", replace(tornBase, "expected integer", "5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - unexpected EOF now")},
+		{"the parse error on the client node, whole chain", edit(tornBase, func(l string) []string { return keep(strings.ReplaceAll(l, " n0.", " n1.")) })},
+	} {
+		if got := n(c.ls); got != 0 {
+			t.Errorf("%s: %d events, want none", c.name, got)
+		}
+	}
+	// The torn line of the channel's queue binds as its own event; holds
+	// filters it at the excuse, not here.
+	ch := replace(replace(tornBase, fsyncLine, chFsyncLine), tornLine, tornChLine)
+	if got := newCaveats(lines(ch...), 1).torn; len(got) != 1 || got[0].queue != chanQueue {
+		t.Errorf("the channel's queue: %+v, want one event of t:ch", got)
+	}
+	// Review 4879 B2: nsqd logs the parse error at its spawn instant (seeds
+	// 1211041, 1211181, 1211787), so a restart at the line's own time binds.
+	same := replace(tornBase, "5.000000000 n0.1  spawn", "5.100000000 n0.1  spawn")
+	if got := newCaveats(lines(same...), 1).torn; len(got) != 1 || got[0].restart.at != 5100000000 {
+		t.Errorf("the restart at the parse error's instant: %+v, want one event with the restart at 5.1s (kills restart-le)", got)
+	}
+	// Review 4879 B4 (probe P3): the parse error belongs to the first start
+	// after the power loss. A second start between drops it: the first one
+	// opened t cleanly, and a plain kill keeps the page cache.
+	p3 := after(tornBase, "5.000000000 n0.1  spawn",
+		"5.020000000 n0.1  | nsqd INFO: DISKQUEUE(t): writeOne() opened /data/t.diskqueue.000000.dat",
+		"5.030000000 n0.1  KILL",
+		"5.050000000 n0.2  spawn")
+	if got := n(replace(p3, tornLine, strings.Replace(tornLine, "n0.1", "n0.2", 1))); got != 0 {
+		t.Errorf("probe P3, a second start after the power loss before the line: %d events, want none (kills restart-one)", got)
+	}
+	// A spawn at the power loss's own instant may be the first start after
+	// it: with the 5 s one too, the line cannot be bound to the first (fail
+	// closed).
+	if got := n(after(tornBase, "4.000000000 n0.0  KILL (power loss)", "4.000000000 n0.1  spawn")); got != 0 {
+		t.Errorf("a spawn at the power loss's instant and the restart: %d events, want none (kills restart-gt)", got)
+	}
+	// The same-instant spawn as the node's only one: it is the restart, and
+	// no start before P is left (fail closed).
+	if got := n(replace(dropLines(tornBase, "1.000000000 n0.0  spawn"), "5.000000000 n0.1  spawn", "4.000000000 n0.1  spawn")); got != 0 {
+		t.Errorf("the only spawn at the power loss's instant: %d events, want none (kills started-le)", got)
+	}
+	// Review 4879 B3 (probe P1): the failed fsync must be in P's power epoch.
+	// One before an earlier power loss and start of the node was dropped by
+	// that loss, and the next start read the durable metadata.
+	p1 := after(replace(tornBase, "3.500000000 n0.0  KILL", "3.500000000 n0.0  KILL (power loss)"),
+		"3.500000000 n0.0  KILL (power loss)", "3.700000000 n0.1  spawn")
+	p1 = replace(replace(p1, "5.000000000 n0.1  spawn", "5.000000000 n0.2  spawn"), tornLine, strings.Replace(tornLine, "n0.1", "n0.2", 1))
+	if got := n(p1); got != 0 {
+		t.Errorf("probe P1, the fsync before an earlier power loss and start: %d events, want none (kills fsync-lower)", got)
+	}
+	if got := n(replace(between, "3.750000000 n0.0  disk", "3.500000000 n0.0  disk: EIO fsync ino=9 path=data/t.diskqueue.meta.dat.123456789.tmp")); got != 0 {
+		t.Errorf("the fsync at the earlier power loss's instant: %d events, want none (kills fsync-lower-ge)", got)
+	}
+}
+
+// Review 4879 B5: with two servers the other server's power loss, start and
+// restart must not stand in for the parse error's node, nor its power loss
+// before P or its start between the restart and the line count against it.
+// The client is n2, the trace's n1 a server whose lines the parse layer keeps.
+func TestCaveatsTornMetaTwoServers(t *testing.T) {
+	n := func(ls []string) int { return len(newCaveats(lines(ls...), 2).torn) }
+	base := edit(tornBase, func(l string) []string { return keep(strings.Replace(l, " n1.0  |", " n2.0  |", 1)) })
+	if got := n(base); got != 1 {
+		t.Fatalf("control: the base shape with two servers binds %d events, want 1", got)
+	}
+	for _, c := range []struct {
+		name string
+		ls   []string
+		want int
+	}{
+		{"n1's power loss, none of n0 (kills power-node)", replace(base, "4.000000000 n0.0  KILL (power loss)", "4.000000000 n1.0  KILL (power loss)"), 0},
+		{"n1's start before the power loss, none of n0 (kills started-node)", replace(base, "1.000000000 n0.0  spawn", "1.000000000 n1.0  spawn"), 0},
+		{"n1's restart, none of n0 (kills restart-node)", replace(base, "5.000000000 n0.1  spawn", "5.000000000 n1.1  spawn"), 0},
+		{"n1's start between n0's restart and the line (kills restart-one-node)", after(base, "5.000000000 n0.1  spawn", "5.050000000 n1.0  spawn"), 1},
+		{"n1's power loss between the fsync and P (kills prev-node)", after(base, fsyncLine, "3.200000000 n1.0  KILL (power loss)"), 1},
+	} {
+		if got := n(c.ls); got != c.want {
+			t.Errorf("%s: %d events, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+// isMetaTempFile takes the host's relative spelling (host/fs.go syncDone,
+// "path=data/...") and the guest's absolute one, and nothing else.
+func TestIsMetaTempFile(t *testing.T) {
+	for _, c := range []struct {
+		path string
+		want bool
+	}{
+		{"data/t.diskqueue.meta.dat.6213756270601950053.tmp", true}, // seed 1211041's trace line
+		{"/data/t.diskqueue.meta.dat.6213756270601950053.tmp", true},
+		{"data/t:ch.diskqueue.meta.dat.7.tmp", false},
+		{"//data/t.diskqueue.meta.dat.7.tmp", false},
+		{"xdata/t.diskqueue.meta.dat.7.tmp", false},
+		{"other/data/t.diskqueue.meta.dat.7.tmp", false},
+		{"t.diskqueue.meta.dat.7.tmp", false},
+		{"/7.tmp", false},
+		{"data/t.diskqueue.meta.dat", false},
+		{"data/t.diskqueue.meta.dat..tmp", false},
+		{"data/t.diskqueue.meta.dat.07.tmp", false},
+		{"data/t.diskqueue.meta.dat.0.tmp", true},
+	} {
+		if got := isMetaTempFile(topicQueue, c.path); got != c.want {
+			t.Errorf("isMetaTempFile(t, %q) = %v, want %v", c.path, got, c.want)
+		}
+	}
+}
+
+// Review 4879 B1/B2: seed 1211041's fault and queue lines verbatim (vm job
+// nsqtriB-1211, trace lines 6-2284), with the kit's lines for a (acked by
+// n0.0 before its plain kill, held through the power loss) and b (acked by
+// n0.2 after the parse error), the dump start moved after them. The torn rule excuses a and keeps b; with the
+// fsync, the same-instant restart or the power loss moved, a stays.
+func TestTornMetaSeed1211041(t *testing.T) {
+	tls := []string{
+		"0.000000000 n0.0  spawn",
+		"0.000000000 n1.0  spawn",
+		"2.095042511 n0.0  | nsqd INFO: DISKQUEUE(t): writeOne() opened /data/t.diskqueue.000000.dat",
+		"2.100000000 n1.0  | EV pub.inv id=a",
+		"2.102000000 n1.0  | EV pub.ok id=a",
+		"5.185604483 n0.0  KILL",
+		"6.640583616 n0.1  spawn",
+		"6.803669879 n0.1  disk: EIO fsync ino=4 path=data/t.diskqueue.000000.dat",
+		"10.992687803 n0.1  disk: EIO fsync ino=520 path=data/t.diskqueue.meta.dat.6213756270601950053.tmp",
+		"11.027443063 n0.1  KILL (deferred: fsync in progress)",
+		"11.067188434 n0.1  KILL (after fsync)",
+		"11.439765791 n0.1  KILL (power loss, process down)",
+		"11.439765791 n0.1  disk crash: sectors kept 0/0, journal ops kept 0/0, files 4 profile=ordered fs=ext4",
+		"12.442978091 n0.2  spawn",
+		"12.442978091 n0.2  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - expected integer",
+		"12.500000000 n1.0  | EV pub.inv id=b",
+		"12.500000000 n1.0  | EV pub.ok id=b",
+		"12.600000000 n1.0  | EV ack scope=nsq id=a",
+		"12.600000000 n1.0  | EV ack scope=nsq id=b",
+		"12.700000000 n1.0  | CLIENT dump start acked 2",
+		"12.776791368 n0.2  | nsqd INFO: TOPIC(t): new channel(ch)",
+		"13.418151509 n1.0  | CLIENT dump drained recv=0 missing=2 acked=2 restarts=0",
+		"14.000000000 n1.0  | CLIENT DONE puts 2 acked 2 recv 0 dups 0 other 0",
+	}
+	const why = "n0 could not read its disk queue t metadata (torn by the power loss at 11.439765791s) at 12.442978091s, between the pub.ok and the consume decision"
+	r := Check(join(tls), Config{Servers: 1})
+	if excusedWith(r, why) != 1 || violations(r, "ack-without-effect") != 1 {
+		t.Fatalf("control: want a excused by the torn rule and b kept; got %s / %v / %v", r.Summary(), r.Violations, r.Excused)
+	}
+	for _, c := range []struct {
+		name string
+		ls   []string
+	}{
+		{"the restart one ns after the line", replace(tls, "12.442978091 n0.2  spawn", "12.442978092 n0.2  spawn")},
+		{"no meta temp fsync", dropLines(tls, "t.diskqueue.meta.dat.")},
+		{"the meta temp fsync after the power loss", replace(tls, "10.992687803 n0.1  disk", "11.500000000 n0.1  disk: EIO fsync ino=520 path=data/t.diskqueue.meta.dat.6213756270601950053.tmp")},
+		{"the power loss spelled as a plain kill", replace(tls, "KILL (power loss, process down)", "11.439765791 n0.1  KILL")},
+		{"the meta temp fsync before an earlier power loss and start (B3)", after(replace(tls, "10.992687803 n0.1  disk", "6.700000000 n0.1  disk: EIO fsync ino=520 path=data/t.diskqueue.meta.dat.6213756270601950053.tmp"),
+			"6.803669879 n0.1  disk", "8.000000000 n0.1  KILL (power loss)", "8.500000000 n0.2  spawn")},
+	} {
+		if r := Check(join(c.ls), Config{Servers: 1}); excusedWith(r, "torn by the power loss") != 0 {
+			t.Errorf("%s: want no torn excuse; got %s / %v", c.name, r.Summary(), r.Excused)
+		}
+	}
+}
+
+// tornMetas binds by times, not by line order: every order of the four fault
+// lines between the ack and the decision (two power losses, the failed fsync,
+// the restart's spawn) gives the same one event with the same power loss and
+// restart, and excuses a. The fsync sits between the two power losses, so the
+// deciding kill is the later one whichever order the lines come in, and a
+// walk that takes the first qualifying kill moves its pick with the order and
+// fails some of them (kills power-walk-first).
+func TestTornMetasLineOrder(t *testing.T) {
+	head := []string{
+		"1.000000000 n0.0  spawn",
+		"2.000000000 n1.0  | EV pub.ok id=a",
+	}
+	mid := []string{
+		"3.500000000 n0.0  KILL (power loss)",
+		"3.750000000 n0.0  disk: EIO fsync ino=9 path=data/t.diskqueue.meta.dat.9.tmp",
+		"4.000000000 n0.0  KILL (power loss)",
+		"5.000000000 n0.1  spawn",
+	}
+	tail := []string{
+		"5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - expected integer",
+		"20.000000000 n1.0  | CLIENT dump drained after 1",
+	}
+	// perms calls f with every order of ms (Heap's algorithm).
+	var perms func(ms []string, n int, f func([]string))
+	perms = func(ms []string, n int, f func([]string)) {
+		if n <= 1 {
+			f(ms)
+			return
+		}
+		for i := 0; i < n; i++ {
+			perms(ms, n-1, f)
+			j := 0
+			if n%2 == 0 {
+				j = i
+			}
+			ms[j], ms[n-1] = ms[n-1], ms[j]
+		}
+	}
+	runs := 0
+	perms(append([]string{}, mid...), len(mid), func(ms []string) {
+		runs++
+		p := newCaveats(lines(append(append(append([]string{}, head...), ms...), tail...)...), 1)
+		why := p.metaTornLost("a")
+		if len(p.torn) != 1 || p.torn[0].power.at != 4e9 || p.torn[0].restart.at != 5e9 || why != tornWhy {
+			t.Errorf("order %q: torn %+v, metaTornLost(a) = %q, want the one event and %q", ms, p.torn, why, tornWhy)
+		}
+	})
+	if runs != 24 {
+		t.Fatalf("ran %d orders, want 24", runs)
+	}
+}
+
+// metaTornLost's edges: which loss the event excuses — the window from the
+// pub.ok to the decision (as metaLost's), the pub.ok strictly before the
+// event's power loss, and the queue that held the message then. Every row
+// moves one companion; the negative rows name the mutants they kill.
+func TestCaveatsTornMetaLostEdges(t *testing.T) {
+	// tornCh is the base onto the channel's queue: the fsync and the parse
+	// error of t:ch, the fsync naming t:ch's metadata temp file.
+	tornCh := replace(replace(tornBase, fsyncLine, chFsyncLine), tornLine, tornChLine)
+	// tornX gives queue x its own failed temp fsync and the parse error, so
+	// the event binds and holds is what rejects it (not a vacuous drop).
+	tornX := replace(after(tornBase, fsyncLine,
+		"2.900000000 n0.0  disk: EIO fsync ino=9 path=data/x.diskqueue.meta.dat.5.tmp"), tornLine, tornXLine)
+	for _, c := range []struct {
+		name string
+		ls   []string
+		id   string
+		want string // "" = the loss stays
+	}{
+		{"control: a acked before the power loss", tornBase, "a", tornWhy},
+		{"c acked while the server was down, before the restart (kills power-req, restart-cmp)", tornBase, "c", ""},
+		{"b acked after the restart's parse error", tornBase, "b", ""},
+		{"a acked at the very time of the power loss (kills restart-cmp)", replace(tornBase, "2.000000000 n1.0  | EV pub.ok id=a", "4.000000000 n1.0  | EV pub.ok id=a"), "a", ""},
+		{"a acked at the very time of the restart", replace(tornBase, "2.000000000 n1.0  | EV pub.ok id=a", "5.000000000 n1.0  | EV pub.ok id=a"), "a", ""},
+		{"a acked at the very time of the parse error", replace(tornBase, "2.000000000 n1.0  | EV pub.ok id=a", "5.100000000 n1.0  | EV pub.ok id=a"), "a", ""},
+		{"a acked after the decision", replace(tornBase, "2.000000000 n1.0  | EV pub.ok id=a", "20.500000000 n1.0  | EV pub.ok id=a"), "a", ""},
+		{"the decision before the parse error (kills window-req)", replace(tornBase, "20.000000000 n1.0  | CLIENT dump drained", "5.050000000 n1.0  | CLIENT dump drained after 3"), "a", ""},
+		{"no decision line (kills window-req)", dropLines(tornBase, "CLIENT dump drained"), "a", ""},
+		{"an id never acked", tornBase, "zz", ""},
+		{"a acked twice, the second pub.ok after the power loss", after(tornBase, "2.000000000 n1.0  | EV pub.ok id=a", "6.000000000 n1.0  | EV pub.ok id=a"), "a", ""},
+		{"the channel's queue before its creation (kills holds-any)", tornCh, "a", ""},
+		{"the channel's queue after its creation", after(tornCh, "3.500000000 n0.0  KILL", "3.800000000 n0.0  | nsqd INFO: TOPIC(t): new channel(ch)"), "a", tornWhyCh},
+		{"another queue than the one holding the message (kills holds-any)", tornX, "a", ""},
+		{"the qualifying event after a bad one (torn walk)", after(tornX, "DISKQUEUE(x)", "5.200000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - expected integer"), "a", tornWhyLate},
+		{"a bad event after the qualifying one (torn walk)", replace(after(tornBase, "disk: EIO fsync ino=9 path=data/t.diskqueue.meta.dat.123456789.tmp",
+			"2.900000000 n0.0  disk: EIO fsync ino=9 path=data/x.diskqueue.meta.dat.5.tmp"),
+			"5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - expected integer",
+			"5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - expected integer",
+			"5.300000000 n0.1  | nsqd ERROR: DISKQUEUE(x) failed to retrieveMetaData - expected integer"), "a", tornWhy},
+	} {
+		got := newCaveats(lines(c.ls...), 1).metaTornLost(c.id)
+		if (got != "") != (c.want != "") || (c.want != "" && got != c.want) {
+			t.Errorf("%s: metaTornLost(%s) = %q, want %q", c.name, c.id, got, c.want)
+		}
+	}
+}
+
+// The whole Check path on a synthetic trace: the kit reports a and b as
+// ack-without-effect losses, the torn-metadata rule excuses a (acked before
+// the power loss) and keeps b (acked after the restarted nsqd's parse error).
+// Each negative row removes one companion of the same trace.
+func TestTornMetaExcuse(t *testing.T) {
+	tls := []string{
+		"1.000000000 n0.0  spawn",
+		"2.000000000 n1.0  | EV pub.inv id=a",
+		"2.000000000 n1.0  | EV pub.ok id=a",
+		"3.000000000 n0.0  disk: EIO fsync ino=9 path=data/t.diskqueue.meta.dat.123456789.tmp",
+		"3.500000000 n0.0  KILL",
+		"4.000000000 n0.0  KILL (power loss)",
+		"5.000000000 n0.1  spawn",
+		"5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - expected integer",
+		"6.000000000 n1.0  | EV pub.inv id=b",
+		"6.000000000 n1.0  | EV pub.ok id=b",
+		"8.000000000 n1.0  | EV ack scope=nsq id=a",
+		"8.000000000 n1.0  | EV ack scope=nsq id=b",
+		"9.000000000 n1.0  | CLIENT dump start acked 2",
+		"20.000000000 n1.0  | CLIENT dump drained after 2",
+		"21.000000000 n1.0  | CLIENT DONE puts 2 acked 2 recv 0 dups 0 other 0",
+	}
+	r := Check(join(tls), Config{Servers: 1})
+	if len(r.Excused) != 1 || excusedWith(r, tornWhy) != 1 || violations(r, "ack-without-effect") != 1 {
+		t.Fatalf("control: want a excused by the torn rule and b (acked after the restart) kept; got %s / %v / %v", r.Summary(), r.Violations, r.Excused)
+	}
+	for _, c := range []struct {
+		name string
+		ls   []string
+	}{
+		{"no failed fsync line", dropLines(tls, "disk: EIO fsync")},
+		{"the parse error with no preceding power loss", replace(tls, "5.100000000 n0.1  | nsqd ERROR", "1.500000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - expected integer")},
+		{"the power loss respelled plain", replace(tls, "KILL (power loss)", "4.000000000 n0.0  KILL")},
+		{"a reason the torn rule does not take", replace(tls, "expected integer", "5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - no such file or directory")},
+	} {
+		r := Check(join(c.ls), Config{Servers: 1})
+		if len(r.Excused) != 0 || violations(r, "ack-without-effect") != 2 {
+			t.Errorf("%s: want both losses kept; got %s / %v / %v", c.name, r.Summary(), r.Violations, r.Excused)
+		}
+	}
+	// The recorded EIO form is metaLost's business, unchanged: with the fsync
+	// line in place, the same trace with the EIO reason excuses a by
+	// metaLost's text and never by the torn rule's.
+	r = Check(join(replace(tls, "expected integer", "5.100000000 n0.1  | nsqd ERROR: DISKQUEUE(t) failed to retrieveMetaData - read /data/t.diskqueue.meta.dat: input/output error")), Config{Servers: 1})
+	if len(r.Excused) != 1 || excusedWith(r, "(input/output error) at 5.100000000s") != 1 || excusedWith(r, "torn by the power loss") != 0 || violations(r, "ack-without-effect") != 1 {
+		t.Fatalf("the EIO reason: want a excused by metaLost, b kept; got %s / %v / %v", r.Summary(), r.Violations, r.Excused)
+	}
+}
+
+// The recorded seed 1023 run (meta-eio) edited into the torn-metadata shape:
+// its retrieveMetaData line respelled as the parse error, and the host's EIO
+// fsync of t's metadata temp file inserted before the 12.017959642s power
+// loss that the 13.039394654s restart follows. Every loss is then excused by
+// the torn rule; without either companion, or with the companions out of
+// place, the losses stay violations, and the recorded EIO reason keeps
+// metaLost's excuse unchanged.
+func TestTornMetaFixtureIsExcused(t *testing.T) {
+	ls := load(t, "meta-eio")
+	var metaLine string
+	for _, l := range ls {
+		if strings.Contains(l, "failed to retrieveMetaData") {
+			metaLine = l
+		}
+	}
+	if !strings.Contains(metaLine, "read /data/t.diskqueue.meta.dat: input/output error") {
+		t.Fatalf("fixture changed: %q", metaLine)
+	}
+	tornMetaLine := strings.Replace(metaLine, "read /data/t.diskqueue.meta.dat: input/output error", "expected integer", 1)
+	fsync := "11.000000000 n0.3  disk: EIO fsync ino=262 path=data/t.diskqueue.meta.dat.836293607083629361.tmp"
+	const sub = "12.017959642 n0.3  KILL (power loss)"
+	torn := replace(replace(ls, sub, fsync, sub), "failed to retrieveMetaData", tornMetaLine)
+	r := Check(join(torn), Config{Servers: 1})
+	// The seed's losses split by the rules that cover them: 131 acked after
+	// the first power loss and before the torn one (128 between the 4.962 s
+	// restart and the 7.000 s kill, 3 whose OK was still in flight at the
+	// 3.637 s power loss), 94 acked before that power loss, 10 in its short
+	// life at 7.666 s and 83 past it, all under lost's first form.
+	const (
+		why   = "n0 could not read its disk queue t metadata (torn by the power loss at 12.017959642s) at 13.039394654s, between the pub.ok and the consume decision"
+		form1 = "power loss of n0 at "
+	)
+	if !r.OK() || len(r.Excused) != r.Stats.Acked || excusedWith(r, why) != 131 ||
+		excusedWith(r, form1+"3.637643964s, the first server kill between") != 94 ||
+		excusedWith(r, form1+"7.850022262s") != 10 || excusedWith(r, form1+"12.017959642s") != 83 {
+		t.Fatalf("fixture changed or the torn rule did not fire: %s / %d torn-excused / %v", r.Summary(), excusedWith(r, why), r.Excused)
+	}
+	// The recorded EIO reason with the fsync line in place: metaLost's excuse
+	// for the same 131, the power losses' own for the rest, never the torn
+	// rule's.
+	r = Check(join(replace(ls, sub, fsync, sub)), Config{Servers: 1})
+	if len(r.Excused) != r.Stats.Acked || excusedWith(r, "torn by the power loss") != 0 ||
+		excusedWith(r, "(input/output error) at 13.039394654s") != 131 {
+		t.Fatalf("the recorded EIO reason: want metaLost's excuse unchanged; got %s / %v / %v", r.Summary(), r.Violations, r.Excused)
+	}
+	for _, c := range []struct {
+		name string
+		ls   []string
+	}{
+		{"no failed fsync line", replace(ls, "failed to retrieveMetaData", tornMetaLine)},
+		{"the fsync of the channel's meta temp file", replace(torn, fsync, strings.Replace(fsync, "t.diskqueue.meta.dat.836293607083629361.tmp", ":ch.diskqueue.meta.dat.7.tmp", 1))},
+		{"the fsync line without a path", replace(torn, fsync, "11.000000000 n0.3  disk: EIO fsync ino=262")},
+		{"the fsync line on the client node", replace(torn, fsync, strings.Replace(fsync, " n0.3", " n1.0", 1))},
+		{"the fsync after the power loss", replace(replace(ls, sub, sub, strings.Replace(fsync, "11.000000000", "12.100000000", 1)), "failed to retrieveMetaData", tornMetaLine)},
+		{"the parse error after the decision", replace(torn, tornMetaLine, strings.Replace(tornMetaLine, "13.039394654", "13.800000000", 1))},
+		// Review 4879 probe P1F: the fsync at 2.5 s, before the 3.637 s power
+		// loss and the later starts, is not the 12.018 s loss's tear.
+		{"the fsync before an earlier power loss (probe P1F)", replace(replace(ls, "3.637643964 n0.0  KILL (power loss)",
+			"2.500000000 n0.0  disk: EIO fsync ino=262 path=data/t.diskqueue.meta.dat.836293607083629361.tmp", "3.637643964 n0.0  KILL (power loss)"),
+			"failed to retrieveMetaData", tornMetaLine)},
+	} {
+		r := Check(join(c.ls), Config{Servers: 1})
+		// With the torn rule's companions broken, the rule's own 131 stay
+		// kept except for the 3 in-flight acks, which inFlightLost excused
+		// before the change too; the 187 under lost's first form never
+		// depended on it.
+		if excusedWith(r, "torn by the power loss") != 0 || excusedWith(r, "the first server kill since the pub.inv") != 3 ||
+			violations(r, "ack-without-effect") != 128 {
+			t.Errorf("%s: want the 128 torn losses kept and the 190 others excused as before; got %s / %d kept", c.name, r.Summary(), violations(r, "ack-without-effect"))
+		}
+	}
+}
+
 // Review 922 B2: a consume that gave up (seed 1098: one acked message missing
 // when the window closed) is inconclusive, not a violation. A real finding in
 // the same run still wins, and a run that printed its end line without any

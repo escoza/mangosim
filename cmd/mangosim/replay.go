@@ -29,7 +29,6 @@ import (
 var bundleRefusedFlags = map[string]string{
 	"wasm":           "it replays its own test binary",
 	"cache":          "a bundle replay takes no compilation cache",
-	"strict-host":    "a bundle replay always refuses a different host build or Go toolchain",
 	"no-relax-check": "a bundle replay runs no relax check",
 }
 
@@ -61,8 +60,9 @@ var bundleRefusedFlags = map[string]string{
 // Experimental: given a directory, mangosim replay replays the report bundle in
 // it (RR2, replayBundle): a directory `mangosim report` wrote, or an export of
 // one, run from a checkout of the bundle's commit. It runs the bundle's own
-// trace.txt, test.wasm and time zone database (so -wasm, -cache, -strict-host
-// and -no-relax-check are refused with a directory: bundleRefusedFlags),
+// trace.txt, test.wasm and time zone database (so -wasm, -cache and
+// -no-relax-check are refused with a directory: bundleRefusedFlags;
+// -strict-host is accepted and refuses an unverifiable host identity too),
 // finds the package from the working directory, and prints and exits as for
 // a mangosim exec trace. A refusal because the build differs
 // (errBuildDiffers) adds how to install the recording toolchain (buildHint),
@@ -109,14 +109,14 @@ func replayCmd(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&rf.rate, "rate", false, "experimental: with -from -branch: print the snapshot cost and the fork rate")
 	fs.BoolVar(&rf.sched, "sched", false, "experimental: with -from: trace scheduler steps in the resumed part only (the comparison then ignores the run lines)")
 	fs.DurationVar(&rf.stop, "stop", 0, "experimental: with -from: stop the resumed part at this virtual time (the comparison covers the trace before it)")
-	fs.BoolVar(&rf.strictHost, "strict-host", false, "refuse (exit 2) a trace written by a different host build or Go toolchain, instead of replaying with a warning")
+	fs.BoolVar(&rf.strictHost, "strict-host", false, "refuse (exit 2) a trace written by a different or unverifiable host build or Go toolchain, instead of replaying with a warning")
 	noRelax := fs.Bool("no-relax-check", false, "experimental: do not replay a violating raft trace with the realistic torn rule (-tornprofile ordered in place of posix) to tag it survives, strict-only (likely model artefact; confirm with a causal A/B) or n/a")
 	keepDir, keepMB := keepFlags(fs)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>")
 		fmt.Fprintln(stderr, "       mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]")
 		fmt.Fprintln(stderr, "       mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]")
-		fmt.Fprintln(stderr, "       mangosim replay [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)")
+		fmt.Fprintln(stderr, "       mangosim replay [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)")
 		fs.PrintDefaults()
 	}
 	var rest []string
@@ -171,7 +171,7 @@ func replayCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "mangosim replay: %s\n", bad)
 			return 2
 		}
-		return replayBundle(rest[0], keep, stdout, stderr)
+		return replayBundle(rest[0], execHostPolicyOf(rf.strictHost), keep, stdout, stderr)
 	}
 	if filepath.Base(rest[0]) == bundleName(roleDoc) {
 		fmt.Fprintf(stderr, "mangosim replay: %s is a report document, not a trace: give its directory\n", rest[0])
@@ -227,7 +227,7 @@ func replayFileKept(file, wasmPath, cacheDir string, relax, strict bool, keep *d
 		return replaySim(file, want, cacheDir, strict, keep, stdout, stderr), nil
 	}
 	if strings.HasPrefix(want.Target, "exec:") {
-		return replayExec(file, want, wantBody, wasmPath, keep, stdout, stderr), nil
+		return replayExec(file, want, wantBody, wasmPath, execHostPolicyOf(strict), keep, stdout, stderr), nil
 	}
 	if _, err := replayTarget(want); err != nil {
 		return fail(err)

@@ -37,6 +37,21 @@ type metaErr struct {
 	queue string // the disk queue's name in "DISKQUEUE(name)"
 }
 
+// tornMeta is a retrieveMetaData parse error (metaTornRE) that a failed fsync
+// of the queue's metadata temp file and a power loss after it explain
+// (tornMetas): go-diskqueue ignores that fsync's error and renames the temp
+// file over the metadata, the power loss drops the renamed file's unflushed
+// pages, and the restarted nsqd cannot parse it, so the queue starts empty
+// and what it held at the power loss is gone.
+type tornMeta struct {
+	at      int64  // virtual time of the parse-error line, ns
+	when    string // the same time as the trace prints it, seconds
+	node    int    // server node id
+	queue   string // the disk queue's name in "DISKQUEUE(name)"
+	power   kill   // the node's last power loss strictly before the line: it dropped the metadata's pages
+	restart spawn  // the node's one start after the power loss, at or before the line: the restarted incarnation that logged it
+}
+
 // skip is a restart's "writePos W < file size S, skipping to new file".
 type skip struct {
 	at    int64  // virtual time of the line, ns
@@ -199,6 +214,34 @@ func serverNode(b []byte, servers int) (int, bool) {
 // go-diskqueue names them (fileName: <dataPath>/<q>.diskqueue.NNNNNN.dat).
 func isDataFile(q, path string) bool {
 	return strings.HasPrefix(path, "/data/"+q+".diskqueue.") && strings.HasSuffix(path, ".dat")
+}
+
+// isMetaTempFile reports whether path is the metadata temp file of the disk
+// queue q, as go-diskqueue v1.1.0 names it (syncMetaData: the queue's
+// /data/<q>.diskqueue.meta.dat plus .<rand>.tmp). The host traces the path
+// relative to the node's root (host/fs.go syncDone: "path=data/..."), the
+// guest logs it absolute; both spellings name the file, no other prefix does.
+// The middle must be the decimal digits %d prints, with no leading zero, so a
+// topic whose own name repeats the pattern does not stand for q, and neither
+// does a path that is no temp file at all — a data file, or the queue's own
+// meta.dat (fail closed).
+func isMetaTempFile(q, path string) bool {
+	const suf = ".tmp"
+	rel := strings.TrimPrefix(path, "/")
+	mid := strings.TrimPrefix(rel, "data/"+q+".diskqueue.meta.dat.")
+	if len(mid) == len(rel) || !strings.HasSuffix(mid, suf) {
+		return false
+	}
+	mid = strings.TrimSuffix(mid, suf)
+	if mid == "" || (len(mid) > 1 && mid[0] == '0') {
+		return false
+	}
+	for i := 0; i < len(mid); i++ {
+		if mid[i] < '0' || mid[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // readErrs lists a trace's data-file read-error events (readErr). One error
@@ -410,13 +453,14 @@ func syncLosses(trace []byte, servers int, kills []kill, depth map[int]int) []sy
 	return out
 }
 
-// syncLine is one trace line syncLosses matched, placed by its offset.
+// syncLine is one trace line syncLines matched, placed by its offset.
 type syncLine struct {
 	off         int    // byte offset of the line in the trace: its place in trace order
 	when        string // the line's time as printed
 	node, inc   int    // node id and incarnation
 	queue, file string // queue name and file path ("" when the regex has none)
 	pos         int64  // read position (0 when the regex has none)
+	path        string // the line's logged path, CutPath-parsed ("" when the regex has none)
 }
 
 // syncLines walks re (groups 1 time, 2 node, 3 incarnation, then qg, fg, pg
@@ -426,12 +470,14 @@ func syncLines(trace []byte, re *regexp.Regexp, qg, fg, pg, pathg int) []syncLin
 	var out []syncLine
 	for _, m := range re.FindAllSubmatchIndex(trace, -1) {
 		g := func(i int) string { return string(trace[m[2*i]:m[2*i+1]]) }
+		l := syncLine{off: m[0], when: g(1)}
 		if pathg > 0 && m[2*pathg] >= 0 {
-			if _, rest, ok := tr.CutPath(g(pathg)); !ok || rest != "" {
+			p, rest, ok := tr.CutPath(g(pathg))
+			if !ok || rest != "" {
 				continue
 			}
+			l.path = p
 		}
-		l := syncLine{off: m[0], when: g(1)}
 		l.node, _ = strconv.Atoi(g(2))
 		l.inc, _ = strconv.Atoi(g(3))
 		if qg > 0 {
@@ -443,6 +489,70 @@ func syncLines(trace []byte, re *regexp.Regexp, qg, fg, pg, pathg int) []syncLin
 		out = append(out, l)
 	}
 	return out
+}
+
+// tornMetas lists a trace's tornMeta events. A retrieveMetaData parse error
+// (metaTornRE) counts only with its companions, each bound to the line's own
+// node: its power loss P, the node's last power loss strictly before the
+// line; its restart, the node's one spawn at or after P and at or before the
+// line (nsqd logs the error at its spawn instant), so the parse error is the
+// first incarnation's after P (a later one's, after a start that read the
+// metadata, is not P's tear: two spawns there drop the line, and a spawn at
+// P's own instant counts, since times alone cannot place it before or after
+// the loss); a spawn of the node before
+// P (the server was up when it hit); and a host "disk: EIO fsync" line of the
+// node whose path is that queue's metadata temp file (isMetaTempFile),
+// strictly between the node's power loss before P (none: since the start) and
+// P. A plain kill keeps the page cache, so a failed sync of an earlier
+// incarnation in that power epoch can still be the live metadata (as lost's
+// form 3 has it); a power loss before P dropped such a file's pages and the
+// next start read the durable metadata, so a failed sync before it explains
+// nothing. Any companion missing drops the line, and a line of a node that is
+// not one of the run's servers never counts (fail closed).
+func tornMetas(trace []byte, servers int, kills []kill, spawns []spawn) []tornMeta {
+	fs := syncLines(trace, eioFsyncRE, 0, 0, 0, 4)
+	var out []tornMeta
+	for _, m := range metaTornRE.FindAllSubmatch(trace, -1) {
+		node, ok := serverNode(m[2], servers)
+		if !ok {
+			continue
+		}
+		e := tornMeta{at: secs(m[1]), when: string(m[1]), node: node, queue: string(m[3])}
+		power, bound := lastPower(kills, node, e.at)
+		if !bound {
+			continue
+		}
+		e.power = power
+		prev, hasPrev := lastPower(kills, node, power.at)
+		restarts, started, synced := 0, false, false
+		for _, sp := range spawns {
+			if sp.node == node && sp.at >= power.at && sp.at <= e.at {
+				e.restart, restarts = sp, restarts+1
+			}
+			started = started || (sp.node == node && sp.at < power.at)
+		}
+		for _, f := range fs {
+			at := secs([]byte(f.when))
+			if f.node == node && isMetaTempFile(e.queue, f.path) && (!hasPrev || at > prev.at) && at < power.at {
+				synced = true
+			}
+		}
+		if restarts == 1 && started && synced {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// lastPower is node's last power loss strictly before at (found: one exists),
+// whatever the kills' order.
+func lastPower(kills []kill, node int, at int64) (k kill, found bool) {
+	for _, c := range kills {
+		if c.node == node && c.power && c.at < at && (!found || c.at > k.at) {
+			k, found = c, true
+		}
+	}
+	return k, found
 }
 
 // powerAround is node's power losses around a failed sync at at: since the

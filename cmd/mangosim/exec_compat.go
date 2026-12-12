@@ -424,6 +424,14 @@ func staleChanges(src compatSource) (changed []string) {
 			changed = append(changed, path.Join(r.Path, "go.sum"))
 		}
 	}
+	for _, w := range src.WorkspaceFiles {
+		if w.File == src.Modfile || w.File == sum || slices.Contains(changed, w.Path) {
+			continue
+		}
+		if have, err := fileSHA256(w.File); err != nil || have != w.SHA256 {
+			changed = append(changed, w.Path)
+		}
+	}
 	if src.MainOverlay != nil {
 		root := filepath.Dir(src.Modfile)
 		for _, rel := range slices.Sorted(maps.Keys(src.MainOverlay.Pins)) {

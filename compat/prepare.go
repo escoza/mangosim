@@ -135,6 +135,71 @@ func (s Scope) PrepareGuest(goCmd, dir, modfile, out string) Prep {
 	return prepare(goCmd, dir, modfile, Place{Out: out}, virtual, s)
 }
 
+// CheckWorkspace runs the workspace set-aside proof (workOff) for a build of s
+// in dir with modfile ("" = go.mod), without writing an overlay. Outside
+// workspace mode, or when the module builds the same with GOWORK=off, it
+// returns "". Otherwise it returns the refusal note Prepare puts in Prep.Note.
+// It copies modfile and its .sum to a temporary directory so go list -m
+// -mod=mod never edits the caller's files, and fails closed if go env fails.
+func (s Scope) CheckWorkspace(goCmd, dir, modfile string) string {
+	var err error
+	if dir, err = filepath.Abs(dir); err != nil {
+		return err.Error()
+	}
+	if modfile == "" {
+		modfile = filepath.Join(dir, "go.mod")
+	} else if !filepath.IsAbs(modfile) {
+		modfile = filepath.Join(dir, modfile)
+	}
+	c := exec.Command(goCmd, "env", "GOFLAGS", "GOWORK")
+	c.Dir = dir
+	var se strings.Builder
+	c.Stderr = &se
+	b, err := c.Output()
+	if err != nil {
+		return fmt.Sprintf("go env in %s: %v: %s", dir, err, strings.TrimSpace(se.String()))
+	}
+	ls := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	var goflags, gowork string
+	if len(ls) > 0 {
+		goflags = strings.TrimSpace(ls[0])
+	}
+	if len(ls) > 1 {
+		gowork = strings.TrimSpace(ls[1])
+	}
+	if gowork == "" || gowork == "off" {
+		return ""
+	}
+	tmp, err := os.MkdirTemp("", "mangosim-workoff-*")
+	if err != nil {
+		return err.Error()
+	}
+	defer os.RemoveAll(tmp)
+	base := filepath.Join(tmp, "base.mod")
+	if err := copyFile(modfile, base); err != nil {
+		return err.Error()
+	}
+	if err := copyFile(strings.TrimSuffix(modfile, ".mod")+".sum", filepath.Join(tmp, "base.sum")); err != nil && !os.IsNotExist(err) {
+		return err.Error()
+	}
+	note, _ := workspaceRefusal(goCmd, dir, base, goflags, gowork, s)
+	return note
+}
+
+// workspaceRefusal runs workOff for an active go.work and returns the Prep.Note
+// refusal string ("" when GOWORK=off builds the same program) and whether
+// prepare should emit a warning (a known module in the workspace or an error).
+func workspaceRefusal(goCmd, dir, base, goflags, gowork string, sc Scope) (note string, warn bool) {
+	why, known, err := workOff(goCmd, dir, base, goflags, sc)
+	if err != nil {
+		why = err.Error()
+	}
+	if why == "" {
+		return "", false
+	}
+	return "workspace mode (" + gowork + "), which -modfile cannot be combined with; not set aside with GOWORK=off: " + why, known || err != nil
+}
+
 func prepare(goCmd, dir, modfile string, at Place, l layout, sc Scope) Prep {
 	var p Prep
 	var err error
@@ -159,9 +224,6 @@ func prepare(goCmd, dir, modfile string, at Place, l layout, sc Scope) Prep {
 	if vendorMode(dir, goflags, work) {
 		return prepareVendor(goCmd, dir, at, settings)
 	}
-	if work {
-		p.Note = "workspace mode (" + gowork + "), which -modfile cannot be combined with"
-	}
 	// Work on copies: go list -m with -mod=mod may rewrite go.mod and go.sum.
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		p.Note = err.Error()
@@ -178,13 +240,9 @@ func prepare(goCmd, dir, modfile string, at Place, l layout, sc Scope) Prep {
 	}
 	var env []string // for the go commands of resolve and writeFound
 	if work {
-		why, known, err := workOff(goCmd, dir, base, goflags, sc)
-		if err != nil {
-			why = err.Error()
-		}
-		if why != "" {
-			p.Note += "; not set aside with GOWORK=off: " + why
-			if known || err != nil {
+		if note, warn := workspaceRefusal(goCmd, dir, base, goflags, gowork, sc); note != "" {
+			p.Note = note
+			if warn {
 				p.Warn = append(p.Warn, "compat: WARNING: overlays not applied: "+p.Note)
 			}
 			return p
@@ -289,7 +347,7 @@ func workOff(goCmd, dir, modfile, goflags string, sc Scope) (why string, known b
 	run := func(env []string, args ...string) ([]byte, error) {
 		cmd := exec.Command(goCmd, args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), env...)
+		cmd.Env = dirEnv(dir, env...)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
@@ -367,7 +425,7 @@ func workOff(goCmd, dir, modfile, goflags string, sc Scope) (why string, known b
 	for _, p := range slices.Sorted(maps.Keys(used)) {
 		// a module absent from one list has the source "nothing", which no
 		// listed module has
-		if o, w := off[p], ws[p]; source(o) != source(w) {
+		if o, w := off[p], ws[p]; !sameSource(o, w) {
 			if viaOverlay[p] {
 				return fmt.Sprintf("%s would be %s instead of %s (an overlay file imports it)", p, source(o), source(w)), known, nil
 			}
@@ -466,23 +524,54 @@ func onlyIn(ws, off []string, inModule map[string]bool) string {
 	return "other packages"
 }
 
-// source is where the build takes module m from: a directory (a workspace
-// module, or a replace by a directory) or a module version (the replacement's,
-// if any).
-func source(m listed) string {
+// sourceDir is the directory of a module sourced from disk (a workspace module
+// or a directory replace) and true; otherwise "", false.
+func sourceDir(m listed) (string, bool) {
 	switch {
 	case m.Path == "":
-		return "nothing (not in the build list)"
+		return "", false
 	case m.Main:
-		return "directory " + filepath.Clean(m.Dir)
-	case m.Replace == nil:
-		return m.Path + "@" + m.Version
-	case m.Replace.Version == "":
+		return filepath.Clean(m.Dir), true
+	case m.Replace != nil && m.Replace.Version == "":
 		d := m.Replace.Dir
 		if d == "" { // not on disk: compare the spelling, which fails closed
 			d = m.Replace.Path
 		}
-		return "directory " + filepath.Clean(d)
+		return filepath.Clean(d), true
+	}
+	return "", false
+}
+
+// sameSource reports whether a and b come from the same module version or
+// directory on disk, comparing canonical file identity (os.SameFile) when both
+// are directories so a symlinked spelling in go.work or go.mod matches its
+// target while missing or distinct directories still fail closed.
+func sameSource(a, b listed) bool {
+	da, oka := sourceDir(a)
+	db, okb := sourceDir(b)
+	if oka && okb {
+		if da == db {
+			return true
+		}
+		fa, erra := os.Stat(da)
+		fb, errb := os.Stat(db)
+		return erra == nil && errb == nil && os.SameFile(fa, fb)
+	}
+	return source(a) == source(b)
+}
+
+// source is where the build takes module m from: a directory (a workspace
+// module, or a replace by a directory) or a module version (the replacement's,
+// if any).
+func source(m listed) string {
+	if d, ok := sourceDir(m); ok {
+		return "directory " + d
+	}
+	switch {
+	case m.Path == "":
+		return "nothing (not in the build list)"
+	case m.Replace == nil:
+		return m.Path + "@" + m.Version
 	}
 	return m.Replace.Path + "@" + m.Replace.Version
 }
@@ -561,6 +650,81 @@ func MergeOverlays(out string, in ...string) error {
 		return err
 	}
 	return os.WriteFile(out, b, 0o644)
+}
+
+// WorkspaceFiles lists the files of the go.work workspace active in dir that
+// decide a build, as sorted absolute paths: the go.work, its go.work.sum when
+// present, and the go.mod and (when present) go.sum of every module the
+// go.work uses. Outside workspace mode (GOWORK unset or "off") it returns nil,
+// nil. It asks the go command (`go list -m`) rather than parsing go.work text,
+// and fails closed on any command or stat error.
+func WorkspaceFiles(goCmd, dir string) ([]string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	envCmd := exec.Command(goCmd, "env", "GOWORK")
+	envCmd.Dir = dir
+	var envErr strings.Builder
+	envCmd.Stderr = &envErr
+	out, err := envCmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go env GOWORK in %s: %w: %s", dir, err, strings.TrimSpace(envErr.String()))
+	}
+	gowork := strings.TrimSpace(string(out))
+	if gowork == "" || gowork == "off" {
+		return nil, nil
+	}
+	if gowork, err = filepath.Abs(gowork); err != nil {
+		return nil, err
+	}
+	files := []string{gowork}
+	addIfPresent := func(p string) error {
+		if _, err := os.Stat(p); err == nil {
+			files = append(files, p)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := addIfPresent(gowork + ".sum"); err != nil {
+		return nil, err
+	}
+	// Workspace mode refuses -mod=mod and -modfile in GOFLAGS; set
+	// GOFLAGS=-mod=readonly (non-empty, so go does not fall back to go env -w
+	// GOFLAGS=-mod=mod) and clear GOOS/GOARCH so go list -m lists the
+	// workspace's used modules. workOff still runs with the caller's GOFLAGS
+	// and degrades a GOENV -mod=mod to a refusal note.
+	listCmd := exec.Command(goCmd, "list", "-m", "-f", "{{.Dir}}\t{{.GoMod}}")
+	listCmd.Dir = dir
+	listCmd.Env = dirEnv(dir, "GOFLAGS=-mod=readonly", "GOOS=", "GOARCH=")
+	var listErr strings.Builder
+	listCmd.Stderr = &listErr
+	listOut, err := listCmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go list -m in %s: %w: %s", dir, err, strings.TrimSpace(listErr.String()))
+	}
+	for _, line := range strings.Split(strings.TrimRight(string(listOut), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		modDir, gomod, ok := strings.Cut(line, "\t")
+		if !ok || modDir == "" || gomod == "" {
+			return nil, fmt.Errorf("go list -m in %s: unexpected line %q", dir, line)
+		}
+		if gomod, err = filepath.Abs(gomod); err != nil {
+			return nil, err
+		}
+		files = append(files, gomod)
+		if modDir, err = filepath.Abs(modDir); err != nil {
+			return nil, err
+		}
+		if err := addIfPresent(filepath.Join(modDir, "go.sum")); err != nil {
+			return nil, err
+		}
+	}
+	slices.Sort(files)
+	return slices.Compact(files), nil
 }
 
 // goEnv returns GOFLAGS and GOWORK as the go command in dir sees them.

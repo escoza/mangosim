@@ -4,7 +4,7 @@ exit 2
 usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>
        mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]
        mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]
-       mangosim replay [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
+       mangosim replay [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
   -at duration
     	experimental: with -from: the branch point, virtual time (the first scheduler point at or after it, once every node has booted, with no node in an fsync or spin wait; a wait moves it to the next such point, noted on stderr, and a move past 1s is refused with the point to ask for instead)
   -branch A:B
@@ -28,6 +28,6 @@ usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict
   -stop duration
     	experimental: with -from: stop the resumed part at this virtual time (the comparison covers the trace before it)
   -strict-host
-    	refuse (exit 2) a trace written by a different host build or Go toolchain, instead of replaying with a warning
+    	refuse (exit 2) a trace written by a different or unverifiable host build or Go toolchain, instead of replaying with a warning
   -wasm string
     	guest module (default: raft.wasm near the trace, in the working directory, or /raft.wasm)

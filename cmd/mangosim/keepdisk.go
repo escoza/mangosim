@@ -224,9 +224,9 @@ func (k *keepRun) finish(rc int, stdout, stderr io.Writer) int {
 // attach (loadExecRun then kr.attach; a stub in tests), and the tree is ended
 // after the verdict. A kind that never opened the request is keepGuard's
 // refusal.
-func replayExecKept(h host.Header, body []byte, keep *diskkeep.Request, open func(*keepRun) (runOnce, error), stdout, stderr io.Writer) int {
+func replayExecKept(h host.Header, body []byte, keep *diskkeep.Request, open func(*keepRun) (runOnce, string, error), stdout, stderr io.Writer) int {
 	kr := newKeepRun(keep)
-	rc := replayExecWith(h, body, func() (runOnce, error) { return open(kr) }, stdout, stderr)
+	rc := replayExecWith(h, body, func() (runOnce, string, error) { return open(kr) }, stdout, stderr)
 	return kr.finish(rc, stdout, stderr)
 }
 

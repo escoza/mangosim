@@ -83,12 +83,16 @@ func (h *history) sync() *op {
 // successful Sync acks the calls it covers at its own return mark, keeping
 // an earlier one (overlapping Syncs may lock here out of return order). An
 // error leaves the call's outcome unknown and acks nothing; a failed Sync
-// marks every call still waiting for a Sync unsynced.
+// marks every call still waiting for a Sync unsynced. done panics on a call
+// whose outcome is already recorded: one store call has one outcome.
 func (o *op) done(err error) {
 	h := o.h
 	after := h.mark()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if o.state != opPending {
+		panic("crashtest: Op.Done called twice")
+	}
 	o.after = after
 	if err != nil {
 		o.state = opFailed

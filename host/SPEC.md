@@ -33,8 +33,8 @@ what can change the trace of a run that finishes — and `Harness`
 (`harness.go`), bounds, observation and engine speed. Trace header: `Header`,
 `NewHeader` (`header.go:187`),
 `NewForkHeader` (`:118`), `HostVersion` (`:132`), `ReadTraceFile` (`:427`), and the methods
-`Header.DiskModel` (`:363`), `Header.CheckStreams` (`:245`), `Diff` (`:476`), `DiffSplit` (`:503`) and
-`HostChange` (`:532`).
+`Header.DiskModel` (`:363`), `Header.CheckStreams` (`:245`), `HostRelation`, `Diff`, `DiffSplit`, `DiffBuild` and
+`HostChange`.
 
 Files, by responsibility:
 
@@ -44,7 +44,7 @@ Files, by responsibility:
 | `config.go` | `Config` and its check (`Config.check`, `checkForkAdjust`, `checkPlan`), `NetConfig`, `CloseMode`, the fault and partition knobs (`Partition`, `Kill`, `Pause`, `ClockStep`, `SlowDisk`, `SlowIO`, `DiskFault`), a run's exit code and errors (`UnsupportedExit`, `Unsupported`, the unimplemented call that ended a guest; `ErrStopped`, `ErrWallLimit`), `File` (one `Config.Files` entry) |
 | `state.go` | the sim state: `Sim`, `nodeState`, `node`, `endpoint`, the sub tags (`subDisk`, `subSpin`, `sub`), `fdEntry`, `listener` |
 | `event.go` | the event queue: `evKind`, `event`, `evHeap`, `Sim.push`, `Sim.repush`, `Sim.fire` |
-| `node.go` | the node lifecycle (`Sim.spawn`, `node.main`, `node.exited`, `Sim.terminate`, `Sim.kill`, `Sim.dieKilled`, `Sim.releaseFDs`, `node.alloc`) and guest stdout (`node.writeOut`, `node.flushOut`) |
+| `node.go` | the node lifecycle (`Sim.spawn`, `node.main`, `node.exited`, `Sim.terminate`, `Sim.kill`, `Sim.dieKilled`, `Sim.releaseFDs`, `node.alloc`) and guest stdout (`node.writeOut`, `node.outLine`, `node.flushOut`) |
 | `tcp.go` | the simulated TCP network: cuts, latency, holds and drops, dial and handshake, send and close, retransmits, RSTs (`Sim.cut` through `Sim.closeListener`) |
 | `wasi.go`, `fs.go` | WASI preview 1 functions and errnos; the per-node simulated disk's file calls |
 | `mmap.go` | mmap, munmap, msync, flock (`SPEC-mmap.md`) |
@@ -136,7 +136,22 @@ Files, by responsibility:
    `disk` is not a model name (`:227-240`, fail closed). `DiffSplit` makes a
    different guest, fork or recorded disk model a hard difference (replay is
    meaningless) and a different host or Go a soft one (replay may go on and
-   must report whether the trace matched, `:272-295`). `Diff` lists guest,
+   must report whether the trace matched). `HostRelation` classifies two
+   `Host` strings once (`parseHostID`, which accepts only the forms
+   `hostVersion` writes: `unknown`, `exe:` and exactly 12 lowercase hex, or a
+   non-empty source identity of `[0-9A-Za-z.+_:/-]` bytes, the class of
+   viewer's `versionTokenRE`) into `HostMalformed`
+   (either side is none of those: absent, null, empty, a bare `exe:`, `exe:`
+   with the wrong length or non-hex, fail closed), `HostSame` (equal and
+   neither `unknown`, including equal `rev+dirty` as a documented limit),
+   `HostDiffers` (both source identities and different) or `HostUnverifiable`
+   (either `unknown`, or differing with at least one `exe:...` binary digest).
+   `Diff`, `DiffSplit` and `DiffBuild` (hard: guest, `HostDiffers`,
+   `HostMalformed`, Go, fork, disk; soft: `HostUnverifiable` only, for exec
+   replay and shrink; `DiffSplit` keeps every host relation but `HostSame`
+   soft, for raft and sim) are views over
+   it, paired with `ReplayHostUnverifiableWarning` and
+   `ReplayHostUnverifiableNote`. `Diff` lists guest,
    host, Go, fork and a recorded disk model. An absent `disk` is not
    compared (`diskDiff`, `:209`): the old trace's args name its model, and
    the replay re-derives it from them. The field is part of the header line
@@ -396,8 +411,8 @@ Files, by responsibility:
   line (`PowerLoss`: the durable bytes, as recovery reads them; in every
   node state, live, dead or mid-restart, `TestDiskTapNodeStates`);
   `node.writeOut`, after each complete line of stdout or stderr's own row
-  (fd 1 and 2 share the output buffer) and before the line's buffer moves on
-  (`OutLine`; `flushOut`'s unterminated tail is not passed on); and
+  (fd 1 and 2 share the output buffer `node.outBuf`) and before the line's
+  buffer moves on (`OutLine`; `flushOut`'s unterminated tail is not passed on); and
   `Sim.result`, after its stopped-run return, so a stopped run gets no end
   capture (`TestDiskTapStoppedNoEnd`; `End`: every node's disk in the page
   cache view). Every call carries the disk of the node it names, never
@@ -798,6 +813,30 @@ Files, by responsibility:
   runs (`FmtConnHalfOpen`, `FmtConnHalfOpenDiscard`). Tests:
   `halfopen_test.go`, `halfopen_readers_test.go`.
 
+- **Guest stdout and stderr buffering and event marker** (`node.writeOut`,
+  `node.outLine`, `node.flushOut`, `node.outBuf`, `eventMark`). Each node keeps
+  one pending-line buffer (`node.outBuf`) shared by fd 1 and fd 2, so every run
+  without `mangosim.Event` lines keeps its exact trace bytes and `LEADER `
+  behaviour. Under `GOOS=wasip1`, `mangosim.Event` prefixes its single-write
+  `EV <kind> ...` line with ASCII RS (`\x1e`, `mangosim/event_wasip1.go`);
+  native builds write no marker (`mangosim/event_other.go`). `writeOut`
+  recognises the exact four-byte sequence `"\x1eEV "` (`eventMark`) wherever it
+  appears in the stream—at write start, after a `\n` inside a bulk write,
+  mid-line inside a write, or split across writes (partial prefixes stay in
+  `node.outBuf` across write boundaries). When `"\x1eEV "` appears, any
+  preceding partial line in `node.outBuf` is ended through the same per-line
+  path a newline takes (`node.outLine`: trace line, `armCheck`,
+  `DiskTap.OutLine`, `LEADER ` detection), and only that RS byte is stripped so
+  the `"EV ..."` line starts cleanly without reaching the trace, per-line
+  handlers or coverage. Every other `\x1e` byte (json-seq `"\x1e{...}"`, a lone
+  `\x1e` at write end not followed by `"EV "`, or any near-miss) and every
+  unmarked write (including plain text starting with `"EV "` or `"XV "`, even at
+  an iovec boundary) stays verbatim and never splits a pending line; an
+  unterminated tail left in `node.outBuf` at exit or kill is flushed verbatim
+  by `flushOut`. Tests: `TestWriteOutSharedBuffer`,
+  `TestWriteOutUnmarkedNotSplit`, `TestWriteOutMarkedEndsPartial`
+  (`node_out_test.go`), and `TestExecEventLineSplit` (`cmd/mangosim`).
+
 ## Non-goals
 
 - No parallel execution of guest code inside one run.
@@ -824,8 +863,8 @@ Files, by responsibility:
 - `Config`, `Result`, `Run`, `Warm`, `WatchdogError`, `ErrWatchdogClock`, `ErrWallLimit`
 - `Branch`, `Snapshot`, `Snapshot.Waited`, `TakeSnapshot`, `ErrNoBranchPoint`, `HostWaitError`, `HostWaitError.Wait`
 - `HeaderVersion`, `HasTraceHeader`, `CheckTraceVersion`
-- `Header`, `NewHeader`, `NewForkHeader`, `HostVersion`, `ReadTraceFile`, `Header.DiskModel`, `Header.CheckStreams`, `ReplayHostWarning`,
-  `ReplayHostIdentical`, `ReplayHostDiffers`
+- `Header`, `NewHeader`, `NewForkHeader`, `HostVersion`, `ReadTraceFile`, `Header.DiskModel`, `Header.CheckStreams`, `HostRelation`, `HostSame`, `HostDiffers`, `HostUnverifiable`, `HostMalformed`, `Header.HostRelation`, `Header.DiffBuild`, `ReplayHostWarning`,
+  `ReplayHostUnverifiableWarning`, `ReplayHostUnverifiableNote`, `ReplayHostIdentical`, `ReplayHostDiffers`
 - `TraceUse`, `TraceForRerun`, `TraceForView`
 - `PlanNote`, `PlanNoteV1`, `RecordVersion`
 - `GeneratePlan`, `LiftPlan`, `ParsePlan`

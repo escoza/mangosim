@@ -29,6 +29,7 @@ Ten chapters, read in order:
 - [exec.md](exec.md): `mangosim exec`, which runs an existing `go test` suite once per seed, and its report.
 - [ci.md](ci.md): the same `go test -exec 'mangosim exec'` in GitHub Actions: a workflow file to copy, the settings that matter in CI, and how to replay a failure from the artifact.
 - [cli.md](cli.md): every `mangosim` command, with its usage and flags.
+- [report-format.md](report-format.md): the run report bundle's run.json format, field by field.
 - [concepts.md](concepts.md): what a seed decides and what it does not; replay, shrink, faults, the scheduler and the limits.
 - [compatibility.md](compatibility.md): what runs under mangosim, what does not, and what stays stable in 0.x.
 - [troubleshooting.md](troubleshooting.md): each message you may see and its fix.
@@ -59,6 +60,7 @@ Fenced shell examples in the five user pages (`README.md`, `quickstart.md`, `exe
 | [troubleshooting.md](troubleshooting.md) | user | messages and fixes: wasip1 build failures, refused replays, slow first compile, hangs, non-determinism | exported |
 | [compatibility.md](compatibility.md) | user | what runs under mangosim and what does not, by failure class; how a build failure looks, how to tell a mangosim limit from a real compile error, the `mangosim exec` exit codes | exported |
 | [cli.md](cli.md) | user | one section per `mangosim` command: its usage and every flag | exported |
+| [report-format.md](report-format.md) | user | the run report bundle's `run.json` format, field by field | exported |
 | [grounding.md](grounding.md) | user, contributor | reference: each fault model the sim injects against what Linux does, with the evidence | exported |
 | [codemap.md](codemap.md) | contributor | map of every Go package directory to its purpose and spec, and of every module root | exported |
 | [style.md](style.md) | contributor | the style guide: determinism, shape and size, naming, comments, errors, tests, dependencies | exported |

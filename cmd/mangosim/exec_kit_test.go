@@ -156,6 +156,10 @@ func TestExecKitDeleteOnlyPut(t *testing.T) {
 // kit rule, selected by MANGOSIM_DEMO_BUG (examples/crashkv/store.go).
 const crashkvDir = "../../examples/crashkv"
 
+// crashlogDir is the crash kit's log example: a segmented append log whose
+// planted bugs are selected by MANGOSIM_DEMO_BUG (examples/crashlog/store.go).
+const crashlogDir = "../../examples/crashlog"
+
 // kitKillRules are the crash kit's four rule ids as their failure lines
 // start. The ids come from mangosim/crashtest's exported constants, one
 // source of truth (rules.go); the ": " keeps one id from matching another's
@@ -167,17 +171,82 @@ var kitKillRules = []string{
 	crashtest.RuleOpensAfterCrash,
 }
 
+// kitKill is one row of kitKills: a planted bug of a crash kit example and
+// the one rule it must break under mangosim exec.
+type kitKill struct {
+	dir   string // the example's directory, relative to this package's tests
+	test  string // the example's test name to run under mangosim exec
+	bug   string // the MANGOSIM_DEMO_BUG value that plants the bug
+	rule  string // the crash-kit rule the bug must break, and no other
+	seeds string // the row's seed range, as MANGOSIM_SEEDS reads it
+}
+
 // kitKills is the crash kit plan's kill matrix (section 6): each row is one
-// planted bug of examples/crashkv and the one rule it must break under
-// mangosim exec. The seed range is the plan's measurement. chunk-split is not
-// a row: it is flaky (it fails with faults off too) and breaks two rules.
-var kitKills = []struct {
-	dir, test, bug, rule, seeds string // the example's directory, its test, the MANGOSIM_DEMO_BUG value, the one rule it breaks, its seeds
-}{
+// planted bug of a crash kit example and the one rule it must break under
+// mangosim exec. The seed range is the example's measurement. crashkv's
+// chunk-split is not a row: it is flaky (it fails with faults off too) and
+// breaks two rules. crashlog has no remove, so no bug of it breaks
+// no-resurrection.
+var kitKills = []kitKill{
 	{crashkvDir, "TestCrashKV", "nosync", crashtest.RuleAckedSurvives, "1:50"},
 	{crashkvDir, "TestCrashKV", "delete-nosync", crashtest.RuleNoResurrection, "1:50"},
 	{crashkvDir, "TestCrashKV", "nocrc", crashtest.RulePrefixConsistency, "1:50"},
 	{crashkvDir, "TestCrashKV", "strict-open", crashtest.RuleOpensAfterCrash, "1:50"},
+	{crashkvDir, "TestCrashKVModel", "nosync", crashtest.RuleAckedSurvives, "1:50"},
+	{crashkvDir, "TestCrashKVModel", "delete-nosync", crashtest.RuleNoResurrection, "1:50"},
+	{crashkvDir, "TestCrashKVModel", "nocrc", crashtest.RulePrefixConsistency, "1:50"},
+	{crashkvDir, "TestCrashKVModel", "strict-open", crashtest.RuleOpensAfterCrash, "1:50"},
+	{crashlogDir, "TestCrashLog", "nosync", crashtest.RuleAckedSurvives, "1:50"},
+	{crashlogDir, "TestCrashLog", "roll-early", crashtest.RulePrefixConsistency, "1:50"},
+	{crashlogDir, "TestCrashLog", "nocrc", crashtest.RulePrefixConsistency, "1:50"},
+	{crashlogDir, "TestCrashLog", "strict-open", crashtest.RuleOpensAfterCrash, "1:50"},
+}
+
+// kitControl is one control run of TestExecKitKills: the example's correct
+// store, which must pass every seed with no bug planted.
+type kitControl struct {
+	dir  string // the example's directory, spelled as kitKill.dir is
+	test string // the example's test name to run under mangosim exec
+}
+
+// kitControlList is the hand-written list of control runs: one per crash kit
+// example test. TestKitControlsCoversEveryExample pins kitControls against
+// it, and TestExecKitKills compares the controls it actually ran against it,
+// so an example's rows leaving kitKills, or the kill loop ranging over a
+// subset, fails instead of passing silently.
+var kitControlList = []kitControl{
+	{crashkvDir, "TestCrashKV"},
+	{crashkvDir, "TestCrashKVModel"},
+	{crashlogDir, "TestCrashLog"},
+}
+
+// kitControls derives TestExecKitKills's control list from kitKills: the
+// unique (dir, test) pairs of the rows, in row order. One control per
+// example test, so a row added for a new example or a new test brings its
+// control with it, and an example cannot lose its control while its rows
+// stay.
+func kitControls(rows []kitKill) []kitControl {
+	var out []kitControl
+	for _, r := range rows {
+		c := kitControl{dir: r.dir, test: r.test}
+		if !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// TestKitControlsCoversEveryExample pins the derivation the kill test's
+// controls run on against the hand-written kitControlList: kitControls holds
+// every unique (dir, test) pair of kitKills exactly once, in row order. The
+// list is checked non-empty first, so an empty kitKills fails.
+func TestKitControlsCoversEveryExample(t *testing.T) {
+	if len(kitControlList) == 0 {
+		t.Fatal("kitControlList is empty")
+	}
+	if got := kitControls(kitKills); !slices.Equal(got, kitControlList) {
+		t.Errorf("kitControls(kitKills) = %v, want the hand-written list %v", got, kitControlList)
+	}
 }
 
 // ruleLine reports whether out holds rule's failure line: the crashtest
@@ -290,13 +359,16 @@ func TestKillRuleProblems(t *testing.T) {
 }
 
 // TestExecKitKills is the crash kit plan's kill matrix (section 6): every
-// planted bug of examples/crashkv under mangosim exec is fault-fail, and
-// every failing seed's trace names its own rule and no other
-// (killRuleProblems); the correct store is stable-pass. For nosync, one
-// failing seed replays to the identical trace and shrinks to the one
+// planted bug of examples/crashkv and examples/crashlog under mangosim exec
+// is fault-fail, and every failing seed's trace names its own rule and no
+// other (killRuleProblems); the correct store of each example (kitControls,
+// pinned to the hand-written kitControlList) is stable-pass, and the
+// controls the loop actually ran are checked against that list. Each
+// crashkv nosync row replays its first failing seed to the identical trace
+// and shrinks it to the one
 // crash-point that still fails. Before, no test in cmd/mangosim ran the
-// example, so a host or crashtest change could make a planted bug pass, or
-// fail on the wrong rule, unnoticed.
+// examples, so a host or crashtest change could make a planted bug pass,
+// or fail on the wrong rule, unnoticed.
 func TestExecKitKills(t *testing.T) {
 	wasm := map[string]string{}
 	for _, row := range kitKills {
@@ -305,7 +377,7 @@ func TestExecKitKills(t *testing.T) {
 		}
 	}
 	for _, row := range kitKills {
-		t.Run(row.bug, func(t *testing.T) {
+		t.Run(row.test+"/"+row.bug, func(t *testing.T) {
 			rc, out, rep := runExec(t, row.dir, wasm[row.dir], map[string]string{
 				"MANGOSIM_DEMO_BUG": row.bug,
 				"MANGOSIM_SEEDS":    row.seeds,
@@ -320,28 +392,39 @@ func TestExecKitKills(t *testing.T) {
 			if p := killRuleProblems(tt, row.rule); len(p) > 0 {
 				t.Errorf("kill row %s bug %q: not every failing seed's trace names only %q:\n%s\nmangosim exec printed:\n%s", row.dir, row.bug, row.rule, strings.Join(p, "\n"), out)
 			}
-			if row.bug == "nosync" {
+			// Replay and shrink stay on crashkv's nosync rows (section 6's
+			// plan): one example's failing seed stands for the helper's
+			// replay and shrink, which TestExecCrashRecover and
+			// TestExecCrashShrink cover per example otherwise.
+			if row.dir == crashkvDir && row.bug == "nosync" {
 				rec := firstSeed(tt, clsFaultFail)
 				if rec == nil {
 					t.Fatalf("kill row %s bug %q: no fault-fail seed to replay", row.dir, row.bug)
 				}
-				kitKillReplayShrink(t, wasm[row.dir], rec)
+				kitKillReplayShrink(t, row.dir, row.test, wasm[row.dir], rec)
 			}
 		})
 	}
-	t.Run("control", func(t *testing.T) {
-		rc, out, rep := runExec(t, crashkvDir, wasm[crashkvDir], map[string]string{"MANGOSIM_SEEDS": "1:50", "MANGOSIM_J": "4"}, "-test.run=^TestCrashKV$")
-		if tt := testByName(rep, "TestCrashKV"); rc != 0 || tt == nil || tt.Rollup != rollStablePass || len(tt.Seeds) != 50 {
-			t.Fatalf("control %s: exit %d, %+v; want exit 0 and stable-pass over 50 seeds\n%s", crashkvDir, rc, tt, out)
-		}
-	})
+	var ran []kitControl
+	for _, c := range kitControls(kitKills) {
+		ran = append(ran, c)
+		t.Run("control/"+c.test, func(t *testing.T) {
+			rc, out, rep := runExec(t, c.dir, wasm[c.dir], map[string]string{"MANGOSIM_SEEDS": "1:50", "MANGOSIM_J": "4"}, "-test.run=^"+c.test+"$")
+			if tt := testByName(rep, c.test); rc != 0 || tt == nil || tt.Rollup != rollStablePass || len(tt.Seeds) != 50 {
+				t.Fatalf("control %s %s: exit %d, %+v; want exit 0 and stable-pass over 50 seeds\n%s", c.dir, c.test, rc, tt, out)
+			}
+		})
+	}
+	if !slices.Equal(ran, kitControlList) {
+		t.Errorf("TestExecKitKills ran controls %v, want the hand-written list %v", ran, kitControlList)
+	}
 }
 
 // kitKillReplayShrink replays one failing seed of the nosync row to the
 // identical trace, shrinks it to the one crash-point, and replays that plan
 // to the same fault-fail: TestExecCrashRecover's replay and
 // TestExecCrashShrink's shrink, on examples/crashkv.
-func kitKillReplayShrink(t *testing.T, wasm string, rec *execRecord) {
+func kitKillReplayShrink(t *testing.T, dir, test, wasm string, rec *execRecord) {
 	t.Helper()
 	var so, se bytes.Buffer
 	if rc, _ := replayFile(rec.Trace, "", "", &so, &se); rc != 1 || !strings.Contains(so.String(), "identical trace "+rec.TraceSHA256) {
@@ -357,8 +440,8 @@ func kitKillReplayShrink(t *testing.T, wasm string, rec *execRecord) {
 	if len(p.Faults) != 1 || len(cps) != 1 {
 		t.Fatalf("shrunk plan of seed %d: %+v, want the one crash-point\n%s", rec.Seed, p.Faults, so.String())
 	}
-	rc, out, rep := runExec(t, crashkvDir, wasm, map[string]string{"MANGOSIM_DEMO_BUG": "nosync", "MANGOSIM_PLAN": shrunk}, "-test.run=^TestCrashKV$")
-	if tt := testByName(rep, "TestCrashKV"); rc != 1 || tt == nil || len(tt.Seeds) != 1 || tt.Seeds[0].Class != clsFaultFail {
+	rc, out, rep := runExec(t, dir, wasm, map[string]string{"MANGOSIM_DEMO_BUG": "nosync", "MANGOSIM_PLAN": shrunk}, "-test.run=^"+test+"$")
+	if tt := testByName(rep, test); rc != 1 || tt == nil || len(tt.Seeds) != 1 || tt.Seeds[0].Class != clsFaultFail {
 		t.Errorf("shrunk plan replay: exit %d, %+v; want exit 1 and fault-fail\n%s", rc, tt, out)
 	}
 }

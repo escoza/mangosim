@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -526,25 +527,173 @@ func checkBody(h Header, body []byte) error {
 	return nil
 }
 
+// HostRelation classifies how the host identity of a trace header compares
+// with the replaying build's (Header.HostRelation).
+type HostRelation uint8
+
+const (
+	// HostSame: the two host identities are equal and well formed and
+	// neither is "unknown" (including two equal "exe:..." binary digests, and
+	// two equal "rev+dirty" strings, a documented limit).
+	HostSame HostRelation = iota
+	// HostDiffers: the two host identities differ and both are source
+	// identities (a release version, a pseudo-version, a VCS revision,
+	// rev+dirty, or a linked BuildRev).
+	HostDiffers
+	// HostUnverifiable: the host identity cannot prove whether the builds
+	// match: either side is "unknown", or they differ and at least one side
+	// is an executable digest ("exe:" and 12 lowercase hex).
+	HostUnverifiable
+	// HostMalformed: at least one side is no form HostVersion writes (absent,
+	// null or empty, "exe:" without exactly 12 lowercase hex, or a source
+	// identity holding a byte outside [0-9A-Za-z.+_:/-]). A build difference,
+	// never "unverifiable": DiffBuild refuses it.
+	HostMalformed
+)
+
+// hostIDKind classifies one Header.Host string once (R3).
+type hostIDKind uint8
+
+const (
+	hostIDMalformed hostIDKind = iota // no form HostVersion writes; the zero value fails closed
+	hostIDUnknown                     // "unknown"
+	hostIDDigest                      // "exe:" and 12 lowercase hex (exeDigest)
+	hostIDSource                      // release version, pseudo-version, VCS revision, rev+dirty or BuildRev
+)
+
+// hostDigestHex is the length of the hex part of an "exe:" digest: the first
+// 6 bytes of the executable's sha256 (exeDigest).
+const hostDigestHex = 12
+
+// parseHostID classifies s into one of the forms hostVersion writes:
+// "unknown"; "exe:" and exactly 12 lowercase hex (exeDigest); or a non-empty
+// source identity of hostSourceByte bytes (a BuildRev, a VCS revision with
+// "+dirty", a release or pseudo-version). Anything else, the empty
+// string (an absent or null "host") included, is hostIDMalformed.
+func parseHostID(s string) hostIDKind {
+	switch {
+	case s == "unknown":
+		return hostIDUnknown
+	case strings.HasPrefix(s, "exe:"):
+		d := s[len("exe:"):]
+		if len(d) != hostDigestHex {
+			return hostIDMalformed
+		}
+		for i := 0; i < len(d); i++ {
+			if c := d[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return hostIDMalformed
+			}
+		}
+		return hostIDDigest
+	case s == "":
+		return hostIDMalformed
+	}
+	for i := 0; i < len(s); i++ {
+		if !hostSourceByte(s[i]) {
+			return hostIDMalformed
+		}
+	}
+	return hostIDSource
+}
+
+// hostSourceByte reports whether c may appear in a source identity: the
+// bytes of viewer's versionTokenRE ([0-9A-Za-z.+_:/-]), the rule a report
+// bundle's tool.host already meets, so a trace header and its bundle
+// document accept the same host values.
+func hostSourceByte(c byte) bool {
+	switch {
+	case '0' <= c && c <= '9', 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z':
+		return true
+	}
+	return strings.IndexByte(".+_:/-", c) >= 0
+}
+
+// hostVal formats a Header.Host value for diff and warning text: "(empty)"
+// for "", quoted when it is malformed so its bytes show, else as is.
+func hostVal(s string) string {
+	switch {
+	case s == "":
+		return "(empty)"
+	case parseHostID(s) == hostIDMalformed:
+		return strconv.Quote(s)
+	}
+	return s
+}
+
+// HostRelation compares want.Host with got.Host: HostMalformed when either
+// is malformed (parseHostID); HostUnverifiable when either is "unknown";
+// HostSame when they are equal; HostDiffers when they differ and both are
+// source identities; HostUnverifiable otherwise (they differ and at least one
+// side is an "exe:..." digest).
+func (want Header) HostRelation(got Header) HostRelation {
+	wk, gk := parseHostID(want.Host), parseHostID(got.Host)
+	if wk == hostIDMalformed || gk == hostIDMalformed {
+		return HostMalformed
+	}
+	if wk == hostIDUnknown || gk == hostIDUnknown {
+		return HostUnverifiable
+	}
+	if want.Host == got.Host {
+		return HostSame
+	}
+	if wk == hostIDSource && gk == hostIDSource {
+		return HostDiffers
+	}
+	return HostUnverifiable
+}
+
+// diffKind tags one field difference of Header.diffFields so Diff, DiffSplit
+// and DiffBuild are views over one comparison (R3).
+type diffKind uint8
+
+const (
+	diffAlwaysHard diffKind = iota // guest_sha256, fork, disk: hard for every caller
+	diffGo                         // go toolchain: hard for exec, soft for raft/sim
+	diffHostDiff                   // host (HostDiffers): hard for exec, soft for raft/sim
+	diffHostUnver                  // host (HostUnverifiable): soft for exec unless strict, soft for raft/sim
+	diffHostBad                    // host (HostMalformed): hard for exec, soft for raft/sim (as any host difference)
+)
+
+// diffField is one differing header field in canonical order.
+type diffField struct {
+	line string   // formatted "<field>: trace has ..., this build/run has ..." line
+	kind diffKind // how callers classify this difference
+}
+
+// diffFields compares want and got once, in canonical field order
+// (guest_sha256, host, go, fork, disk), classifying host via HostRelation.
+func (want Header) diffFields(got Header) []diffField {
+	var out []diffField
+	if want.GuestSHA256 != got.GuestSHA256 {
+		out = append(out, diffField{fmt.Sprintf("guest_sha256: trace has %s, this build has %s", want.GuestSHA256, got.GuestSHA256), diffAlwaysHard})
+	}
+	switch want.HostRelation(got) {
+	case HostDiffers:
+		out = append(out, diffField{fmt.Sprintf("host: trace has %s, this build has %s", hostVal(want.Host), hostVal(got.Host)), diffHostDiff})
+	case HostUnverifiable:
+		out = append(out, diffField{fmt.Sprintf("host: trace has %s, this build has %s", hostVal(want.Host), hostVal(got.Host)), diffHostUnver})
+	case HostMalformed:
+		out = append(out, diffField{fmt.Sprintf("host: trace has %s, this build has %s (not a host identity mangosim writes)", hostVal(want.Host), hostVal(got.Host)), diffHostBad})
+	}
+	if want.Go != got.Go {
+		out = append(out, diffField{fmt.Sprintf("go: trace has %s, this build has %s", want.Go, got.Go), diffGo})
+	}
+	if !want.Fork.Equal(got.Fork) {
+		out = append(out, diffField{fmt.Sprintf("fork: trace has %s, this run has %s", want.Fork, got.Fork), diffAlwaysHard})
+	}
+	if l := want.diskDiff(got); l != "" {
+		out = append(out, diffField{l, diffAlwaysHard})
+	}
+	return out
+}
+
 // Diff lists the build-identity fields (guest, host, Go), the fork and a
 // recorded disk model that differ between the trace's header (want) and the
 // current build and run (got). Empty means the seed can be replayed here.
 func (want Header) Diff(got Header) []string {
 	var d []string
-	for _, f := range [][3]string{
-		{"guest_sha256", want.GuestSHA256, got.GuestSHA256},
-		{"host", want.Host, got.Host},
-		{"go", want.Go, got.Go},
-	} {
-		if f[1] != f[2] {
-			d = append(d, fmt.Sprintf("%s: trace has %s, this build has %s", f[0], f[1], f[2]))
-		}
-	}
-	if !want.Fork.Equal(got.Fork) {
-		d = append(d, fmt.Sprintf("fork: trace has %s, this run has %s", want.Fork, got.Fork))
-	}
-	if l := want.diskDiff(got); l != "" {
-		d = append(d, l)
+	for _, f := range want.diffFields(got) {
+		d = append(d, f.line)
 	}
 	return d
 }
@@ -557,28 +706,31 @@ func (want Header) Diff(got Header) []string {
 // says so. A replay may go ahead on soft differences, as long as it reports
 // whether the trace matched (see HostChange).
 func (want Header) DiffSplit(got Header) (hard, soft []string) {
-	for _, f := range [][4]string{
-		{"guest_sha256", want.GuestSHA256, got.GuestSHA256, "hard"},
-		{"host", want.Host, got.Host, "soft"},
-		{"go", want.Go, got.Go, "soft"},
-	} {
-		if f[1] == f[2] {
-			continue
-		}
-		d := fmt.Sprintf("%s: trace has %s, this build has %s", f[0], f[1], f[2])
-		if f[3] == "hard" {
-			hard = append(hard, d)
+	for _, f := range want.diffFields(got) {
+		if f.kind == diffAlwaysHard {
+			hard = append(hard, f.line)
 		} else {
-			soft = append(soft, d)
+			soft = append(soft, f.line)
 		}
-	}
-	if !want.Fork.Equal(got.Fork) {
-		hard = append(hard, fmt.Sprintf("fork: trace has %s, this run has %s", want.Fork, got.Fork))
-	}
-	if l := want.diskDiff(got); l != "" {
-		hard = append(hard, l)
 	}
 	return hard, soft
+}
+
+// DiffBuild is Diff split for callers (mangosim exec replay, bundle replay and
+// shrink -exec) that refuse every proven build difference (guest_sha256,
+// HostDiffers, Go toolchain, fork or recorded disk model) and a malformed host
+// (HostMalformed), and treat only an unverifiable host (HostUnverifiable) as
+// soft. unverifiable is the "host: ..."
+// line when HostRelation is HostUnverifiable, or "" otherwise.
+func (want Header) DiffBuild(got Header) (hard []string, unverifiable string) {
+	for _, f := range want.diffFields(got) {
+		if f.kind == diffHostUnver {
+			unverifiable = f.line
+		} else {
+			hard = append(hard, f.line)
+		}
+	}
+	return hard, unverifiable
 }
 
 // HostChange describes how the host build that is replaying (got) differs
@@ -587,8 +739,14 @@ func (want Header) DiffSplit(got Header) (hard, soft []string) {
 // the same.
 func (want Header) HostChange(got Header) string {
 	var p []string
-	if want.Host != got.Host {
-		p = append(p, fmt.Sprintf("host changed from %s to %s", want.Host, got.Host))
+	if want.HostRelation(got) != HostSame {
+		if want.Host != got.Host {
+			p = append(p, fmt.Sprintf("host changed from %s to %s", hostVal(want.Host), hostVal(got.Host)))
+		} else if parseHostID(want.Host) == hostIDMalformed {
+			p = append(p, fmt.Sprintf("host is %s on both sides (not a host identity mangosim writes)", hostVal(want.Host)))
+		} else {
+			p = append(p, fmt.Sprintf("host is %s on both sides (unverifiable)", hostVal(want.Host)))
+		}
 	}
 	if want.Go != got.Go {
 		p = append(p, fmt.Sprintf("Go toolchain changed from %s to %s", want.Go, got.Go))
@@ -612,6 +770,20 @@ func StrictHost() bool {
 func ReplayHostWarning(file, change string) string {
 	return fmt.Sprintf("warning: this mangosim differs from the one that wrote %s (%s). Replaying anyway; the result says whether the trace still matches. Pass -strict-host to refuse instead.", file, change)
 }
+
+// ReplayHostUnverifiableWarning is the line printed before an exec replay or
+// shrink that goes ahead when the host identity cannot be checked
+// (Header.HostRelation == HostUnverifiable). detail is the "host: ..." line
+// from Header.DiffBuild.
+func ReplayHostUnverifiableWarning(file, detail string) string {
+	return fmt.Sprintf("warning: cannot verify that this mangosim matches the one that wrote %s (%s). Replaying anyway; the result says whether the trace still matches. Pass -strict-host to refuse instead.", file, detail)
+}
+
+// ReplayHostUnverifiableNote is appended to a replay's verdict line when the
+// host identity could not be checked (Header.HostRelation ==
+// HostUnverifiable), so an identical trace is never an unqualified "reproduced"
+// and a differing trace carries the same caveat.
+const ReplayHostUnverifiableNote = "the mangosim that recorded the trace could not be identified"
 
 // ReplayHostIdentical is appended to a "trace identical" report when the host
 // changed: the recorded run is reproduced by this host too.

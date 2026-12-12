@@ -299,26 +299,54 @@ func (n *node) alloc(e *fdEntry) int32 {
 
 // ---- guest stdout ----
 
+// eventMark is the marker sequence that mangosim.Event (wasip1) prepends to
+// its event line (ASCII RS followed by "EV ") so writeOut ends any pending
+// partial line and strips only that RS byte wherever the sequence appears in
+// the stream, including split across writes (mangosim/event_wasip1.go).
+const eventMark = "\x1eEV "
+
+// outLine emits one complete line through every per-line consumer in order:
+// trace, fault-window armCheck, DiskTap.OutLine and LEADER detection. line
+// aliases n.outBuf until the caller moves past it.
+func (n *node) outLine(fd int32, tail int, line []byte) {
+	n.sim.tracef(n.name, trace.FmtGuestOut, line)
+	n.sim.armCheck(n, fd, tail, line)
+	// The tap gets the line here, after its trace row and before outBuf
+	// moves past it (line aliases outBuf). flushOut's unterminated tail
+	// is not passed on.
+	if t := n.sim.cfg.DiskTap; t != nil {
+		t.OutLine(n.id, n.name, n.sim.now, line, n.sim.disks[n.id])
+	}
+	if bytes.HasPrefix(line, []byte("LEADER ")) {
+		n.sim.leader = n.id
+	}
+}
+
 func (n *node) writeOut(fd int32, b []byte) {
+	if len(b) == 0 {
+		return
+	}
 	tail := len(n.outBuf) // the pending line's bytes from earlier writes
 	n.outBuf = append(n.outBuf, b...)
-	for {
-		i := bytes.IndexByte(n.outBuf, '\n')
-		if i < 0 {
+	for len(n.outBuf) > 0 {
+		nl := bytes.IndexByte(n.outBuf, '\n')
+		search := n.outBuf
+		if nl >= 0 {
+			search = n.outBuf[:nl]
+		}
+		if m := bytes.Index(search, []byte(eventMark)); m >= 0 {
+			if m > 0 {
+				n.outLine(fd, tail, n.outBuf[:m])
+			}
+			n.outBuf = n.outBuf[m+1:]
+			tail = -1
+			continue
+		}
+		if nl < 0 {
 			return
 		}
-		n.sim.tracef(n.name, trace.FmtGuestOut, n.outBuf[:i])
-		n.sim.armCheck(n, fd, tail, n.outBuf[:i])
-		// The tap gets the line here, after its trace row and before outBuf
-		// moves past it (line aliases outBuf). flushOut's unterminated tail
-		// is not passed on.
-		if t := n.sim.cfg.DiskTap; t != nil {
-			t.OutLine(n.id, n.name, n.sim.now, n.outBuf[:i], n.sim.disks[n.id])
-		}
-		if bytes.HasPrefix(n.outBuf, []byte("LEADER ")) {
-			n.sim.leader = n.id
-		}
-		n.outBuf = n.outBuf[i+1:]
+		n.outLine(fd, tail, n.outBuf[:nl])
+		n.outBuf = n.outBuf[nl+1:]
 		tail = -1 // the next line began after a newline inside this write
 	}
 }

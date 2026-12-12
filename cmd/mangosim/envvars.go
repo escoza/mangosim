@@ -39,6 +39,7 @@ var envSettings = []envSetting{
 	{"MANGOSIM_ENV_USER_GOFLAGS_FILE", envInternal, "env: 1 when the user's GOFLAGS came from the go env file"},
 	{"MANGOSIM_ENV_USER_GOROOT", envInternal, "env: the user's GOROOT before mangosim env's shadow GOROOT"},
 	{"MANGOSIM_ENV_USER_GOTOOLCHAIN", envInternal, "env: the user's GOTOOLCHAIN before mangosim env's GOTOOLCHAIN=local"},
+	{"MANGOSIM_ENV_USER_GOWORK", envInternal, "env: the user's GOWORK before mangosim env's GOWORK=off"},
 	{"MANGOSIM_EXEC_WORKER", envInternal, "exec: the control pipe (a FIFO) the supervisor gives the worker it starts; set by the supervisor, never by a user"},
 	{"MANGOSIM_FASTPATH", envExperimental, "sim.Run: route sha256 and crc32 to the host in the guest build"},
 	{"MANGOSIM_FAULTS", envStable, "exec: the per-op fault profile, one of the execProfiles keys or none"},

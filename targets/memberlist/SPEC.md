@@ -91,12 +91,14 @@ The verdict of one seed, from the memberlist report (mlsim's `verdict`):
   (cleared only if re-admitted before `LEAVE start` after
   `GossipToTheDeadTime` on the observer's monotonic clock, when the leaver
   was still live). A `MEMBERS` line of the observer at the same instant as
-  its own armed leave line is not judged: the guest snapshots `Members()`
-  and prints the line in two steps, and memberlist removes the leaver from
-  its node map before the leave event fires, so that list was taken before
-  the leave (the armed leave stays armed, so a strictly later line still
-  listing the leaver is a violation); the re-admission branch has no
-  same-instant exemption.
+  its own armed leave line is not judged for that leaver: the guest snapshots
+  `Members()` and prints the line in two steps, and memberlist sets the
+  leaver's state to `StateLeft`/`StateDead` under `nodeLock` before the leave
+  event fires while `Members()` omits `DeadOrLeft` nodes, so that list was
+  taken before the state change (the armed leave stays armed, so a strictly
+  later line still listing the leaver is a violation, and any other leaver
+  already armed on the observer is still judged on the same line); the
+  re-admission branch has no same-instant exemption.
 - The seed bound is `sim.Bounds` (`-seed-timeout`, default 10 min), where
   mlsim used a 5 min timeout; a seed the bound stops is an error, as before,
   and no finished seed changes.

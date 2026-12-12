@@ -43,7 +43,7 @@ Environment variables: every option is one, since `go test` passes no arguments 
 
 ## mangosim env
 
-Prints the shell lines that make the stock `go` command build with mangosim's standard-library overlays. Use it as `eval "$(mangosim env)" && go test -timeout 0 -exec 'mangosim exec' ./...`.
+Prints the shell lines that make the stock `go` command build with mangosim's standard-library overlays. Use it as `eval "$(mangosim env)" && go test -timeout 0 -exec 'mangosim exec' ./...`. In a `go.work` workspace, when the module builds the same without the workspace, `mangosim env` sets the `go.work` aside by exporting `GOWORK=off` (and notes this on stderr) so compat overlays apply; otherwise it applies no compat overlay and says why on stderr.
 
 ```text
 usage: mangosim env [-std fastpath,net,exec,syscall] [-dir D] [-compat all|none] [-modfile F]   (then: eval "$(mangosim env)" && go test -timeout 0 -exec 'mangosim exec' ./...)
@@ -68,7 +68,7 @@ Given a report bundle directory (written by `mangosim report`), it replays the b
 usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>
        mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]
        mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]
-       mangosim replay [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
+       mangosim replay [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
 ```
 
 Flags:
@@ -76,7 +76,7 @@ Flags:
 - `-wasm FILE`: the guest module (default: `raft.wasm` near the trace, in the working directory, or `/raft.wasm`).
 - `-cache DIR`: persistent wazero compilation cache directory.
 - `-no-relax-check`: experimental: do not replay a violating raft trace with the realistic torn rule (`-tornprofile ordered` in place of `posix`) to tag it survives, strict-only or n/a.
-- `-strict-host`: refuse a trace written by a different host build or Go toolchain (exit 2), instead of replaying with a warning.
+- `-strict-host`: refuse a trace or report bundle written by a different or unverifiable host build or Go toolchain (exit 2), instead of replaying with a warning. For `mangosim exec` traces and report bundles, a different release or Go toolchain is always refused; `-strict-host` also refuses an unverifiable host (`exe:...` binary digest or `unknown`).
 - `-keep-disk DIR`: experimental: write the replayed seed's surviving files to `DIR` (it must not exist, or be empty): one directory per power loss and one at the end of the run, and `MANIFEST.json` last. It takes a raft trace, a `mangosim exec` trace, a report bundle or a `sim.Run` trace. A `sim.Run` trace replays in its `go test` run, which writes the tree (its `sim` package reads `MANGOSIM_KEEP_DISK`); when that run reports an identical replay but wrote no `MANIFEST.json` of this trace, as a module whose `sim` package predates the setting does, the replay exits 2. It refuses a fork trace, `-from` and `-branch` (a resumed or forked run is not the seed's own). Exit 2 when the tree could not be written, whatever the replay's code was.
 - `-keep-disk-max-mb N`: experimental: with `-keep-disk`: the most MiB the tree may take (default 1024). A tree over it is an error, exit 2, and has no `MANIFEST.json`.
 - `-from FILE`: experimental: resume the raft trace FILE from a mid-run state: run its seed to `-at`, snapshot, and check that the resumed run reproduces the rest of the trace.
@@ -153,7 +153,7 @@ Flags:
 
 ## mangosim serve (experimental)
 
-Serves a report bundle (written by `mangosim report`) on a loopback address: the report page, complete without JavaScript, at `/`; the page the browser draws at `/client.html`; and the bundle's files. It prints the address; Ctrl-C stops it. Only a loopback IP is accepted as `-addr` (exit 2 otherwise), and a request whose `Host` is not the listen address is refused. `-export OUT` writes the same answers as files instead: a static site that is still a bundle. The bundle is checked first (its files' hashes, the document against the trace header, the format); a refused bundle is exit 2 before listening or writing. Exit 0 served or wrote it, 2 refused.
+Serves a report bundle (written by `mangosim report`) on a loopback address: the report page, complete without JavaScript, at `/`; the page the browser draws at `/client.html`; and the bundle's files. It prints the address; Ctrl-C stops it. Only a loopback IP is accepted as `-addr` (exit 2 otherwise), and a request whose `Host` is not the listen address is refused. `-export OUT` writes the same answers as files instead: a static site that is still a bundle. The bundle is checked first (its files' hashes, the document against the trace header, the format); a refused bundle is exit 2 before listening or writing. A file replaced or edited after the server starts is refused at answer time (500, or exit 2 for `-export`) instead of served. Exit 0 served or wrote it, 2 refused.
 
 ```text
 usage: mangosim serve [-addr HOST:PORT] DIR
@@ -518,16 +518,16 @@ Flags:
 
 ## mangosim init (experimental)
 
-Writes a crash test into `<dir>/crash_test.go`, with the store calls left as marked blanks to fill in. The package name is read from the directory's non-test `.go` files; an existing `crash_test.go` is never overwritten.
+Writes a crash test into `<dir>/crash_test.go`, with the store calls left as marked blanks to fill in. The package name is read from the directory's non-test `.go` files; an existing `crash_test.go` is never overwritten. It also adds or replaces the `mangosim:crash` section of the module root's `AGENTS.md`.
 
 ```text
-usage: mangosim init crash [-shape kv] [-dir <package dir>]
+usage: mangosim init crash [-shape kv|log] [-dir <package dir>]
 ```
 
 Flags:
 
 - `-dir string`: package directory to write crash_test.go into (default ".")
-- `-shape string`: crash-test shape to write (kv)
+- `-shape string`: crash-test shape to write (kv, log)
 
 ## mangosim targets (experimental)
 

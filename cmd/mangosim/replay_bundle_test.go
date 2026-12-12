@@ -3,7 +3,9 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -279,10 +281,10 @@ func TestReplayPathForms(t *testing.T) {
 		{"run.json as the file", []string{filepath.Join(dir, bundleName(roleDoc))}, 2, "", "is a report document, not a trace"},
 		{"-wasm with a directory", []string{"-wasm", filepath.Join(dir, bundleName(roleWasm)), dir}, 2, "", "-wasm does not go with a report bundle"},
 		{"-cache with a directory", []string{"-cache", t.TempDir(), dir}, 2, "", "-cache does not go with a report bundle"},
-		{"-strict-host with a directory", []string{"-strict-host", dir}, 2, "", "-strict-host does not go with a report bundle"},
 		{"-no-relax-check with a directory", []string{"-no-relax-check", dir}, 2, "", "-no-relax-check does not go with a report bundle"},
-		{"-strict-host after a directory", []string{dir, "-strict-host"}, 2, "", "-strict-host does not go with a report bundle"},
-		// Not in bundleRefusedFlags: a bundle replay captures its own run.
+		// Not in bundleRefusedFlags: a bundle replay accepts -strict-host and -keep-disk.
+		{"-strict-host with a directory", []string{"-strict-host", dir}, 1, "identical trace", ""},
+		{"-strict-host after a directory", []string{dir, "-strict-host"}, 1, "identical trace", ""},
 		{"-keep-disk with a directory", []string{"-keep-disk", filepath.Join(t.TempDir(), "keep"), dir}, 1, "-keep-disk: kept ", ""},
 		// The stat guard's two conjuncts: a path stat refuses is a trace
 		// path, whose read names the error, never a bundle's.
@@ -433,17 +435,18 @@ func TestReplayBundleMismatch(t *testing.T) {
 		return "\nto replay it, install the recording toolchain:\n  GOTOOLCHAIN=" + gv + " go install go.escoza.com/mangosim/cmd/mangosim@v0.1.0\n"
 	}
 	for _, r := range []struct {
-		name  string
-		setup func(t *testing.T, b string)
-		rc    int
-		hint  string // the hint, in stderr; "" = none
+		name   string
+		setup  func(t *testing.T, b string)
+		strict bool
+		rc     int
+		hint   string // the hint, in stderr; "" = none
 	}{
-		{"host same, go same", build(thisHost, thisGo, "v0.1.0"), 1, ""},
-		{"host differs, go same", build(otherHost, thisGo, "v0.1.0"), 2, installHint(thisGo)},
-		{"host same, go differs", build(thisHost, otherGo, "v0.1.0"), 2, installHint(otherGo)},
-		{"host differs, go differs", build(otherHost, otherGo, "v0.1.0"), 2, installHint(otherGo)},
-		{"not a release: the build line", build(otherHost, otherGo, ""), 2, "\nto replay it, build mangosim at " + otherHost + " with " + otherGo + "\n"},
-		{"mount differs", func(t *testing.T, _ string) { t.Chdir(t.TempDir()) }, 2, ""},
+		{"host same, go same", build(thisHost, thisGo, "v0.1.0"), false, 1, ""},
+		{"host unverifiable (release vs test binary), go same, -strict-host", build(otherHost, thisGo, "v0.1.0"), true, 2, installHint(thisGo)},
+		{"host same, go differs", build(thisHost, otherGo, "v0.1.0"), false, 2, installHint(otherGo)},
+		{"host differs, go differs", build(otherHost, otherGo, "v0.1.0"), false, 2, installHint(otherGo)},
+		{"not a release: the build line", build(otherHost, otherGo, ""), false, 2, "\nto replay it, build mangosim at " + otherHost + " with " + otherGo + "\n"},
+		{"mount differs", func(t *testing.T, _ string) { t.Chdir(t.TempDir()) }, false, 2, ""},
 		{"tampered test.wasm", func(t *testing.T, b string) {
 			p := filepath.Join(b, bundleName(roleWasm))
 			w, err := os.ReadFile(p)
@@ -453,17 +456,22 @@ func TestReplayBundleMismatch(t *testing.T) {
 			if err := os.WriteFile(p, append(w, 0), 0o644); err != nil {
 				t.Fatal(err)
 			}
-		}, 2, ""},
+		}, false, 2, ""},
 		{"header pair", func(t *testing.T, b string) {
 			if err := writeBundle(b, func() *viewer.Report { d := readDoc(t, b); d.Tool.Host = otherHost; return d }(), map[bundleRole][]byte{}); err != nil {
 				t.Fatal(err)
 			}
-		}, 2, ""},
+		}, false, 2, ""},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			b := copyDir(t, dir)
 			r.setup(t, b)
-			rc, so, se := runReplay(b)
+			var args []string
+			if r.strict {
+				args = append(args, "-strict-host")
+			}
+			args = append(args, b)
+			rc, so, se := runReplay(args...)
 			if rc != r.rc {
 				t.Errorf("exit %d, want %d\nstdout %q\nstderr %q", rc, r.rc, so, se)
 			}
@@ -487,6 +495,79 @@ func TestReplayBundleMismatch(t *testing.T) {
 			}
 		})
 	}
+	// Stamped release binary against a bundle recorded by another release:
+	// refused without -strict-host (HostDiffers), with errBuildDiffers and the
+	// install hint.
+	t.Run("host differs (two releases), go same", func(t *testing.T) {
+		bin := buildMangosimRelease(t, "v0.1.1-rrc")
+		b := copyDir(t, dir)
+		build(otherHost, thisGo, "v0.1.0")(t, b)
+		c := exec.Command(bin, "replay", b)
+		var so, se bytes.Buffer
+		c.Stdout, c.Stderr = &so, &se
+		err := c.Run()
+		if err == nil || !strings.Contains(se.String(), errBuildDiffers.Error()) || !strings.Contains(se.String(), "host: trace has "+otherHost+", this build has v0.1.1-rrc") || !strings.Contains(se.String(), installHint(thisGo)) || so.Len() != 0 {
+			t.Fatalf("release replay: err=%v\nstdout %q\nstderr %q", err, so.String(), se.String())
+		}
+		if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 {
+			t.Errorf("exit %v, want 2", err)
+		}
+	})
+	// Bundle row: test.wasm and trace copied, header host rewritten to an
+	// unstamped digest: replays with the warning and verdict note; differing
+	// trace exits 3 with the warning and note; -strict-host (before or after
+	// dir) refuses with exit 2 and errBuildDiffers.
+	t.Run("host unverifiable (exe digest)", func(t *testing.T) {
+		const fakeHost = "exe:000000000000"
+		b := copyDir(t, dir)
+		editBundle(t, b, setHeader(t, func(h *host.Header) { h.Host = fakeHost }), func(d *viewer.Report) {
+			d.Tool.Host, d.Tool.InstallVersion, d.Tool.ModuleVersion = fakeHost, "", "(devel)"
+		})
+		tr := filepath.Join(b, bundleName(roleTrace))
+		wantWarn := host.ReplayHostUnverifiableWarning(tr, "host: trace has "+fakeHost+", this build has "+thisHost) + "\n"
+		wantDetail := "host: trace has " + fakeHost + ", this build has " + thisHost
+
+		// Identical trace: replays, whole warning line on stderr, whole verdict line with note on stdout.
+		rc, so, se := runReplay(b)
+		if rc != 1 {
+			t.Fatalf("identical: exit %d, want 1\nstdout %q\nstderr %q", rc, so, se)
+		}
+		if se != wantWarn {
+			t.Errorf("identical stderr = %q, want %q", se, wantWarn)
+		}
+		// Compare against a clean control replay of dir (same host) so we pin the whole verdict line.
+		ctrlRC, ctrlSO, ctrlSE := runReplay(dir)
+		if ctrlRC != 1 || ctrlSE != "" {
+			t.Fatalf("control: exit %d stdout %q stderr %q", ctrlRC, ctrlSO, ctrlSE)
+		}
+		wantSO := strings.TrimSuffix(ctrlSO, "\n") + "; " + host.ReplayHostUnverifiableNote + "\n"
+		if so != wantSO {
+			t.Errorf("identical stdout = %q, want %q", so, wantSO)
+		}
+
+		// Differing trace: exit 3, warning once on stderr, verdict line ends with the note.
+		bd := copyDir(t, b)
+		editBundle(t, bd, flipBody(t), nil)
+		trDiff := filepath.Join(bd, bundleName(roleTrace))
+		wantWarnDiff := host.ReplayHostUnverifiableWarning(trDiff, wantDetail) + "\n"
+		rcD, soD, seD := runReplay(bd)
+		if rcD != 3 || seD != wantWarnDiff {
+			t.Errorf("differs: exit %d stderr %q, want 3 and %q\nstdout %q", rcD, seD, wantWarnDiff, soD)
+		}
+		if !strings.HasSuffix(soD, "; "+host.ReplayHostUnverifiableNote+"\n") || !strings.Contains(soD, "trace differs") {
+			t.Errorf("differs stdout = %q, want trace differs ending with %q", soD, "; "+host.ReplayHostUnverifiableNote+"\n")
+		}
+
+		// With -strict-host (before and after dir): exit 2, errBuildDiffers, build hint, no stdout.
+		wantRefusal := fmt.Sprintf("mangosim replay: refusing to replay %s (seed 1): %s\n  %s\nto replay it, build mangosim at %s with %s\n",
+			tr, errBuildDiffers, wantDetail, fakeHost, thisGo)
+		for _, args := range [][]string{{"-strict-host", b}, {b, "-strict-host"}} {
+			rcS, soS, seS := runReplay(args...)
+			if rcS != 2 || soS != "" || seS != wantRefusal {
+				t.Errorf("strict %q: exit %d\nstdout %q\nstderr %q\nwant 2, empty stdout, stderr %q", args, rcS, soS, seS, wantRefusal)
+			}
+		}
+	})
 }
 
 // TestReplayBundleOSNote: a bundle recorded on another OS or architecture

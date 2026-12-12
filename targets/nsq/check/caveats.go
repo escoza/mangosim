@@ -20,6 +20,7 @@ type caveats struct {
 	inv        map[string]int64         // op id -> virtual time of its first pub.inv, ns (pubInvAt)
 	kills      []kill                   // server kills in trace order
 	meta       []metaErr                // server metadata IO errors in trace order
+	torn       []tornMeta               // retrieveMetaData parse errors a metadata-temp fsync failure and a power loss before it explain, in trace order (tornMetas)
 	reads      []readErr                // server data-file read errors in trace order (readErrs)
 	syncs      []syncLoss               // topic data-file fsync failures a power loss and a zero-size read followed, in trace order (syncLosses)
 	syncUsed   map[int]int              // zero-size read line offset (syncLoss.zeroOff) -> losses syncLost has excused on it: the budget its events share (at most their k)
@@ -94,6 +95,7 @@ func newCaveats(trace []byte, servers int) *caveats {
 	for _, d := range intact(trace) {
 		p.recvd[d.body] = true
 	}
+	p.torn = tornMetas(trace, servers, p.kills, p.spawns)
 	for _, m := range hostLineRE.FindAllSubmatch(trace, -1) {
 		quiet := quietNodeRE
 		if string(m[2]) == "net" {
@@ -200,6 +202,32 @@ func (p *caveats) metaLost(id string) string {
 	for _, e := range p.meta {
 		if p.inWindow(ok, e.at) && p.holds(e.queue, e.at) {
 			return fmt.Sprintf("n%d could not read its disk queue %s metadata (input/output error) at %ss, between the pub.ok and the consume decision", e.node, e.queue, e.when)
+		}
+	}
+	return ""
+}
+
+// metaTornLost names the torn-metadata event that the loss of op id is under,
+// or "": a server nsqd logged "failed to retrieveMetaData" with a parse error
+// (metaTornRE: what go-diskqueue's fmt.Fscanf returns on the metadata file a
+// power loss left torn) on the disk queue that held the message, after the
+// id's pub.ok and before the consume decision (inWindow, as metaLost), with
+// the pub.ok strictly before that power loss and the queue holding the
+// message then (holds, at the power loss, as syncLost's). go-diskqueue then
+// starts that queue at position zero, so what it held at the power loss is
+// gone: an IO subsystem failure, the documented caveat. A message acked at or
+// after the power loss went into the metadata the restarts after it wrote and
+// is not covered; an event with no power loss before the parse error
+// (tornMetas), or one of another queue than the one holding the message,
+// excuses nothing (fail closed).
+func (p *caveats) metaTornLost(id string) string {
+	ok, found := p.okAt[id]
+	if !found {
+		return ""
+	}
+	for _, e := range p.torn {
+		if p.inWindow(ok, e.at) && ok < e.power.at && p.holds(e.queue, e.power.at) {
+			return fmt.Sprintf("n%d could not read its disk queue %s metadata (torn by the power loss at %ss) at %ss, between the pub.ok and the consume decision", e.node, e.queue, e.power.when, e.when)
 		}
 	}
 	return ""

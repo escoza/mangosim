@@ -34,9 +34,11 @@ const Prefix = "EV "
 //
 // Values are formatted with fmt.Sprint and quoted when they hold spaces or
 // quotes. An odd trailing name gets an empty value. Event never blocks and
-// never fails; the line is written with a single write.
+// never fails; the line is written with a single write (prefixed with ASCII RS
+// under wasip1 so the host ends any pending partial line first and strips the
+// marker before tracing).
 func Event(kind string, kv ...any) {
-	os.Stdout.WriteString(Format(kind, kv...) + "\n")
+	os.Stdout.WriteString(eventLead + Format(kind, kv...) + "\n")
 }
 
 // Format returns the line Event writes, without the newline.

@@ -31,14 +31,16 @@ const compatSubdir = ".mangosim"
 
 // compatResult is what compatEnv did: the compat overlay to build with (a
 // zero prep if none), the overlay file that merges it with the others, the
-// module its -modfile is for, and what to tell the user.
+// module its -modfile is for, any go.work set aside, and what to tell the user.
 type compatResult struct {
-	prep     compat.Prep // only its Build (Overlay, Modfile) is set
-	merged   string      // the one -overlay file, or "" if prep's alone
-	dir      string      // the compat directory
-	gomod    string      // the go.mod of the module the -modfile is for (GOMOD, absolute); "" when prep has no -modfile. Exported as envGomodVar
-	notes    []string    // for stderr, one "# mangosim env: " line each: why no overlay, a caveat, or what was (not) done to the module under test; nil = none
-	comments []string    // for stdout, as shell comments (eval ignores them)
+	prep           compat.Prep     // only its Build (Overlay, Modfile) and Workspace are set
+	merged         string          // the one -overlay file, or "" if prep's alone
+	dir            string          // the compat directory
+	gomod          string          // the go.mod of the module the -modfile is for (GOMOD, absolute); "" when prep has no -modfile. Exported as envGomodVar
+	workspace      string          // absolute path of the go.work set aside with GOWORK=off; "" = none
+	workspaceFiles []workspaceFile // workspace files hashed into the compat key when workspace is set; nil = none
+	notes          []string        // for stderr, one "# mangosim env: " line each: why no overlay, a caveat, a go.work set-aside, or what was (not) done to the module under test; nil = none
+	comments       []string        // for stdout, as shell comments (eval ignores them)
 }
 
 // compatSource is <compat dir>/source.json: what the directory was made
@@ -56,6 +58,15 @@ type compatSource struct {
 	// swap modules for (replacedDirs): their go.mod is part of the build
 	// list, so an edit of it makes the overlay stale too.
 	Replaced []replacedDir `json:"replaced,omitempty"`
+	// Workspace is the absolute path of the go.work set aside with GOWORK=off
+	// when the directory was made (Prep.Workspace); "" = none.
+	Workspace string `json:"workspace,omitempty"`
+	// WorkspaceWarn is the Prep.Warn line for Workspace, printed on stderr on
+	// every run including cache hits; "" = none.
+	WorkspaceWarn string `json:"workspace_warn,omitempty"`
+	// WorkspaceFiles are the workspace's build-deciding files hashed into Key
+	// (compat.WorkspaceFiles) when Workspace was set aside; nil = none.
+	WorkspaceFiles []workspaceFile `json:"workspace_files,omitempty"`
 	// MainOverlay is the compat overlay the directory's build applies to the
 	// module under test, which the build info of a binary does not record
 	// (-overlay leaves nothing there): mangosim exec takes it from here.
@@ -66,6 +77,17 @@ type compatSource struct {
 	// and why the structural check refused the tree. mangosim env says so on
 	// every run, and a cache hit does not run the check again. nil = none.
 	MainSkipped *compat.Skipped `json:"main_skipped,omitempty"`
+}
+
+// workspaceFile is one file of a go.work workspace that decides the build
+// (compat.WorkspaceFiles: go.work, go.work.sum when present, and each used
+// module's go.mod and go.sum when present). Path is relative to modRoot so
+// compatKey stays independent of the checkout path; File is absolute for
+// staleness checks.
+type workspaceFile struct {
+	Path   string `json:"path"`             // relative to modRoot, slash-separated (or absolute if Rel fails)
+	File   string `json:"file"`             // absolute path on disk
+	SHA256 string `json:"sha256,omitempty"` // hex sha256 of File; "" if the file is missing
 }
 
 // replacedDir is a directory that a replace directive of the base modfile
@@ -202,24 +224,53 @@ func goModuleEnv(goCmd, cwd string) (goModEnv, error) {
 	return goModEnv{strings.TrimSpace(ls[0]), strings.TrimSpace(ls[1]), strings.TrimSpace(ls[2]), strings.TrimSpace(ls[3])}, nil
 }
 
+// hashWorkspaceFiles lists the workspace's build-deciding files
+// (compat.WorkspaceFiles) and hashes each, sorted by path relative to modRoot.
+// Returns nil outside workspace mode and fails closed on any error.
+func hashWorkspaceFiles(goCmd, modRoot string) ([]workspaceFile, error) {
+	paths, err := compat.WorkspaceFiles(goCmd, modRoot)
+	if err != nil {
+		return nil, err
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	out := make([]workspaceFile, 0, len(paths))
+	for _, f := range paths {
+		sum, err := fileSHA256(f)
+		if err != nil {
+			return nil, err
+		}
+		rel, err := filepath.Rel(modRoot, f)
+		if err != nil {
+			rel = f
+		}
+		out = append(out, workspaceFile{Path: filepath.ToSlash(rel), File: f, SHA256: sum})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
 // compatKey names the compat directory of a build: it covers the layout
 // (envCompatFormat, compat.KeyFormat), the toolchain, what the overlays are
 // made of (compat.SourcesHash), the base modfile (its path relative to the
 // module root and its bytes), its .sum, the build's -tags and -mod
 // (settings, the parts of the command line compat reads), the vendor tree's
 // modules.txt, the go.mod and go.sum of every directory that a replace
-// directive swaps a module for (repl, as replacedDirs lists them), and what
+// directive swaps a module for (repl, as replacedDirs lists them), what
 // the structural check reads in the module under test when compat has an
-// entry for it (main, compat.MainFingerprint; "" otherwise): everything
-// compat.Prepare reads. The -tags must be here even when the module under
-// test has no entry, because an AnyVersion guard of a dependency reads them
-// (mmap-go's overlay applies only where the x/sys guard holds). It holds no
-// absolute path but those the modfile itself holds (settings.GOFLAGS is not
-// hashed as it stands: a user's -overlay or -modfile may be absolute, and the
-// parts compat reads, -tags and -mod, are), so the same checkout has the same
-// key on every machine (the key is in the replace directives a test binary
-// records).
-func compatKey(version, modRel string, modfile, sum []byte, settings compat.Settings, vendor []byte, repl []replacedDir, main string) string {
+// entry for it (main, compat.MainFingerprint; "" otherwise), and (in workspace
+// mode only) the workspace files' paths and hashes (ws, hashWorkspaceFiles):
+// everything compat.Prepare reads. Outside workspace mode (len(ws) == 0) no
+// workspace input is added, so existing cache keys stay unchanged. The -tags
+// must be here even when the module under test has no entry, because an
+// AnyVersion guard of a dependency reads them (mmap-go's overlay applies only
+// where the x/sys guard holds). It holds no absolute path but those the
+// modfile itself holds (settings.GOFLAGS is not hashed as it stands: a user's
+// -overlay or -modfile may be absolute, and the parts compat reads, -tags and
+// -mod, are), so the same checkout has the same key on every machine (the key
+// is in the replace directives a test binary records).
+func compatKey(version, modRel string, modfile, sum []byte, settings compat.Settings, vendor []byte, repl []replacedDir, main string, ws []workspaceFile) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00main %s\x00", envCompatFormat, compat.KeyFormat, version, compat.SourcesHash(), filepath.ToSlash(modRel), settings.Tags, settings.Mod, main)
 	for _, b := range [][]byte{modfile, sum, vendor} {
@@ -229,6 +280,12 @@ func compatKey(version, modRel string, modfile, sum []byte, settings compat.Sett
 	fmt.Fprintf(h, "replaced %d\x00", len(repl))
 	for _, r := range repl {
 		fmt.Fprintf(h, "%q %q %q\x00", r.Path, r.ModSHA256, r.SumSHA256)
+	}
+	if len(ws) > 0 {
+		fmt.Fprintf(h, "workspace %d\x00", len(ws))
+		for _, w := range ws {
+			fmt.Fprintf(h, "%q %q\x00", w.Path, w.SHA256)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
@@ -391,8 +448,10 @@ func moduleCompatDir(modRoot string) (string, bool, error) {
 //
 // The base modfile is modfile (relative to cwd), else GOFLAGS' -modfile
 // (likewise), else go.mod; GOFLAGS' -overlay, and std's, are merged with
-// compat's into one overlay file in the cache directory. Outside a module,
-// in workspace mode and with nothing to patch the result has no overlay.
+// compat's into one overlay file in the cache directory. In workspace mode,
+// compat sets the go.work aside with GOWORK=off when the module builds the
+// same without it, and otherwise applies no overlay and reports why. Outside
+// a module and with nothing to patch the result has no overlay.
 //
 // The module under test is overlaid in place (compat's MainOverlay), when
 // compat has an entry for it whose structural check passes; that overlay
@@ -405,14 +464,18 @@ func compatEnv(goCmd, cwd, modfile, user string, std stdoverlay.Build, settings 
 	if err != nil {
 		return r, err
 	}
-	// The note comes before the base check: workspace mode sets note and leaves
-	// base "", and a silent skip with a clean verdict is the class this refuses.
-	if b.note != "" {
-		r.notes = append(r.notes, b.note)
-		return r, nil
-	}
 	if b.base == "" { // outside a module: nothing to patch
 		return r, nil
+	}
+	if b.work {
+		// Re-run the workspace proof on every eval, cache hit included: workOff
+		// depends on ./... imports and replace-target go.mod files that the
+		// cache key does not hash, so a cached set-aside must never skip it.
+		scope := compat.Scope{Tags: b.settings.Tags, Pkgs: []string{"./..."}}
+		if note := scope.CheckWorkspace(goCmd, b.modRoot, b.base); note != "" {
+			r.notes = append(r.notes, "compat overlay not applied: "+note)
+			return r, nil
+		}
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -423,8 +486,8 @@ func compatEnv(goCmd, cwd, modfile, user string, std stdoverlay.Build, settings 
 		return r, err
 	}
 
-	w := &compatEnvBuild{goCmd: goCmd, modRoot: b.modRoot, base: b.base, vendor: len(b.vendor) > 0 && (b.settings.Mod == "" || b.settings.Mod == "vendor"), settings: b.settings,
-		src: compatSource{Key: b.key, Modfile: b.base, ModfileSHA256: sha256Hex(b.modBytes), Replaced: b.repl}}
+	w := &compatEnvBuild{goCmd: goCmd, modRoot: b.modRoot, base: b.base, vendor: !b.work && len(b.vendor) > 0 && (b.settings.Mod == "" || b.settings.Mod == "vendor"), settings: b.settings,
+		src: compatSource{Key: b.key, Modfile: b.base, ModfileSHA256: sha256Hex(b.modBytes), Replaced: b.repl, WorkspaceFiles: b.wsFiles}}
 	if b.sumBytes != nil {
 		w.src.SumSHA256 = sha256Hex(b.sumBytes)
 	}
@@ -480,12 +543,17 @@ func compatEnv(goCmd, cwd, modfile, user string, std stdoverlay.Build, settings 
 	}
 	r.dir = dir
 	r.prep.Build = compat.Build{Overlay: got.Overlay, Modfile: got.MangosimMod}
+	r.prep.Workspace = got.Workspace
+	r.workspace, r.workspaceFiles = got.Workspace, got.WorkspaceFiles
 	if d.mod != "" && got.MangosimMod == "" && !w.vendor {
 		os.Remove(d.mod) // empty: the overlay is the module under test's alone
 		d.mod = ""
 	}
 	if made && d.mod == "" {
 		leaveModule() // nothing is kept in the module: not on the first run, nor on a cached one
+	}
+	if got.WorkspaceWarn != "" {
+		r.notes = append(r.notes, got.WorkspaceWarn)
 	}
 	r.notes = append(r.notes, mainOverlayNotes(got)...)
 	where := dir
@@ -525,23 +593,24 @@ func compatEnv(goCmd, cwd, modfile, user string, std stdoverlay.Build, settings 
 
 // compatEnvBase is what compatEnv gathers before it looks at the compat
 // directories: the go env of cwd, the base modfile with its bytes, the build's
-// settings (-tags, -mod and GOFLAGS), the compat key and the replaced
-// directories. base "" is outside a module (nothing to patch); note is the one
-// note compatEnv reports in place of an overlay (workspace mode, where base
-// stays ""), and it is checked before base.
+// settings (-tags, -mod and GOFLAGS), the compat key, the replaced directories,
+// and (in workspace mode) the workspace files. base "" is outside a module
+// (nothing to patch).
 type compatEnvBase struct {
 	me                 goModEnv        // the go env of cwd: GOMOD, GOWORK, GOFLAGS as the go command sees them, GOVERSION
+	work               bool            // workspace mode is active (me.gowork is neither "" nor "off"); false = not in workspace mode
 	modRoot, base      string          // modRoot: the directory of the base modfile, absolute; base: the modfile the structural check reads — the caller's -modfile or me.gomod, absolute, "" outside a module
-	modRel, note, key  string          // modRel: base relative to modRoot, the -modfile spelling that goes into the key (base itself when it is not under modRoot); note: the one note compatEnv reports in place of an overlay (workspace mode), "" = none; key: the compat cache key over the toolchain version, modRel, the modfile bytes, the .sum bytes, the build's settings (-tags and -mod), the vendor bytes and the replaced directories' fingerprint
+	modRel, key        string          // modRel: base relative to modRoot, the -modfile spelling that goes into the key (base itself when it is not under modRoot); key: the compat cache key over the toolchain version, modRel, the modfile bytes, the .sum bytes, the build's settings (-tags and -mod), the vendor bytes, the replaced directories' fingerprint and (in workspace mode) the workspace files
 	settings           compat.Settings // the build's -tags, -mod and GOFLAGS: the caller's -tags if it has one, else GOFLAGS', and GOFLAGS as the go command sees it
 	repl               []replacedDir   // the base modfile's replace directives, in modfile order (replacedDirs)
+	wsFiles            []workspaceFile // the workspace's build-deciding files (hashWorkspaceFiles); nil outside workspace mode
 	modBytes, sumBytes []byte          // the bytes of the base modfile and of its .sum, hashed into source.json; sumBytes is nil when the .sum does not exist
-	vendor             []byte          // the bytes of vendor/modules.txt, nil when there is none; vendor mode is decided from it together with settings.Mod
+	vendor             []byte          // the bytes of vendor/modules.txt, nil when there is none or in workspace mode; vendor mode is decided from it together with settings.Mod
 }
 
 // compatEnvBaseOf gathers a compatEnvBase at cwd. It fails closed: an error
-// of `go env`, of reading the base modfile or of `go mod edit -json` is
-// returned, not an empty base.
+// of `go env`, of reading the base modfile, of `go mod edit -json`, or of
+// listing workspace files is returned, not an empty base.
 func compatEnvBaseOf(goCmd, cwd, modfile string, settings compat.Settings) (compatEnvBase, error) {
 	var b compatEnvBase
 	me, err := goModuleEnv(goCmd, cwd)
@@ -553,10 +622,7 @@ func compatEnvBaseOf(goCmd, cwd, modfile string, settings compat.Settings) (comp
 		return b, nil
 	}
 	modRoot := filepath.Dir(me.gomod)
-	if me.gowork != "" && me.gowork != "off" {
-		b.note = "compat overlay not applied: workspace mode (" + me.gowork + "), which -modfile cannot be combined with"
-		return b, nil
-	}
+	work := me.gowork != "" && me.gowork != "off"
 	goflags := me.goflags // as the go command sees them (environment or go env -w)
 	if modfile == "" {
 		modfile, _ = flagValue(goflags, "modfile")
@@ -576,7 +642,10 @@ func compatEnvBaseOf(goCmd, cwd, modfile string, settings compat.Settings) (comp
 	if err != nil && !os.IsNotExist(err) {
 		return b, err
 	}
-	vendor, _ := os.ReadFile(filepath.Join(modRoot, "vendor", "modules.txt"))
+	var vendor []byte
+	if !work {
+		vendor, _ = os.ReadFile(filepath.Join(modRoot, "vendor", "modules.txt"))
+	}
 	settings.GOFLAGS = goflags
 	settings.Mod, _ = flagValue(goflags, "mod")
 	modRel, err := filepath.Rel(modRoot, base)
@@ -587,12 +656,18 @@ func compatEnvBaseOf(goCmd, cwd, modfile string, settings compat.Settings) (comp
 	if err != nil {
 		return b, err
 	}
+	var wsFiles []workspaceFile
+	if work {
+		if wsFiles, err = hashWorkspaceFiles(goCmd, modRoot); err != nil {
+			return b, err
+		}
+	}
 	if settings.Tags == "" { // the caller's own -tags win over GOFLAGS', as the go command's command line does
 		settings.Tags, _ = flagValue(goflags, "tags")
 	}
-	key := compatKey(me.version, modRel, modBytes, sumBytes, settings, vendor, repl, mainFingerprint(modRoot, modPath, settings))
-	b = compatEnvBase{me: me, modRoot: modRoot, base: base, modRel: modRel, settings: settings, key: key, repl: repl,
-		modBytes: modBytes, sumBytes: sumBytes, vendor: vendor}
+	key := compatKey(me.version, modRel, modBytes, sumBytes, settings, vendor, repl, mainFingerprint(modRoot, modPath, settings), wsFiles)
+	b = compatEnvBase{me: me, work: work, modRoot: modRoot, base: base, modRel: modRel, settings: settings, key: key, repl: repl,
+		wsFiles: wsFiles, modBytes: modBytes, sumBytes: sumBytes, vendor: vendor}
 	return b, nil
 }
 
@@ -606,8 +681,8 @@ type compatEnvBuild struct {
 	base     string          // the base modfile, absolute
 	vendor   bool            // the go command builds the module from its vendor directory
 	settings compat.Settings // the build's -tags, -mod and GOFLAGS, which the structural check of the module under test and a dependency's AnyVersion guard read
-	src      compatSource    // the fixed part of source.json: the key, the modfile and its hashes, the replaced directories
-	wrote    compatSource    // src as last built, with what PrepareAt found (Applied, MainOverlay, MainSkipped; Overlay and MangosimMod when one was written)
+	src      compatSource    // the fixed part of source.json: the key, the modfile and its hashes, the replaced directories, and any workspace files
+	wrote    compatSource    // src as last built, with what PrepareAt found (Applied, MainOverlay, MainSkipped, Workspace; Overlay and MangosimMod when one was written)
 	note     string          // why PrepareAt made no overlay, the last time; "" = it made one
 }
 
@@ -617,13 +692,21 @@ func (w *compatEnvBuild) build(tmp, final compatDirs) (bool, error) {
 	if final.mod != "" {
 		at.ModOut, at.ModFinal = tmp.mod, final.mod
 	}
-	p := (compat.Scope{Tags: w.settings.Tags}).PrepareAt(w.goCmd, w.modRoot, w.base, at)
+	// The workspace proof's scope is ./... of the module the -modfile is for,
+	// not every package of every workspace module (compat.Scope, as in build.go).
+	scope := compat.Scope{Tags: w.settings.Tags, Pkgs: []string{"./..."}}
+	p := scope.PrepareAt(w.goCmd, w.modRoot, w.base, at)
 	w.note, w.wrote = p.Note, w.src
 	w.wrote.MainOverlay, w.wrote.MainSkipped = p.MainOverlay, mainSkippedOf(p)
 	if p.Build.Overlay == "" {
 		return false, nil
 	}
 	w.wrote.Overlay, w.wrote.MangosimMod = p.Build.Overlay, p.Build.Modfile
+	w.wrote.Workspace = p.Workspace
+	w.wrote.WorkspaceWarn = workspaceWarnOf(p)
+	if p.Workspace == "" {
+		w.wrote.WorkspaceFiles = nil
+	}
 	for _, m := range p.Applied {
 		w.wrote.Applied = append(w.wrote.Applied, m.Path+"@"+m.Version)
 	}
@@ -632,6 +715,20 @@ func (w *compatEnvBuild) build(tmp, final compatDirs) (bool, error) {
 		return false, err
 	}
 	return true, os.WriteFile(filepath.Join(tmp.cache, "source.json"), append(js, '\n'), 0o644)
+}
+
+// workspaceWarnOf is the Prep.Warn line stating that Prep.Workspace was set
+// aside with GOWORK=off, or "" when no workspace was set aside.
+func workspaceWarnOf(p compat.Prep) string {
+	if p.Workspace == "" {
+		return ""
+	}
+	for _, w := range p.Warn {
+		if strings.Contains(w, p.Workspace) && strings.Contains(w, "set aside (GOWORK=off)") {
+			return w
+		}
+	}
+	return ""
 }
 
 // mainFingerprint is compat.MainFingerprint of the module under test at

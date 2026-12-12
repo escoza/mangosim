@@ -813,30 +813,34 @@ func goVersion() string { return runtime.Version() }
 
 // replayExec re-runs one recorded mangosim exec (test, seed): exit 0 when it
 // now passes, 1 when it reproduces a failing class, 2 when refused (the test
-// binary, host, Go toolchain or package directory differ), 3 when the trace
+// binary, a provably different host, Go toolchain or package directory differ,
+// or an unverifiable host under execHostStrict), 3 when the trace
 // differs, there is no trace to compare (the replay hit the wall timeout), or
 // an identical trace reproduces an unsupported or inconclusive run (not a
 // failure; see replayExecExit).
-func replayExec(file string, h host.Header, body []byte, wasmPath string, keep *diskkeep.Request, stdout, stderr io.Writer) int {
-	return replayExecKept(h, body, keep, func(kr *keepRun) (runOnce, error) {
-		x, err := loadExecRun(file, h, wasmPath, stderr)
+func replayExec(file string, h host.Header, body []byte, wasmPath string, policy execHostPolicy, keep *diskkeep.Request, stdout, stderr io.Writer) int {
+	return replayExecKept(h, body, keep, func(kr *keepRun) (runOnce, string, error) {
+		x, err := loadExecRun(file, h, wasmPath, policy, stderr)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		return kr.attach(x, h, body)
+		run, err := kr.attach(x, h, body)
+		return run, x.hostWarn, err
 	}, stdout, stderr)
 }
 
 // replayExecWith is replayExec past its seam: open is loadExecRun (a stub in
-// tests). Its refusal can name header text (a Header.Diff line, a recorded
-// path), so it prints through termSafeErr.
-func replayExecWith(h host.Header, body []byte, open func() (runOnce, error), stdout, stderr io.Writer) int {
-	run, err := open()
+// tests), returning the run, any unverifiable-host warning line ("" = none)
+// and any refusal error. Its refusal can name header text (a Header.Diff line,
+// a recorded path), so it prints through termSafeErr.
+func replayExecWith(h host.Header, body []byte, open func() (runOnce, string, error), stdout, stderr io.Writer) int {
+	run, hostWarn, err := open()
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim replay: %v\n", termSafeErr(err))
 		return 2
 	}
-	rc, _ := replayRun(h, body, "", run, stdout)
+	hostNote := printHostWarn(hostWarn, stderr)
+	rc, _ := replayRun(h, body, "", hostNote, run, stdout)
 	return rc
 }
 

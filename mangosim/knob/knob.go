@@ -11,16 +11,11 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 
+	"go.escoza.com/mangosim/internal/knobparse"
 	"go.escoza.com/mangosim/mangosim"
 )
-
-// knobsVar is the variable that turns the draws on and pins values (Int
-// says its forms).
-const knobsVar = "MANGOSIM_KNOBS"
 
 // knobStream is the PCG stream of every knob: the source of the name n is
 // PCG(seed^fnv64a(n), knobStream), a trace contract like the crash kit's
@@ -62,6 +57,17 @@ func Int(name string, lo, hi, def int) int {
 // Experimental: may change in any 0.x release.
 func Choice(name string, def int, choices ...int) int {
 	return process.choiceOf(name, def, choices...)
+}
+
+// Validate reports whether v is a well-formed MANGOSIM_KNOBS value: empty,
+// off, draw, or a comma list of name=<int> pins with an optional draw, in
+// front and no name pinned twice. It does not check any knob's range or
+// choices.
+//
+// Experimental: may change in any 0.x release.
+func Validate(v string) error {
+	_, err := knobparse.Parse(v)
+	return err
 }
 
 // intOf is Int on s.
@@ -119,37 +125,24 @@ type mode struct {
 	pins map[string]int
 }
 
-// parseMode parses the value of MANGOSIM_KNOBS, or panics with
-// "knob: MANGOSIM_KNOBS: ..." naming what it refused. "" and off draw and
-// pin nothing; a first token draw draws every knob the rest does not pin;
-// every other token is a pin, name=<int>.
-func parseMode(v string) mode {
+// parseMode parses the value of MANGOSIM_KNOBS with knobparse.Parse
+// (internal/knobparse), the one grammar parser this package and cmd/mangosim
+// share, into the mode resolve reads, and passes its error
+// "knob: MANGOSIM_KNOBS: ..." through unchanged.
+func parseMode(v string) (mode, error) {
+	pm, err := knobparse.Parse(v)
+	if err != nil {
+		return mode{}, err
+	}
 	var m mode
-	if v == "" || v == "off" {
-		return m
-	}
-	for i, tok := range strings.Split(v, ",") {
-		if tok == "draw" {
-			if i != 0 {
-				panic(fmt.Sprintf("knob: %s: draw comes first, before the pins: %q", knobsVar, v))
-			}
-			m.draw = true
-			continue
-		}
-		name, val, ok := strings.Cut(tok, "=")
-		n, err := strconv.Atoi(val)
-		if !ok || err != nil || name == "" || name != strings.TrimSpace(name) {
-			panic(fmt.Sprintf("knob: %s: want off, draw or name=<int>: %q", knobsVar, v))
-		}
-		if old, ok := m.pins[name]; ok {
-			panic(fmt.Sprintf("knob: %s: %s pinned twice, to %d and %d", knobsVar, name, old, n))
-		}
+	m.draw = pm.Draw
+	for _, p := range pm.Pins {
 		if m.pins == nil {
-			m.pins = make(map[string]int)
+			m.pins = make(map[string]int, len(pm.Pins))
 		}
-		m.pins[name] = n
+		m.pins[p.Name] = p.Value
 	}
-	return m
+	return m, nil
 }
 
 // spec is how a knob is asked for: which function, and its range or its
@@ -192,12 +185,12 @@ func (s spec) draw(r *rand.Rand) int {
 func (s spec) checkPin(name string, v int) {
 	if s.kind == kindInt {
 		if v < s.lo || v > s.hi {
-			panic(fmt.Sprintf("knob: %s: %s pinned to %d, outside its range [%d, %d]", knobsVar, name, v, s.lo, s.hi))
+			panic(fmt.Sprintf("knob: %s: %s pinned to %d, outside its range [%d, %d]", knobparse.Var, name, v, s.lo, s.hi))
 		}
 		return
 	}
 	if !slices.Contains(s.choices, v) {
-		panic(fmt.Sprintf("knob: %s: %s pinned to %d, not one of its choices %v", knobsVar, name, v, s.choices))
+		panic(fmt.Sprintf("knob: %s: %s pinned to %d, not one of its choices %v", knobparse.Var, name, v, s.choices))
 	}
 }
 
@@ -222,7 +215,11 @@ func (s *state) resolve(name string, sp spec, def int) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.read {
-		s.mode, s.read = parseMode(s.getenv(knobsVar)), true
+		m, err := parseMode(s.getenv(knobparse.Var))
+		if err != nil {
+			panic(err.Error())
+		}
+		s.mode, s.read = m, true
 	}
 	if r, ok := s.memo[name]; ok {
 		if !r.spec.same(sp) {

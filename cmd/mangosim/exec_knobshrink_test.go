@@ -15,10 +15,12 @@ import (
 
 // TestParseKnobPinsRows: parseKnobPins reads a plan's MANGOSIM_KNOBS into the
 // shrink's knobs in list order and refuses every value that is not a pin
-// list (an empty token, no "=", a non-int value, a doubled name, a name with
-// whitespace, a trailing comma, a bare draw, which pins nothing, and draw
-// anywhere, since under draw an unpinned name is drawn). "off" is the empty
-// form.
+// list: the empty one, everything knobparse.Parse refuses (an empty token,
+// no "=", a non-int value, a doubled name, a name with whitespace, a
+// trailing comma, an "off" form with anything after or around it, the
+// look-alikes "OFF" and "\ta=1"), and every draw form, since under draw an
+// unpinned name is drawn. "off" is the empty form, and a pin's value is
+// canonicalized to what the parser read ("a=01" pins 1).
 func TestParseKnobPinsRows(t *testing.T) {
 	for _, c := range []struct {
 		v     string
@@ -29,6 +31,7 @@ func TestParseKnobPinsRows(t *testing.T) {
 		{"a=1,b=20", []shrink.Knob{{Flag: "a", Value: "1"}, {Flag: "b", Value: "20"}}, true},
 		{"b=20,a=1", []shrink.Knob{{Flag: "b", Value: "20"}, {Flag: "a", Value: "1"}}, true},
 		{"a=-3", []shrink.Knob{{Flag: "a", Value: "-3"}}, true},
+		{"a=01", []shrink.Knob{{Flag: "a", Value: "1"}}, true}, // the parser's int, canonicalized
 		{"off", nil, true},
 		{"", nil, false},
 		{"draw", nil, false},
@@ -40,12 +43,19 @@ func TestParseKnobPinsRows(t *testing.T) {
 		{",", nil, false},
 		{"=1", nil, false},
 		{"a=1,a=2", nil, false},
+		{"a=1,a=1", nil, false},
+		{"a=1,b=2,a=1", nil, false},
 		{"a=1,", nil, false},
 		{"draw,", nil, false},
 		{"a=1,draw", nil, false},
 		{"draw,draw", nil, false},
 		{" a=1", nil, false},
 		{"a=1 ", nil, false},
+		{"\ta=1", nil, false},
+		{"a=1\t", nil, false},
+		{"off,a=1", nil, false},
+		{"off ", nil, false},
+		{"OFF", nil, false},
 	} {
 		knobs, ok := parseKnobPins(c.v)
 		if ok != c.ok || !slices.Equal(knobs, c.knobs) {

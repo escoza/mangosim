@@ -45,7 +45,9 @@ fail a build that works without it, and must say why a package still fails
   `Skipped`, `Note`, `MainOverlay`); `Prep.Flags()` gives the go build flags;
   `Prep.Explain(pkg)` explains a failing package. A `Scope` carries the
   build's `-tags` (and package patterns) into `Scope.Prepare`,
-  `Scope.PrepareGuest` and `Scope.PrepareAt`; without a `Scope` the `-tags`
+  `Scope.PrepareGuest`, `Scope.PrepareAt` and `Scope.CheckWorkspace` (which runs
+  the workspace set-aside proof without writing an overlay, returning `""` when
+  agreed or outside workspace mode and `Prep.Note` otherwise); without a `Scope` the `-tags`
   of the caller's GOFLAGS are read, quoted and `--tags` alike (GOFLAGS is
   split as the go command splits it). A `-tags` value is split as the go
   command's `tagsFlag` splits it: at commas, or at white space when the value
@@ -65,8 +67,12 @@ fail a build that works without it, and must say why a package still fails
   tree in place, no modfile).
 - `MergeOverlays(out, in...)`: union of overlay JSON files; the same file
   replaced two different ways is an error.
-- `SourcesHash()` and `KeyFormat`: the cache-key parts for the `mangosim env`
-  compat directory (`cmd/mangosim/env_compat.go`).
+- `SourcesHash()`, `KeyFormat` and `WorkspaceFiles(goCmd, dir)`: the cache-key
+  parts for the `mangosim env` compat directory (`cmd/mangosim/env_compat.go`).
+  `WorkspaceFiles` lists the files of an active `go.work` workspace that decide
+  a build, absolute and sorted (`go.work`, `go.work.sum` when present, and each
+  used module's `go.mod` and `go.sum` when present, from `go list -m`), or nil
+  outside workspace mode.
 
 ## Invariants
 
@@ -129,10 +135,21 @@ fail a build that works without it, and must say why a package still fails
    (`workOff`). Otherwise, or when a go command fails, nothing is applied,
    `Prep.Note` says why, and `Prep.Warn` does too if the workspace has a
    module compat knows. `mangosim build` passes its `-tags` and packages as
-   the `Scope`. Tests: `TestWorkspaceSetAside` (which also compares
+   the `Scope`, and `mangosim env` sets a `go.work` aside with `GOWORK=off`
+   through `Scope.PrepareAt` (scope `./...` of the module, hashing
+   `WorkspaceFiles` into its cache key and `source.json`, re-running
+   `Scope.CheckWorkspace` on every eval including cache hits so a cached
+   set-aside is reused only when the proof still agrees, and exporting
+   `MANGOSIM_ENV_USER_GOWORK` to restore the caller's `GOWORK` on re-eval).
+   Tests: `TestWorkspaceSetAside` (which also compares
    `DefaultGODEBUG` with the go.work and with the overlay),
    `TestWorkspaceNotSetAside`, `TestWorkspaceBuildScope`,
-   `TestWorkspaceToolchainDiffers`, `TestBuildCompatWorkspace`. The package
+   `TestWorkspaceToolchainDiffers`, `TestWorkspaceFiles`,
+   `TestCheckWorkspace`, `TestBuildCompatWorkspace`, and in `cmd/mangosim`,
+   `TestEnvCompatWorkspaceSetAside`, `TestEnvCompatWorkspaceRefused`,
+   `TestEnvCompatWorkspaceKey`, `TestEnvCompatWorkspaceCacheReproves`,
+   `TestEnvCompatVendorGoworkOff`, `TestEnvCompatWorkspaceGoEnvModMod`,
+   `TestEnvReevalWorkspace` and `TestEnvWorkspaceApplied`. The package
    set is not only the upstream import graph: a module that the overlay of a
    used module imports counts as used (invariant 3d), so a go.work that
    replaces `golang.org/x/sys` is not set aside for mmap-go, whose overlay
@@ -144,7 +161,14 @@ fail a build that works without it, and must say why a package still fails
    graph): `TestVendorModeReadsGOFLAGS`. A fork whose directory is not one
    of the go.work's modules is in workspace mode as far as the go command is
    concerned (it refuses to build there), and compat overlays nothing:
-   `TestForkBesideGoWorkIsNotOverlaid`.
+   `TestForkBesideGoWorkIsNotOverlaid`. `workOff`, `WorkspaceFiles` and
+   `resolve` run their `go` commands with `PWD` set to the module directory
+   (`dirEnv`), so a workspace or module reached through a symlink is checked,
+   listed and resolved under the go command's spelling; `workOff` compares
+   directory sources canonically (`sameSource`, `os.SameFile`) so a symlinked
+   spelling in `go.work` or `go.mod` matches its target while distinct or
+   missing directories fail closed: `TestWorkspaceSymlinkGuards`,
+   `TestWorkspaceFilesAndCheckSymlink`, `TestSameSource`.
 3b. **The module under test is overlaid only as its entry was written for it,
    in place.** For the main module of a build list (no version to pin, in the
    user's tree) `mainMatch` runs `mainCheck` on every entry of `Modules` for
@@ -180,7 +204,10 @@ fail a build that works without it, and must say why a package still fails
    `TestMainOverlayRealModules` (bbolt v1.5.0 and goleveldb as the module
    under test), `TestMainOverlayTestFileCollisions` (each direction, with
    the controls), `TestMainOverlayReadsTags` (a Scope's tags, GOFLAGS' tags,
-   both together, an any-version guard's).
+   both together, an any-version guard's), and `TestMainOverlaySymlink`
+   (every in-place overlay key uses the go command's path spelling, both when
+   the module directory itself is a symlink and when a symlink is in the middle
+   of the path).
 3c. **`MainFingerprint` reads what the check reads.** It is stable, empty for
    a module without an entry, and changes with any file the structural check
    looks at (the pinned files, the `Add` targets, every file of an `Add`
@@ -346,9 +373,8 @@ fail a build that works without it, and must say why a package still fails
   (`host/MMAP.md`) and the guest's own behaviour do that.
 - Does not support `go test` on a `VirtualRoot` build, a build in workspace
   mode that `GOWORK=off` would change (invariant 3a; `prepare` applies
-  nothing and sets `Prep.Note`), `mangosim env` in workspace mode (it still
-  refuses: its cache key would have to cover the go.work and every
-  workspace module), or a module whose upstream file differs from the pin;
+  nothing and sets `Prep.Note`, and `mangosim env` exports no `GOWORK=off` and
+  reports `Prep.Note`), or a module whose upstream file differs from the pin;
   these are reported, not worked around. The `workOff` package set is the
   upstream import graph of the `Scope`: a package that only an overlay file
   imports is not in it, and `Prepare`/`PrepareGuest` without a `Scope`
@@ -389,12 +415,13 @@ files and pins, the matching section in `X7.md`, and run
 - `Modules`, `Module`, `Retag`, `Guard`, `Skipped`, `Build`, `Prep`, `Place`, `Scope`,
   `Settings`, `MainOverlay`, `OverlayFile`
 - `Resolve`, `Write`, `WriteGuest`, `Prepare`, `PrepareAt`, `PrepareGuest`,
-  `Scope.Prepare`, `Scope.PrepareGuest`, `Scope.PrepareAt`
+  `Scope.Prepare`, `Scope.PrepareGuest`, `Scope.PrepareAt`, `Scope.CheckWorkspace`
 - `Prep.Flags`, `Prep.Env`, `Prep.Explain`, `MergeOverlays`
-- `NoWasip1Files`, `VirtualRoot`, `KeyFormat`, `SourcesHash`, `Known`,
-  `MainFingerprint`, `FormatOverlayFiles`
-- `lookup`, `resolve`, `writeFound`, `writeEdits`, `retag`, `anyDir`, `replacedBy`,
-  `workOff`, `source`, `replaceWarnings`, `vendorReplace`, `mainMatch`,
+- `NoWasip1Files`, `VirtualRoot`, `KeyFormat`, `SourcesHash`, `WorkspaceFiles`,
+  `Known`, `MainFingerprint`, `FormatOverlayFiles`
+- `lookup`, `dirEnv`, `resolve`, `writeFound`, `writeEdits`, `retag`, `anyDir`, `replacedBy`,
+  `workOff`, `workspaceRefusal`, `sourceDir`, `sameSource`, `source`,
+  `replaceWarnings`, `vendorReplace`, `mainMatch`,
   `mainCheck`, `checkAddPackage`, `addPackageNames`, `checkAcrossTestness`,
   `collisions`, `parseDecls`, `overlayIdentity`,
   `mainOverlayFiles`, `mainOverlay`, `mainWarnings`, `mainVendor`,

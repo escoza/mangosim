@@ -10,6 +10,8 @@ import (
 
 	"go.escoza.com/mangosim/checker"
 	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/internal/knobparse"
+	"go.escoza.com/mangosim/mangosim/knob"
 	"go.escoza.com/mangosim/shrink"
 )
 
@@ -18,7 +20,7 @@ import (
 // exec passes it to the guest (planGuest), records it in the trace header's
 // environment, and turns the values a run resolved into a fault plan's pins
 // (opPlan) and into report.json's knobs.
-const knobsEnv = "MANGOSIM_KNOBS"
+const knobsEnv = knobparse.Var
 
 // knobsOf parses the guest's "EV knob name=<n> value=<v> from=<draw|pin>"
 // lines out of a trace body with checker.ParseEvents, the one parser of an
@@ -95,19 +97,21 @@ func planKnobsArg(p *host.Plan) (string, bool) {
 // pins, and the environment may only repeat them byte for byte. A plan
 // written before the pins (no such argument) keeps the environment's value,
 // so K1's plan replay lines, which repeat the header's value, still run.
+// The resolved value is validated once with knob.Validate before the guest
+// runs.
 func (o *execOpts) setKnobs(env string) error {
-	o.knobs = env
-	ps, ok := planKnobsArg(o.fullPlan)
-	if !ok {
-		return nil
+	v := env
+	if ps, ok := planKnobsArg(o.fullPlan); ok {
+		if env == "" {
+			v = ps
+		} else if env != ps {
+			return fmt.Errorf("%s=%s differs from the plan %s (%s); drop it", knobsEnv, env, o.planFile, ps)
+		}
 	}
-	if env == "" {
-		o.knobs = ps
-		return nil
+	if err := knob.Validate(v); err != nil {
+		return err
 	}
-	if env != ps {
-		return fmt.Errorf("%s=%s differs from the plan %s (%s); drop it", knobsEnv, env, o.planFile, ps)
-	}
+	o.knobs = v
 	return nil
 }
 
@@ -131,32 +135,29 @@ func withPlanKnobs(env []string, p *host.Plan) []string {
 	return append(out, knobsEnv+"="+ps)
 }
 
-// parseKnobPins parses a plan's MANGOSIM_KNOBS value into the knobs shrink
-// -exec resets: one shrink.Knob per pinned name, in the list's order, with
-// Value the pinned int and Default "" (an absent pin: draw off, so the knob
-// is its default). "off" is the empty form: no knobs. ok is false for any
-// other value: the empty one, a bare "draw" (draws every knob, pins none),
-// "draw" anywhere (under draw a name that is not pinned is drawn, so a reset
-// that dropped the prefix would silently move those knobs to their
-// defaults), an empty token, a token with no "=", a non-int value, a doubled
-// name, a name with whitespace, or a trailing comma. The caller prints a
-// note for it and runs as before.
+// parseKnobPins parses a plan's MANGOSIM_KNOBS value with knobparse.Parse
+// (internal/knobparse), the one grammar parser this command and package knob
+// share, into the knobs shrink -exec resets: one shrink.Knob per pinned
+// name, in the list's order, with Value the pinned int and Default "" (an
+// absent pin: draw off, so the knob is its default). "off" is the empty
+// form: no knobs. ok is false for the empty value, anything the parser
+// refuses, and any draw form: a bare "draw" (draws every knob, pins none)
+// and "draw" anywhere (under draw a name that is not pinned is drawn, so a
+// reset that dropped the prefix would silently move those knobs to their
+// defaults). The caller prints a note for it and runs as before.
 func parseKnobPins(v string) (knobs []shrink.Knob, ok bool) {
-	if v == "off" {
-		return nil, true
-	}
 	if v == "" {
 		return nil, false
 	}
-	seen := make(map[string]bool)
-	for _, tok := range strings.Split(v, ",") {
-		name, val, found := strings.Cut(tok, "=")
-		n, err := strconv.Atoi(val)
-		if !found || err != nil || name == "" || name != strings.TrimSpace(name) || seen[name] {
-			return nil, false
-		}
-		seen[name] = true
-		knobs = append(knobs, shrink.Knob{Flag: name, Value: strconv.Itoa(n), Default: "", Draw: false})
+	pm, err := knobparse.Parse(v)
+	if err != nil || pm.Draw {
+		return nil, false
+	}
+	if len(pm.Pins) == 0 {
+		return nil, true
+	}
+	for _, p := range pm.Pins {
+		knobs = append(knobs, shrink.Knob{Flag: p.Name, Value: strconv.Itoa(p.Value), Default: "", Draw: false})
 	}
 	return knobs, true
 }

@@ -4,9 +4,12 @@ package main
 // plan, "Server-side rendering"). One table, reportRoutes, names every path
 // the server answers; the handler, -export and the pages' references
 // (viewer.ReportLinks) all go through it, so the served site and the exported
-// one cannot differ (TestExportEqualsServe). The server listens on loopback
-// only, answers GET and HEAD only, and refuses a request whose Host is not
-// its listen address.
+// one cannot differ (TestExportEqualsServe). A request re-checks the file it
+// answers through readBundleFile (still a regular file — not a link, a FIFO, a
+// device or a directory — still within its cap, still the size the document
+// records, still its hash), so a bundle replaced or edited after the load is
+// refused, not served. The server listens on loopback only, answers GET and
+// HEAD only, and refuses a request whose Host is not its listen address.
 
 import (
 	"bytes"
@@ -75,14 +78,25 @@ var reportRoutes = func() []reportRoute {
 }()
 
 // bundleBody is bundle file f as the loaded bundle b recorded it, read from
-// fsys. A file that changed since loadBundle checked it is an error, not an
-// answer: the document must still decode to b's, any other file must still
-// have the sha256 and size the document lists.
+// fsys through readBundleFile (the same fs.Lstat-guarded reader loadBundle
+// uses, R22). A non-regular file (a link, a FIFO, a device, a directory) or
+// one whose size changed is refused before it is read; a regular file of the
+// recorded size must still match what b recorded: the document must still
+// decode to b's, any other file must still have the sha256 and size the
+// document lists.
 func bundleBody(fsys fs.FS, b *bundle, f bundleFile) ([]byte, error) {
 	if f.role != roleDoc && !bundleHas(f.role, b.h) {
 		return nil, errNoRoute
 	}
-	data, err := fs.ReadFile(fsys, f.name)
+	wantSize := int64(-1)
+	if f.role != roleDoc {
+		recorded, ok := docRowSize(b, f.name)
+		if !ok {
+			return nil, fmt.Errorf("bundle file %s is not in the document", f.name)
+		}
+		wantSize = recorded
+	}
+	data, err := readBundleFile(fsys, f, wantSize)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +112,17 @@ func bundleBody(fsys fs.FS, b *bundle, f bundleFile) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("bundle file %s changed since the bundle was loaded", f.name)
+}
+
+// docRowSize is the size the document records for the bundle file named name,
+// and whether the document lists it.
+func docRowSize(b *bundle, name string) (int64, bool) {
+	for _, r := range b.doc.Files {
+		if r.Name == name {
+			return r.Size, true
+		}
+	}
+	return 0, false
 }
 
 // policyRE finds a page's Content-Security-Policy meta element; the server

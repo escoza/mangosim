@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 
 	"go.escoza.com/mangosim/mangosim/crashtest"
@@ -401,6 +402,178 @@ func TestRollSyncs(t *testing.T) {
 	}
 }
 
+// TestSyncCallsSyncFile replaces syncFile with a counting fsync: Sync must call
+// it once on the current segment; BugNoSync must not call it at all.
+func TestSyncCallsSyncFile(t *testing.T) {
+	for _, tc := range []struct {
+		bug  Bug
+		want []string // the segment files Sync must fsync, in order
+	}{
+		{BugNone, []string{segName(0)}}, {BugNoSync, nil},
+	} {
+		t.Run(string(tc.bug), func(t *testing.T) {
+			s, err := Open(t.TempDir(), tc.bug, 1<<20)
+			must(t, err)
+			defer s.Close()
+			var got []string
+			s.syncFile = func(f *os.File) error {
+				got = append(got, filepath.Base(f.Name()))
+				return f.Sync()
+			}
+			must(t, s.Append([]byte("rec")))
+			must(t, s.Sync())
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("Sync fsynced %q; want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestAppendClonesInput checks that Append stores its own copy of rec: a caller
+// mutation after the append must not reach the stored record.
+func TestAppendClonesInput(t *testing.T) {
+	s, err := Open(t.TempDir(), BugNone, 1<<20)
+	must(t, err)
+	defer s.Close()
+	rec := []byte("hello")
+	must(t, s.Append(rec))
+	rec[0] = 'X'
+	wantRecords(t, s, [][]byte{[]byte("hello")})
+}
+
+// TestRollBoundaries pins the roll condition: the first record goes to
+// seg-000000.log however large, a record landing exactly at segSize does not
+// roll, and one landing past it rolls to the next segment.
+func TestRollBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		segSize int
+		recs    [][]byte // the appends, in order
+		segs    []string // the segment files the dir must hold afterwards
+	}{
+		{"oversize-first", 10, [][]byte{bytes.Repeat([]byte("a"), 12)}, []string{segName(0)}},
+		{"exact-fit-no-roll", 20, [][]byte{[]byte("ab"), []byte("cd")}, []string{segName(0)}},
+		{"one-over-rolls", 20, [][]byte{[]byte("ab"), []byte("cd"), []byte("ef")}, []string{segName(0), segName(1)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeAll(t, dir, tc.segSize, BugNone, tc.recs)
+			names, err := segmentNames(dir)
+			must(t, err)
+			if !slices.Equal(names, tc.segs) {
+				t.Fatalf("segments = %q; want %q", names, tc.segs)
+			}
+		})
+	}
+}
+
+// TestSegIndexAndForeignEntries pins segIndex's name grammar, and that Open
+// reads only segment files: a foreign file, a wrong-digit name and a directory
+// named like a segment are all ignored.
+func TestSegIndexAndForeignEntries(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		idx  int
+		ok   bool
+	}{
+		{segName(0), 0, true}, {segName(42), 42, true}, {segName(999999), 999999, true},
+		// strconv.Atoi accepts a sign, so this name parses: pinned as today's behaviour.
+		{"seg-+00001.log", 1, true},
+		{"", 0, false}, {"seg-00000.log", 0, false}, {"seg-0000000.log", 0, false},
+		{"seg--00001.log", 0, false}, {"seg-00000a.log", 0, false}, {"seg-000000.txt", 0, false},
+		{"log-000000.log", 0, false}, {"seg-000000.log.bak", 0, false},
+	} {
+		if idx, ok := segIndex(tc.name); idx != tc.idx || ok != tc.ok {
+			t.Errorf("segIndex(%q) = %d, %v; want %d, %v", tc.name, idx, ok, tc.idx, tc.ok)
+		}
+	}
+	recs := threeRecords()
+	dir := t.TempDir()
+	writeAll(t, dir, 1<<20, BugNone, recs)
+	for _, name := range []string{"notes.txt", "seg-00001.log"} {
+		must(t, os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644))
+	}
+	must(t, os.Mkdir(filepath.Join(dir, segName(1)), 0o755))
+	s, err := Open(dir, BugNone, 1<<20)
+	must(t, err)
+	defer s.Close()
+	wantRecords(t, s, recs)
+}
+
+// TestNoCRCKeepsFileSize checks that nocrc's Open keeps a short tail's bytes on
+// disk: it accepts the damaged tail as a record without truncating the file.
+func TestNoCRCKeepsFileSize(t *testing.T) {
+	recs := threeRecords()
+	start := recordLen(recs[0]) + recordLen(recs[1]) // the damaged record's offset
+	for _, tc := range []struct {
+		name string
+		size int64  // the segment's size after the damage
+		tail []byte // the record nocrc returns for the damaged tail
+	}{
+		{"short-header", int64(start + 2), binary.LittleEndian.AppendUint32(nil, uint32(len(recs[2])))[:2]},
+		{"short-payload", int64(start + lenLen + len(recs[2]) - 1), recs[2][:9]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeAll(t, dir, 1<<20, BugNone, recs)
+			path := filepath.Join(dir, segName(0))
+			must(t, os.Truncate(path, tc.size))
+			s, err := Open(dir, BugNoCRC, 1<<20)
+			must(t, err)
+			defer s.Close()
+			fi, err := os.Stat(path)
+			must(t, err)
+			if fi.Size() != tc.size {
+				t.Fatalf("segment is %d bytes after Open; want the %d it held before", fi.Size(), tc.size)
+			}
+			wantRecords(t, s, append(slices.Clone(recs[:2]), tc.tail))
+		})
+	}
+}
+
+// TestStoreConcurrent checks that concurrent Appends on one store all land, with
+// Sync and Records running alongside; run it under -race (crashkv's
+// TestStoreConcurrent is the pattern, and Store.mu had no test).
+func TestStoreConcurrent(t *testing.T) {
+	s, err := Open(t.TempDir(), BugNone, 64)
+	must(t, err)
+	defer s.Close()
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := range 25 {
+				rec := []byte(fmt.Sprintf("g%d-k%d", g, i))
+				aerr, serr := s.Append(rec), s.Sync()
+				s.Records() // the concurrent read for -race; Records never fails
+				if aerr != nil || serr != nil {
+					t.Errorf("append %s: %v, sync %v", rec, aerr, serr)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	got, err := s.Records()
+	must(t, err)
+	want := map[string]bool{}
+	for g := range 4 {
+		for i := range 25 {
+			want[fmt.Sprintf("g%d-k%d", g, i)] = true
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("Records returned %d records; want %d", len(got), len(want))
+	}
+	for _, rec := range got {
+		if !want[string(rec)] {
+			t.Fatalf("record %q was not appended by any goroutine", rec)
+		}
+		delete(want, string(rec))
+	}
+}
+
 // threeRecords returns three 10-byte records.
 func threeRecords() [][]byte {
 	var recs [][]byte
@@ -462,3 +635,12 @@ func flipByte(t *testing.T, path string, off int) {
 
 // recordLen is the length of the record holding rec.
 func recordLen(rec []byte) int { return lenLen + len(rec) + crcLen }
+
+// must fatals the test when err is not nil (grounding_test.go's must); never
+// call it from a goroutine, where t.Fatal is not allowed.
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

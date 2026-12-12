@@ -164,7 +164,7 @@ func TestExecProbeReplayShrink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	xr, err := loadExecRun(rec.Trace, h, "", &bytes.Buffer{})
+	xr, err := loadExecRun(rec.Trace, h, "", execHostWarn, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("loadExecRun: %v", err)
 	}

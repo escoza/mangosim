@@ -1104,6 +1104,7 @@ func TestCollectFailsClosed(t *testing.T) {
 		{"unknown rollup with a clean log", fakeRun{failOn: def, rc: "0", log: "ok\tm/a\t1.0s\n", reports: map[string][]string{"m/a": {"stable-pass", "brand-new"}}}, "true"},
 		// A non-zero status with nothing to attribute it to, or no status.
 		{"nonzero status, no FAIL line", fakeRun{failOn: def, rc: "2", log: "boom\n", reports: map[string][]string{"m/a": {"timeout"}}}, "true"},
+		{"no reports, nonzero status", fakeRun{failOn: def, rc: "2", log: "boom\n", reports: nil}, "true"},
 		{"missing status", fakeRun{failOn: def, log: okLog, reports: map[string][]string{"m/a": {"stable-pass"}}}, "true"},
 		// One row per rollup under the shipped default (defaultCollectRun:
 		// the empty fail-on and fault-fail exactly as action.yml declares
@@ -1521,10 +1522,19 @@ func TestCollectExplicitPolicyMatrix(t *testing.T) {
 	}
 }
 
+// formatMissingCapture formats the failure diagnostic when TestRunStepFaults's
+// stand-in go never wrote its capture file, naming run.sh's exit code, stderr,
+// stdout and GITHUB_OUTPUT.
+func formatMissingCapture(capErr error, exitCode int, stderr, stdout, ghOut string) string {
+	return fmt.Sprintf("capture file missing (%v); run.sh exit=%d\nstderr:\n%s\nstdout:\n%s\nGITHUB_OUTPUT:\n%s",
+		capErr, exitCode, stderr, stdout, ghOut)
+}
+
 // TestRunStepFaults runs action.yml's run step offline (with stand-in go and
 // mangosim first on PATH) and checks that inputs.faults exports MANGOSIM_FAULTS
-// only when non-empty and passes an unknown profile through to go test whose
-// non-zero exit is recorded in output rc.
+// only when non-empty, passes an unknown profile through to go test whose
+// non-zero exit is recorded in output rc, and passes -std to mangosim env only
+// when std or schedmode is set.
 func TestRunStepFaults(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not found")
@@ -1547,7 +1557,15 @@ func TestRunStepFaults(t *testing.T) {
 	fakeBin := t.TempDir()
 	fakeMangosim := filepath.Join(fakeBin, "mangosim")
 	fakeGo := filepath.Join(fakeBin, "go")
-	if err := os.WriteFile(fakeMangosim, []byte("#!/usr/bin/env bash\nprintf 'export FAKE_MANGOSIM_ENV=1\\n'\n"), 0o755); err != nil {
+	fakeMangosimBody := `#!/usr/bin/env bash
+if [ -n "${FAKE_MANGOSIM_ARGS:-}" ]; then
+  printf '%d' "$#" > "$FAKE_MANGOSIM_ARGS"
+  for a in "$@"; do printf '|%s' "$a" >> "$FAKE_MANGOSIM_ARGS"; done
+  printf '\n' >> "$FAKE_MANGOSIM_ARGS"
+fi
+printf 'export FAKE_MANGOSIM_ENV=1\n'
+`
+	if err := os.WriteFile(fakeMangosim, []byte(fakeMangosimBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	fakeGoBody := `#!/usr/bin/env bash
@@ -1588,17 +1606,20 @@ exit "${FAKE_GO_RC:-0}"
 	}
 
 	cases := []struct {
-		name        string
-		in          map[string]string
-		fakeRC      string
-		wantCapture string
-		wantOutRC   string
+		name        string            // subtest description
+		in          map[string]string // workflow inputs to substitute
+		fakeRC      string            // exit code the stand-in go returns
+		wantCapture string            // expected MANGOSIM_FAULTS capture line
+		wantOutRC   string            // expected rc written to GITHUB_OUTPUT
+		wantEnvArgs string            // expected argc|arg... received by stand-in mangosim
 	}{
-		{"faults disk exported", map[string]string{"faults": "disk"}, "0", "SET=disk", "0"},
-		{"default empty faults exports nothing", map[string]string{}, "0", "UNSET", "0"},
-		{"explicit empty faults exports nothing", map[string]string{"faults": ""}, "0", "UNSET", "0"},
-		{"seeds set with empty faults exports no MANGOSIM_FAULTS", map[string]string{"seeds": "1:5"}, "0", "UNSET", "0"},
-		{"unknown faults reaches go test and records non-zero rc", map[string]string{"faults": "bogus"}, "1", "SET=bogus", "1"},
+		{"faults disk exported", map[string]string{"faults": "disk"}, "0", "SET=disk", "0", "1|env"},
+		{"default empty faults exports nothing", map[string]string{}, "0", "UNSET", "0", "1|env"},
+		{"explicit empty faults exports nothing", map[string]string{"faults": ""}, "0", "UNSET", "0", "1|env"},
+		{"seeds set with empty faults exports no MANGOSIM_FAULTS", map[string]string{"seeds": "1:5"}, "0", "UNSET", "0", "1|env"},
+		{"unknown faults reaches go test and records non-zero rc", map[string]string{"faults": "bogus"}, "1", "SET=bogus", "1", "1|env"},
+		{"std set passes -std to mangosim env with faults", map[string]string{"std": "net", "faults": "disk"}, "0", "SET=disk", "0", "3|env|-std|net"},
+		{"schedmode adds sched to default std", map[string]string{"schedmode": "random"}, "0", "UNSET", "0", "3|env|-std|fastpath,net,exec,syscall,sched"},
 	}
 
 	for _, c := range cases {
@@ -1617,6 +1638,7 @@ exit "${FAKE_GO_RC:-0}"
 				t.Fatal(err)
 			}
 			capFile := filepath.Join(dir, "capture")
+			argsFile := filepath.Join(dir, "mangosim-args")
 
 			// Guard: verify the stand-in go and mangosim resolve first on PATH
 			// before executing run.sh so the real tools can never run here.
@@ -1633,24 +1655,115 @@ exit "${FAKE_GO_RC:-0}"
 				"GITHUB_OUTPUT="+outFile,
 				"GITHUB_ACTION_PATH="+actionDir,
 				"FAKE_CAPTURE="+capFile,
+				"FAKE_MANGOSIM_ARGS="+argsFile,
 				"FAKE_GO_RC="+c.fakeRC,
 			)
 			for k, v := range runStep.Env {
 				env = append(env, k+"="+substInput(v, c.in))
 			}
 			cmd.Env = env
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("run step: %v\n%s", err, out)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			exitCode := 0
+			if err := cmd.Run(); err != nil {
+				if ee, ok := err.(*exec.ExitError); ok {
+					exitCode = ee.ExitCode()
+				} else {
+					exitCode = -1
+				}
+				t.Fatalf("run step (exit %d): %v\nstderr:\n%s\nstdout:\n%s", exitCode, err, stderr.String(), stdout.String())
 			}
-			gotCap := strings.TrimSpace(readFile(t, capFile))
+			capBytes, capErr := os.ReadFile(capFile)
+			if capErr != nil {
+				outRaw, _ := os.ReadFile(outFile)
+				t.Fatal(formatMissingCapture(capErr, exitCode, stderr.String(), stdout.String(), string(outRaw)))
+			}
+			gotCap := strings.TrimSpace(string(capBytes))
 			if gotCap != c.wantCapture {
 				t.Errorf("MANGOSIM_FAULTS capture = %q, want %q", gotCap, c.wantCapture)
+			}
+			gotArgs := strings.TrimSpace(readFile(t, argsFile))
+			if gotArgs != c.wantEnvArgs {
+				t.Errorf("mangosim env args = %q, want %q", gotArgs, c.wantEnvArgs)
 			}
 			gotOut := parseOutput(readFile(t, outFile))
 			if gotOut["rc"] != c.wantOutRC {
 				t.Errorf("run output rc = %q, want %q", gotOut["rc"], c.wantOutRC)
 			}
 		})
+	}
+}
+
+// TestRunStepFaultsMissingCaptureDiag verifies that when run.sh exits early
+// before invoking stand-in go (leaving the capture file missing), the
+// diagnostic reports the stand-in's stderr, run.sh's exit code and
+// GITHUB_OUTPUT.
+func TestRunStepFaultsMissingCaptureDiag(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not found")
+	}
+	script, err := filepath.Abs("run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	fakeBin := filepath.Join(dir, "bin")
+	ws := filepath.Join(dir, "ws")
+	rt := filepath.Join(dir, "rt")
+	for _, d := range []string{fakeBin, ws, rt} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fakeMangosim := filepath.Join(fakeBin, "mangosim")
+	if err := os.WriteFile(fakeMangosim, []byte("#!/usr/bin/env bash\necho 'fake-mangosim-stderr: env refused' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeGo := filepath.Join(fakeBin, "go")
+	if err := os.WriteFile(fakeGo, []byte("#!/usr/bin/env bash\necho 'go should not run' >&2\nexit 9\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outFile := filepath.Join(dir, "output")
+	if err := os.WriteFile(outFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	capFile := filepath.Join(dir, "capture")
+
+	checkCmd := fmt.Sprintf(
+		`[ "$(command -v go)" = %q ] && [ "$(command -v mangosim)" = %q ] || { echo "stand-in not first on PATH" >&2; exit 77; }; bash %q`,
+		fakeGo, fakeMangosim, script,
+	)
+	cmd := exec.Command("bash", "-eo", "pipefail", "-c", checkCmd)
+	cmd.Dir = ws
+	cmd.Env = append(
+		envWithout("MANGOSIM_FAULTS", "MANGOSIM_SEEDS", "MANGOSIM_SCHED", "INPUT_FAULTS", "INPUT_SEEDS", "INPUT_SCHEDMODE", "INPUT_STD", "INPUT_PACKAGES", "INPUT_WORKING_DIRECTORY"),
+		"PATH="+fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"RUNNER_TEMP="+rt,
+		"GITHUB_OUTPUT="+outFile,
+		"INPUT_FAULTS=disk",
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	exitCode := 0
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			exitCode = ee.ExitCode()
+		} else {
+			t.Fatalf("unexpected run error: %v", err)
+		}
+	}
+	_, capErr := os.ReadFile(capFile)
+	if capErr == nil {
+		t.Fatal("expected capture file to be missing when mangosim env fails")
+	}
+	outRaw, _ := os.ReadFile(outFile)
+	diag := formatMissingCapture(capErr, exitCode, stderr.String(), stdout.String(), string(outRaw))
+	for _, want := range []string{"run.sh exit=0", "fake-mangosim-stderr: env refused", "rc=2"} {
+		if !strings.Contains(diag, want) {
+			t.Errorf("missing-capture diagnostic does not contain %q:\n%s", want, diag)
+		}
 	}
 }
 

@@ -151,7 +151,7 @@
 (*node).flushOut	0	n.name	"| %s"	n.outBuf
 (*node).main	0	n.name	"error %s"	guestStr(err.Error())
 (*node).mainRestore	0	n.name	"error %s"	guestStr(err.Error())
-(*node).writeOut	0	n.name	"| %s"	n.outBuf[:i]
+(*node).outLine	0	n.name	"| %s"	line
 applyDiskState	0	"sim"	"plan %s %v%s at %v for %v"	e.Kind, e.Nodes, where, at, d
 var faultKinds	0	"sim"	"plan partition %v %v..%v"	e.Nodes, at, at + d
 var faultKinds	1	"sim"	"plan one-way partition n%d->* %v..%v"	e.Nodes[0], at, at + d

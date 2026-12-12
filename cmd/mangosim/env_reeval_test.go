@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -282,5 +283,173 @@ func TestSnapshotSkipsMangosimDir(t *testing.T) {
 	write("sub/"+compatSubdir+"x", "not ours\n") // only the name .mangosim is skipped
 	if m3, _ := snapshotDir(dir, dir, "", ""); m3.sha == m1.sha {
 		t.Errorf("mount sha256 did not change with the package's own files")
+	}
+}
+
+// TestEnvReevalWorkspace: a second eval in the same shell sees the caller's
+// own GOWORK via MANGOSIM_ENV_USER_GOWORK, not the off the first eval exported:
+//   - in the same workspace: whole stdout and stderr equal the first eval;
+//   - after go.work is deleted: no GOWORK=off, unset GOWORK and unset marker;
+//   - a caller whose own GOWORK is off: no marker, no GOWORK=off, same output twice;
+//   - a caller whose own GOWORK names a custom work file: preserved and restored;
+//   - goworkUndo and goworkPairs state matrix (user modified GOWORK, etc.).
+func TestEnvReevalWorkspace(t *testing.T) {
+	// Unit matrix for goworkUndo and goworkPairs.
+	for _, c := range []struct {
+		name     string
+		env      map[string]string
+		wantKV   string
+		wantOK   bool
+		ws       string
+		wantKVs  []string
+		wantUnst []string
+	}{
+		{"fresh, set aside", map[string]string{}, "", false, "/w/go.work", []string{"GOWORK=off", envUserGoworkVar + "="}, nil},
+		{"fresh, not set aside", map[string]string{}, "", false, "", nil, nil},
+		{"caller GOWORK=off, no marker", map[string]string{"GOWORK": "off"}, "", false, "", nil, nil},
+		{"caller custom GOWORK, set aside", map[string]string{"GOWORK": "/c/go.work"}, "", false, "/c/go.work", []string{"GOWORK=off", envUserGoworkVar + "=/c/go.work"}, nil},
+		{"re-eval after set aside (caller unset), still set aside", map[string]string{"GOWORK": "off", envUserGoworkVar: ""}, "GOWORK=", true, "/w/go.work", []string{"GOWORK=off", envUserGoworkVar + "="}, nil},
+		{"re-eval after set aside (caller unset), deleted", map[string]string{"GOWORK": "off", envUserGoworkVar: ""}, "GOWORK=", true, "", []string{"GOWORK="}, []string{envUserGoworkVar}},
+		{"re-eval after set aside (caller custom), deleted", map[string]string{"GOWORK": "off", envUserGoworkVar: "/c/go.work"}, "GOWORK=/c/go.work", true, "", []string{"GOWORK=/c/go.work"}, []string{envUserGoworkVar}},
+		{"user changed GOWORK after eval, not set aside", map[string]string{"GOWORK": "/other/go.work", envUserGoworkVar: ""}, "", false, "", nil, []string{envUserGoworkVar}},
+		{"user unset GOWORK after eval, not set aside", map[string]string{envUserGoworkVar: "/c/go.work"}, "", false, "", nil, []string{envUserGoworkVar}},
+	} {
+		lookup := func(k string) (string, bool) { v, ok := c.env[k]; return v, ok }
+		kv, ok := goworkUndo(lookup)
+		if kv != c.wantKV || ok != c.wantOK {
+			t.Errorf("%s: goworkUndo = (%q, %v), want (%q, %v)", c.name, kv, ok, c.wantKV, c.wantOK)
+		}
+		_, hadPrev := lookup(envUserGoworkVar)
+		getenv := func(k string) string {
+			if ok && k == "GOWORK" {
+				_, v, _ := strings.Cut(kv, "=")
+				return v
+			}
+			return c.env[k]
+		}
+		kvs, unst := goworkPairs(c.ws, kv, ok, hadPrev, getenv)
+		if !slices.Equal(kvs, c.wantKVs) || !slices.Equal(unst, c.wantUnst) {
+			t.Errorf("%s: goworkPairs = (%q, %q), want (%q, %q)", c.name, kvs, unst, c.wantKVs, c.wantUnst)
+		}
+	}
+
+	// Shell re-eval checks.
+	offlineEnv(t)
+	ver := xsysEnvVersion(t)
+	ws := t.TempDir()
+	m := xsysWorkspace(t, ws, ver)
+	gw := filepath.Join(ws, "go.work")
+	if err := os.WriteFile(gw, []byte("go 1.24\n\nuse ./m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	managed := []string{"GOOS", "GOARCH", "GOFLAGS", "GOWORK", envUserGoflagsVar, envGoflagsVar, envUserGoflagsFileVar, envGomodVar, envUserGoworkVar}
+	setEnv := func(env map[string]string) {
+		t.Helper()
+		for _, k := range managed {
+			t.Setenv(k, "") // registers restore with testing.T
+			if v, ok := env[k]; ok {
+				os.Setenv(k, v)
+			} else {
+				os.Unsetenv(k)
+			}
+		}
+	}
+	evalShell := func(base map[string]string, out string) map[string]string {
+		t.Helper()
+		c := exec.Command("sh", "-c", out+"\nenv -0")
+		c.Env = []string{"PATH=" + os.Getenv("PATH")}
+		for k, v := range base {
+			c.Env = append(c.Env, k+"="+v)
+		}
+		b, err := c.Output()
+		if err != nil {
+			t.Fatalf("sh: %v\n%s", err, out)
+		}
+		got := map[string]string{}
+		for _, kv := range strings.Split(string(b), "\x00") {
+			if k, v, ok := strings.Cut(kv, "="); ok && slices.Contains(managed, k) {
+				got[k] = v
+			}
+		}
+		return got
+	}
+
+	// Row 1: first eval in workspace, then second eval in the first eval's shell.
+	base := map[string]string{"GOFLAGS": "-mod=mod"}
+	setEnv(base)
+	rc1, so1, se1 := runEnv(t, m, "-std", "none")
+	if rc1 != 0 || !strings.Contains("\n"+so1, "\nexport GOWORK=off\n") || !strings.Contains("\n"+so1, "\nexport "+envUserGoworkVar+"=''\n") {
+		t.Fatalf("first eval: exit %d\nstdout:\n%s\nstderr:\n%s", rc1, so1, se1)
+	}
+	sh1 := evalShell(base, so1)
+	if sh1["GOWORK"] != "off" {
+		t.Fatalf("after first eval: GOWORK=%q, want off", sh1["GOWORK"])
+	}
+	if _, ok := sh1[envUserGoworkVar]; !ok {
+		t.Fatalf("after first eval: %s not set in shell", envUserGoworkVar)
+	}
+	setEnv(sh1)
+	rc2, so2, se2 := runEnv(t, m, "-std", "none")
+	if rc2 != 0 || so2 != so1 || se2 != se1 {
+		t.Errorf("second eval in same shell:\nstdout:\n%s\nfirst:\n%s\nstderr:\n%q\nfirst:\n%q", so2, so1, se2, se1)
+	}
+	// R6: process GOWORK must be restored after envCmd returns.
+	if got := os.Getenv("GOWORK"); got != "off" {
+		t.Errorf("process GOWORK after second eval = %q, want off (restored by defer)", got)
+	}
+
+	// Row 2: delete go.work in that eval'd shell -> no GOWORK=off, GOWORK and marker unset.
+	if err := os.Remove(gw); err != nil {
+		t.Fatal(err)
+	}
+	rc3, so3, se3 := runEnv(t, m, "-std", "none")
+	if rc3 != 0 || strings.Contains(so3, "GOWORK=off") || !strings.Contains("\n"+so3, "\nunset GOWORK\n") || !strings.Contains("\n"+so3, "\nunset "+envUserGoworkVar+"\n") || strings.Contains(se3, "set aside") || strings.Contains(se3, "workspace") {
+		t.Errorf("after deleting go.work: exit %d\nstdout:\n%s\nstderr:\n%q", rc3, so3, se3)
+	}
+	sh3 := evalShell(sh1, so3)
+	if _, ok := sh3["GOWORK"]; ok {
+		t.Errorf("after eval of unset: GOWORK still set (%q)", sh3["GOWORK"])
+	}
+	if _, ok := sh3[envUserGoworkVar]; ok {
+		t.Errorf("after eval of unset: %s still set (%q)", envUserGoworkVar, sh3[envUserGoworkVar])
+	}
+
+	// Row 3: caller whose own GOWORK is off gets no marker, no GOWORK=off, and the same output twice.
+	if err := os.WriteFile(gw, []byte("go 1.24\n\nuse ./m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	offBase := map[string]string{"GOFLAGS": "-mod=mod", "GOWORK": "off"}
+	setEnv(offBase)
+	rcOff1, soOff1, seOff1 := runEnv(t, m, "-std", "none")
+	if rcOff1 != 0 || strings.Contains(soOff1, envUserGoworkVar) || strings.Contains(soOff1, "GOWORK") || seOff1 != "" {
+		t.Fatalf("caller GOWORK=off first eval: exit %d\nstdout:\n%s\nstderr:\n%q", rcOff1, soOff1, seOff1)
+	}
+	shOff1 := evalShell(offBase, soOff1)
+	setEnv(shOff1)
+	rcOff2, soOff2, seOff2 := runEnv(t, m, "-std", "none")
+	if rcOff2 != 0 || soOff2 != soOff1 || seOff2 != "" {
+		t.Errorf("caller GOWORK=off second eval:\nstdout:\n%s\nfirst:\n%s\nstderr:\n%q", soOff2, soOff1, seOff2)
+	}
+
+	// Row 4: caller whose own GOWORK points to a custom file keeps it on re-eval and restores it when not set aside.
+	custom := filepath.Join(ws, "custom.work")
+	if err := os.WriteFile(custom, []byte("go 1.24\n\nuse ./m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	custBase := map[string]string{"GOFLAGS": "-mod=mod", "GOWORK": custom}
+	setEnv(custBase)
+	rcC1, soC1, _ := runEnv(t, m, "-std", "none")
+	if rcC1 != 0 || !strings.Contains("\n"+soC1, "\nexport GOWORK=off\n") || !strings.Contains("\n"+soC1, "\nexport "+envUserGoworkVar+"="+shellQuote(custom)+"\n") {
+		t.Fatalf("custom GOWORK first eval: exit %d\n%s", rcC1, soC1)
+	}
+	shC1 := evalShell(custBase, soC1)
+	setEnv(shC1)
+	rcC2, soC2, _ := runEnv(t, m, "-std", "none")
+	if rcC2 != 0 || soC2 != soC1 {
+		t.Errorf("custom GOWORK second eval differs:\n%s\nfirst:\n%s", soC2, soC1)
+	}
+	rcC3, soC3, _ := runEnv(t, m, "-std", "none", "-compat", "none")
+	if rcC3 != 0 || !strings.Contains("\n"+soC3, "\nexport GOWORK="+shellQuote(custom)+"\n") || !strings.Contains("\n"+soC3, "\nunset "+envUserGoworkVar+"\n") {
+		t.Errorf("custom GOWORK -compat none did not restore caller GOWORK:\n%s", soC3)
 	}
 }

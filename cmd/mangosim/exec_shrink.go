@@ -74,6 +74,10 @@ type execRun struct {
 	// replay of the recorded trace leaves it false and runs the header's
 	// environment as recorded.
 	pinKnobs bool
+	// hostWarn is the warning line printed once before the run when the
+	// trace's host identity could not be verified (host.HostUnverifiable under
+	// execHostWarn); "" = host matched, no warning and no verdict note.
+	hostWarn string
 }
 
 // headerCrashMode parses the trace header's crash helper mode
@@ -186,19 +190,54 @@ func headerCallLat(h host.Header) (read, write, op time.Duration, err error) {
 	return read, write, op, nil
 }
 
-// loadExecRun checks a trace's header against the build (a host or Go
-// difference is still refused here: unlike raft and sim traces, exec traces
-// have no warn-and-compare mode, and -strict-host does not apply) and the package
+// execHostPolicy selects how loadExecRunZone handles a trace header whose host
+// identity cannot be checked (host.HostUnverifiable). Its zero value is no
+// policy: loadExecRunZone refuses it (fail closed, R1, R22), so no caller can
+// omit the choice.
+type execHostPolicy uint8
+
+const (
+	// execHostWarn lets an unverifiable host go ahead with a warning on stderr
+	// and a note on the verdict line; a provably different host
+	// (host.HostDiffers) and any Go, guest, fork or disk mismatch are still
+	// refused.
+	execHostWarn execHostPolicy = iota + 1 // 0 is the zero policy, refused
+	// execHostStrict refuses an unverifiable host too (-strict-host).
+	execHostStrict
+)
+
+// execHostPolicyOf maps a -strict-host boolean to an execHostPolicy.
+func execHostPolicyOf(strict bool) execHostPolicy {
+	if strict {
+		return execHostStrict
+	}
+	return execHostWarn
+}
+
+// printHostWarn prints warn once on stderr (through termSafe) when non-empty
+// and returns host.ReplayHostUnverifiableNote ("" when warn is empty).
+func printHostWarn(warn string, stderr io.Writer) string {
+	if warn == "" {
+		return ""
+	}
+	fmt.Fprintln(stderr, termSafe(warn))
+	return host.ReplayHostUnverifiableNote
+}
+
+// loadExecRun checks a trace's header against the build under policy (a
+// provably different host, Go toolchain, guest, fork or disk model is always
+// refused; an unverifiable host goes ahead under execHostWarn with a warning
+// and verdict note, and is refused under execHostStrict) and the package
 // directory (refusing a mismatch, as mangosim replay does).
-func loadExecRun(file string, h host.Header, wasmPath string, stderr io.Writer) (*execRun, error) {
-	return loadExecRunZone(file, h, wasmPath, "", os.Getenv, stderr)
+func loadExecRun(file string, h host.Header, wasmPath string, policy execHostPolicy, stderr io.Writer) (*execRun, error) {
+	return loadExecRunZone(file, h, wasmPath, "", policy, os.Getenv, stderr)
 }
 
 // loadExecRunBundle is loadExecRunZone on the process environment: the one
 // place a report bundle replay (bundle.go reads no environment itself) gets
 // MANGOSIM_CACHE from.
-func loadExecRunBundle(file string, h host.Header, wasmPath, zoneFirst string, stderr io.Writer) (*execRun, error) {
-	return loadExecRunZone(file, h, wasmPath, zoneFirst, os.Getenv, stderr)
+func loadExecRunBundle(file string, h host.Header, wasmPath, zoneFirst string, policy execHostPolicy, stderr io.Writer) (*execRun, error) {
+	return loadExecRunZone(file, h, wasmPath, zoneFirst, policy, os.Getenv, stderr)
 }
 
 // errBuildDiffers is wrapped by loadExecRun's refusal of a trace whose build
@@ -215,7 +254,10 @@ var errBuildDiffers = errors.New("the build differs from the one that wrote it")
 // the rule the recording exec followed), and the guest's first compile is
 // made here, after every refusal (execFirstCompile: on stderr, a dir cache
 // that fails it is reported and the re-runs compile in memory).
-func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string, getenv func(string) string, stderr io.Writer) (*execRun, error) {
+func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string, policy execHostPolicy, getenv func(string) string, stderr io.Writer) (*execRun, error) {
+	if policy != execHostWarn && policy != execHostStrict {
+		return nil, fmt.Errorf("host policy: unset or unknown exec host policy %d (pass execHostWarn or execHostStrict)", policy)
+	}
 	if wasmPath == "" {
 		wasmPath = h.Exec["wasm"]
 	}
@@ -228,7 +270,19 @@ func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string, get
 		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
 	}
 	mod := host.Load(wasm) // the process's one hash of the module (host.ModuleHashes)
-	if d := h.Diff(host.NewModuleHeader(mod, h.Seed, h.Args, model)); len(d) > 0 {
+	got := host.NewModuleHeader(mod, h.Seed, h.Args, model)
+	var d []string
+	var hostWarn string
+	if policy == execHostStrict {
+		d = h.Diff(got)
+	} else {
+		var unver string
+		d, unver = h.DiffBuild(got)
+		if len(d) == 0 && unver != "" {
+			hostWarn = host.ReplayHostUnverifiableWarning(file, unver)
+		}
+	}
+	if len(d) > 0 {
 		return nil, fmt.Errorf("refusing to replay %s (seed %d): %w\n  %s", file, h.Seed, errBuildDiffers, strings.Join(d, "\n  "))
 	}
 	dir, zoneinfo, mount, err := resolveExecMountZone(file, h, os.Getenv, zoneFirst)
@@ -297,7 +351,7 @@ func loadExecRunZone(file string, h host.Header, wasmPath, zoneFirst string, get
 		return nil, err
 	}
 	x := &execRun{h: h, wasm: wasm, marks: guestErrMarks(wasm), mount: mount, zoneinfo: zoneinfo, dir: dir, vlimit: vlimit, clockCharge: clockCharge, clockPhase: clockPhase, epoch: epoch, readLat: readLat, writeLat: writeLat, opLat: opLat, spinYield: spinYield, watchdog: watchdog, timeout: timeout, prof: prof, model: model, tune: tune, argv0: argv0, files: files, sched: sched, crash: crash,
-		comp: comp, fast: comp.FastErrModule(mod) == nil, mod: mod}
+		comp: comp, fast: comp.FastErrModule(mod) == nil, mod: mod, hostWarn: hostWarn}
 	x.comp, err = execFirstCompile(mod, execCompileConfig(x.fast, x.comp, true), stderr) // re-runs are checked: bounded by their Ctx (execRun.run), never a worker's
 	if err != nil {
 		return nil, fmt.Errorf("%s: compiling %s: %w", file, wasmPath, err)
@@ -477,34 +531,57 @@ func shrinkStartPlan(trace string, h host.Header) (*host.Plan, host.PlanNote, er
 }
 
 // shrinkExecCmd is `mangosim shrink -exec TRACE [-budget N] [-o FILE] [-q] [-merge]`.
-// Exit 0 with a plan that replays (minimal unless the summary line says the
-// budget was reached), 1 if the shrunk plan does not
-// reproduce on its final check, 2 on errors (including a trace whose run
-// does not fail under its plan).
-func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
+// shrinkExecOpts holds the parsed command-line options of mangosim shrink -exec.
+type shrinkExecOpts struct {
+	trace       string // path to the trace file to shrink
+	budget      int    // -budget: max runs including original and final check (>= 2)
+	outPath     string // -o: output plan path; "" = shrunk.json next to trace
+	wasmPath    string // -wasm: guest test binary; "" = header's copy
+	quiet       bool   // -q: true suppresses per-run logging
+	merge       bool   // -merge: true tries merging two same-kind timed faults
+	unrandomise bool   // -unrandomise: true resets MANGOSIM_KNOBS pins before shrinking
+}
+
+// parseShrinkExecFlags parses args for shrinkExecCmd, writing usage or parse
+// errors to stderr. ok is false when the caller should exit 2.
+func parseShrinkExecFlags(args []string, stderr io.Writer) (shrinkExecOpts, bool) {
+	var o shrinkExecOpts
 	fs := flag.NewFlagSet("shrink -exec", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	budget := fs.Int("budget", 50, "max runs, the original and the final replay check included")
-	outPath := fs.String("o", "", "write the minimal plan here (default shrunk.json next to the trace)")
-	wasmPath := fs.String("wasm", "", "the test binary (default: the header's copy)")
-	quiet := fs.Bool("q", false, "do not log every run")
-	merge := fs.Bool("merge", true, "when no single fault can go, try merging two same-kind timed faults (op faults never merge; a merge marks the plan derived)")
-	unrandomise := fs.Bool("unrandomise", true, "first reset each knob the plan pins (MANGOSIM_KNOBS) to its default, keeping the resets that keep the failure")
+	fs.IntVar(&o.budget, "budget", 50, "max runs, the original and the final replay check included")
+	fs.StringVar(&o.outPath, "o", "", "write the minimal plan here (default shrunk.json next to the trace)")
+	fs.StringVar(&o.wasmPath, "wasm", "", "the test binary (default: the header's copy)")
+	fs.BoolVar(&o.quiet, "q", false, "do not log every run")
+	fs.BoolVar(&o.merge, "merge", true, "when no single fault can go, try merging two same-kind timed faults (op faults never merge; a merge marks the plan derived)")
+	fs.BoolVar(&o.unrandomise, "unrandomise", true, "first reset each knob the plan pins (MANGOSIM_KNOBS) to its default, keeping the resets that keep the failure")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: "+shrinkExecUsage)
 		fs.PrintDefaults()
 	}
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+shrinkExecUsage)
-		return 2
+		return o, false
 	}
-	trace := args[0]
+	o.trace = args[0]
 	if err := fs.Parse(args[1:]); err != nil {
+		return o, false
+	}
+	return o, true
+}
+
+// Exit 0 with a plan that replays (minimal unless the summary line says the
+// budget was reached), 1 if the shrunk plan does not
+// reproduce on its final check, 2 on errors (including a trace whose run
+// does not fail under its plan).
+func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
+	o, ok := parseShrinkExecFlags(args, stderr)
+	if !ok {
 		return 2
 	}
+	trace := o.trace
 	fail := func(f string, a ...any) int { fmt.Fprintf(stderr, "mangosim shrink: "+f+"\n", a...); return 2 }
 	// The original run and the final replay check are two of the budget.
-	if *budget < 2 {
+	if o.budget < 2 {
 		return fail("-budget must be at least 2")
 	}
 	raw, err := os.ReadFile(trace)
@@ -533,22 +610,23 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	if h.Exec["wasm"] == "" {
 		return fail("%s records no test binary path (a report bundle's trace.txt has its host paths blanked), so no replay line could name one: shrink the run's own trace, or replay the bundle with mangosim replay <bundle-dir>", trace)
 	}
-	x, err := loadExecRun(trace, h, *wasmPath, stderr)
+	x, err := loadExecRun(trace, h, o.wasmPath, execHostWarn, stderr)
 	if err != nil {
 		return fail("%v", err)
 	}
+	printHostWarn(x.hostWarn, stderr)
 	x.pinKnobs = true // every candidate runs under the plan's knob pins, not the recorded draw
 	// Un-randomise: the plan's pins become the shrink's knobs, and the plan
 	// loses its argument, so knobPlan writes the one each candidate runs
 	// with. A plan whose argument is not a pin list keeps it and runs as
 	// before, with a note saying so.
-	start, startKnobs := startKnobPins(start, *unrandomise, stderr)
-	if *outPath == "" {
-		*outPath = filepath.Join(filepath.Dir(trace), "shrunk.json")
+	start, startKnobs := startKnobPins(start, o.unrandomise, stderr)
+	if o.outPath == "" {
+		o.outPath = filepath.Join(filepath.Dir(trace), "shrunk.json")
 	}
 	test := h.Exec["test"]
 	var log io.Writer = stderr
-	if *quiet {
+	if o.quiet {
 		log = nil
 	}
 	// The first run is the start candidate's own plan (knobPlan), not the
@@ -599,11 +677,11 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	// Exact: a fail key is one failure, so the bare "fail" (no location)
 	// keeps no "fail (x_test.go:N)" run, which the final check would refuse.
-	res, err := shrink.Shrink(shrink.Candidate{Plan: start, Knobs: startKnobs}, tf, shrink.Options{Class: key, Exact: true, Budget: *budget - 1, NoMerge: !*merge, Log: log})
+	res, err := shrink.Shrink(shrink.Candidate{Plan: start, Knobs: startKnobs}, tf, shrink.Options{Class: key, Exact: true, Budget: o.budget - 1, NoMerge: !o.merge, Log: log})
 	if err != nil {
 		return fail("%v", err)
 	}
-	best, back, note, err := writeShrunkPlan(trace, *outPath, res, untaken)
+	best, back, note, err := writeShrunkPlan(trace, o.outPath, res, untaken)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -612,7 +690,7 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	r, oc := x.run(context.Background(), host.CrashPlan, back)
 	fmt.Fprint(stdout, best.Describe())
-	abs, _ := filepath.Abs(*outPath)
+	abs, _ := filepath.Abs(o.outPath)
 	wantKey := key
 	if msg := shrinkFinalErr(r, failKey(test, oc), wantKey); msg != "" {
 		fmt.Fprintf(stdout, "mangosim shrink: the shrunk plan %s %s\n", abs, msg)

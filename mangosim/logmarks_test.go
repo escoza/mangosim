@@ -3,7 +3,11 @@ package mangosim
 import (
 	"bytes"
 	"errors"
+	"io"
 	"log"
+	"os"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -134,6 +138,119 @@ func TestLogMarks(t *testing.T) {
 		})
 		if want := "EV bg.begin name=compaction\n"; out != want {
 			t.Errorf("markers = %q, want %q", out, want)
+		}
+	})
+}
+
+// TestLogMarksSplitWrite: when a log line reaches LogMarks(os.Stdout, ...) in
+// two writes, a marker that lies wholly in the second write is matched and its
+// EV line lands on its own fresh line after the completed log line, never
+// glued onto the first write's prefix. A marker split across the two writes is
+// not matched. Each row runs twice and gives the same output both times.
+func TestLogMarksSplitWrite(t *testing.T) {
+	rows := []struct {
+		name   string   // case name
+		writes []string // successive writes to LogMarks(os.Stdout, flush)
+		want   string   // exact stdout bytes expected
+	}{
+		{
+			name:   "split end on stdout",
+			writes: []string{"[db] ", "flush done\n"},
+			want:   "[db] flush done\nEV bg.end name=flush\n",
+		},
+		{
+			name:   "split begin on stdout",
+			writes: []string{"[db] ", "flush started\n"},
+			want:   "[db] flush started\nEV bg.begin name=flush\n",
+		},
+		{
+			name:   "marker split across writes not matched",
+			writes: []string{"[db] flush ", "started\n"},
+			want:   "[db] flush started\n",
+		},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			var first string
+			for rep := 0; rep < 2; rep++ {
+				got := stdout(t, func() {
+					w := LogMarks(os.Stdout, flush)
+					for _, s := range r.writes {
+						io.WriteString(w, s)
+					}
+				})
+				if got != r.want {
+					t.Errorf("rep %d: stdout = %q, want %q", rep, got, r.want)
+				}
+				if rep == 0 {
+					first = got
+				} else if got != first {
+					t.Errorf("rep %d differed from rep 0: %q vs %q", rep, got, first)
+				}
+			}
+		})
+	}
+}
+
+// TestLogMarksEdges covers CRLF, EOF without newline, empty writes, newline
+// runs, long lines, unicode markers, both markers on one line, CR-only
+// separators and concurrent writers.
+func TestLogMarksEdges(t *testing.T) {
+	mk := Mark{Name: "flüsh", Begin: "start ✓", End: "done"}
+	const (
+		evBegin = "EV bg.begin name=flüsh\n"
+		evEnd   = "EV bg.end name=flüsh\n"
+	)
+	cases := []struct {
+		name string // case name
+		in   string // single write passed to LogMarks(io.Discard, mk)
+		want string // exact EV lines emitted on stdout
+	}{
+		{"crlf", "start ✓\r\ndone\r\n", evBegin + evEnd},
+		{"eof-no-newline", "x\nstart ✓", evBegin},
+		{"empty", "", ""},
+		{"only-newlines", "\n\n\n", ""},
+		{"long", strings.Repeat("a", 64<<10) + "start ✓" + strings.Repeat("b", 64<<10) + "\n", evBegin},
+		{"both-one-line", "start ✓ then done\n", evBegin + evEnd},
+		{"cr-only", "start ✓\rdone\r", evBegin + evEnd},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := stdout(t, func() { io.WriteString(LogMarks(io.Discard, mk), c.in) })
+			if got != c.want {
+				t.Errorf("stdout = %q, want %q", got, c.want)
+			}
+		})
+	}
+	t.Run("concurrent writers", func(t *testing.T) {
+		out := stdout(t, func() {
+			w := LogMarks(io.Discard, mk)
+			var wg sync.WaitGroup
+			for g := 0; g < 8; g++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for i := 0; i < 100; i++ {
+						io.WriteString(w, "start ✓\ndone\n")
+					}
+				}()
+			}
+			wg.Wait()
+		})
+		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		begins, ends, bad := 0, 0, 0
+		for _, l := range lines {
+			switch l {
+			case "EV bg.begin name=flüsh":
+				begins++
+			case "EV bg.end name=flüsh":
+				ends++
+			default:
+				bad++
+			}
+		}
+		if begins != 800 || ends != 800 || bad != 0 {
+			t.Errorf("concurrent: begins=%d ends=%d bad=%d, want 800, 800, 0", begins, ends, bad)
 		}
 	})
 }

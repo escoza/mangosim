@@ -284,7 +284,7 @@ func TestExecCrashModeTable(t *testing.T) {
 			return nil, outcome{Class: clsFail}
 		}
 		var so bytes.Buffer
-		rc, _ := replayRun(host.Header{Target: "exec:T", Exec: c.exec, Plan: c.plan}, nil, "", run, &so)
+		rc, _ := replayRun(host.Header{Target: "exec:T", Exec: c.exec, Plan: c.plan}, nil, "", "", run, &so)
 		if c.want == host.CrashUnset {
 			if ran || rc != 2 || !strings.Contains(so.String(), "bad exec header") {
 				t.Errorf("replayRun, header %v: ran %v, rc %d, %q; want no run, exit 2", c.exec, ran, rc, so.String())

@@ -377,8 +377,9 @@ func TestWriteBundleCap(t *testing.T) {
 }
 
 // bundleReadProblems lists, in the Go source src, every reference to an os
-// identifier outside readBundleFile that is not in bundleOSAllowed, and the
-// count of readBundleFile call sites when it is not one.
+// identifier outside readBundleFile that is not in bundleOSAllowed, every
+// reference to an fs identifier outside readBundleFile, and the count of
+// readBundleFile call sites when it is not one.
 func bundleReadProblems(t *testing.T, src string) []string {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), "bundle.go", src, 0)
@@ -393,8 +394,13 @@ func bundleReadProblems(t *testing.T, src string) []string {
 		ast.Inspect(d, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.SelectorExpr:
-				if x, ok := n.X.(*ast.Ident); ok && x.Name == "os" && !inHelper && !bundleOSAllowed[n.Sel.Name] {
-					probs = append(probs, "os."+n.Sel.Name+" outside readBundleFile")
+				if x, ok := n.X.(*ast.Ident); ok && !inHelper {
+					if x.Name == "os" && !bundleOSAllowed[n.Sel.Name] {
+						probs = append(probs, "os."+n.Sel.Name+" outside readBundleFile")
+					}
+					if x.Name == "fs" {
+						probs = append(probs, "fs."+n.Sel.Name+" outside readBundleFile")
+					}
 				}
 			case *ast.Ident:
 				if n.Name == "readBundleFile" && !(isFunc && n == fd.Name) {
@@ -411,8 +417,9 @@ func bundleReadProblems(t *testing.T, src string) []string {
 }
 
 // bundleOSAllowed is every os identifier bundle.go may name outside
-// readBundleFile: the writer's and the not-a-bundle sentinel.
-var bundleOSAllowed = map[string]bool{"WriteFile": true, "ErrNotExist": true}
+// readBundleFile: the writer's, the reader's DirFS root, and the not-a-bundle
+// sentinel.
+var bundleOSAllowed = map[string]bool{"WriteFile": true, "DirFS": true, "ErrNotExist": true}
 
 // TestBundleReadsThroughHelper (BH4): bundle.go reads a bundle file only in
 // readBundleFile, called from one place; planted sources show each check
@@ -425,20 +432,22 @@ func TestBundleReadsThroughHelper(t *testing.T) {
 	if p := bundleReadProblems(t, string(b)); len(p) != 0 {
 		t.Errorf("bundle.go: %q", p)
 	}
-	const helper = "func readBundleFile(dir string, f bundleFile) ([]byte, error) { os.Lstat(dir); return os.ReadFile(dir) }\n"
+	const helper = "func readBundleFile(fsys fs.FS, f bundleFile, wantSize int64) ([]byte, error) { fs.Lstat(fsys, f.name); return fs.ReadFile(fsys, f.name) }\n"
 	for _, c := range []struct {
 		name, src string
 		want      int
 	}{
-		{"clean", helper + "func a() { readBundleFile(\"d\", bundleFile{}) }\n", 0},
-		{"a second call site", helper + "func a() { readBundleFile(\"d\", bundleFile{}) }\nfunc b() { readBundleFile(\"d\", bundleFile{}) }\n", 1},
+		{"clean", helper + "func a() { readBundleFile(os.DirFS(\"d\"), bundleFile{}, -1) }\n", 0},
+		{"a second call site", helper + "func a() { readBundleFile(nil, bundleFile{}, -1) }\nfunc b() { readBundleFile(nil, bundleFile{}, -1) }\n", 1},
 		{"no call site", helper, 1},
-		{"a method value", helper + "func a() { g := readBundleFile; g(\"d\", bundleFile{}) }\nfunc b() { readBundleFile(\"d\", bundleFile{}) }\n", 1},
-		{"a stray os.ReadFile", helper + "func a() { readBundleFile(\"d\", bundleFile{}); os.ReadFile(\"x\") }\n", 1},
-		{"os.Open", helper + "func a() { readBundleFile(\"d\", bundleFile{}); os.Open(\"x\") }\n", 1},
-		{"os.OpenFile as a value", helper + "var o = os.OpenFile\nfunc a() { readBundleFile(\"d\", bundleFile{}) }\n", 1},
-		{"os.Lstat outside", helper + "func a() { readBundleFile(\"d\", bundleFile{}); os.Lstat(\"x\") }\n", 1},
-		{"a method named readBundleFile reads", helper + "func (b *bundle) readBundleFile() { os.ReadFile(\"x\") }\nfunc a() { readBundleFile(\"d\", bundleFile{}) }\n", 1},
+		{"a method value", helper + "func a() { g := readBundleFile; g(nil, bundleFile{}, -1) }\nfunc b() { readBundleFile(nil, bundleFile{}, -1) }\n", 1},
+		{"a stray os.ReadFile", helper + "func a() { readBundleFile(nil, bundleFile{}, -1); os.ReadFile(\"x\") }\n", 1},
+		{"os.Open", helper + "func a() { readBundleFile(nil, bundleFile{}, -1); os.Open(\"x\") }\n", 1},
+		{"os.OpenFile as a value", helper + "var o = os.OpenFile\nfunc a() { readBundleFile(nil, bundleFile{}, -1) }\n", 1},
+		{"os.Lstat outside", helper + "func a() { readBundleFile(nil, bundleFile{}, -1); os.Lstat(\"x\") }\n", 1},
+		{"fs.ReadFile outside", helper + "func a() { readBundleFile(nil, bundleFile{}, -1); fs.ReadFile(nil, \"x\") }\n", 1},
+		{"fs.Stat outside", helper + "func a() { readBundleFile(nil, bundleFile{}, -1); fs.Stat(nil, \"x\") }\n", 1},
+		{"a method named readBundleFile reads", helper + "func (b *bundle) readBundleFile() { os.ReadFile(\"x\") }\nfunc a() { readBundleFile(nil, bundleFile{}, -1) }\n", 1},
 	} {
 		if got := bundleReadProblems(t, "package p\n"+c.src); len(got) != c.want {
 			t.Errorf("%s: %q, want %d problems", c.name, got, c.want)

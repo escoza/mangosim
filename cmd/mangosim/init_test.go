@@ -87,65 +87,85 @@ func initTreeSnapshot(t *testing.T, root string) map[string]string {
 	return out
 }
 
-// TestInitCrashGolden: the command writes testdata/init/kv/crash_test.go byte
-// for byte from the template and prints the next steps with the temp path.
+// TestInitCrashGolden: the command writes testdata/init/<shape>/crash_test.go
+// byte for byte from the template and prints the next steps with the temp path.
 func TestInitCrashGolden(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "store.go"), initStoreFixture(t), 0o644); err != nil {
-		t.Fatal(err)
+	rows := []struct {
+		name     string   // subtest name and testdata/init/<name> directory
+		args     []string // extra args before -dir (empty tests the default shape)
+		blank    string   // blank function named in the next-steps line
+		testFunc string   // test function named in the go test commands
+	}{
+		{name: "kv", blank: "openCrashKV", testFunc: "TestCrashKV"},
+		{name: "log", args: []string{"-shape", "log"}, blank: "openCrashLog", testFunc: "TestCrashLog"},
 	}
-	rc, so, se := runInit(t, "", "crash", "-dir", dir)
-	if rc != 0 || se != "" {
-		t.Fatalf("init crash -dir %s: rc %d, stderr %q; want 0 and none", dir, rc, se)
-	}
-	want, err := os.ReadFile(filepath.Join(testWd, "testdata", "init", "kv", "crash_test.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(filepath.Join(dir, "crash_test.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Errorf("crash_test.go differs from testdata/init/kv/crash_test.go:\n%s", lineDiff(string(want), string(got)))
-	}
-	wantOut := "wrote " + dir + "/crash_test.go\n" +
-		"next: fill in openCrashKV in that file, then run\n" +
-		"  go test -race -count=1 -run '^TestCrashKV$' " + dir + "\n" +
-		"  eval \"$(mangosim env)\"\n" +
-		"  MANGOSIM_SEEDS=1:200 go test -count=1 -timeout 0 -exec \"mangosim exec\" -run '^TestCrashKV$' " + dir + "\n"
-	if so != wantOut {
-		t.Errorf("stdout:\n%s\nwant:\n%s", so, wantOut)
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "store.go"), initStoreFixture(t), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			args := append([]string{"crash"}, row.args...)
+			args = append(args, "-dir", dir)
+			rc, so, se := runInit(t, "", args...)
+			if rc != 0 || se != "" {
+				t.Fatalf("init %s: rc %d, stderr %q; want 0 and none", strings.Join(args, " "), rc, se)
+			}
+			want, err := os.ReadFile(filepath.Join(testWd, "testdata", "init", row.name, "crash_test.go"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "crash_test.go"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("crash_test.go differs from testdata/init/%s/crash_test.go:\n%s", row.name, lineDiff(string(want), string(got)))
+			}
+			wantOut := "wrote " + dir + "/crash_test.go\n" +
+				"no go.mod at or above " + dir + ": AGENTS.md not changed\n" +
+				"next: fill in " + row.blank + " in that file, then run\n" +
+				"  go test -race -count=1 -run '^" + row.testFunc + "$' " + dir + "\n" +
+				"  eval \"$(mangosim env)\"\n" +
+				"  MANGOSIM_SEEDS=1:200 go test -count=1 -timeout 0 -exec \"mangosim exec\" -run '^" + row.testFunc + "$' " + dir + "\n"
+			if so != wantOut {
+				t.Errorf("stdout:\n%s\nwant:\n%s", so, wantOut)
+			}
+		})
 	}
 }
 
-// TestInitCrashKnobComment: the template's one knob.Choice line is a comment,
-// so the written file builds without importing package knob, and it is the
-// only line naming the call.
+// TestInitCrashKnobComment: each shape template's one knob.Choice line is a
+// comment, so the written file builds without importing package knob, and it
+// is the only line naming the call.
 func TestInitCrashKnobComment(t *testing.T) {
-	dir := initValidDir(t)
-	rc, _, se := runInit(t, "", "crash", "-dir", dir)
-	if rc != 0 || se != "" {
-		t.Fatalf("init crash -dir %s: rc %d, stderr %q; want 0 and none", dir, rc, se)
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "crash_test.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var hits []string
-	for _, line := range strings.Split(string(b), "\n") {
-		if strings.Contains(line, "knob.Choice(") {
-			hits = append(hits, line)
-		}
-	}
-	if len(hits) != 1 {
-		t.Fatalf("crash_test.go holds %d lines with knob.Choice(, want 1:\n%s", len(hits), strings.Join(hits, "\n"))
-	}
-	if trimmed := strings.TrimLeft(hits[0], " \t"); !strings.HasPrefix(trimmed, "//") {
-		t.Errorf("the knob.Choice line is not a comment, so the file would not build: %q", hits[0])
-	}
-	if _, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, "crash_test.go"), b, 0); err != nil {
-		t.Errorf("crash_test.go does not parse: %v", err)
+	for _, shape := range initShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			dir := initValidDir(t)
+			rc, _, se := runInit(t, "", "crash", "-shape", shape.name, "-dir", dir)
+			if rc != 0 || se != "" {
+				t.Fatalf("init crash -shape %s -dir %s: rc %d, stderr %q; want 0 and none", shape.name, dir, rc, se)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "crash_test.go"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var hits []string
+			for _, line := range strings.Split(string(b), "\n") {
+				if strings.Contains(line, "knob.Choice(") {
+					hits = append(hits, line)
+				}
+			}
+			if len(hits) != 1 {
+				t.Fatalf("crash_test.go holds %d lines with knob.Choice(, want 1:\n%s", len(hits), strings.Join(hits, "\n"))
+			}
+			if trimmed := strings.TrimLeft(hits[0], " \t"); !strings.HasPrefix(trimmed, "//") {
+				t.Errorf("the knob.Choice line is not a comment, so the file would not build: %q", hits[0])
+			}
+			if _, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, "crash_test.go"), b, 0); err != nil {
+				t.Errorf("crash_test.go does not parse: %v", err)
+			}
+		})
 	}
 }
 
@@ -166,17 +186,20 @@ func crashBuildCmd(root string) *exec.Cmd {
 	return cmd
 }
 
-// checkCrashExample builds the example through run, then checks its order.
-func checkCrashExample(t *testing.T, run func(*exec.Cmd) ([]byte, error)) {
+// checkCrashExample builds the example for shape through run, then checks its order.
+func checkCrashExample(t *testing.T, shape initShape, run func(*exec.Cmd) ([]byte, error)) {
 	t.Helper()
 	dir := initValidDir(t)
-	rc, _, se := runInit(t, "", "crash", "-dir", dir)
+	rc, _, se := runInit(t, "", "crash", "-shape", shape.name, "-dir", dir)
 	if rc != 0 || se != "" {
-		t.Fatalf("init crash -dir %s: rc %d, stderr %q; want 0 and none", dir, rc, se)
+		t.Fatalf("init crash -shape %s -dir %s: rc %d, stderr %q; want 0 and none", shape.name, dir, rc, se)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "crash_test.go"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "func "+shape.blank+"(") {
+		t.Fatalf("crash_test.go for shape %s does not define %s", shape.name, shape.blank)
 	}
 	// The example lines are the tab-indented comment lines after the TODO
 	// that opens the block, so the prose comments and the run instructions
@@ -227,7 +250,7 @@ type Options struct {
 
 func Open(dir string, o Options) (any, error) { return nil, nil }
 `)
-	write("example/example.go", "package example\n\nimport (\n\t\"example/mystore\"\n\n\t\"go.escoza.com/mangosim/mangosim/knob\"\n)\n\nfunc openCrashKV(dir string) (any, error) {\n\t"+
+	write("example/example.go", "package example\n\nimport (\n\t\"example/mystore\"\n\n\t\"go.escoza.com/mangosim/mangosim/knob\"\n)\n\nfunc "+shape.blank+"(dir string) (any, error) {\n\t"+
 		strings.Join(example, "\n\t")+"\n\treturn db, err\n}\n")
 	cmd := crashBuildCmd(root)
 	if out, err := run(cmd); err != nil {
@@ -269,7 +292,11 @@ func Open(dir string, o Options) (any, error) { return nil, nil }
 // an opts the inline Open argument never declared, after the Open call) fails
 // the build.
 func TestInitCrashExampleBuilds(t *testing.T) {
-	checkCrashExample(t, (*exec.Cmd).CombinedOutput)
+	for _, shape := range initShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			checkCrashExample(t, shape, (*exec.Cmd).CombinedOutput)
+		})
+	}
 }
 
 // TestCrashBuildGOFLAGS pins the GOFLAGS string the scratch build runs with,
@@ -330,38 +357,44 @@ func TestCrashBuildCmdEnv(t *testing.T) {
 	}
 }
 
-// TestCrashExampleBuildCommand pins the example build's command: one build,
-// the caller's GOFLAGS with -mod=mod last, GOWORK off and the scratch Dir.
+// TestCrashExampleBuildCommand pins the example build's command for each
+// shape: one build, the caller's GOFLAGS with -mod=mod last, GOWORK off, the
+// scratch Dir, and an example.go that defines the shape's blank function.
 func TestCrashExampleBuildCommand(t *testing.T) {
 	t.Setenv("GOFLAGS", "-p=2")
-	calls := 0
-	var args, path, gowork, goflags string
-	var exampleGo, goMod bool
-	rec := func(cmd *exec.Cmd) ([]byte, error) {
-		calls++
-		args = strings.Join(cmd.Args, " ")
-		path = filepath.Base(cmd.Path)
-		gowork = lastEnv(cmd.Env, "GOWORK")
-		goflags = lastEnv(cmd.Env, "GOFLAGS")
-		_, exampleErr := os.Stat(filepath.Join(cmd.Dir, "example", "example.go"))
-		exampleGo = exampleErr == nil
-		_, modErr := os.Stat(filepath.Join(cmd.Dir, "go.mod"))
-		goMod = modErr == nil
-		return nil, nil
-	}
-	checkCrashExample(t, rec)
-	for _, c := range []struct{ name, got, want string }{
-		{"calls", fmt.Sprint(calls), "1"},
-		{"Args", args, "go build ./..."},
-		{"Path base", path, "go"},
-		{"GOWORK", gowork, "GOWORK=off"},
-		{"GOFLAGS", goflags, "GOFLAGS=-p=2 -mod=mod"},
-		{"example/example.go present", fmt.Sprint(exampleGo), "true"},
-		{"go.mod present", fmt.Sprint(goMod), "true"},
-	} {
-		if c.got != c.want {
-			t.Errorf("%s = %q, want %q", c.name, c.got, c.want)
-		}
+	for _, shape := range initShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			calls := 0
+			var args, path, gowork, goflags, exampleBody string
+			var goMod bool
+			rec := func(cmd *exec.Cmd) ([]byte, error) {
+				calls++
+				args = strings.Join(cmd.Args, " ")
+				path = filepath.Base(cmd.Path)
+				gowork = lastEnv(cmd.Env, "GOWORK")
+				goflags = lastEnv(cmd.Env, "GOFLAGS")
+				if b, err := os.ReadFile(filepath.Join(cmd.Dir, "example", "example.go")); err == nil {
+					exampleBody = string(b)
+				}
+				_, modErr := os.Stat(filepath.Join(cmd.Dir, "go.mod"))
+				goMod = modErr == nil
+				return nil, nil
+			}
+			checkCrashExample(t, shape, rec)
+			for _, c := range []struct{ name, got, want string }{
+				{"calls", fmt.Sprint(calls), "1"},
+				{"Args", args, "go build ./..."},
+				{"Path base", path, "go"},
+				{"GOWORK", gowork, "GOWORK=off"},
+				{"GOFLAGS", goflags, "GOFLAGS=-p=2 -mod=mod"},
+				{"example/example.go defines " + shape.blank, fmt.Sprint(strings.Contains(exampleBody, "func "+shape.blank+"(")), "true"},
+				{"go.mod present", fmt.Sprint(goMod), "true"},
+			} {
+				if c.got != c.want {
+					t.Errorf("%s = %q, want %q", c.name, c.got, c.want)
+				}
+			}
+		})
 	}
 }
 
@@ -444,7 +477,7 @@ func TestCrashBuildCallSite(t *testing.T) {
 			case id.Name == "crashBuildCmd" && enclosing.Name.Name == "checkCrashExample":
 				helperCallsBuild = true
 			case id.Name == "checkCrashExample" && enclosing.Name.Name == "TestInitCrashExampleBuilds" &&
-				len(call.Args) == 2 && crashBuildRunnerArg(call.Args[1]):
+				len(call.Args) == 3 && crashBuildRunnerArg(call.Args[2]):
 				exampleCallsHelper = true
 			}
 		}
@@ -530,7 +563,7 @@ func TestInitCrashRefusals(t *testing.T) {
 				dir := initValidDir(t)
 				return dir, []string{"crash", "-shape", "nope", "-dir", dir}
 			},
-			needles: []string{"unknown shape", "kv"},
+			needles: []string{"unknown shape", "kv", "log"},
 		},
 		{
 			name: "dir does not exist",
@@ -631,6 +664,50 @@ func TestInitCrashRefusals(t *testing.T) {
 			}
 			if after := initTreeSnapshot(t, root); !reflect.DeepEqual(before, after) {
 				t.Errorf("the refusal changed the directory:\nbefore: %v\nafter:  %v", before, after)
+			}
+		})
+	}
+}
+
+// TestInitCrashUsageText pins the two shape-name messages whole, separators
+// included: the usage line joins the shapes with "|" and the unknown-shape
+// refusal with ", ". A substring check cannot tell those separators apart, so
+// a swap between the two, or a shape missing from one of them, failed nothing
+// before this test.
+func TestInitCrashUsageText(t *testing.T) {
+	const usage = "mangosim init: usage: mangosim init crash [-shape kv|log] [-dir <package dir>]\n"
+	rows := []struct {
+		name string   // subtest name
+		args []string // the words after "init"
+		want string   // the whole stderr
+	}{
+		{
+			name: "no argument",
+			args: []string{},
+			want: usage,
+		},
+		{
+			name: "first argument is not crash",
+			args: []string{"other"},
+			want: usage,
+		},
+		{
+			name: "unknown shape",
+			args: []string{"crash", "-shape", "bogus"},
+			want: `mangosim init: unknown shape "bogus" (shapes: kv, log)` + "\n",
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			rc, so, se := runInit(t, "", row.args...)
+			if rc != 2 {
+				t.Errorf("init %s: rc %d, want 2", strings.Join(row.args, " "), rc)
+			}
+			if so != "" {
+				t.Errorf("init %s: stdout %q, want none", strings.Join(row.args, " "), so)
+			}
+			if se != row.want {
+				t.Errorf("init %s: stderr %q, want %q", strings.Join(row.args, " "), se, row.want)
 			}
 		})
 	}
@@ -968,5 +1045,261 @@ func TestInitCrashDefaultDir(t *testing.T) {
 		if !strings.Contains(so, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, so)
 		}
+	}
+}
+
+// initMust fails t when err != nil.
+func initMust(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// initModuleDir creates a temp module with go.mod and one valid Go package per rel.
+func initModuleDir(t *testing.T, rels ...string) (string, []string) {
+	t.Helper()
+	root := t.TempDir()
+	initMust(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ex\n\ngo 1.26.0\n"), 0o644))
+	dirs := make([]string, len(rels))
+	for i, rel := range rels {
+		d := filepath.Join(root, rel)
+		initMust(t, os.MkdirAll(d, 0o755))
+		initMust(t, os.WriteFile(filepath.Join(d, "store.go"), initStoreFixture(t), 0o644))
+		dirs[i] = d
+	}
+	return root, dirs
+}
+
+// TestInitAgentsSection checks the embedded text and valid AGENTS.md cases:
+// absent, empty, unmarked (with/without final newline, leading newline,
+// trailing spaces or blank lines, look-alikes), LF/CRLF replace keeping
+// surrounding bytes verbatim, and mode preservation.
+func TestInitAgentsSection(t *testing.T) {
+	body, err := initData.ReadFile(initAgentsFile)
+	initMust(t, err)
+	text := string(body)
+	if lines := strings.Count(strings.TrimSuffix(text, "\n"), "\n") + 1; lines > 15 {
+		t.Errorf("%s has %d lines, want <= 15", initAgentsFile, lines)
+	}
+	for _, want := range []string{
+		"## Crash tests (mangosim)", "go test -race -count=1 -run '^TestCrash' ./...",
+		`eval "$(mangosim env)"`, `MANGOSIM_SEEDS=1:200 go test -count=1 -timeout 0 -exec "mangosim exec" -run '^TestCrash' ./...`,
+		"marked blanks in each `crash_test.go`", "weaken a check to make it pass", "docs/guide/10-crash-recovery.md",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s missing %q", initAgentsFile, want)
+		}
+	}
+	lfSec := initAgentsBegin + "\n" + text + initAgentsEnd + "\n"
+	crlfSec := strings.ReplaceAll(lfSec, "\n", "\r\n")
+	rows := []struct {
+		name   string      // subtest name
+		old    string      // initial AGENTS.md bytes; ignored when absent is true
+		absent bool        // true leaves AGENTS.md absent before the run
+		want   string      // expected AGENTS.md bytes after init
+		wantM  os.FileMode // initial (when !absent) and expected mode after init
+		verb   string      // expected report verb ("wrote" or "updated")
+	}{
+		{name: "absent", absent: true, want: lfSec, wantM: 0o644, verb: "wrote"},
+		{name: "empty file", old: "", want: lfSec, wantM: 0o644, verb: "updated"},
+		{name: "starts with a newline", old: "\n# Agents\nkeep me\n", want: "\n# Agents\nkeep me\n\n" + lfSec, wantM: 0o644, verb: "updated"},
+		{name: "no section LF", old: "# Agents\nkeep me\n", want: "# Agents\nkeep me\n\n" + lfSec, wantM: 0o644, verb: "updated"},
+		{name: "no final newline", old: "# Agents\nkeep me", want: "# Agents\nkeep me\n\n" + lfSec, wantM: 0o644, verb: "updated"},
+		{name: "append keeps trailing spaces", old: "# Agents\nkeep me\t  ", want: "# Agents\nkeep me\t  \n\n" + lfSec, wantM: 0o644, verb: "updated"},
+		{name: "append keeps trailing blank lines", old: "# Agents\nkeep me\n\n\n", want: "# Agents\nkeep me\n\n\n\n" + lfSec, wantM: 0o644, verb: "updated"},
+		{name: "append CRLF keeps trailing spaces", old: "# A\r\nkeep me  ", want: "# A\r\nkeep me  \r\n\r\n" + crlfSec, wantM: 0o644, verb: "updated"},
+		{name: "look-alike markers untouched", old: "# A\n  " + initAgentsBegin + "\n<!-- mangosim:crash ends -->\n", want: "# A\n  " + initAgentsBegin + "\n<!-- mangosim:crash ends -->\n\n" + lfSec, wantM: 0o644, verb: "updated"},
+		{name: "replace LF", old: "head  \n" + initAgentsBegin + "\nold\n" + initAgentsEnd + "\ntail   ", want: "head  \n" + lfSec + "tail   ", wantM: 0o644, verb: "updated"},
+		{name: "replace CRLF", old: "# A\r\n" + initAgentsBegin + "\r\nold\r\n" + initAgentsEnd + "\r\ntail  \r\n\r\n", want: "# A\r\n" + crlfSec + "tail  \r\n\r\n", wantM: 0o644, verb: "updated"},
+		{name: "mode 0600 kept", old: "# A\n" + initAgentsBegin + "\nold\n" + initAgentsEnd + "\n", want: "# A\n" + lfSec, wantM: 0o600, verb: "updated"},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			root, dirs := initModuleDir(t, "pkg")
+			ap := filepath.Join(root, "AGENTS.md")
+			if !row.absent {
+				initMust(t, os.WriteFile(ap, []byte(row.old), row.wantM))
+				initMust(t, os.Chmod(ap, row.wantM))
+			}
+			rc, so, se := runInit(t, "", "crash", "-dir", dirs[0])
+			if rc != 0 || se != "" {
+				t.Fatalf("rc %d, stderr %q; want 0 and none", rc, se)
+			}
+			if got, err := os.ReadFile(ap); err != nil || string(got) != row.want {
+				t.Errorf("AGENTS.md err=%v diff:\n%s", err, lineDiff(row.want, string(got)))
+			}
+			if info, err := os.Stat(ap); err != nil || info.Mode().Perm() != row.wantM {
+				t.Errorf("mode err=%v got=%v want=%04o", err, info, row.wantM)
+			}
+			if wantLine := row.verb + " " + ap + " (section mangosim:crash)\n"; !strings.Contains(so, wantLine) {
+				t.Errorf("stdout lacks %q:\n%s", wantLine, so)
+			}
+		})
+	}
+}
+
+// TestInitAgentsModuleRoot checks the module root lookup: -dir at a
+// single-package module's root writes that root's AGENTS.md, and -dir inside a
+// nested module writes the inner AGENTS.md, leaving the outer one untouched.
+func TestInitAgentsModuleRoot(t *testing.T) {
+	body, err := initData.ReadFile(initAgentsFile)
+	initMust(t, err)
+	lfSec := initAgentsBegin + "\n" + string(body) + initAgentsEnd + "\n"
+	rows := []struct {
+		name   string // subtest name
+		nested bool   // true gives the outer directory its own go.mod
+	}{
+		{name: "single-package module root"},
+		{name: "nested module", nested: true},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			outer := t.TempDir()
+			if row.nested {
+				initMust(t, os.WriteFile(filepath.Join(outer, "go.mod"), []byte("module outer\n\ngo 1.26.0\n"), 0o644))
+			}
+			outerAgents := filepath.Join(outer, "AGENTS.md")
+			initMust(t, os.WriteFile(outerAgents, []byte("# outer\n"), 0o644))
+			dir := filepath.Join(outer, "mod")
+			initMust(t, os.Mkdir(dir, 0o755))
+			initMust(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module inner\n\ngo 1.26.0\n"), 0o644))
+			initMust(t, os.WriteFile(filepath.Join(dir, "store.go"), initStoreFixture(t), 0o644))
+			rc, so, se := runInit(t, "", "crash", "-dir", dir)
+			if rc != 0 || se != "" {
+				t.Fatalf("rc %d, stderr %q; want 0 and none", rc, se)
+			}
+			ap := filepath.Join(dir, "AGENTS.md")
+			if got, err := os.ReadFile(ap); err != nil || string(got) != lfSec {
+				t.Errorf("%s err=%v diff:\n%s", ap, err, lineDiff(lfSec, string(got)))
+			}
+			if got, err := os.ReadFile(outerAgents); err != nil || string(got) != "# outer\n" {
+				t.Errorf("outer AGENTS.md err=%v got %q, want untouched %q", err, got, "# outer\n")
+			}
+			if want := "wrote " + ap + " (section mangosim:crash)\n"; !strings.Contains(so, want) {
+				t.Errorf("stdout lacks %q:\n%s", want, so)
+			}
+		})
+	}
+}
+
+// TestInitAgentsIdempotentAndNoGoMod checks two-package idempotence and no go.mod.
+func TestInitAgentsIdempotentAndNoGoMod(t *testing.T) {
+	t.Run("idempotent", func(t *testing.T) {
+		root, dirs := initModuleDir(t, "a", "b")
+		ap := filepath.Join(root, "AGENTS.md")
+		initMust(t, os.WriteFile(ap, []byte("# Agents\nkeep me\n"), 0o644))
+		if rc, _, se := runInit(t, "", "crash", "-dir", dirs[0]); rc != 0 || se != "" {
+			t.Fatalf("first init: rc %d, stderr %q", rc, se)
+		}
+		first, err := os.ReadFile(ap)
+		initMust(t, err)
+		if rc, _, se := runInit(t, "", "crash", "-shape", "log", "-dir", dirs[1]); rc != 0 || se != "" {
+			t.Fatalf("second init: rc %d, stderr %q", rc, se)
+		}
+		if second, err := os.ReadFile(ap); err != nil || !bytes.Equal(first, second) || strings.Count(string(second), initAgentsBegin) != 1 {
+			t.Errorf("second init err=%v begins=%d diff:\n%s", err, strings.Count(string(second), initAgentsBegin), lineDiff(string(first), string(second)))
+		}
+	})
+	t.Run("no go.mod", func(t *testing.T) {
+		dir := initValidDir(t)
+		rc, so, se := runInit(t, "", "crash", "-dir", dir)
+		if rc != 0 || se != "" {
+			t.Fatalf("rc %d, stderr %q; want 0 and none", rc, se)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "crash_test.go")); err != nil {
+			t.Errorf("crash_test.go missing: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "AGENTS.md")); !os.IsNotExist(err) {
+			t.Errorf("AGENTS.md should not exist, err=%v", err)
+		}
+		if want := "no go.mod at or above " + dir + ": AGENTS.md not changed\n"; !strings.Contains(so, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, so)
+		}
+	})
+}
+
+// TestInitAgentsRefusals checks every AGENTS.md refusal exits 2 before any write.
+func TestInitAgentsRefusals(t *testing.T) {
+	rows := []struct {
+		name   string // subtest name
+		kind   string // "" = regular file with body, "symlink", or "dir"
+		body   string // file bytes when kind == ""
+		needle string // required substring on stderr besides path
+	}{
+		{name: "two begins", body: "# a\n" + initAgentsBegin + "\nx\n" + initAgentsBegin + "\n" + initAgentsEnd + "\n", needle: ":4:"},
+		{name: "two ends", body: "# a\n" + initAgentsBegin + "\n" + initAgentsEnd + "\nx\n" + initAgentsEnd + "\n", needle: ":5:"},
+		{name: "begin without end", body: "# a\n" + initAgentsBegin + "\nx\n", needle: ":2:"},
+		{name: "end before begin", body: "# a\n" + initAgentsEnd + "\nx\n" + initAgentsBegin + "\n", needle: ":2:"},
+		{name: "end without begin", body: "# a\nx\n" + initAgentsEnd + "\n", needle: ":3:"},
+		{name: "look-alike end", body: "# a\n" + initAgentsBegin + "\n" + initAgentsEnd + " \n", needle: ":2:"},
+		{name: "look-alike begin", body: "# a\n<!-- mangosim:crash begins -->\n" + initAgentsEnd + "\n", needle: ":3:"},
+		{name: "symlink", kind: "symlink", needle: "not a regular file"},
+		{name: "directory", kind: "dir", needle: "not a regular file"},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			root, dirs := initModuleDir(t, "pkg")
+			ap := filepath.Join(root, "AGENTS.md")
+			switch row.kind {
+			case "symlink":
+				target := filepath.Join(t.TempDir(), "real.md")
+				initMust(t, os.WriteFile(target, []byte("# t\n"), 0o644))
+				initMust(t, os.Symlink(target, ap))
+			case "dir":
+				initMust(t, os.Mkdir(ap, 0o755))
+			default:
+				initMust(t, os.WriteFile(ap, []byte(row.body), 0o644))
+			}
+			before := initTreeSnapshot(t, root)
+			rc, so, se := runInit(t, "", "crash", "-dir", dirs[0])
+			if rc != 2 || so != "" || !strings.HasPrefix(se, "mangosim init: ") || !strings.Contains(se, ap) || !strings.Contains(se, row.needle) {
+				t.Errorf("rc=%d stdout=%q stderr=%q; want 2, empty stdout, prefix, %q and %q", rc, so, se, ap, row.needle)
+			}
+			if after := initTreeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+				t.Errorf("refusal changed tree:\nbefore: %v\nafter:  %v", before, after)
+			}
+		})
+	}
+}
+
+// TestInitAgentsWriteRace checks concurrent AGENTS.md changes between plan and run.
+func TestInitAgentsWriteRace(t *testing.T) {
+	rows := []struct {
+		name    string // subtest name
+		initial string // initial AGENTS.md content; ignored when absent is true
+		absent  bool   // true leaves AGENTS.md absent at plan time
+		after   string // concurrent AGENTS.md content written before initRun
+		remove  bool   // true removes AGENTS.md before initRun
+	}{
+		{name: "modified", initial: "# v1\n", after: "# concurrent\n"},
+		{name: "created empty", absent: true, after: ""},
+		{name: "removed", initial: "# v1\n", remove: true},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			root, dirs := initModuleDir(t, "pkg")
+			ap := filepath.Join(root, "AGENTS.md")
+			if !row.absent {
+				initMust(t, os.WriteFile(ap, []byte(row.initial), 0o644))
+			}
+			var want map[string]string
+			var so, se bytes.Buffer
+			rc := initCommand([]string{"crash", "-dir", dirs[0]}, &so, &se, func(p initRequest) error {
+				if row.remove {
+					initMust(t, os.Remove(ap))
+				} else {
+					initMust(t, os.WriteFile(ap, []byte(row.after), 0o644))
+				}
+				want = initTreeSnapshot(t, root)
+				return initRun(p)
+			})
+			if rc != 1 || so.Len() != 0 || !strings.Contains(se.String(), ap) || !strings.Contains(se.String(), "changed") {
+				t.Errorf("rc=%d stdout=%q stderr=%q; want 1, empty stdout, and %q + changed", rc, so.String(), se.String(), ap)
+			}
+			if after := initTreeSnapshot(t, root); !reflect.DeepEqual(want, after) {
+				t.Errorf("failed run left stray files:\nwant: %v\ngot:  %v", want, after)
+			}
+		})
 	}
 }

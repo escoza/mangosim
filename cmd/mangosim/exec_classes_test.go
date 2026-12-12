@@ -256,7 +256,7 @@ func TestExecHeaderRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := loadExecRun(trace, h, "", io.Discard)
+	x, err := loadExecRun(trace, h, "", execHostWarn, io.Discard)
 	if err != nil {
 		t.Fatalf("loadExecRun: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestExecReplayHashesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := host.ModuleHashes()
-	x, err := loadExecRun(trace, h, "", io.Discard)
+	x, err := loadExecRun(trace, h, "", execHostWarn, io.Discard)
 	if err != nil {
 		t.Fatalf("loadExecRun: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestExecHeaderWatchdogForms(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := loadExecRun(p, h, "", io.Discard); err == nil || !strings.Contains(err.Error(), "bad exec header") {
+		if _, err := loadExecRun(p, h, "", execHostWarn, io.Discard); err == nil || !strings.Contains(err.Error(), "bad exec header") {
 			t.Errorf("loadExecRun(watchdog %q) = %v, want a bad-exec-header refusal", wd, err)
 		}
 	}
@@ -338,7 +338,7 @@ func TestExecHeaderWatchdogForms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := loadExecRun(p, h, "", io.Discard)
+	x, err := loadExecRun(p, h, "", execHostWarn, io.Discard)
 	if err != nil {
 		t.Fatalf("a trace without a watchdog key (recorded before the knob existed) must replay with the knob off: %v", err)
 	}

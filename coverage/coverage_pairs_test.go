@@ -3,6 +3,8 @@ package coverage
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -194,28 +196,69 @@ func TestPairsStaleLineKeepsEventKeys(t *testing.T) {
 
 // A stale raft role line does not move the current process's role or term:
 // the follower state its own line set stays, and the old leader line adds
-// only its mark. Both role forms are checked.
+// only its mark. Both role forms are checked. The term rows do the same for
+// a candidate line's term: the older incarnation's term=9 leaves the term
+// the current process set, its later leader line still reading 2, while the
+// same line from the current process does move it (so the stale row does not
+// pass because terms are never read). A follower line carries no term the
+// reader takes (only the candidate case reads term=), so it has no term row.
 func TestPairsStaleRoleDoesNotMove(t *testing.T) {
+	const cand = `raft: [INFO]  raft: entering candidate state: node="Node at n0:7000 [Candidate]" term=`
 	for _, r := range []struct {
 		name string
-		old  string   // the stale role line
+		node string   // the row's node: its .1 is the current process, its .0 the older incarnation
+		pre  string   // the current process's role line first; "" = none
+		mid  string   // the middle role line
+		cur  bool     // the middle line is the current process's (the control row); false = stale
+		post string   // the current process's role line last; "" = none
 		want []string // the whole key set
 	}{
 		{
-			"raft leader",
-			"raft: [INFO]  raft: entering leader state: leader=x",
-			[]string{"mk:raft:entering follower state", "mk:raft:entering leader state", "st:n1:follower:0"},
+			name: "raft leader",
+			node: "n1",
+			pre:  "raft: [INFO]  raft: entering follower state: follower=x",
+			mid:  "raft: [INFO]  raft: entering leader state: leader=x",
+			want: []string{"mk:raft:entering follower state", "mk:raft:entering leader state", "st:n1:follower:0"},
 		},
 		{
-			"LEADER",
-			"LEADER 3",
-			[]string{"mk:LEADER", "mk:raft:entering follower state", "st:n1:follower:0"},
+			name: "LEADER",
+			node: "n1",
+			pre:  "raft: [INFO]  raft: entering follower state: follower=x",
+			mid:  "LEADER 3",
+			want: []string{"mk:LEADER", "mk:raft:entering follower state", "st:n1:follower:0"},
+		},
+		{
+			name: "stale candidate term",
+			node: "n0",
+			pre:  cand + "2",
+			mid:  cand + "9",
+			post: "raft: [INFO]  raft: entering leader state: leader=x",
+			want: []string{"mk:raft:entering candidate state", "mk:raft:entering leader state", "st:n0:candidate:2", "st:n0:leader:2"},
+		},
+		{
+			name: "current candidate term",
+			node: "n0",
+			pre:  cand + "2",
+			mid:  cand + "9",
+			cur:  true,
+			post: "raft: [INFO]  raft: entering leader state: leader=x",
+			want: []string{"mk:raft:entering candidate state", "mk:raft:entering leader state", "st:n0:candidate:2", "st:n0:candidate:9", "st:n0:leader:9"},
 		},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			var l lines
-			l.guest("n1.1", "raft: [INFO]  raft: entering follower state: follower=x")
-			l.guest("n1.0", r.old)
+			who := r.node + ".1" // the current process's incarnation
+			if r.pre != "" {
+				l.guest(who, r.pre)
+			}
+			mid := who
+			if !r.cur {
+				mid = r.node + ".0" // the older incarnation's line
+			}
+			l.guest(mid, r.mid)
+			if r.post != "" {
+				l.guest(who, r.post)
+			}
 			if got := Analyze(body(l)).Keys(); !slices.Equal(got, r.want) {
 				t.Fatalf("keys %q, want %q", got, r.want)
 			}
@@ -488,5 +531,108 @@ func TestPairsDeterministic(t *testing.T) {
 		if b := Analyze(body(l)).Keys(); !slices.Equal(a, b) {
 			t.Fatalf("run %d: %v != %v", i, b, a)
 		}
+	}
+}
+
+// captureStdout runs f with os.Stdout redirected to a pipe and returns the
+// written lines (without trailing newlines).
+func captureStdout(t *testing.T, f func()) []string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+	type readRes struct {
+		b   []byte // bytes read from the pipe
+		err error  // read error, if any
+	}
+	ch := make(chan readRes, 1)
+	go func() {
+		b, err := io.ReadAll(r)
+		ch <- readRes{b, err}
+	}()
+	f()
+	w.Close()
+	os.Stdout = old
+	res := <-ch
+	r.Close()
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	s := strings.TrimSuffix(string(res.b), "\n")
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
+
+// TestPairsLogMarksSplitWrite verifies natively (without the wasm host) that a
+// marker lying wholly in the second write of a split line on LogMarks(os.Stdout)
+// is matched and its EV line reaches coverage.Analyze cleanly. Each row runs
+// twice and gives the same result both times.
+func TestPairsLogMarksSplitWrite(t *testing.T) {
+	mk := mangosim.Mark{Name: "flush", Begin: "flush start", End: "flush done"}
+	rows := []struct {
+		name      string   // case name
+		run       func()   // emits log writes and op markers to os.Stdout
+		wantEv    []string // ev: keys that must appear in Analyze
+		wantPairs []string // exact pr: keys expected; nil = none
+	}{
+		{
+			name: "split end",
+			run: func() {
+				w := mangosim.LogMarks(os.Stdout, mk)
+				io.WriteString(w, "[db] flush start\n")
+				io.WriteString(w, "[db] ")
+				io.WriteString(w, "flush done\n")
+				end := mangosim.Op("Get")
+				end()
+			},
+			wantEv:    []string{"ev:bg.begin", "ev:bg.end", "ev:op.begin", "ev:op.end"},
+			wantPairs: nil,
+		},
+		{
+			name: "split begin",
+			run: func() {
+				w := mangosim.LogMarks(os.Stdout, mk)
+				io.WriteString(w, "[db] ")
+				io.WriteString(w, "flush start\n")
+				end := mangosim.Op("Put")
+				end()
+				io.WriteString(w, "[db] flush done\n")
+			},
+			wantEv:    []string{"ev:bg.begin", "ev:bg.end", "ev:op.begin", "ev:op.end"},
+			wantPairs: []string{"pr:Put@flush"},
+		},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			var first []string
+			for rep := 0; rep < 2; rep++ {
+				var l lines
+				for _, line := range captureStdout(t, r.run) {
+					l.guest("n1.0", line)
+				}
+				set := Analyze(body(l))
+				if strings.Contains(string(body(l)), "\x1e") {
+					t.Errorf("rep %d: marker byte leaked into coverage input:\n%q", rep, body(l))
+				}
+				for _, ev := range r.wantEv {
+					if _, ok := set[ev]; !ok {
+						t.Errorf("rep %d: missing %s in keys %q (trace:\n%s)", rep, ev, set.Keys(), body(l))
+					}
+				}
+				wantPairs(t, l, r.wantPairs...)
+				keys := set.Keys()
+				if rep == 0 {
+					first = keys
+				} else if !slices.Equal(keys, first) {
+					t.Errorf("rep %d keys %q != rep 0 keys %q", rep, keys, first)
+				}
+			}
+		})
 	}
 }

@@ -4,6 +4,31 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-12
+
+### Added
+
+- `mangosim init crash -shape log` (experimental): writes a `crashtest.RunLog` crash test for an append-only log into `<dir>/crash_test.go`, beside the kv shape: a seeded sequence of appends (and `Sync`s when `LogStore.Sync` is set), a power loss at a seeded disk operation, a reopen, and a check of every acked record against the model; a failure line names the rule the store broke (opens-after-crash, prefix-consistency or acked-survives). The written file names `LogWorkload.MaxValue` (the largest record in bytes; 0 means 512) in a comment, so bugs only a larger record exposes — a segment roll, say — are reachable.
+- `mangosim init crash` also adds or replaces one marked `mangosim:crash` section in the `AGENTS.md` of the module root (the nearest directory at or above `-dir` that holds a `go.mod`), keeping every byte outside the markers. With no `go.mod` at or above `-dir`, `AGENTS.md` is left alone and the output says so. A non-regular `AGENTS.md` (a symlink or a directory), or markers that are repeated, unpaired or out of order, are refused with exit 2 before anything is written, `crash_test.go` included, and stderr names the file and the marker's line.
+- `crashtest.KVModel` (experimental): the reference model and rule checks behind `RunKV`, exported for a store whose workload `RunKV` cannot drive. `NewKVModel` makes one; `KVModel.Put`, `KVModel.Delete` and `KVModel.Sync` record a call and return an `Op` whose `Op.Done` records its result (a second `Done` panics); inside `CrashRecover`, `KVModel.Check` judges what the reopened store holds with the same rules `RunKV` uses.
+- `crashtest.RunQueue` (experimental): a crash test for a durable queue, with `QueueStore` (`Push`, `Pop`, `Close` and an optional `Sync`) and `QueueWorkload` (`Open`, `Ops`, `MaxValue`, `Seed` and `DurablePop`). It runs a seeded sequence of pushes, pops and syncs, then, inside `CrashRecover`, reopens the queue and drains it, failing on `RuleOpensAfterCrash`, `RulePrefixConsistency` or `RuleAckedSurvives`. With `DurablePop`, an acked pop whose message comes back after the crash also fails `RuleNoResurrection`; without it, at-least-once delivery after a crash is allowed.
+- `examples/crashqueue`: a small durable queue with four planted crash bugs, each found by a `crashtest.RunQueue` test.
+- `knob.Validate` (experimental): reports whether a string is a well-formed `MANGOSIM_KNOBS` value.
+
+### Changed
+
+- `mangosim env` now applies compat overlays in a `go.work` workspace when the module builds the same without the workspace (matching `mangosim build`): it exports `GOWORK=off` (recording the caller's `GOWORK` in `MANGOSIM_ENV_USER_GOWORK` so a second `eval` in the same shell sees the caller's value), notes the set-aside on stderr, and hashes `go.work`, `go.work.sum`, and every workspace module's `go.mod`/`go.sum` into its compat cache key and `source.json`. When the workspace changes the module's build, no compat overlay or `GOWORK=off` is exported and stderr says why. Modules outside a workspace keep their existing cache keys and output unchanged.
+- `mangosim replay` (for `mangosim exec` traces and report bundles) and `mangosim shrink -exec` now go ahead with a warning on stderr and a verdict note when the trace's `host` identity cannot be verified (an `exe:...` binary digest or `unknown`), instead of refusing across unstamped builds; a provably different release or revision and any Go toolchain difference are still refused, as is a missing, empty or malformed `host`, and `-strict-host` now reaches exec and bundle replays to refuse unverifiable hosts too.
+- `mangosim exec` refuses a malformed `MANGOSIM_KNOBS`, from the environment or from a fault plan, before the guest runs, instead of the guest's `knob` package panicking mid-run. Malformed means `draw` repeated or after a pin, a token that is not `name=<int>`, or a name pinned twice. The message names the bad value, or the pin and both values when a name is pinned twice.
+- The nsq checker also excuses messages lost to a torn `<queue>.diskqueue.meta.dat`, which go-diskqueue leaves after its metadata fsync fails and the machine then loses power: nsqd logs `failed to retrieveMetaData` and the queue restarts at position zero. The excuse covers only messages acked before that power loss, as for the input/output-error form already excused. Such seeds were reported as violations before.
+
+### Fixed
+
+- The compat overlay of the module under test now applies when the module's path goes through a symlink (such as macOS's temp directories under `/var` → `/private/var`); in 0.3.1 it did not apply there because `overlay.json` was keyed by the symlink-resolved path instead of the go command's path spelling. The `mangosim env` compat cache key changed (`compat-6`), so cached overlay directories are rebuilt once.
+- The GitHub Action (`action/run.sh`, `action/collect.sh`): the `faults` input and empty-report paths now work on macOS runners (bash 3.2) without failing on empty-array expansions under `set -u`.
+- A `mangosim` event line (`mangosim.Event`, `mangosim.Mark` and the other markers) is never glued onto an unfinished guest log line or dropped, whatever the write boundaries are: the host now finds the event marker anywhere in the stream, even when it is split across writes. Other `\x1e` bytes, such as json-seq records, stay ordinary text, and runs without event lines keep byte-identical traces.
+- `mangosim serve` refuses a bundle file that was replaced after the bundle loaded. A file that is not a regular file of the recorded size is refused before it is read; any other replacement is refused by its hash.
+
 ## [0.3.1] - 2026-12-11
 
 ### Added

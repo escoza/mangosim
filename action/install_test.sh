@@ -10,7 +10,8 @@ set -u
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 here=$(cd "$(dirname "$0")" && pwd)
 script=${INSTALL_SH:-$here/install.sh}
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmpdir=${TMPDIR:-/tmp}
+tmp=$(mktemp -d "${tmpdir%/}/mangosim-install-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
 origin="$tmp/origin.git"
 
 if [ "${1-}" = mutants ]; then
@@ -28,7 +29,7 @@ if [ "${1-}" = mutants ]; then
     "always-fetch|s|^  if ! git rev-parse --verify -q --end-of-options|  if git rev-parse --verify -q --end-of-options|"
   )
   rc=0
-  for m in "${muts[@]}"; do
+  for m in "${muts[@]}"; do # portable-ok: muts literal above is non-empty
     name=${m%%|*}; mkdir -p "$tmp/mut"; sed -e "${m#*|}" "$here/install.sh" > "$tmp/mut/install.sh"
     if cmp -s "$here/install.sh" "$tmp/mut/install.sh"; then echo "mutant $name: NOT APPLIED"; rc=1; continue; fi
     out=$(INSTALL_SH="$tmp/mut/install.sh" bash "$0" 2>&1)
@@ -52,9 +53,9 @@ mkorigin() {
   rm -rf "$seed" "$origin"; mkdir -p "$seed/cmd/mangosim" "$seed/action"
   cp "$1" "$seed/action/install.sh"
   git -c init.defaultBranch=main -C "$seed" init -q
-  echo '// v1' > "$seed/cmd/mangosim/main.go"; git "${c[@]}" add -A; git "${c[@]}" commit -qm one; git "${c[@]}" tag v1
-  git "${c[@]}" checkout -qb topic; echo '// topic' > "$seed/cmd/mangosim/main.go"; git "${c[@]}" commit -qam topic
-  git "${c[@]}" checkout -q main; echo '// two' > "$seed/cmd/mangosim/main.go"; git "${c[@]}" commit -qam two
+  echo '// v1' > "$seed/cmd/mangosim/main.go"; git "${c[@]}" add -A; git "${c[@]}" commit -qm one; git "${c[@]}" tag v1 # portable-ok: c literal above is non-empty
+  git "${c[@]}" checkout -qb topic; echo '// topic' > "$seed/cmd/mangosim/main.go"; git "${c[@]}" commit -qam topic # portable-ok: c literal above is non-empty
+  git "${c[@]}" checkout -q main; echo '// two' > "$seed/cmd/mangosim/main.go"; git "${c[@]}" commit -qam two # portable-ok: c literal above is non-empty
   git clone -q --bare "$seed" "$origin"
 }
 

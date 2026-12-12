@@ -119,7 +119,7 @@ if [ -n "$modroot" ] && [ -d "$execroot" ]; then
   while IFS= read -r f; do reports+=("$f"); done < <(find "$execroot" -name report.json -newer "$tmp/start" | sort)
 fi
 
-for f in "${reports[@]}"; do
+for f in ${reports[@]+"${reports[@]}"}; do
   d="$(dirname "$f")"
   rel="${d#"$execroot"/}"
   mkdir -p "$stage/$rel"
@@ -127,8 +127,8 @@ for f in "${reports[@]}"; do
 done
 
 if [ "${#reports[@]}" -gt 0 ]; then
-  jq -s '.' "${reports[@]}" > "$stage/report.json"
-  for f in "${reports[@]}"; do cat "$(dirname "$f")/report.md"; echo; done > "$stage/report.md"
+  jq -s '.' "${reports[@]}" > "$stage/report.json" # portable-ok: guarded by #reports[@] > 0
+  for f in "${reports[@]}"; do cat "$(dirname "$f")/report.md"; echo; done > "$stage/report.md" # portable-ok: guarded by #reports[@] > 0
 else
   echo '[]' > "$stage/report.json"
   echo "mangosim exec wrote no report (go test exit $rc); see test.log." > "$stage/report.md"
@@ -144,7 +144,7 @@ fi
   echo 'Check out the same commit, install mangosim, then in the same directory run `eval "$(mangosim env)"` and the command below. Replays are exact: the same seed gives the same trace.'
   echo
   n=0
-  for f in "${reports[@]}"; do
+  for f in ${reports[@]+"${reports[@]}"}; do
     d="$(dirname "$f")"
     rel="${d#"$execroot"/}"
     jq -r --arg old "$d/" --arg new "<artifact>/$rel/" '

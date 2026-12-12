@@ -37,19 +37,20 @@ func TestListTimeout(t *testing.T) {
 }
 
 // TestExecListNotBoundByTimeout: MANGOSIM_TIMEOUT is a per-(test, seed) budget.
-// With one far too short for any run (1ms), the run that lists the tests must
-// still finish, so every test is reported (as a timeout), instead of
+// With one no run can meet (1ns: the wall limit has passed by the run's first
+// scheduler step), the run that lists the tests must still finish, so every
+// test is reported (as a timeout), instead of
 // "listing tests: ... context deadline exceeded" and no report (the load flake
 // of TestExecClassify: a 3s budget, and listing took 3.3s).
 func TestExecListNotBoundByTimeout(t *testing.T) {
 	wasm := buildTestWasm(t, classifyDir)
-	rc, out, rep := runExec(t, classifyDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:1", "MANGOSIM_TIMEOUT": "1ms", "MANGOSIM_J": "4"})
+	rc, out, rep := runExec(t, classifyDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:1", "MANGOSIM_TIMEOUT": "1ns", "MANGOSIM_J": "4"})
 	if rc != 1 || len(rep.Tests) == 0 {
 		t.Fatalf("exit %d, %d tests in the report, want exit 1 and the listed tests\n%s", rc, len(rep.Tests), out)
 	}
 	for _, tt := range rep.Tests {
 		if tt.Rollup != rollTimeout {
-			t.Errorf("%s: rollup %s, want %s (1ms budget)", tt.Name, tt.Rollup, rollTimeout)
+			t.Errorf("%s: rollup %s, want %s (1ns budget)", tt.Name, tt.Rollup, rollTimeout)
 		}
 	}
 }

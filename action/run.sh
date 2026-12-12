@@ -31,8 +31,8 @@ fi
 
 envargs=()
 [ -n "$std" ] && envargs+=(-std "$std")
-if ! envlines="$(mangosim env "${envargs[@]}" 2> "$tmp/env.err")"; then
-  cat "$tmp/env.err" >&2
+if ! envlines="$(mangosim env ${envargs[@]+"${envargs[@]}"} 2> "$tmp/env.err")"; then
+  [ -f "$tmp/env.err" ] && cat "$tmp/env.err" >&2
   echo "rc=2" >> "${GITHUB_OUTPUT:?}"
   exit 0
 fi

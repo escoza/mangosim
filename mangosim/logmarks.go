@@ -33,26 +33,31 @@ func MarkLine(line string, marks ...Mark) {
 }
 
 // Experimental: LogMarks returns an io.Writer that passes each write to w
-// unchanged and returns w's (n, err), after calling MarkLine on each
-// newline-separated line of the write, a last line with no trailing newline
-// included, in line order. A line split across two writes is not matched: each
-// write is marked as its own lines alone. May change in any 0.x release.
+// unchanged, then calls MarkLine on each newline-separated line of the write
+// (a last line with no trailing newline included) in line order, and returns
+// w's (n, err). Each write is matched on its own without buffering across
+// writes: a marker split across two writes is not matched, while a marker that
+// lies wholly inside one write of a split line is matched. May change in any
+// 0.x release.
 func LogMarks(w io.Writer, marks ...Mark) io.Writer {
 	return &markWriter{w: w, marks: append([]Mark(nil), marks...)}
 }
 
-// markWriter is the io.Writer LogMarks returns: it marks each newline-separated
-// line of each write and then passes the write to the wrapped writer.
+// markWriter is the io.Writer LogMarks returns: it passes each write to the
+// wrapped writer unchanged and then marks each newline-separated line of the
+// write.
 type markWriter struct {
 	w     io.Writer // the writer each write goes to unchanged
 	marks []Mark    // a copy of the caller's marks; nil matches nothing
 }
 
-// Write marks each newline-separated line of p in order, a last line with no
-// trailing newline included, then writes p to the wrapped writer unchanged.
+// Write passes p to the wrapped writer unchanged, then marks each
+// newline-separated line of p in order, a last line with no trailing newline
+// included, and returns the wrapped writer's result.
 func (m *markWriter) Write(p []byte) (int, error) {
+	n, err := m.w.Write(p)
 	for _, line := range strings.Split(string(p), "\n") {
 		MarkLine(line, m.marks...)
 	}
-	return m.w.Write(p)
+	return n, err
 }
