@@ -3,9 +3,11 @@
 // survives a power loss, that a reopen reads only bytes the log wrote, and
 // that a reopen after a crash succeeds.
 //
-// The log is a sequence of segment files seg-%06d.log in its directory. A
-// record is its payload's length (uint32 LE), the payload, then the IEEE
-// CRC32 of the payload (uint32 LE). Append writes to the current segment
+// The log is a sequence of segment files seg-%06d.log in its directory. Only
+// the exact name the log writes for an index counts as that segment; any other
+// file, such as one with a sign or a space in the number, is foreign and
+// ignored. A record is its payload's length (uint32 LE), the payload, then the
+// IEEE CRC32 of the payload (uint32 LE). Append writes to the current segment
 // without an fsync; when the segment would pass segSize it rolls: the old
 // segment is fsynced, the next one is created and fsynced, and the directory
 // is fsynced. Sync fsyncs the current segment, which is where a record's
@@ -337,17 +339,20 @@ func segmentNames(dir string) ([]string, error) {
 }
 
 // segIndex parses name as a segment file name and returns its index; ok is
-// false for any other name.
+// false for any other name. A name counts only when it is exactly the one
+// segName writes for its index: a sign that strconv.Atoi accepts, a space it
+// refuses, or extra zero padding all make the file foreign, not a second copy
+// of a segment the log also holds under its canonical name.
 func segIndex(name string) (idx int, ok bool) {
 	if !strings.HasPrefix(name, segPrefix) || !strings.HasSuffix(name, segSuffix) {
 		return 0, false
 	}
 	mid := name[len(segPrefix) : len(name)-len(segSuffix)]
-	if len(mid) != segDigits {
-		return 0, false
-	}
 	n, err := strconv.Atoi(mid)
 	if err != nil || n < 0 {
+		return 0, false
+	}
+	if segName(n) != name {
 		return 0, false
 	}
 	return n, true

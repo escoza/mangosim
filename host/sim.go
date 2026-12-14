@@ -109,6 +109,26 @@ type Result struct {
 	// entered poll_oneoff. 0 = no such read since the last block. Metadata,
 	// never traced (H1, R15).
 	MaxMonoReads int64
+	// CapMonoReads is the fresh count of monotonic clock reads the run-ending
+	// incarnation made without really blocking, at the moment the guest memory
+	// cap refused it a grow (maxCapMonoReads, node.capMonoReads): only reads
+	// after the last successful grow that was not inside a clock-read run
+	// count, so a loop that ended before the allocation work is not evidence,
+	// and a child
+	// process's streak is never the run-ending node's. Go's runtime parks in
+	// poll_oneoff after the refusal and resets MaxMonoReads before it throws
+	// out of memory, so exec's spin-stall hint reads this instead. 0 = no
+	// fresh reads at a cap refusal that ended the run. Metadata, never traced
+	// (H1, R15).
+	CapMonoReads int64
+	// PeakMonoReads is the largest count of monotonic clock reads one guest
+	// incarnation made without really blocking at any moment of the run
+	// (maxPeakMonoReads, node.peakMonoReads), a block after the streak
+	// included. A listing run's TestMain setup reads survive its teardown
+	// block, so exec subtracts them from a test run stopped inside m.Run
+	// (review pr77-gemini-r3 claim 2). 0 = no such read. Metadata, never
+	// traced (H1, R15).
+	PeakMonoReads int64
 }
 
 // ---- tracing ----
@@ -458,13 +478,14 @@ func (s *Sim) result(wall time.Time, compile time.Duration) (*Result, error) {
 	starved := s.stopWatchdog()
 	pend := s.maxPendWait()
 	spins := s.maxMonoReads()
+	capSpins := s.maxCapMonoReads()
 	r := s.finish(wall, compile)
 	if s.stopped {
 		cause := context.Cause(s.ctx)
 		if s.wch.wallHit {
 			cause = fmt.Errorf("%w (%v)", ErrWallLimit, s.cfg.WallLimit)
 		}
-		return nil, &StoppedError{err: fmt.Errorf("%w after %v of wall time (virtual %v, %d steps): %w%s", ErrStopped, time.Since(wall).Round(time.Millisecond), time.Duration(s.now), s.steps, cause, starved), MaxPendWait: pend, VirtNow: time.Duration(s.now), MaxMonoReads: spins}
+		return nil, &StoppedError{err: fmt.Errorf("%w after %v of wall time (virtual %v, %d steps): %w%s", ErrStopped, time.Since(wall).Round(time.Millisecond), time.Duration(s.now), s.steps, cause, starved), MaxPendWait: pend, VirtNow: time.Duration(s.now), MaxMonoReads: spins, CapMonoReads: capSpins}
 	}
 	// Here, not in finish: a stopped run also runs finish, and its disks are
 	// cut at an arbitrary point, so it gets no end capture.
@@ -473,6 +494,7 @@ func (s *Sim) result(wall time.Time, compile time.Duration) (*Result, error) {
 	}
 	r.MaxPendWait = pend
 	r.MaxMonoReads = spins
+	r.CapMonoReads = capSpins
 	return r, nil
 }
 
@@ -525,11 +547,49 @@ func (s *Sim) maxMonoReads() int64 {
 	return best
 }
 
+// maxCapMonoReads is the fresh clock-read streak of the incarnation whose cap
+// refusal ended the run: the last entry of s.mem.memCapHit (exit order), and
+// only when it is a root node. A child process that hit its own cap and died
+// before the run's ending incarnation did is not the test's stall, even when
+// it is un-waited and still in procs.procs (review pr77-gemini-r3 claim 3).
+// Unlike maxMonoReads, a later blocking call (such as Go's runtime parking in
+// poll_oneoff before it throws out of memory) does not erase it. Metadata
+// only: nothing traces it (H1, R15).
+func (s *Sim) maxCapMonoReads() int64 {
+	if len(s.mem.memCapHit) == 0 {
+		return 0
+	}
+	n := s.byName[s.mem.memCapHit[len(s.mem.memCapHit)-1]]
+	if n == nil || n.proc != nil { // no such node, or a child process: not the run-ending node
+		return 0
+	}
+	return int64(n.capMonoReads)
+}
+
+// maxPeakMonoReads is the largest monoReads streak one node or child-process
+// incarnation reached at any moment of the run (node.peakMonoReads): a block
+// after the streak does not erase it, so a listing run's TestMain setup reads
+// survive its teardown block (review pr77-gemini-r3 claim 2). Metadata only:
+// nothing traces it (H1, R15).
+func (s *Sim) maxPeakMonoReads() int64 {
+	var best int64
+	for _, ns := range [][]*node{s.nodes, s.procs.procs} {
+		for _, n := range ns {
+			if n == nil {
+				continue
+			}
+			best = max(best, int64(n.peakMonoReads))
+		}
+	}
+	return best
+}
+
 // StoppedError wraps a stopped run's ErrStopped error with the clock
-// metadata exec's spin-stall hint reads (maxPendWait and maxMonoReads, at
-// the stop). Error and Unwrap are the wrapped error's own, so every reader
-// of the text, and errors.Is(err, ErrStopped), sees exactly what it saw
-// before; the fields are out of band and never traced (H1, R15).
+// metadata exec's spin-stall hint reads (maxPendWait, maxMonoReads and
+// maxCapMonoReads, at the stop). Error and Unwrap are the wrapped error's
+// own, so every reader of the text, and errors.Is(err, ErrStopped), sees
+// exactly what it saw before; the fields are out of band and never traced
+// (H1, R15).
 type StoppedError struct {
 	err error // the stopped-run error (ErrStopped-wrapped), unwrapped by Unwrap
 	// MaxPendWait is Result.MaxPendWait's stopped-run value: the largest
@@ -544,6 +604,11 @@ type StoppedError struct {
 	// count of monotonic clock reads one incarnation made without really
 	// blocking, at the stop (maxMonoReads); 0 = none since the last block.
 	MaxMonoReads int64
+	// CapMonoReads is Result.CapMonoReads's stopped-run value: the largest
+	// fresh count of monotonic clock reads one incarnation made without
+	// really blocking, at the moment the guest memory cap refused a grow
+	// (maxCapMonoReads); 0 = the cap refused no fresh grow.
+	CapMonoReads int64
 }
 
 func (e *StoppedError) Error() string { return e.err.Error() }
@@ -602,6 +667,7 @@ func (s *Sim) finish(wall time.Time, compile time.Duration) *Result {
 	sum := sha256.Sum256(res.Trace)
 	res.GuestMem = gmem
 	res.MemCapHit, res.PeakMemPages = s.mem.memCapHit, uint32(s.mem.memPeak>>16)
+	res.PeakMonoReads = s.maxPeakMonoReads()
 	res.Emulated = s.emulated()
 	res.TraceHash = hex.EncodeToString(sum[:])
 	res.Wall = time.Since(wall)

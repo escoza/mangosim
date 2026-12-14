@@ -83,6 +83,11 @@ func (n *node) exited(mod api.Module, code uint32) {
 	if mod != nil {
 		if growRefused(mod) { // a grow past the bound that the allocator never saw (memgrow.go)
 			n.memCapHit = true
+			// The streak is still the one at the refusal when the runtime did
+			// not park after it; a later park has already reset it (false
+			// negative, never a false positive). As in capMem.Reallocate, only
+			// a fresh streak (a read since the last successful grow) counts.
+			n.recordCapMonoReads()
 		}
 		n.pullAll()
 		mod.Close(s.ctx)

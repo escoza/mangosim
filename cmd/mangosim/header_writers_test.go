@@ -158,7 +158,7 @@ func TestHeaderWritersRoundTrip(t *testing.T) {
 }
 
 // mangosim exec under MANGOSIM_FAULTS=disk-linux records the run's model
-// (posix+linux, writeExecTrace), and a replay or shrink re-run (loadExecRun,
+// (posix+linux for a non-crash binary; writeExecTrace), and a replay or shrink re-run (loadExecRun,
 // replayExec) takes the model from the header, not from the profile table:
 // the profile's failed-fsync model is overwritten with the recorded one, the
 // FS comes from it, and the build check compares against it, so a header
@@ -173,13 +173,13 @@ func TestExecReplayRecordedModel(t *testing.T) {
 	}
 	trace := tt.Seeds[0].Trace
 	raw := readTraceBytes(t, trace)
-	ran := execModel(execProfiles["disk-linux"])
+	ran := execModel(execProfiles["disk-linux"], disk.FSPosix)
 	checkHeaderModel(t, "exec disk-linux", raw, ran, execReplayModel)
 	h, body, err := host.ReadTraceFile(raw, host.TraceForView)
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := loadExecRun(trace, h, "", execHostWarn, io.Discard)
+	x, err := loadExecRun(trace, h, "", "", execHostWarn, io.Discard)
 	if err != nil {
 		t.Fatalf("loadExecRun of a fresh disk-linux trace: %v", err)
 	}
@@ -187,12 +187,13 @@ func TestExecReplayRecordedModel(t *testing.T) {
 		t.Fatalf("loadExecRun: model %v, profile fsyncerr %v; want %v", x.model, x.prof.Disk.FsyncErr, ran)
 	}
 	var so, se bytes.Buffer
-	if rc := replayExec(trace, h, body, "", execHostWarn, nil, &so, &se); rc != 1 || !strings.Contains(so.String(), "identical trace") {
+	if rc := replayExec(trace, h, body, "", "", execHostWarn, nil, &so, &se); rc != 1 || !strings.Contains(so.String(), "identical trace") {
 		t.Fatalf("replay of a fresh disk-linux trace: rc %d, want 1 (identical, failing)\n%s%s", rc, so.String(), se.String())
 	}
 
-	// The recorded model differs from the profile table's (posix+linux for
-	// disk-linux): the header's wins in every place the re-run reads it.
+	// The recorded model differs from the profile table's (xfs+posix here,
+	// against the recorded posix+linux): the header's wins in every place the
+	// re-run reads it.
 	other := disk.Model{FS: disk.FSXFS, FsyncErr: disk.FsyncErrPosix}
 	h2 := h
 	h2.Disk = other.String()
@@ -204,7 +205,7 @@ func TestExecReplayRecordedModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err = loadExecRun(p, h2, "", execHostWarn, io.Discard)
+	x, err = loadExecRun(p, h2, "", "", execHostWarn, io.Discard)
 	if err != nil {
 		t.Fatalf("loadExecRun of a header recording %v: %v", other, err)
 	}
@@ -216,7 +217,7 @@ func TestExecReplayRecordedModel(t *testing.T) {
 	}
 	so.Reset()
 	se.Reset()
-	if rc := replayExec(p, h2, body2, "", execHostWarn, nil, &so, &se); rc == 2 || strings.Contains(se.String(), "refusing") {
+	if rc := replayExec(p, h2, body2, "", "", execHostWarn, nil, &so, &se); rc == 2 || strings.Contains(se.String(), "refusing") {
 		t.Fatalf("replay of a header recording %v: rc %d, refused (the build check compared against another model)\n%s%s", other, rc, so.String(), se.String())
 	}
 }

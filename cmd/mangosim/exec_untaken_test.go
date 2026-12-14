@@ -110,7 +110,11 @@ func TestPlanUntakenExecShrink(t *testing.T) {
 		t.Fatalf("%s: no plan in the header", rec.Trace)
 	}
 	p := untakenPlan(h.Plan.Seed)
-	p.Args = h.Plan.Args
+	// Copy the recorded plan's arguments and version together: a version 4
+	// plan carries MANGOSIM_FS and a version 1 to 3 plan must not
+	// (host.checkPlanFS), so a hand-built plan that takes the arguments takes
+	// the version too.
+	p.Version, p.Args = h.Plan.Version, h.Plan.Args
 	h.Plan = p
 	trace := filepath.Join(t.TempDir(), "trace.txt")
 	if err := os.WriteFile(trace, h.Marshal(body), 0o644); err != nil {
@@ -153,7 +157,10 @@ func TestShrinkDropsUntaken(t *testing.T) {
 	if err != nil || h.Plan == nil {
 		t.Fatalf("%s: %v, plan %v", rec.Trace, err, h.Plan)
 	}
-	h.Plan = &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: h.Plan.Seed, Args: h.Plan.Args,
+	// The plan keeps the recorded plan's version with its arguments: a
+	// version 4 plan carries MANGOSIM_FS, and versions 1 to 3 must not
+	// (host.checkPlanFS).
+	h.Plan = &host.Plan{Format: host.PlanFormat, Version: h.Plan.Version, Seed: h.Plan.Seed, Args: h.Plan.Args,
 		Faults: []host.FaultEvent{
 			{ID: 0, Kind: host.FDiskENOSPC, Nodes: []int{0}, Op: 3},
 			{ID: 1, Kind: host.FDiskENOSPC, Nodes: []int{0}, Op: 4},

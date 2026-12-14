@@ -86,6 +86,7 @@ import (
 	"go.escoza.com/mangosim/fastpath"
 	"go.escoza.com/mangosim/host"
 	"go.escoza.com/mangosim/internal/diskkeep"
+	"go.escoza.com/mangosim/internal/finals"
 	"go.escoza.com/mangosim/internal/gitignore"
 	"go.escoza.com/mangosim/shard"
 )
@@ -716,7 +717,7 @@ func (s Scenario) runCfg(m *host.Module, c host.Config) (r *Result, viol []check
 		return nil, nil, nil, err
 	}
 	r = &Result{Seed: seed, Result: hr}
-	r.Final, r.Diverged = finals(hr.Trace, hr.Nodes)
+	r.Final, r.Diverged = finals.Of(hr.Trace, hr.Nodes)
 	viol, inconclusive = s.verdict(r)
 	inconclusive = append(inconclusive, shard.MemCapReasons(hr.MemCapHit)...) // a host bound killed a guest: never clean (builtin skips its exit)
 	return r, viol, inconclusive, nil

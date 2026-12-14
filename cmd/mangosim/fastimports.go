@@ -190,3 +190,8 @@ func wasmStdSets(imp map[string]bool) []string {
 // guests: it imports mangosim.proc_spawn, so it was built with the stdoverlay
 // exec set.
 func hasExecSet(imp map[string]bool) bool { return imp["mangosim.proc_spawn"] }
+
+// hasCrashHelper reports whether a wasm with these imports can open a crash
+// scope (crashtest.CrashRecover, RunKV, RunLog, RunQueue): it imports
+// mangosim.crash_arm, the same import host.checkCrashImport checks.
+func hasCrashHelper(imp map[string]bool) bool { return imp["mangosim.crash_arm"] }

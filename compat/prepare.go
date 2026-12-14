@@ -13,6 +13,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"go.escoza.com/mangosim/internal/goflags"
 )
 
 // Prep is what `mangosim build` does with compat for one module: the overlay it
@@ -95,11 +97,11 @@ func (s Scope) Prepare(goCmd, dir, modfile, out string) Prep {
 // tags is the -tags of the build s is: its own when it has any (the go
 // command's command line wins over GOFLAGS), else the -tags of the caller's
 // GOFLAGS as the go command reads them there.
-func (s Scope) tags(goflags string) string {
+func (s Scope) tags(gf string) string {
 	if s.Tags != "" {
 		return s.Tags
 	}
-	tags, _ := flagValue(goflags, "tags")
+	tags, _ := goflags.Value(gf, "tags")
 	return tags
 }
 
@@ -213,15 +215,15 @@ func prepare(goCmd, dir, modfile string, at Place, l layout, sc Scope) Prep {
 	} else if !filepath.IsAbs(modfile) {
 		modfile = filepath.Join(dir, modfile)
 	}
-	goflags, gowork := goEnv(goCmd, dir)
+	gf, gowork := goEnv(goCmd, dir)
 	work := gowork != "" && gowork != "off"
-	mod, _ := flagValue(goflags, "mod")
-	settings := Settings{Tags: sc.tags(goflags), Mod: mod, GOFLAGS: goflags}
+	mod, _ := goflags.Value(gf, "mod")
+	settings := Settings{Tags: sc.tags(gf), Mod: mod, GOFLAGS: gf}
 	// Vendor mode first, as the go command decides it, and never in workspace
 	// mode: there `go list -m` names the workspace's modules, not the one in
 	// dir, so a fork beside a go.work got the entry of the workspace's
 	// upstream module, and a module of the workspace its silence.
-	if vendorMode(dir, goflags, work) {
+	if vendorMode(dir, gf, work) {
 		return prepareVendor(goCmd, dir, at, settings)
 	}
 	// Work on copies: go list -m with -mod=mod may rewrite go.mod and go.sum.
@@ -240,7 +242,7 @@ func prepare(goCmd, dir, modfile string, at Place, l layout, sc Scope) Prep {
 	}
 	var env []string // for the go commands of resolve and writeFound
 	if work {
-		if note, warn := workspaceRefusal(goCmd, dir, base, goflags, gowork, sc); note != "" {
+		if note, warn := workspaceRefusal(goCmd, dir, base, gf, gowork, sc); note != "" {
 			p.Note = note
 			if warn {
 				p.Warn = append(p.Warn, "compat: WARNING: overlays not applied: "+p.Note)
@@ -326,10 +328,10 @@ func replaceWarnings(skipped []Skipped) []string {
 // census sets it); that changes no version a successful listing selects.
 // known reports whether the workspace's build list has a module compat has
 // an entry for, so that a refusal that costs nothing need not be shown.
-func workOff(goCmd, dir, modfile, goflags string, sc Scope) (why string, known bool, err error) {
+func workOff(goCmd, dir, modfile, gf string, sc Scope) (why string, known bool, err error) {
 	var wsFlags []string
-	for _, f := range goflagsFields(goflags) {
-		if _, v, _ := strings.Cut(flagField(f), "="); flagName(f) == "mod" && v == "mod" {
+	for _, f := range goflags.Fields(gf) {
+		if _, v, _ := strings.Cut(goflags.Field(f), "="); goflags.Name(f) == "mod" && v == "mod" {
 			continue // workspace mode refuses -mod=mod, in any spelling
 		}
 		wsFlags = append(wsFlags, f)
@@ -749,18 +751,18 @@ func goEnv(goCmd, dir string) (goflags, gowork string) {
 // directory: it has one, the build is not in workspace mode (work: there the
 // go command reads no vendor directory, and refuses -mod=vendor), and -mod
 // says nothing else: unset, or vendor, in either dash spelling and quoted or
-// not, as the go command reads GOFLAGS (goflagsFields). An explicit
+// not, as the go command reads GOFLAGS (goflags.Fields). An explicit
 // -mod=mod or -mod=readonly builds from the module graph and ignores the
 // vendor tree, and -modfile with it; an overlay that edited the vendor tree
 // in place would then change nothing.
-func vendorMode(dir, goflags string, work bool) bool {
+func vendorMode(dir, gf string, work bool) bool {
 	if work {
 		return false
 	}
 	if _, err := os.Stat(filepath.Join(dir, "vendor", "modules.txt")); err != nil {
 		return false
 	}
-	mod, _ := flagValue(goflags, "mod")
+	mod, _ := goflags.Value(gf, "mod")
 	return mod == "" || mod == "vendor"
 }
 

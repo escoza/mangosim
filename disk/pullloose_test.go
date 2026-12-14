@@ -21,8 +21,8 @@ func TestMain(m *testing.M) {
 			panic(fmt.Sprintf("FS.loose invariant: %v", err))
 		}
 	}
-	commitCheck = func(fs *FS, at int64) func(int) {
-		check := commitWalk(fs, at)
+	commitCheck = func(fs *FS, at int64, carries bool) func(int) {
+		check := commitWalk(fs, at, carries)
 		return func(int) {
 			if err := check(); err != nil {
 				panic(fmt.Sprintf("commitEnds: %v", err))
@@ -40,7 +40,7 @@ var looseCheckOwner, commitCheckOwner testing.TB
 // the previous hook after it (R7: the one helper that owns the hook). A call
 // made while commitCheck is not TestMain's hook, a second call in the same
 // test or a nested one, fails the call instead.
-func useCommitCheck(t testing.TB, f func(fs *FS, at int64) func(int)) {
+func useCommitCheck(t testing.TB, f func(fs *FS, at int64, carries bool) func(int)) {
 	t.Helper()
 	if commitCheckOwner != nil {
 		t.Fatalf("useCommitCheck: commitCheck is already %s's (a second or nested call)", commitCheckOwner.Name())
@@ -51,10 +51,11 @@ func useCommitCheck(t testing.TB, f func(fs *FS, at int64) func(int)) {
 	t.Cleanup(func() { commitCheck, commitCheckOwner = old, nil })
 }
 
-// commitMark is the pair of marks commitEnds sets on a file.
+// commitMark is the marks commitEnds sets on a file.
 type commitMark struct {
-	size int64
-	sync bool
+	size  int64
+	floor int64
+	sync  bool
 }
 
 // commitWalk records, before commitEnds, the marks of every inode in
@@ -62,17 +63,17 @@ type commitMark struct {
 // compares each one's marks with the ones the walk over fs.inodes that
 // commitEnds replaced would have set from the recorded ones: every regular
 // file in fs.inodes with data past its durable data gets commitSize
-// (commitEnd only) and syncCommit; every other inode (a directory, a file
+// (commitEnd only; floorSize = sizeUp too when carries) and syncCommit; every other inode (a directory, a file
 // whose data is not past its durable data, a file on FS.loose that left
 // fs.inodes, every inode under a profile with neither commitEnd nor
 // ioendCut) keeps its marks.
-func commitWalk(fs *FS, at int64) func() error {
+func commitWalk(fs *FS, at int64, carries bool) func() error {
 	before := map[*Inode]commitMark{}
 	for _, in := range fs.inodes {
-		before[in] = commitMark{in.commitSize, in.syncCommit}
+		before[in] = commitMark{in.commitSize, in.floorSize, in.syncCommit}
 	}
 	for _, in := range fs.loose {
-		before[in] = commitMark{in.commitSize, in.syncCommit}
+		before[in] = commitMark{in.commitSize, in.floorSize, in.syncCommit}
 	}
 	return func() error {
 		p := fs.prof()
@@ -82,12 +83,15 @@ func commitWalk(fs *FS, at int64) func() error {
 			if (p.commitEnd || p.ioendCut) && fs.inodes[in.Ino] == in && !in.Dir && len(in.data) > len(in.dur) {
 				if p.commitEnd {
 					want.size = min(int64(len(in.data)), (int64(len(in.dur))+pg-1)/pg*pg)
+					if carries {
+						want.floor = in.sizeUp
+					}
 				}
 				want.sync = m.sync || (in.syncAt != 0 && in.syncAt <= max(at, 1)) || fs.wbFlight(in, at)
 			}
-			if got := (commitMark{in.commitSize, in.syncCommit}); got != want {
-				return fmt.Errorf("%s: inode %d (in fs.inodes %v, data %d, dur %d): commitSize %d syncCommit %v, the walk over fs.inodes gives %d %v",
-					p.name, in.Ino, fs.inodes[in.Ino] == in, len(in.data), len(in.dur), got.size, got.sync, want.size, want.sync)
+			if got := (commitMark{in.commitSize, in.floorSize, in.syncCommit}); got != want {
+				return fmt.Errorf("%s: inode %d (in fs.inodes %v, data %d, dur %d, carries %v): commitSize %d floorSize %d syncCommit %v, the walk over fs.inodes gives %d %d %v",
+					p.name, in.Ino, fs.inodes[in.Ino] == in, len(in.data), len(in.dur), carries, got.size, got.floor, got.sync, want.size, want.floor, want.sync)
 			}
 		}
 		return nil
@@ -365,13 +369,13 @@ type costCounts struct {
 // inode at every commit): it counts the commits and commitEnds' visits, and
 // on a sampled commit (sampledCommit) runs commitWalk's check, failing t
 // on a wrong mark.
-func costHook(t testing.TB, rounds int, c *costCounts) func(fs *FS, at int64) func(int) {
-	return func(fs *FS, at int64) func(int) {
+func costHook(t testing.TB, rounds int, c *costCounts) func(fs *FS, at int64, carries bool) func(int) {
+	return func(fs *FS, at int64, carries bool) func(int) {
 		c.commits++
 		var check func() error
 		if sampledCommit(c.commits, rounds) {
 			c.sampled++
-			check = commitWalk(fs, at)
+			check = commitWalk(fs, at, carries)
 		}
 		return func(n int) {
 			c.maxVisits = max(c.maxVisits, n)
@@ -395,11 +399,11 @@ func TestCostHookSeesBadMark(t *testing.T) {
 	var c costCounts
 	r := new(refusing)
 	// The one commit, the first and the last, so sampled.
-	done := costHook(r, 1, &c)(fs, *now)
+	done := costHook(r, 1, &c)(fs, *now, true)
 	// A wrong mark: the walk gives 0 under ext4 (data past no page).
 	f.commitSize++
 	refused(r, func() { done(1) })
-	if !strings.Contains(r.msg, "commit 1:") || !strings.Contains(r.msg, "commitSize 1 syncCommit") {
+	if !strings.Contains(r.msg, "commit 1:") || !strings.Contains(r.msg, "commitSize 1 floorSize 0 syncCommit") {
 		t.Errorf("costHook did not fail on the wrong mark (message %q)", r.msg)
 	}
 	if c != (costCounts{1, 1, 1}) {
@@ -513,7 +517,7 @@ func TestCommitEndsGuard(t *testing.T) {
 	mk := func(dir bool, data, dur int) *Inode {
 		in := fs.newInode(dir)
 		in.data, in.dur = make([]byte, data), make([]byte, dur)
-		in.syncAt, in.commitSize = 1, 7
+		in.syncAt, in.commitSize, in.sizeUp = 1, 7, 300
 		in.looseListed = true
 		fs.loose = append(fs.loose, in)
 		return in
@@ -525,15 +529,15 @@ func TestCommitEndsGuard(t *testing.T) {
 	dir := mk(true, 5000, 0)
 	gone := mk(false, 5000, 0)
 	delete(fs.inodes, gone.Ino)
-	if n := fs.commitEnds(*now); n != 5 {
+	if n := fs.commitEnds(*now, true); n != 5 {
 		t.Errorf("commitEnds visited %d inodes, want the 5 members", n)
 	}
-	if !match.syncCommit || match.commitSize != pg {
-		t.Errorf("the matching file: syncCommit %v, commitSize %d; want true, %d", match.syncCommit, match.commitSize, pg)
+	if !match.syncCommit || match.commitSize != pg || match.floorSize != 300 {
+		t.Errorf("the matching file: syncCommit %v, commitSize %d, floorSize %d; want true, %d, 300 (its sizeUp)", match.syncCommit, match.commitSize, match.floorSize, pg)
 	}
 	for name, in := range map[string]*Inode{"short": short, "trunc": trunc, "dir": dir, "gone": gone} {
-		if in.syncCommit || in.commitSize != 7 {
-			t.Errorf("%s: syncCommit %v, commitSize %d; want its marks kept (false, 7)", name, in.syncCommit, in.commitSize)
+		if in.syncCommit || in.commitSize != 7 || in.floorSize != 0 {
+			t.Errorf("%s: syncCommit %v, commitSize %d, floorSize %d; want its marks kept (false, 7, 0)", name, in.syncCommit, in.commitSize, in.floorSize)
 		}
 	}
 }
@@ -620,10 +624,10 @@ func TestUseCheckRefusesConflict(t *testing.T) {
 		conflictRows(t, "useCommitCheck",
 			func(tb testing.TB) *int {
 				hits := new(int)
-				useCommitCheck(tb, func(*FS, int64) func(int) { *hits++; return func(int) {} })
+				useCommitCheck(tb, func(*FS, int64, bool) func(int) { *hits++; return func(int) {} })
 				return hits
 			},
-			func() { commitCheck(nil, 0) })
+			func() { commitCheck(nil, 0, false) })
 	})
 	t.Run("useLooseCheck", func(t *testing.T) {
 		conflictRows(t, "useLooseCheck",

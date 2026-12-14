@@ -15,14 +15,14 @@ b5 xfs n45 empty plain=y torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen ok
 b5 xfs n45 full plain=y torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen ok
 l1_commit ext4 appended old plain=y torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen ok
 l1_commit ext4 committed full plain=n torn=y 6.1.190=n 6.18.60=n 7.2.15=n tornk=seen ok
-l1_commit ext4 committed old plain=y torn=y 6.1.190=n 6.18.60=n 7.2.15=n tornk=not_seen_(all_subsets) sim-only exception
-l1_commit ext4 committed zerotail plain=n torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen kernel-only exception
+l1_commit ext4 committed old plain=n torn=y 6.1.190=n 6.18.60=n 7.2.15=n tornk=not_seen_(all_subsets) sim-only exception
+l1_commit ext4 committed zerotail plain=y torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen ok
 l1_commit xfs appended old plain=y torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen ok
 l1_commit xfs committed old plain=y torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen ok
 l1_wait ext4 appended old plain=y torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen ok
 l1_wait ext4 committed full plain=y torn=y 6.1.190=n 6.18.60=n 7.2.15=n tornk=seen sim-only exception
-l1_wait ext4 committed old plain=y torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen ok
-l1_wait ext4 committed zerotail plain=n torn=n 6.1.190=n 6.18.60=y 7.2.15=y tornk=seen kernel-only exception
+l1_wait ext4 committed old plain=n torn=n 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen kernel-only exception
+l1_wait ext4 committed zerotail plain=y torn=y 6.1.190=n 6.18.60=y 7.2.15=y tornk=seen ok
 l1_wait xfs appended old plain=y torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen ok
 l1_wait xfs committed old plain=y torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen ok
 l1_ctl ext4 appended old plain=y torn=y 6.1.190=y 6.18.60=y 7.2.15=y tornk=seen ok

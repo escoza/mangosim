@@ -1,0 +1,20 @@
+# The portable-replay corpus (the portable-replay plan, PR X3). One row is one
+# (test, seed) run; the row's trace body is committed beside this file as <row>.trace
+# (a passing row writes no trace, so it has no body file). scripts/portable.sh record writes
+# the bodies, and `bash scripts/ci.sh portable` records a fresh run of every row and compares
+# it with them.
+#
+# Fields: row kind faults env package test seed want_exit want_class
+#   kind      exec (go test -exec "mangosim exec") or raft (mangosim raftsim)
+#   faults    the MANGOSIM_FAULTS profile
+#   env       extra K=V assignments, comma-separated; empty for none
+#   want_exit mangosim's exit code (go test's is 0 exactly when this is 0)
+#   want_class the (test, seed) class; violation for the raft row
+# row	kind	faults	env	package	test	seed	want_exit	want_class
+flaky-none	exec	none		./examples/flaky	TestFetch	91	1	fail
+crashstore-fixed	exec	none		./examples/crashstore	TestStoreSurvivesPowerLoss	1	0	pass
+crashstore-bug	exec	none	MANGOSIM_DEMO_BUG=1	./examples/crashstore	TestStoreSurvivesPowerLoss	2	1	fault-fail
+nettimeout-default	exec	default	MANGOSIM_FAULTS_MIN=1	./cmd/mangosim/testdata/exec/nettimeout	TestRequestWithinTimeout	1	1	fault-fail
+nettimeout-net	exec	net	MANGOSIM_FAULTS_MIN=1	./cmd/mangosim/testdata/exec/nettimeout	TestRequestWithinTimeout	1	1	fault-fail
+probe-hang	exec	probe		./cmd/mangosim/testdata/exec/probe	TestTwoListenersSecondHangs	1	1	fault-fail
+raft-pin	raft	none		raftguest	-	415	1	violation

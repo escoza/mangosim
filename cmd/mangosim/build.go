@@ -18,6 +18,7 @@ import (
 
 	"go.escoza.com/mangosim/compat"
 	"go.escoza.com/mangosim/diag"
+	"go.escoza.com/mangosim/internal/goflags"
 	"go.escoza.com/mangosim/stdoverlay"
 )
 
@@ -306,11 +307,11 @@ func buildCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 // diagGOFLAGS is the GOFLAGS of mangosim build's diagnosis: the environment's
-// own GOFLAGS (the census sets -mod=mod), then flags, trimmed at goflagsSep,
+// own GOFLAGS (the census sets -mod=mod), then flags, trimmed at goflags.Sep,
 // the bytes the go command splits at, so a flag that starts or ends with
 // another Unicode space reaches the go command as the user's go reads it.
 func diagGOFLAGS(env, flags string) string {
-	return strings.Trim(env+" "+flags, goflagsSep)
+	return strings.Trim(env+" "+flags, goflags.Sep)
 }
 
 // outIsDir says whether go build -o out writes into a directory: out is an

@@ -8,7 +8,7 @@ Start with the quick start. The guide teaches one task per page; the reference h
 
 ## Guide
 
-Ten chapters, read in order:
+Eleven chapters, read in order:
 
 1. [Test your service](guide/01-test-your-service.md)
 2. [Run your existing tests under the simulator](guide/02-run-existing-tests.md)
@@ -20,6 +20,7 @@ Ten chapters, read in order:
 8. [Clean sweeps](guide/08-clean-sweeps.md)
 9. [What mangosim cannot tell you](guide/09-limits.md)
 10. [Test that your store survives a power loss](guide/10-crash-recovery.md)
+11. [Test a store with the crash kit](guide/11-crash-kit.md)
 
 [demo.md](demo.md) is a terminal demo: a bug found and replayed, a flaky test caught, a replay on a second machine.
 

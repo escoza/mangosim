@@ -106,6 +106,26 @@ type execRecord struct {
 	// hint also says to raise MANGOSIM_TIMEOUT.
 	// Not in report.json.
 	monoReads int64
+	// capMonoReads is the run-ending incarnation's fresh monotonic-clock-read
+	// count at the moment the guest memory cap refused it a grow (host
+	// Result.CapMonoReads, or StoppedError.CapMonoReads when the host stopped
+	// the run; host node.capMonoReads): the clock-read evidence when Go's
+	// runtime parks in poll_oneoff after the refusal and resets monoReads
+	// before it throws out of memory. Only reads after the last successful
+	// grow that was not inside a clock-read run count, so a finite clock-read loop that
+	// ended before the allocation work that reached the cap is no evidence,
+	// and a child process's streak is never the run-ending node's. 0 = no
+	// fresh reads at a cap refusal that ended the run. Not in report.json.
+	capMonoReads int64
+	// listMono is the listing run's peak monotonic-clock-read streak (host
+	// Result.PeakMonoReads): the reads init and TestMain made before any test,
+	// which the test run starts from. The peak, not the end-of-run streak, so
+	// a TestMain teardown block after m.Run does not erase the setup reads a
+	// test run stopped inside m.Run still carries (review pr77-gemini-r3
+	// claim 2). It is subtracted from monoReads and capMonoReads so package
+	// setup does not read as the test's own spin. 0 with MANGOSIM_WHOLE (no
+	// listing run). Not in report.json.
+	listMono int64
 	// verdict is scanVerdict's verdict over the run's own output ("PASS",
 	// "FAIL" or "SKIP"; "" = none, and for a run the host stopped, whose
 	// output never reaches classify): a run that reached one already has its
@@ -273,7 +293,7 @@ func execMainEdge(e *execEdge, args []string, getenv func(string) string, stdout
 		return 2
 	}
 	if tr := getenv("MANGOSIM_REPLAY"); tr != "" {
-		rc, _ := replayFileRelax(tr, "", "", false, false, keep, stdout, stderr)
+		rc, _ := replayFileRelax(tr, "", "", "", false, false, keep, stdout, stderr)
 		return rc
 	}
 	if keep != nil {
@@ -319,6 +339,15 @@ func execWorkerMain(pipe string, args []string, getenv func(string) string, stdo
 	return rc
 }
 
+// execWasmCopyName is the file name mangosim exec gives its copy of the test
+// binary in the out dir: test-<the first 12 hex of guest_sha256>.wasm. The
+// writer (execSteps) and a replay's candidate table (execWasmCandidates) take
+// it from here, so the copy is still found beside a trace after the out dir
+// moves (TestReplayMovedOutDir).
+func execWasmCopyName(guestSHA256 string) string {
+	return "test-" + short12(guestSHA256) + ".wasm"
+}
+
 // execSteps runs the steps of execMainEdge after the help and replay forms; an
 // error is a runner error (exit 2). w is the worker's control pipe when this
 // process is one: the plan holds it (execPlan.sup), and only then are its
@@ -358,7 +387,7 @@ func execSteps(w *execWorkerPipe, args []string, getenv func(string) string, std
 	if err := gitignore.Write(x.o.out); err != nil {
 		return 0, err
 	}
-	x.wasmCopy = filepath.Join(x.o.out, "test-"+x.rep.GuestSHA256[:12]+".wasm")
+	x.wasmCopy = filepath.Join(x.o.out, execWasmCopyName(x.rep.GuestSHA256))
 	if err := writeWasmCopy(x.wasmCopy, x.wasm); err != nil {
 		return 0, err
 	}
@@ -412,6 +441,7 @@ type execPlan struct {
 	json     bool            // go test -json asked for -test.v=test2json: print the guest's framed lines as written, which its test2json reads; false = print them plain
 	list     string          // -test.list, "" if none
 	listVirt int64           // the listing run's exit clock, ns (host.Result.VirtEnd): the virtual time init and TestMain consumed before any test; 0 with MANGOSIM_WHOLE (no listing run)
+	listMono int64           // the listing run's end-of-run clock-read streak (host.Result.MaxMonoReads): the reads init and TestMain made before any test with no block after them (execRecord.listMono); 0 with MANGOSIM_WHOLE (no listing run)
 	rep      *execReport     // the report, filled as the run goes
 	wasmCopy string          // the copy of the binary in o.out that replays run; set before any test runs
 	sup      *execWorkerPipe // the supervisor's control pipe when this process is a worker: its runs are unchecked, bounded by the wall limit at host calls and reported to the supervisor; nil = every run is checked (bounded by its Ctx)

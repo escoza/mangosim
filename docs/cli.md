@@ -64,16 +64,19 @@ Replays a failing trace byte for byte, for a raft trace or a `sim.Run` trace, an
 
 Given a report bundle directory (written by `mangosim report`), it replays the bundle's own trace, test binary and time zone database. It refuses the bundle (exit 2) when a file is not a regular file (a link, a FIFO, a device or a directory), is over its cap (`run.json` 16 MiB, `trace.txt` and `test.wasm` 1 GiB, `zoneinfo` 256 MiB), or has a sha256 other than the one the trace header records (`trace_sha256` for the body of `trace.txt`, `guest_sha256` for `test.wasm`, `zoneinfo_sha256` for `zoneinfo`). A bundle or trace inside the package directory it replays from is refused (exit 2, `it is inside the package directory`): `mangosim exec` copies that directory onto the simulated disk, so the bundle's own files change the mount. Move it outside, or under a `mangosim-out` directory.
 
+An exec trace or bundle finds its package directory in the recorded location, then at the recorded module-relative path in the module around the working directory and the one around the trace file; `-dir DIR` names it instead, alone, and it is accepted only when its mount hashes to the trace's. With `-dir`, a replay works from any working directory.
+
 ```text
-usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>
+usage: mangosim replay [-wasm raft.wasm] [-dir DIR] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>
        mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]
        mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]
-       mangosim replay [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
+       mangosim replay [-strict-host] [-dir DIR] [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle; without -dir, from a checkout of its commit)
 ```
 
 Flags:
 
 - `-wasm FILE`: the guest module (default: `raft.wasm` near the trace, in the working directory, or `/raft.wasm`).
+- `-dir DIR`: experimental: the package directory to mount, for a `mangosim exec` trace or a report bundle (default: the recorded directory, then the module around the working directory or the trace). Given, it is the only candidate, and a directory whose mount sha256 differs from the trace's is refused (exit 2).
 - `-cache DIR`: persistent wazero compilation cache directory.
 - `-no-relax-check`: experimental: do not replay a violating raft trace with the realistic torn rule (`-tornprofile ordered` in place of `posix`) to tag it survives, strict-only or n/a.
 - `-strict-host`: refuse a trace or report bundle written by a different or unverifiable host build or Go toolchain (exit 2), instead of replaying with a warning. For `mangosim exec` traces and report bundles, a different release or Go toolchain is always refused; `-strict-host` also refuses an unverifiable host (`exe:...` binary digest or `unknown`).
@@ -172,7 +175,7 @@ Shrinks a failing raft seed, or a fault plan given with `-plan`, to a minimal fa
 ```text
 usage: mangosim shrink [-seed N] [-class C] [-budget N] [-o shrunk.json] [raft options]
        mangosim shrink -plan faults.json [-class C] [-budget N] [-o shrunk.json] [raft options]
-       mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q] [-merge]
+       mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-dir DIR] [-q] [-merge]
        mangosim shrink -sim <trace.txt> [-class C] [-budget N] [-o shrunk.json] [-q] [-merge]
 ```
 
@@ -236,7 +239,7 @@ Flags:
 With `-exec` the command shrinks the fault plan of a failing `mangosim exec` trace instead of a raft seed: it reruns the trace's test binary with smaller plans and keeps the faults the failure needs ([guide](guide/06-shrink.md#shrink-an-exec-run-that-failed-under-faults)).
 
 ```text
-usage: mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q] [-merge]
+usage: mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-dir DIR] [-q] [-merge]
 ```
 
 With `-sim` the command shrinks the fault plan of a failing `mangosim test` (`sim.Run`) trace the same way, through the test command in the trace header (`mangosim test` prints it as the `shrink:` line):
@@ -248,6 +251,7 @@ usage: mangosim shrink -sim <trace.txt> [-class C] [-budget N] [-o shrunk.json] 
 Flags:
 
 - `-budget int`: max runs, the original and the final replay check included (default 50)
+- `-dir string`: experimental: with `-exec`, the package directory to mount (default: the recorded directory, then the module around the working directory or the trace); given, it is the only candidate, accepted only when its mount sha256 is the trace's
 - `-merge`: when no single fault can go, try merging two same-kind timed faults (op faults never merge; a merge marks the plan derived) (default true)
 - `-o string`: write the minimal plan here (default shrunk.json next to the trace)
 - `-q`: do not log every run
@@ -518,7 +522,7 @@ Flags:
 
 ## mangosim init (experimental)
 
-Writes a crash test into `<dir>/crash_test.go`, with the store calls left as marked blanks to fill in. The package name is read from the directory's non-test `.go` files; an existing `crash_test.go` is never overwritten. It also adds or replaces the `mangosim:crash` section of the module root's `AGENTS.md`.
+Writes a crash test into `<dir>/crash_test.go`, with the store calls left as marked blanks to fill in. The package name is read from the directory's non-test `.go` files; an existing `crash_test.go` is never overwritten. It also adds or replaces the `mangosim:crash` section of the module root's `AGENTS.md`. A marker line inside a fenced code block (opened by three or more backticks or tildes after leading spaces, closed by the same character repeated at least as many times, with no tab, at most three more leading spaces than its opener, and nothing else but trailing spaces) is plain text; a file that ends inside an unclosed fence is refused with exit 2, naming the line of the opening fence. A read-only `AGENTS.md` (no owner write bit), or one with more than one hard link on a Unix host, is refused with exit 2 and left unchanged. The new bytes are synced to disk before the rename, and the directory is synced after it.
 
 ```text
 usage: mangosim init crash [-shape kv|log] [-dir <package dir>]

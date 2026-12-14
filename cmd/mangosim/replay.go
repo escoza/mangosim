@@ -63,8 +63,8 @@ var bundleRefusedFlags = map[string]string{
 // trace.txt, test.wasm and time zone database (so -wasm, -cache and
 // -no-relax-check are refused with a directory: bundleRefusedFlags;
 // -strict-host is accepted and refuses an unverifiable host identity too),
-// finds the package from the working directory, and prints and exits as for
-// a mangosim exec trace. A refusal because the build differs
+// finds the package from the working directory or -dir, and prints and exits
+// as for a mangosim exec trace. A refusal because the build differs
 // (errBuildDiffers) adds how to install the recording toolchain (buildHint),
 // and a bundle recorded on another OS or architecture says so (osNote). A
 // directory with no run.json is refused (exit 2, "not a report bundle"), and
@@ -100,6 +100,7 @@ func replayCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("replay", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	wasmPath := fs.String("wasm", "", "guest module (default: raft.wasm near the trace, in the working directory, or /raft.wasm)")
+	dirPath := fs.String("dir", "", "experimental: the package directory to mount (default: the recorded directory, then the module around the working directory or the trace)")
 	cacheDir := fs.String("cache", "", "persistent wazero compilation cache dir")
 	var rf replayFromFlags
 	fs.StringVar(&rf.from, "from", "", "experimental: resume the raft trace `FILE` from a mid-run state: run its seed to -at, snapshot, and check the resumed run reproduces the rest of the trace")
@@ -113,10 +114,10 @@ func replayCmd(args []string, stdout, stderr io.Writer) int {
 	noRelax := fs.Bool("no-relax-check", false, "experimental: do not replay a violating raft trace with the realistic torn rule (-tornprofile ordered in place of posix) to tag it survives, strict-only (likely model artefact; confirm with a causal A/B) or n/a")
 	keepDir, keepMB := keepFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>")
+		fmt.Fprintln(stderr, "usage: mangosim replay [-wasm raft.wasm] [-dir DIR] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>")
 		fmt.Fprintln(stderr, "       mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]")
 		fmt.Fprintln(stderr, "       mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]")
-		fmt.Fprintln(stderr, "       mangosim replay [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)")
+		fmt.Fprintln(stderr, "       mangosim replay [-strict-host] [-dir DIR] [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle; without -dir, from a checkout of its commit)")
 		fs.PrintDefaults()
 	}
 	var rest []string
@@ -171,13 +172,13 @@ func replayCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "mangosim replay: %s\n", bad)
 			return 2
 		}
-		return replayBundle(rest[0], execHostPolicyOf(rf.strictHost), keep, stdout, stderr)
+		return replayBundle(rest[0], *dirPath, execHostPolicyOf(rf.strictHost), keep, stdout, stderr)
 	}
 	if filepath.Base(rest[0]) == bundleName(roleDoc) {
 		fmt.Fprintf(stderr, "mangosim replay: %s is a report document, not a trace: give its directory\n", rest[0])
 		return 2
 	}
-	rc, out := replayFileRelax(rest[0], *wasmPath, *cacheDir, !*noRelax, rf.strictHost, keep, stdout, stderr)
+	rc, out := replayFileRelax(rest[0], *wasmPath, *dirPath, *cacheDir, !*noRelax, rf.strictHost, keep, stdout, stderr)
 	if out != nil {
 		// The replayed run's injected disk faults, after the verdict, on
 		// every exit code the run itself can give (the nightly's replayFile
@@ -196,23 +197,25 @@ func replayCmd(args []string, stdout, stderr io.Writer) int {
 // for raft.wasm). It returns the exit code and, for a raft trace that was run,
 // the replay's outcome (the nightly confirms a hit by replaying it twice).
 func replayFile(file, wasmPath, cacheDir string, stdout, stderr io.Writer) (int, *scenario.Outcome) {
-	return replayFileRelax(file, wasmPath, cacheDir, false, false, nil, stdout, stderr)
+	return replayFileRelax(file, wasmPath, "", cacheDir, false, false, nil, stdout, stderr)
 }
 
 // replayFileRelax is replayFile; with relax, a raft trace whose replay
 // violates is also run once under the realistic models and tagged (a
 // "relax-check:" line, scenario.RelaxCheck). The tag is output only: the exit
 // code and the outcome are the replay's. With strict, a different host or Go
-// toolchain is refused (-strict-host). keep (nil = no capture) is the disk
-// capture of replay -keep-disk: each kind opens it or keepGuard refuses the
-// run, so a kind that drops the request is an error.
-func replayFileRelax(file, wasmPath, cacheDir string, relax, strict bool, keep *diskkeep.Request, stdout, stderr io.Writer) (int, *scenario.Outcome) {
-	rc, out := replayFileKept(file, wasmPath, cacheDir, relax, strict, keep, stdout, stderr)
+// toolchain is refused (-strict-host). dirPath is replay's -dir ("" = no
+// flag): the package directory an exec trace mounts, alone when given. keep
+// (nil = no capture) is the disk capture of replay -keep-disk: each kind opens
+// it or keepGuard refuses the run, so a kind that drops the request is an
+// error.
+func replayFileRelax(file, wasmPath, dirPath, cacheDir string, relax, strict bool, keep *diskkeep.Request, stdout, stderr io.Writer) (int, *scenario.Outcome) {
+	rc, out := replayFileKept(file, wasmPath, dirPath, cacheDir, relax, strict, keep, stdout, stderr)
 	return keepGuard(keep, rc, stderr), out
 }
 
 // replayFileKept is replayFileRelax before keepGuard.
-func replayFileKept(file, wasmPath, cacheDir string, relax, strict bool, keep *diskkeep.Request, stdout, stderr io.Writer) (int, *scenario.Outcome) {
+func replayFileKept(file, wasmPath, dirPath, cacheDir string, relax, strict bool, keep *diskkeep.Request, stdout, stderr io.Writer) (int, *scenario.Outcome) {
 	fail := func(a ...any) (int, *scenario.Outcome) { fmt.Fprintln(stderr, a...); return 2, nil }
 
 	raw, err := os.ReadFile(file)
@@ -227,7 +230,7 @@ func replayFileKept(file, wasmPath, cacheDir string, relax, strict bool, keep *d
 		return replaySim(file, want, cacheDir, strict, keep, stdout, stderr), nil
 	}
 	if strings.HasPrefix(want.Target, "exec:") {
-		return replayExec(file, want, wantBody, wasmPath, execHostPolicyOf(strict), keep, stdout, stderr), nil
+		return replayExec(file, want, wantBody, wasmPath, dirPath, execHostPolicyOf(strict), keep, stdout, stderr), nil
 	}
 	if _, err := replayTarget(want); err != nil {
 		return fail(err)

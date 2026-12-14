@@ -18,6 +18,7 @@ import (
 
 	"go.escoza.com/mangosim/compat"
 	"go.escoza.com/mangosim/diag"
+	"go.escoza.com/mangosim/internal/goflags"
 )
 
 // checkCmd is `mangosim check [-v] [-x] [-tags t] [-modfile f] [packages]`
@@ -107,7 +108,7 @@ func parseCheck(args []string, stderr io.Writer) (checkFlags, bool) {
 		val  string // the flag's value, checked for white space
 		hint string // how to write the value without white space; "" = none
 	}{{"tags", f.tags, " (separate tags with commas)"}, {"modfile", f.modfile, ""}} {
-		if strings.ContainsAny(v.val, goflagsSep) {
+		if strings.ContainsAny(v.val, goflags.Sep) {
 			fmt.Fprintf(stderr, "mangosim check: -%s %q: GOFLAGS is split at white space%s\n", v.name, v.val, v.hint)
 			return f, false
 		}
@@ -144,8 +145,8 @@ func planCheck(f checkFlags) (checkPlan, error) {
 	if f.modfile != "" {
 		// A -modfile that is not the caller's is the compat overlay's, made
 		// from f.modfile: it stays.
-		userMod, _ := flagValue(e.user, "modfile")
-		if v, ok := flagValue(guest, "modfile"); !ok || v == userMod {
+		userMod, _ := goflags.Value(e.user, "modfile")
+		if v, ok := goflags.Value(guest, "modfile"); !ok || v == userMod {
 			guest = dropFlag(guest, "modfile") + " -modfile=" + f.modfile
 		}
 		p.native = dropFlag(p.native, "modfile") + " -modfile=" + f.modfile
@@ -154,7 +155,7 @@ func planCheck(f checkFlags) (checkPlan, error) {
 		guest = dropFlag(guest, "tags") + " -tags=" + f.tags
 		p.native = dropFlag(p.native, "tags") + " -tags=" + f.tags
 	}
-	guest, p.native = strings.Trim(guest, goflagsSep), strings.Trim(p.native, goflagsSep)
+	guest, p.native = strings.Trim(guest, goflags.Sep), strings.Trim(p.native, goflags.Sep)
 	if guest != e.goflags {
 		kvs := append([]string(nil), e.kvs...)
 		for i, kv := range kvs {

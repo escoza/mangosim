@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.escoza.com/mangosim/internal/goflags"
 	"go.escoza.com/mangosim/stdoverlay"
 )
 
@@ -569,12 +570,12 @@ func TestCheckPlanKeepsGoflagsValues(t *testing.T) {
 		if err != nil {
 			skipNoOverlay(t, err)
 		}
-		if got := goflagsFields(p.native); len(got) != 2 || got[0] != "-modfile="+mod || got[1] != "-tags=foo" {
+		if got := goflags.Fields(p.native); len(got) != 2 || got[0] != "-modfile="+mod || got[1] != "-tags=foo" {
 			t.Errorf("U+%04X: native GOFLAGS %q", r, p.native)
 		}
 		for _, kv := range p.env.kvs {
 			if g, ok := strings.CutPrefix(kv, "GOFLAGS="); ok {
-				for _, fl := range goflagsFields(g) {
+				for _, fl := range goflags.Fields(g) {
 					if !strings.HasPrefix(fl, "-") {
 						t.Errorf("U+%04X: guest GOFLAGS %q has the non-flag %q", r, g, fl)
 					}

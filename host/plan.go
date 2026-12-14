@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/trace"
 )
 
@@ -31,7 +32,7 @@ import (
 // (ctlPlanVersion).
 type Plan struct {
 	Format  string `json:"format"`  // PlanFormat
-	Version int    `json:"version"` // PlanVersion as this host writes it; ParsePlan reads 1 to maxPlanVersion; RecordVersion for a record of a run that replayed a plan
+	Version int    `json:"version"` // PlanVersion (3) for a plan that records no filesystem profile, FSPlanVersion (4) for one that does (every plan mangosim exec writes); ParsePlan reads 1 to maxPlanVersion; RecordVersion for a record of a run that replayed a plan
 	// Target is the registry name of the target that wrote the plan ("raft",
 	// "nsq", or "exec:<test>" from the exec writer); shrink looks it up in the
 	// target registry. Empty in a plan written before the writers set it, or a
@@ -67,21 +68,39 @@ type Plan struct {
 
 const (
 	PlanFormat = "mangosim-fault-plan"
-	// PlanVersion is the plan version this host writes: GeneratePlan, and so
-	// the plan a run's header embeds and a shrink writes. ParsePlan reads
-	// versions 1 to maxPlanVersion.
+	// PlanVersion is the plan version of a plan that records no filesystem
+	// profile: GeneratePlan (raft, nsq and sim.Run plans carry none), and a
+	// record of a run that replayed a version 3 plan (RecordVersion, which
+	// records a version 1 or 2 plan at version 2). A
+	// mangosim exec plan of this version was written by a release whose
+	// default profile was posix, and replays on posix. ParsePlan reads versions
+	// 1 to maxPlanVersion.
 	PlanVersion = 3
+	// FSPlanVersion is the plan version written for a plan that records its
+	// filesystem profile (PlanFSEnv in Args): every plan mangosim exec writes
+	// (under the ext4 default for crash runs, the posix default for non-crash
+	// runs, or an explicit MANGOSIM_FS=posix, ext4 or xfs). A release that
+	// reads plans only up to PlanVersion refuses it with the higher-version
+	// error, and one that read version 4 but paired it with a non-posix entry
+	// alone refuses a posix one by its own rule: neither runs such a plan
+	// under another profile than the recorded one.
+	FSPlanVersion = 4
 	// maxPlanVersion is the highest plan version this host reads: ParsePlan,
 	// and the plan a trace header embeds (CheckTraceVersion). Never below
-	// PlanVersion. A version 1 plan comes with a note (PlanNote); a version
-	// 2 plan replays as recorded (ctlPlanVersion).
-	maxPlanVersion = 3
+	// FSPlanVersion. A version 1 plan comes with a note (PlanNote); a version
+	// 2 plan replays as recorded (ctlPlanVersion); a version 4 plan carries a
+	// PlanFSEnv argument naming a profile this release knows (FSPlanVersion).
+	maxPlanVersion = 4
 	// ctlPlanVersion is the first plan version whose op faults (Arm.Ops)
 	// decide SYN and FIN drops (FSYNDrop, FFINDrop). A plan older than it
 	// holds no such event, and the run it was recorded in dropped a SYN or
 	// FIN as its seed drew it, unrecorded; its replay does the same
 	// (armCtl), so the trace is the recorded one.
 	ctlPlanVersion = 3
+	// PlanFSEnv is the plan Args key for the recorded filesystem profile
+	// ("MANGOSIM_FS=<name>"). Only a version FSPlanVersion plan may carry it,
+	// and every version FSPlanVersion plan must carry exactly one valid value.
+	PlanFSEnv = "MANGOSIM_FS"
 )
 
 // PlanGen describes the seeded random fault draw (planRandom).
@@ -283,15 +302,23 @@ func recordVersion(v, ctl int) int {
 // to maxPlanVersion. Unknown fields are an error, so a typo cannot silently
 // drop a fault. A plan of this format with a version above maxPlanVersion is
 // refused as written by a newer mangosim before the strict decode, so its
-// new keys are not reported as unknown fields. The note (PlanNote) is ""
-// except for a plan older than PlanVersion.
+// new keys are not reported as unknown fields. A version FSPlanVersion (4)
+// plan must carry exactly one valid PlanFSEnv argument (posix included), and
+// an older plan (versions 1 to 3) must not carry PlanFSEnv. The note
+// (PlanNote) is "" except for a plan older than PlanVersion.
 func ParsePlan(b []byte) (*Plan, PlanNote, error) {
+	return parsePlan(b, maxPlanVersion)
+}
+
+// parsePlan is ParsePlan with an explicit upper version bound maxVer, so tests
+// can exercise the version-3 reader path directly against a version-4 plan.
+func parsePlan(b []byte, maxVer int) (*Plan, PlanNote, error) {
 	var v struct {
 		Format  string `json:"format"`  // Plan.Format; "" if absent
 		Version int    `json:"version"` // Plan.Version; 0, null or absent is not newer; the strict decode below refuses it
 	}
-	if json.Unmarshal(b, &v) == nil && v.Format == PlanFormat && v.Version > maxPlanVersion {
-		return nil, "", fmt.Errorf("fault plan: written by a newer mangosim (plan version %d, this one reads up to %d); run it with the release that wrote it", v.Version, maxPlanVersion)
+	if json.Unmarshal(b, &v) == nil && v.Format == PlanFormat && v.Version > maxVer {
+		return nil, "", fmt.Errorf("fault plan: written by a newer mangosim (plan version %d, this one reads up to %d); run it with the release that wrote it", v.Version, maxVer)
 	}
 	var p Plan
 	dec := json.NewDecoder(strings.NewReader(string(b)))
@@ -302,10 +329,55 @@ func ParsePlan(b []byte) (*Plan, PlanNote, error) {
 	if p.Format != PlanFormat {
 		return nil, "", fmt.Errorf("fault plan: format %q, want %q", p.Format, PlanFormat)
 	}
-	if p.Version < 1 || p.Version > maxPlanVersion {
-		return nil, "", fmt.Errorf("fault plan: version %d, this host reads versions 1 to %d", p.Version, maxPlanVersion)
+	if p.Version < 1 || p.Version > maxVer {
+		return nil, "", fmt.Errorf("fault plan: version %d, this host reads versions 1 to %d", p.Version, maxVer)
+	}
+	if err := checkPlanFS(p.Version, p.Args); err != nil {
+		return nil, "", err
 	}
 	return &p, planNote(p.Version, PlanVersion), nil
+}
+
+// checkPlanFS is the rule that ties a plan's version to its filesystem
+// argument, the PlanFSEnv entry (MANGOSIM_FS=<name>) mangosim exec writes for
+// every run, whatever its profile. No correct writer produces any other
+// pairing, and a reader that guessed would run another disk than the run was
+// recorded under, so both readers of a plan refuse them (ParsePlan;
+// ReadTraceFile for the plan a trace header embeds):
+//
+//   - version FSPlanVersion or later: exactly one PlanFSEnv entry, naming a
+//     profile this release knows, posix included (a run that asked for posix
+//     records it, since the default is another profile). A release that reads
+//     plans only up to PlanVersion has already refused the file as newer,
+//     which is the point of the version: it ran such a plan under posix
+//     without saying so;
+//   - an older version: no PlanFSEnv entry. Such a plan was written by a
+//     release under the posix default, replays on posix, and no release wrote
+//     the entry at version PlanVersion, so the file was edited.
+//
+// An argument that only starts like the entry (MANGOSIM_FS alone,
+// MANGOSIM_FSX=..., X=MANGOSIM_FS=ext4) is not one, as nowhere reads it.
+func checkPlanFS(version int, args []string) error {
+	var entries []string // every PlanFSEnv entry, as written
+	for _, a := range args {
+		if strings.HasPrefix(a, PlanFSEnv+"=") {
+			entries = append(entries, a)
+		}
+	}
+	if version < FSPlanVersion {
+		if len(entries) > 0 {
+			return fmt.Errorf("fault plan: version %d carries %s; filesystem plans require version %d", version, PlanFSEnv, FSPlanVersion)
+		}
+		return nil
+	}
+	if len(entries) != 1 {
+		return fmt.Errorf("fault plan: version %d requires %s in args, have %d", version, PlanFSEnv, len(entries))
+	}
+	name := strings.TrimPrefix(entries[0], PlanFSEnv+"=")
+	if _, err := disk.ParseFSProfile(name); err != nil {
+		return fmt.Errorf("fault plan: version %d %s=%q: %w", version, PlanFSEnv, name, err)
+	}
+	return nil
 }
 
 // Marshal is the plan file: indented JSON, faults sorted by time.

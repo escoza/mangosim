@@ -16,11 +16,25 @@
 #           call log (lint runs lint.sh; test lists, splits and tests the rest in order;
 #           test-host its one package, test-cmd-<k> the list and its shard; pin the gate's two builds; quickstart the
 #           docs' commands in order with ci.sh's own GOPATH read, the eval in effect for the
-#           last)
+#           last; portable-foreign with a relative artifact path from the module root (the
+#           workflow's form) and from another directory, both replaying the copy in the job's
+#           work dir)
 #   fails   a failing command ends its job with `ci: <job> FAILED (rc N)` and nothing run after
 #           it: lint.sh, go test in each test job, a wrong pin (HASH MISMATCH, never OK), and
 #           each quickstart command in turn, a failed `mangosim env` among them (its rc is not
-#           dropped by the eval)
+#           dropped by the eval); and the portable job's planted inputs: a manifest exit and a
+#           bundle exit that differ from the replay's, an empty dir inside a go.mod or go.work
+#           (including one reached through a symlink inside the module, which only the logical
+#           path names), a `go env GOMOD` that names a module, a GOWORK other than off, a moved
+#           out dir whose trace count is not the manifest's, a verdict on stderr only (a step-3
+#           row's and the bundle's), an unanchored line, a wrong class, and no verdict line
+#           for a step-3 exec row, the raft row or the bundle (the bundle's and each verdict
+#           check's mutant killers); a missing row dir (the count still the manifest's) names
+#           the row dir instead of dying silently in find under pipefail
+#   hostchange  a replaying host that differs: the raft "despite the change ... the run violates
+#           (exit 1)" line and the exec/bundle identical line with the unverifiable-host note
+#           pass the portable and portable-foreign jobs; a near-miss (identical but no
+#           violation, DIFFERS, INCONCLUSIVE, a differs exec line with the note) is refused
 #   toolchain  first in every job: a go that reports another version fails every job naming
 #           both versions, after `go env GOVERSION` and nothing else. The go.mod line (absent,
 #           doubled, a trailing blank or tab, CR, a comment, two words, a leading blank, a tab
@@ -37,7 +51,8 @@
 #   shards  test-cmd-<k>, one shard per test-cmd-<k> name of --jobs: over listings of as many
 #           tests as shards, 5 and 8 (a benchmark among them, and a test named TestBenchmarkX)
 #           the shards' -run names are disjoint and their union is the sorted list minus
-#           benchmarks; a failed list, nothing listed, one test, one fewer than the shards (with
+#           benchmarks and TestPortableCorpus (the portable job's: it needs the corpus and under
+#           CI refuses to run without MANGOSIM_PORTABLE_OUT); a failed list, nothing listed, one test, one fewer than the shards (with
 #           and without a benchmark), and each malformed line
 #           (FAIL, a result line, a blank-led or two-word name, a lower-case name) fail the job
 #           with no test run
@@ -50,17 +65,43 @@
 #           runs split in two); GOBIN set and unset; an older mangosim already on PATH does not
 #           win, nor does it when `go env GOPATH` fails (the PATH line's export drops that rc);
 #           an install that writes no binary stops the job at command -v
+#   portable  the corpus record runs (scripts/portable.sh, stubbed here) and the compare go test
+#           runs after it with MANGOSIM_PORTABLE_OUT, which the fake go records; a record that
+#           fails stops the job before the compare; a compare whose log holds no
+#           `--- PASS: TestPortableCorpus` fails the job (a renamed or skipped test must not pass
+#           vacuously), and so does one whose log holds no `portable: compared N rows` with N the
+#           fixture manifest's row count (a comparison that did not run). After the compare the
+#           job installs mangosim, reports one failing row into a bundle, moves the out dir and
+#           replays every trace-bearing row and the bundle from an empty dir outside any module
+#           or workspace (the fake mangosim prints the row's verdict line and exits its code,
+#           records $PWD and GOWORK/GOFLAGS, and fails a path that does not exist, so a
+#           reordered mv fails the suite); a replay whose exit differs from the manifest's fails
+#           the job, and so does an empty dir that has a go.mod or go.work in a parent of its
+#           logical or physical path (a symlinked TMPDIR included), a `go env GOMOD` there
+#           naming a module, a GOWORK naming anything but off, or a moved out dir whose
+#           trace.txt count is not the manifest's trace-bearing row count. The manifest's
+#           passing row is last, so the bundle's exit compare cannot read the loop's leftover.
+#           portable-foreign, on an artifact another run recorded (mkforeign): the same record,
+#           guest_sha256, count and replay checks, with a row for each refusal: a missing
+#           artifact dir, no out dir, an empty out dir, no bundle, a foreign guest_sha256 that is
+#           not this build's, an extra trace, no verdict line, and a bundle exit that differs
 #   workflow  every matrix entry has exactly one job:, os: and minutes: (wf_entries, which prints
 #           a ? for what is missing, repeated or malformed); the ubuntu-latest entries' jobs ==
-#           `ci.sh --jobs`; every os is ubuntu-latest or macos-latest; the macos-latest entries are
-#           exactly mac_jobs (none: macOS runs on CircleCI for release tags only); no
-#           (job, os) pair twice; every uses: is one of three actions at a 40-hex SHA;
-#           every run: is one of two allowed lines; the one if: is the codecov upload's, on
-#           ubuntu-latest only; on, the permissions block, concurrency, the job name and runs-on
-#           (both read the matrix's os) as written; the toolchain step prints go.mod's line,
-#           the version ci.sh accepts, and setup-go reads that step's id. These rows read lines;
-#           internal/codecheck's TestCIWorkflow parses the file with a YAML parser, as GitHub
-#           does, and checks the parsed tree (a file GitHub cannot parse runs no job)
+#           `ci.sh --jobs` minus portable-foreign (its own job); every os is ubuntu-latest,
+#           ubuntu-24.04-arm or macos-latest; there is no ubuntu-24.04-arm matrix entry (linux/arm64
+#           is the separate portable-foreign job) and no macos-latest entry (macOS runs on CircleCI
+#           for release tags only); no (job, os) pair twice; every uses: is one of five actions
+#           (checkout, setup-go, upload-artifact, download-artifact, codecov) at a 40-hex SHA, in
+#           the pinned multiset; every run: is one of three allowed lines; the if: lines are the
+#           codecov upload's and the portable upload's; continue-on-error is the codecov upload's
+#           alone; on, the permissions block, concurrency, the job name and runs-on (both read the
+#           matrix's os) as written; the separate portable-foreign job needs ci, runs on
+#           ubuntu-24.04-arm under 30 minutes, downloads and uploads the artifact through the
+#           pinned actions, and its run: line does not swallow a failure; the toolchain step
+#           prints go.mod's line, the version ci.sh accepts, and setup-go reads each job's id.
+#           These rows read lines; internal/codecheck's TestCIWorkflow parses the file with a YAML
+#           parser, as GitHub does, and checks the parsed tree (a file GitHub cannot parse runs
+#           no job)
 # Usage: ci_test.sh [ci.sh]   default: the ci.sh next to this file, so a mutated copy can be
 #                             tested directly; CI_SH=<path> is the env form (not CI: CI runners set CI=true), WF=<path> the
 #                             workflow's (default .github/workflows/ci.yml of this module)
@@ -73,7 +114,9 @@ root=$(cd "$here/.." && pwd)
 CI=${1:-${CI_SH:-$here/ci.sh}}
 WF=${WF:-$root/.github/workflows/ci.yml}
 
+arm_jobs="" # no ubuntu-24.04-arm matrix entry: linux/arm64 is the separate portable-foreign job (t_wf_foreign)
 mac_jobs="" # the jobs the workflow's macos-latest entries must be, in order: none since 2026-12-09 (macOS runs on CircleCI for release tags, .circleci/config.yml)
+separate_jobs="portable-foreign" # the ci.sh job with its own ci.yml job (needs: ci); not a matrix entry
 
 pass=0
 fail=0
@@ -108,6 +151,11 @@ setup() {
 	mkfake "$FBIN" "$TDIR/mangosim.src" || { echo "  mkfake failed"; return 1; }
 	FX=$TDIR/mod
 	mkroot "$FX" || { echo "  mkroot failed (is the ci.sh under test missing?)"; return 1; }
+	# the fake go reads the corpus row count the portable job's compared line must match, and
+	# the fake mangosim reads the raft row so its replay prints that row's verdict line
+	MANIFEST=$FX/cmd/mangosim/testdata/portable/manifest.tsv
+	export MANIFEST
+	printf 'MANIFEST=%s\n' "$MANIFEST" >>"$FBIN/fake.env"
 	fakego_is_on_path "$FBIN" || { echo "  the fake go is not the go on PATH; refusing (a real go must never run here)"; return 1; }
 }
 
@@ -158,6 +206,9 @@ env)
 		[ -z "${FAKE_ENV_FAIL:-}" ] || { echo "fake go: go env failed as asked" >&2; exit "$FAKE_ENV_FAIL"; }
 		if [ -n "${FAKE_GOVERSION_RAW+x}" ]; then printf '%s' "$FAKE_GOVERSION_RAW"; else echo "${FAKE_GOVERSION:?}"; fi ;;
 	GOBIN) echo "${FAKE_GOBIN:-}" ;;
+	GOMOD) # the portable job's decisive outside-a-module check: /dev/null from the
+		# fixture's empty dir; FAKE_GOMOD plants a module's go.mod
+		echo "${FAKE_GOMOD:-/dev/null}" ;;
 	GOPATH)
 		# FAKE_GOPATH_FAIL=<n>: the nth call and every later one fail
 		if [ -n "${FAKE_GOPATH_FAIL:-}" ] && [ "$(/usr/bin/grep -c '^go env GOPATH$' "$CALLS")" -ge "$FAKE_GOPATH_FAIL" ]; then
@@ -191,7 +242,19 @@ test)
 		exit 0
 	fi
 	[ -z "${FAKE_MANGOSIM_ENV:-}" ] || printf 'go test: mangosim env in effect (%s)\n' "$FAKE_MANGOSIM_ENV" >>"$CALLS"
-	[ "${FAKE_TEST_RC:-0}" -eq 0 ] || { echo "fake go: go test failed as asked" >&2; exit "$FAKE_TEST_RC"; } ;;
+	[ "${FAKE_TEST_RC:-0}" -eq 0 ] || { echo "fake go: go test failed as asked" >&2; exit "$FAKE_TEST_RC"; }
+	# ci.sh's portable job requires the compare test's PASS line and the row count it compared;
+	# FAKE_PORTABLE_NO_PASS models a go test that ran but printed no PASS line (a renamed or
+	# skipped test), FAKE_PORTABLE_NO_COMPARED one that printed no compared line, and
+	# FAKE_PORTABLE_SHORT one that compared one row fewer than the manifest holds. The
+	# variable is recorded in the call log, so a ci.sh that drops it is caught even here.
+	if [[ "$*" == *TestPortableCorpus* ]]; then
+		printf 'go test: MANGOSIM_PORTABLE_OUT=%s\n' "${MANGOSIM_PORTABLE_OUT:-}" >>"$CALLS"
+		if [ -n "${MANGOSIM_PORTABLE_OUT:-}" ] && [ -z "${FAKE_PORTABLE_NO_COMPARED:-}" ]; then
+			echo "    portable_test.go:1: portable: compared $(awk -F'\t' 'NF > 0 && $1 !~ /^#/ { n++ } END { print n+0 - ("'"${FAKE_PORTABLE_SHORT:-}"'" != "") }' "$MANIFEST") rows"
+		fi
+		[ -n "${FAKE_PORTABLE_NO_PASS:-}" ] || echo "--- PASS: TestPortableCorpus (0.00s)"
+	fi ;;
 *) exec "$FAKEGO" "$@" ;;
 esac
 FAKE
@@ -207,6 +270,109 @@ test)
 env) # the export line, then the asked rc: a failed env that still printed is the case under test
 	echo 'export FAKE_MANGOSIM_ENV=1'
 	exit "${FAKE_MANGOSIM_ENV_RC:-0}" ;;
+replay) # the portable job's replay: the manifest row's verdict line, then its exit
+	# The path it is given (a trace file or a bundle directory) must exist, so a
+	# reordered mv in ci.sh fails here instead of replaying a stale path; -dir must be a
+	# directory. FAKE_REPLAY_NO_VERDICT=<exec|raft|bundle|all> prints no verdict line;
+	# FAKE_REPLAY_STDERR sends a step-3 verdict to stderr only, FAKE_BUNDLE_STDERR the
+	# bundle's; FAKE_REPLAY_UNANCHORED prints a line that holds the words but is not
+	# replay's verdict; FAKE_REPLAY_WRONG_CLASS prints another class. FAKE_BUNDLE_RC
+	# overrides the bundle replay's exit. FAKE_REPLAY_HOSTCHANGE=<raft|exec|bundle> prints the
+	# host-changed form of that row's verdict (the real strings from cmd/mangosim's
+	# reportReplay and host.ReplayHostIdentical/ReplayChecksNote/ReplayHostUnverifiableNote);
+	# FAKE_REPLAY_NEARMISS=<raft-clean|raft-differs|raft-inconclusive|exec-differs> prints a
+	# line that looks like it but is not an identical violating trace.
+	last= dir= prev= isbundle=
+	for a in "$@"; do
+		[ "$prev" = -dir ] && dir=$a
+		prev=$a
+		last=$a
+	done
+	[ -e "$last" ] || { echo "fake mangosim: replay path does not exist: $last" >&2; exit 2; }
+	[ -z "$dir" ] || [ -d "$dir" ] || { echo "fake mangosim: replay -dir is not a directory: $dir" >&2; exit 2; }
+	# Where and under what environment the replay ran: the job must cd to the empty
+	# dir, and set GOWORK=off with GOFLAGS unset.
+	printf 'mangosim replay env pwd=%s GOWORK=%s GOFLAGS=%s\n' "$PWD" "${GOWORK-unset}" "${GOFLAGS-unset}" >>"${CALLS:?}"
+	row= kind= class= rc=1
+	if [ -d "$last" ]; then
+		isbundle=1
+		row=$(cat "$last/.fakerow" 2>/dev/null || true)
+		rc=${FAKE_BUNDLE_RC:-1}
+	fi
+	if [ -z "$row" ]; then
+		if [ -n "${MANIFEST:-}" ] && [ -f "$MANIFEST" ]; then
+			# cut, not read: a tab is IFS whitespace, so read would drop the
+			# manifest's empty env field and shift every field after it
+			while IFS= read -r ln; do
+				case $ln in '' | '#'*) continue ;; esac
+				r=$(printf '%s\n' "$ln" | cut -f1)
+				case $last in */"$r"/*) row=$r; kind=$(printf '%s\n' "$ln" | cut -f2); class=$(printf '%s\n' "$ln" | cut -f9) ;; esac
+			done <"$MANIFEST"
+		fi
+	else
+		kind=$(awk -F'\t' -v r="$row" 'NF > 0 && $1 !~ /^#/ && $1 == r { print $2; exit }' "$MANIFEST")
+		class=$(awk -F'\t' -v r="$row" 'NF > 0 && $1 !~ /^#/ && $1 == r { print $9; exit }' "$MANIFEST")
+	fi
+	[ -n "$row" ] || { echo "fake mangosim: replay path names no manifest row: $last" >&2; exit 2; }
+	nov=${FAKE_REPLAY_NO_VERDICT:-}
+	if [ "$nov" = all ] ||
+		{ [ -n "$isbundle" ] && [ "$nov" = bundle ]; } ||
+		{ [ -z "$isbundle" ] && [ "$nov" = "$kind" ]; }; then
+		exit "$rc"
+	fi
+	wrong=
+	[ -z "${FAKE_REPLAY_WRONG_CLASS:-}" ] || wrong=1
+	[ -n "$isbundle" ] && { [ -z "${FAKE_BUNDLE_WRONG_CLASS:-}" ] || wrong=1; }
+	hc=${FAKE_REPLAY_HOSTCHANGE:-}
+	nm=${FAKE_REPLAY_NEARMISS:-}
+	if [ "$kind" = raft ]; then
+		line="  replay: trace identical to $last, and the run violates, as recorded (exit 1: the failure is reproduced)"
+		[ -z "$wrong" ] || line="  replay: trace identical to $last, no violations"
+		[ "$hc" != raft ] || line="  replay: trace identical to $last despite the change (host changed from exe:652ec5bcfcb3 to probe-other-host): it did not affect this trace (trace identical (the system did the same thing); violations above come from this mangosim's checks and were not compared with the recording); the run violates (exit 1)"
+		case $nm in
+		raft-clean) line="  replay: trace identical to $last despite the change (host changed from exe:652ec5bcfcb3 to probe-other-host): it did not affect this trace (trace identical (the system did the same thing); violations above come from this mangosim's checks and were not compared with the recording), no violations" ;;
+		raft-differs) line="  replay: trace DIFFERS from $last, and host changed from exe:652ec5bcfcb3 to probe-other-host, so this may be a mangosim behaviour change, not your bug. NOT REPRODUCED: anything reported above is from this run, not the recorded one. Replay with the mangosim that wrote the trace (same commit) to tell the two apart." ;;
+		raft-inconclusive) line="  replay: trace identical to $last despite the change (host changed from exe:652ec5bcfcb3 to probe-other-host): it did not affect this trace (trace identical (the system did the same thing); violations above come from this mangosim's checks and were not compared with the recording), and the run is INCONCLUSIVE: a check could not decide, so this is not a pass (exit 1)" ;;
+		esac
+	else
+		[ -z "$wrong" ] || class=pass
+		line=$(printf 'mangosim replay: exec:%s seed 1: identical trace %064d; class %s' "$row" 0 "$class")
+		[ -z "${FAKE_REPLAY_UNANCHORED:-}" ] || line="note: an identical trace was seen, but this is not the verdict"
+		if [ "$hc" = exec ] || { [ -n "$isbundle" ] && [ "$hc" = bundle ]; }; then
+			# an unverifiable host: the identical line carries the note, and the warning goes to stderr
+			line="$line; the mangosim that recorded the trace could not be identified"
+			printf 'warning: cannot verify that this mangosim matches the one that wrote %s (host: trace has exe:652ec5bcfcb3, this build has probe-other-host). Replaying anyway; the result says whether the trace still matches. Pass -strict-host to refuse instead.\n' "$last" >&2
+		fi
+		[ "$nm" != exec-differs ] ||
+			line=$(printf 'mangosim replay: exec:%s seed 1: trace differs (got %064d, want %064d); class %s; the mangosim that recorded the trace could not be identified' "$row" 0 0 "$class")
+	fi
+	if [ -n "${FAKE_REPLAY_STDERR:-}" ] || { [ -n "$isbundle" ] && [ -n "${FAKE_BUNDLE_STDERR:-}" ]; }; then
+		printf '%s\n' "$line" >&2
+	else
+		printf '%s\n' "$line"
+	fi
+	exit "$rc" ;;
+report) # `report -o DIR TRACE`: make DIR, as the real writer does, so the job can move it;
+	# the trace it is given must exist, so a reordered mv fails here
+	out= last= prev=
+	for a in "$@"; do
+		[ "$prev" = -o ] && out=$a
+		prev=$a
+		last=$a
+	done
+	[ -n "$out" ] || { echo 'fake mangosim: report with no -o' >&2; exit 2; }
+	[ -f "$last" ] || { echo "fake mangosim: report trace does not exist: $last" >&2; exit 2; }
+	row=
+	if [ -n "${MANIFEST:-}" ] && [ -f "$MANIFEST" ]; then
+		while IFS= read -r ln; do
+			case $ln in '' | '#'*) continue ;; esac
+			r=$(printf '%s\n' "$ln" | cut -f1)
+			case $last in */"$r"/*) row=$r ;; esac
+		done <"$MANIFEST"
+	fi
+	mkdir -p "$out" || exit 2
+	[ -z "$row" ] || printf '%s\n' "$row" >"$out/.fakerow"
+	echo "mangosim report: wrote $out" ;;
 *) exit 3 ;;
 esac
 FAKE
@@ -216,7 +382,7 @@ FAKE
 mkroot() { # <dir>: the fixture module root: the ci.sh under test beside the real pingate.sh and
 	# the raft modfile it builds with, the real go.mod and hashcheck-fastpath.sh, a stub lint.sh
 	local d=$1
-	mkdir -p "$d/scripts" "$d/targets/raft/modfiles" || return 1
+	mkdir -p "$d/scripts" "$d/targets/raft/modfiles" "$d/cmd/mangosim/testdata/portable" "$d/examples/flaky" || return 1
 	cp "$CI" "$d/scripts/ci.sh" && cp "$here/pingate.sh" "$d/scripts/" || return 1 # CI= may name a copy under another name
 	cp "$root/targets/raft/modfiles/raft-4c8f61a.mod" "$d/targets/raft/modfiles/" || return 1
 	cp "$root/go.mod" "$root/hashcheck-fastpath.sh" "$d/" || return 1
@@ -225,7 +391,50 @@ mkroot() { # <dir>: the fixture module root: the ci.sh under test beside the rea
 echo "stub lint.sh ran" >>"$d/lint.ran"
 exit "\${STUB_LINT_RC:-0}"
 STUB
-	chmod +x "$d/lint.sh"
+	# the corpus recorder the portable and portable-foreign jobs call: the real one builds and
+	# runs the corpus, so the fixture only proves the jobs call it (its own run is theirs). It
+	# writes one trace.txt per non-pass row, with the header line the foreign job's guest_sha256
+	# check reads; STUB_PORTABLE_GUEST overrides the guest it records (the mismatch plant).
+	cat >"$d/scripts/portable.sh" <<STUB
+#!/usr/bin/env bash
+echo "stub portable.sh ran: \$*" >>"$d/portable.ran"
+if [ -n "\${STUB_PORTABLE_RC:-}" ]; then exit "\$STUB_PORTABLE_RC"; fi
+out=
+if [ "\${1:-}" = record ] && [ "\${2:-}" = --out ]; then out=\${3:-}; fi
+[ -n "\$out" ] || exit 0
+guest=\${STUB_PORTABLE_GUEST:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+while IFS= read -r ln; do
+	case \$ln in '' | '#'*) continue ;; esac
+	# cut, not read: a tab is IFS whitespace, so read would drop the manifest's empty
+	# env field and shift want_class, giving a passing row a trace
+	row=\$(printf '%s\n' "\$ln" | cut -f1)
+	[ "\$(printf '%s\n' "\$ln" | cut -f9)" = pass ] && continue
+	# STUB_PORTABLE_SKIP_ROW: write no trace for that row, so a row dir is missing while the
+	# trace count (with STUB_PORTABLE_EXTRA_TRACE) still matches the manifest's
+	[ "\$row" != "\${STUB_PORTABLE_SKIP_ROW:-}" ] || continue
+	mkdir -p "\$out/\$row" && printf '# mangosim-trace-header {"guest_sha256":"%s"}\n' "\$guest" >"\$out/\$row/trace.txt" || exit 1
+done <"$d/cmd/mangosim/testdata/portable/manifest.tsv"
+# STUB_PORTABLE_EXTRA_TRACE: one trace.txt no manifest row names, so the job's moved-out-dir
+# trace count is not the manifest's trace-bearing row count
+[ -z "\${STUB_PORTABLE_EXTRA_TRACE:-}" ] || { mkdir -p "\$out/extra" && : >"\$out/extra/trace.txt"; } || exit 1
+STUB
+	# the corpus manifest the portable job counts; the fake go prints the same count, so a job
+	# that requires the wrong number fails. A passing row is last, so the bundle's exit compare
+	# cannot read the replay loop's leftover want_exit (0) instead of the bundle row's (1).
+	printf '# the fixture corpus\na\texec\tnone\t\t./examples/flaky\tTestFetch\t91\t1\tfail\nb\traft\tnone\t\traftguest\t-\t415\t1\tviolation\nc\texec\tnone\t\t./examples/flaky\tTestFixed\t7\t0\tpass\n' \
+		>"$d/cmd/mangosim/testdata/portable/manifest.tsv" || return 1
+	chmod +x "$d/lint.sh" "$d/scripts/portable.sh"
+}
+
+mkforeign() { # <dir>: a foreign artifact as another run's portable job wrote it: out/ (the
+	# recorded out dir, with one header-bearing trace per non-pass row) and bundle/ (the report
+	# bundle the fake mangosim's bundle replay reads). STUB_PORTABLE_GUEST in the caller's
+	# environment sets the guest the foreign traces record, for the mismatch plant.
+	local d=$1
+	mkdir -p "$d" || return 1
+	bash "$FX/scripts/portable.sh" record --out "$d/out" || return 1
+	mkdir -p "$d/bundle" || return 1
+	printf 'a\n' >"$d/bundle/.fakerow" || return 1
 }
 
 cir() { # [VAR=val...] -- [ci.sh arguments...]: one run of the fixture's scripts/ci.sh; sets OUT
@@ -234,8 +443,10 @@ cir() { # [VAR=val...] -- [ci.sh arguments...]: one run of the fixture's scripts
 	while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
 	shift
 	local rc=0
-	# bash by its absolute path, so a row may hand ci.sh a PATH that holds no go (nor bash)
-	OUT=$(env PATH="$FBIN:$PATH" TMPDIR="$TDIR" ${envs[@]+"${envs[@]}"} "$BASH" "$FX/scripts/ci.sh" "$@" 2>&1) || rc=$?
+	# bash by its absolute path, so a row may hand ci.sh a PATH that holds no go (nor bash).
+	# The GitHub identity is blanked: the portable job's bundle identity would otherwise differ
+	# between a developer's shell and the fixture's expected calls.
+	OUT=$(env PATH="$FBIN:$PATH" TMPDIR="$TDIR" GITHUB_SHA= GITHUB_SERVER_URL= GITHUB_REPOSITORY= ${envs[@]+"${envs[@]}"} "$BASH" "$FX/scripts/ci.sh" "$@" 2>&1) || rc=$?
 	return "$rc"
 }
 
@@ -312,7 +523,7 @@ t_usage() { # rc 2, the usage line naming the jobs, and nothing run
 		shift
 		rc=0
 		cir -- "$@" || rc=$?
-		{ [ "$rc" -eq 2 ] && has "^usage: ci.sh <job> \\| ci.sh --jobs   (jobs: .*lint.*test.*test-host.*test-cmd.*pin.*quickstart)" && [ ! -s "$CALLS" ]; } ||
+		{ [ "$rc" -eq 2 ] && has "^usage: ci.sh <job> \\| ci.sh --jobs   (jobs: .*lint.*test.*test-host.*test-cmd.*pin.*quickstart.*portable)" && [ ! -s "$CALLS" ]; } ||
 			{ echo "  '$label': rc=$rc, want 2 with the usage line and nothing run; out: $OUT"; bad=1; }
 	}
 	usage_case no-argument
@@ -343,13 +554,21 @@ t_usage() { # rc 2, the usage line naming the jobs, and nothing run
 # ------------------------------------------------------------------ every job, all fakes well
 t_run() { # each job: rc 0, `ci: <job> OK` last, and exactly the calls the job is made of
 	local j rc bad=0 want='' got='' p=go.escoza.com/mangosim h=$(fhash 7) # a table name with no job function reaches no case branch
-	local -a names=()
+	local -a names=() args=()
 	mapfile -t names < <(bash "$FX/scripts/ci.sh" --jobs)
 	for j in "${names[@]}"; do
 		fresh
 		case $j in pin) setpin 7 "$h" ;; esac
+		args=("$j")
+		case $j in
+		portable-foreign)
+			# the artifact another run recorded; the job takes its directory as the one argument
+			foreign=$TDIR/foreign
+			mkforeign "$foreign" || { echo "  portable-foreign: cannot make the foreign artifact"; bad=1; continue; }
+			args=("$j" "$foreign") ;;
+		esac
 		rc=0
-		cir -- "$j" || rc=$?
+		cir -- "${args[@]}" || rc=$?
 		case $j in
 		lint) want=$'go env GOVERSION' ;;
 		test) want=$'go env GOVERSION\ngo list ./...\ngo list ./host\ngo list ./cmd/mangosim\ngo test -short -timeout 25m -count=1 -coverprofile=coverage.out '"$p $p/internal/codecheck $p/kv $p/sim" ;;
@@ -359,9 +578,38 @@ t_run() { # each job: rc 0, `ci: <job> OK` last, and exactly the calls the job i
 		test-cmd-3) want=$'go env GOVERSION\ngo test -list . ./cmd/mangosim/\ngo test -timeout 25m -count=1 -run ^(TestA)$ ./cmd/mangosim/' ;;
 		pin) want=$'go env GOVERSION\ngo build -trimpath -buildvcs=false -modfile=targets/raft/modfiles/raft-4c8f61a.mod -o <w>/guest.wasm ./raftguest\ngo build -o <w>/mangosim ./cmd/mangosim' ;;
 		quickstart) want=$'go env GOVERSION\ngo install ./cmd/mangosim\ngo env GOPATH\ngo env GOBIN\ngo env GOPATH\nmangosim test ./examples/httpretry -seeds 1:50 -j 2\nmangosim env\ngo test -count=1 -timeout 0 -exec mangosim exec ./examples/flaky\ngo test: mangosim env in effect (1)' ;;
+		portable) want=$(printf '%s\n' \
+			'go env GOVERSION' \
+			'go env GOMOD' \
+			'go test -timeout 25m -count=1 -run ^TestPortableCorpus$ -v ./cmd/mangosim/' \
+			'go test: MANGOSIM_PORTABLE_OUT=<out>/recorded' \
+			'go env GOPATH' \
+			'go env GOBIN' \
+			'go install -trimpath ./cmd/mangosim' \
+			"mangosim report -repo https://example.invalid/mangosim -commit 0000000000000000000000000000000000000000 -o <out>/bundle-src <out>/recorded/a/trace.txt" \
+			"mangosim replay -dir $FX/examples/flaky <out>/moved/recorded/a/trace.txt" \
+			'mangosim replay env pwd=<out>/empty GOWORK=off GOFLAGS=unset' \
+			'mangosim replay <out>/moved/recorded/b/trace.txt' \
+			'mangosim replay env pwd=<out>/empty GOWORK=off GOFLAGS=unset' \
+			"mangosim replay -dir $FX/examples/flaky <out>/bundle-moved/bundle" \
+			'mangosim replay env pwd=<out>/empty GOWORK=off GOFLAGS=unset') ;;
+		portable-foreign) want=$(printf '%s\n' \
+			'go env GOVERSION' \
+			'go env GOMOD' \
+			'go test -timeout 25m -count=1 -run ^TestPortableCorpus$ -v ./cmd/mangosim/' \
+			'go test: MANGOSIM_PORTABLE_OUT=<out>/own' \
+			'go env GOPATH' \
+			'go env GOBIN' \
+			'go install -trimpath ./cmd/mangosim' \
+			"mangosim replay -dir $FX/examples/flaky <out>/artifact/out/a/trace.txt" \
+			'mangosim replay env pwd=<out>/empty GOWORK=off GOFLAGS=unset' \
+			"mangosim replay <out>/artifact/out/b/trace.txt" \
+			'mangosim replay env pwd=<out>/empty GOWORK=off GOFLAGS=unset' \
+			"mangosim replay -dir $FX/examples/flaky <out>/artifact/bundle" \
+			'mangosim replay env pwd=<out>/empty GOWORK=off GOFLAGS=unset') ;;
 		esac
-		# the gate's temp dir is random: name it <w> in the log
-		got=$(calls | /usr/bin/sed "s|$TDIR/pingate\.[A-Za-z0-9]*/|<w>/|g")
+		# the gate's and the corpus's temp dirs are random: name them <w>/ and <out> in the log
+		got=$(calls | /usr/bin/sed -e "s|$TDIR/pingate\.[A-Za-z0-9]*/|<w>/|g" -e "s|$TDIR/portable-foreign\.[A-Za-z0-9]*|<out>|g" -e "s|$TDIR/portable\.[A-Za-z0-9]*|<out>|g")
 		{ [ "$rc" -eq 0 ] && lastis "ci: $j OK" && [ "$got" = "$want" ]; } ||
 			{ echo "  job $j: rc=$rc, want 0 and last line 'ci: $j OK'; calls want |$(printf '%s' "$want" | tr '\n' '|')| got |$(printf '%s' "$got" | tr '\n' '|')|; out: $OUT"; bad=1; }
 		case $j in
@@ -371,8 +619,94 @@ t_run() { # each job: rc 0, `ci: <job> OK` last, and exactly the calls the job i
 				has "^run 2 body sha256: $h$" || { echo "  pin: the read line, the OK line or run 2 is missing: $OUT"; bad=1; } ;;
 		quickstart)
 			/usr/bin/grep -qxF "$FAKE_GOPATH/bin/mangosim" <<<"$OUT" || { echo "  quickstart: command -v did not print the installed binary: $OUT"; bad=1; } ;;
+		portable)
+			case $(cat "$FX/portable.ran" 2>/dev/null) in
+			"stub portable.sh ran: record --out $TDIR/portable."*) ;;
+			*) echo "  portable: scripts/portable.sh was not called with record --out: $(cat "$FX/portable.ran" 2>/dev/null)"; bad=1 ;;
+			esac
+			# every replay ran in the empty dir, under GOWORK=off and GOFLAGS unset
+			local elsewhere
+			elsewhere=$(printf '%s\n' "$got" | /usr/bin/grep '^mangosim replay env ' |
+				/usr/bin/grep -vx 'mangosim replay env pwd=<out>/empty GOWORK=off GOFLAGS=unset' || true)
+			[ -z "$elsewhere" ] || { echo "  portable: a replay ran elsewhere or under another environment: $elsewhere"; bad=1; } ;;
+		portable-foreign)
+			/usr/bin/grep -q "^stub portable.sh ran: record --out $TDIR/portable-foreign\." "$FX/portable.ran" 2>/dev/null ||
+				{ echo "  portable-foreign: scripts/portable.sh was not called with record --out: $(cat "$FX/portable.ran" 2>/dev/null)"; bad=1; }
+			# every replay ran in the empty dir, under GOWORK=off and GOFLAGS unset
+			local elsewhere
+			elsewhere=$(printf '%s\n' "$got" | /usr/bin/grep '^mangosim replay env ' |
+				/usr/bin/grep -vx 'mangosim replay env pwd=<out>/empty GOWORK=off GOFLAGS=unset' || true)
+			[ -z "$elsewhere" ] || { echo "  portable-foreign: a replay ran elsewhere or under another environment: $elsewhere"; bad=1; } ;;
 		esac
 	done
+	# portable-foreign with a RELATIVE artifact path, called from another directory, the way the
+	# workflow calls it: <dir> is resolved against the caller's cwd at the edge (ci.sh then cds
+	# to the module root, so an unresolved string would name the wrong tree there), and the
+	# artifact is copied into the job's work dir before any replay.
+	fresh
+	mkdir -p "$TDIR/rel-cwd" && mkforeign "$TDIR/rel-cwd/foreign" ||
+		{ echo "  portable-foreign relative: cannot make the artifact"; bad=1; }
+	local relrc=0 oldpwd=$PWD
+	cd "$TDIR/rel-cwd" || { echo "  portable-foreign relative: cannot enter $TDIR/rel-cwd"; bad=1; }
+	cir -- portable-foreign foreign || relrc=$?
+	cd "$oldpwd" || { echo "  portable-foreign relative: cannot return to $oldpwd"; bad=1; }
+	{ [ "$relrc" -eq 0 ] && lastis 'ci: portable-foreign OK'; } ||
+		{ echo "  portable-foreign with a relative path from another directory: rc=$relrc, want 0 and 'ci: portable-foreign OK'; out: $OUT"; bad=1; }
+	# the workflow's exact form: the relative artifact sits inside the checkout, and ci.sh is run
+	# from the module root. The artifact is copied into the job's work dir before any replay, so
+	# the replay does not read from inside the module (job_portable moves its out dir for the
+	# same reason).
+	fresh
+	mkforeign "$FX/portable-artifact" ||
+		{ echo "  portable-foreign workflow form: cannot make the artifact"; bad=1; }
+	local wfrc=0
+	cd "$FX" || { echo "  portable-foreign workflow form: cannot enter $FX"; bad=1; }
+	cir -- portable-foreign portable-artifact || wfrc=$?
+	cd "$oldpwd" || { echo "  portable-foreign workflow form: cannot return to $oldpwd"; bad=1; }
+	{ [ "$wfrc" -eq 0 ] && lastis 'ci: portable-foreign OK'; } ||
+		{ echo "  portable-foreign with the workflow's relative path: rc=$wfrc, want 0 and 'ci: portable-foreign OK'; out: $OUT"; bad=1; }
+	return "$bad"
+}
+
+t_hostchange() { # a replaying host that differs prints a different verdict line: the raft
+	# "despite the change ... the run violates (exit 1)" form and the exec/bundle identical line
+	# with the unverifiable-host note are accepted; a near-miss (identical but no violation,
+	# DIFFERS, INCONCLUSIVE, or a differs exec line with the note) is still refused
+	local rc bad=0
+	fresh
+	rc=0
+	cir FAKE_REPLAY_HOSTCHANGE=raft -- portable || rc=$?
+	{ [ "$rc" -eq 0 ] && lastis 'ci: portable OK'; } ||
+		{ echo "  portable with the host-changed raft verdict: rc=$rc, want 0; out: $OUT"; bad=1; }
+	fresh
+	rc=0
+	cir FAKE_REPLAY_HOSTCHANGE=exec -- portable || rc=$?
+	{ [ "$rc" -eq 0 ] && lastis 'ci: portable OK'; } ||
+		{ echo "  portable with the host-changed exec verdict: rc=$rc, want 0; out: $OUT"; bad=1; }
+	fresh
+	rc=0
+	cir FAKE_REPLAY_HOSTCHANGE=bundle -- portable || rc=$?
+	{ [ "$rc" -eq 0 ] && lastis 'ci: portable OK'; } ||
+		{ echo "  portable with the host-changed bundle verdict: rc=$rc, want 0; out: $OUT"; bad=1; }
+	# the same through portable-foreign, which is the job the artifact comes from
+	fresh
+	mkforeign "$TDIR/hostchange-foreign" || { echo "  portable-foreign host-changed: cannot make the artifact"; bad=1; }
+	rc=0
+	cir FAKE_REPLAY_HOSTCHANGE=raft -- portable-foreign "$TDIR/hostchange-foreign" || rc=$?
+	{ [ "$rc" -eq 0 ] && lastis 'ci: portable-foreign OK'; } ||
+		{ echo "  portable-foreign with the host-changed raft verdict: rc=$rc, want 0; out: $OUT"; bad=1; }
+	# near-misses: each must still fail the row that checks it
+	nm_case() { # <label> <env> <row message>
+		fresh
+		rc=0
+		cir "$2" -- portable || rc=$?
+		{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has "$3" && ! has '^ci: portable OK$'; } ||
+			{ echo "  portable with $1: rc=$rc, want 1 naming the row; out: $OUT"; bad=1; }
+	}
+	nm_case 'a host-changed raft line with no violation' FAKE_REPLAY_NEARMISS=raft-clean 'row b: replay printed no identical-trace verdict line on stdout'
+	nm_case 'a host-changed raft DIFFERS line' FAKE_REPLAY_NEARMISS=raft-differs 'row b: replay printed no identical-trace verdict line on stdout'
+	nm_case 'a host-changed raft INCONCLUSIVE line' FAKE_REPLAY_NEARMISS=raft-inconclusive 'row b: replay printed no identical-trace verdict line on stdout'
+	nm_case 'a host-changed exec DIFFERS line' FAKE_REPLAY_NEARMISS=exec-differs 'row a: replay printed no identical-trace verdict line on stdout'
 	return "$bad"
 }
 
@@ -421,6 +755,239 @@ t_fails() { # a failing command ends its job: the verdict line, and nothing run 
 	qs_fail mangosim-env-rc1 7 FAKE_MANGOSIM_ENV_RC=1
 	has "^ci: quickstart: 'mangosim env' failed with rc 1$" || { echo "  quickstart, a failed mangosim env is not named: $OUT"; bad=1; }
 	qs_fail go-test-rc1 8 FAKE_TEST_RC=1
+	# portable: a failed record stops the job before the compare runs
+	fresh
+	rc=0
+	cir STUB_PORTABLE_RC=1 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && ! has '^ci: portable OK$' && [ "$(calls | /usr/bin/grep -c '^go test ' || true)" -eq 0 ]; } ||
+		{ echo "  portable with a failed record: rc=$rc, want 1, FAILED last and no compare; calls: $(calls | tr '\n' '|'); out: $OUT"; bad=1; }
+	# portable: a compare that printed no PASS line (a renamed or skipped test) fails the job
+	fresh
+	rc=0
+	cir FAKE_PORTABLE_NO_PASS=1 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'TestPortableCorpus did not run' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with no PASS line: rc=$rc, want 1 naming the missing PASS line; out: $OUT"; bad=1; }
+	# portable: a compare that compared no row (no compared line) fails the job
+	fresh
+	rc=0
+	cir FAKE_PORTABLE_NO_COMPARED=1 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'the corpus comparison did not run' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with no compared line: rc=$rc, want 1 naming the missing comparison; out: $OUT"; bad=1; }
+	# portable: a compare that covered fewer rows than the manifest holds fails the job
+	fresh
+	rc=0
+	cir FAKE_PORTABLE_SHORT=1 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'the corpus comparison did not run' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with a short compare: rc=$rc, want 1 naming the missing comparison; out: $OUT"; bad=1; }
+	# portable: a replay whose exit is not the manifest's fails the job (the exit compare; a
+	# job that dropped it would pass, so this row is the mutant's killer). The raft row keeps
+	# its exit 1 (its verdict line says "exit 1", so a raft row with another exit is refused
+	# before the replay); the exec row c carries the wrong exit.
+	fresh
+	printf 'a\texec\tnone\t\t./examples/flaky\tTestFetch\t91\t1\tfail\nb\traft\tnone\t\traftguest\t-\t415\t1\tviolation\nc\texec\tnone\t\t./examples/flaky\tTestFetch\t92\t0\tfail\n' \
+		>"$FX/cmd/mangosim/testdata/portable/manifest.tsv" || { echo "  portable: cannot plant the manifest"; bad=1; }
+	rc=0
+	cir -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'portable: row c: replay exit 1, want 0' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with a wrong manifest exit: rc=$rc, want 1 naming row c's exit; out: $OUT"; bad=1; }
+	# portable: a raft row whose exit is not 1 is refused before the replay (both accepted
+	# verdict forms say "the run violates (exit 1)")
+	fresh
+	printf 'a\texec\tnone\t\t./examples/flaky\tTestFetch\t91\t1\tfail\nb\traft\tnone\t\traftguest\t-\t415\t0\tviolation\n' \
+		>"$FX/cmd/mangosim/testdata/portable/manifest.tsv" || { echo "  portable: cannot plant the manifest"; bad=1; }
+	rc=0
+	cir -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'portable: row b: raft replay with exit 0 has no verdict line this job checks' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with a raft row whose exit is 0: rc=$rc, want 1 naming the row and the exit; out: $OUT"; bad=1; }
+	# portable: an empty directory inside a Go module is refused before any replay
+	fresh
+	mkdir -p "$FX/tmp" || { echo "  portable: cannot make $FX/tmp"; bad=1; }
+	rc=0
+	cir TMPDIR="$FX/tmp" -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has "is inside a Go module (found $FX/go.mod)" &&
+		[ "$(calls | /usr/bin/grep -c '^mangosim replay ' || true)" -eq 0 ] && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with the empty dir inside a module: rc=$rc, want 1 naming $FX/go.mod and no replay; out: $OUT"; bad=1; }
+	# portable: an empty directory inside a Go workspace is refused before any replay
+	fresh
+	mkdir -p "$TDIR/ws/tmp" || { echo "  portable: cannot make $TDIR/ws/tmp"; bad=1; }
+	printf 'go 1.27\n\nuse .\n' >"$TDIR/ws/go.work" || { echo "  portable: cannot plant go.work"; bad=1; }
+	rc=0
+	cir TMPDIR="$TDIR/ws/tmp" -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has "is inside a Go workspace (found $TDIR/ws/go.work)" &&
+		[ "$(calls | /usr/bin/grep -c '^mangosim replay ' || true)" -eq 0 ] && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with the empty dir inside a workspace: rc=$rc, want 1 naming $TDIR/ws/go.work and no replay; out: $OUT"; bad=1; }
+	# portable: a TMPDIR reached through a symlink placed inside the module is refused: Go
+	# resolves modules from the logical $PWD, so a physical-only walk would miss $FX/go.mod
+	fresh
+	mkdir -p "$TDIR/outside" && ln -s "$TDIR/outside" "$FX/tmplink" || { echo "  portable: cannot plant the symlinked TMPDIR"; bad=1; }
+	rc=0
+	cir TMPDIR="$FX/tmplink" -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has "is inside a Go module (found $FX/go.mod)" &&
+		[ "$(calls | /usr/bin/grep -c '^mangosim replay ' || true)" -eq 0 ] && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with a symlinked TMPDIR inside a module: rc=$rc, want 1 naming $FX/go.mod and no replay; out: $OUT"; bad=1; }
+	# portable: Go's own module lookup from the empty dir is the decisive check: a GOMOD other
+	# than the null device means the replay would run inside a module
+	fresh
+	rc=0
+	cir FAKE_GOMOD="$FX/go.mod" -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has "go env GOMOD' printed '$FX/go.mod'" &&
+		[ "$(calls | /usr/bin/grep -c '^mangosim replay ' || true)" -eq 0 ] && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with a go env GOMOD inside a module: rc=$rc, want 1 naming GOMOD and no replay; out: $OUT"; bad=1; }
+	# portable: GOWORK naming anything but off or nothing is refused before any replay
+	fresh
+	rc=0
+	cir GOWORK="$TDIR/elsewhere.work" -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has "GOWORK is '$TDIR/elsewhere.work'" &&
+		[ "$(calls | /usr/bin/grep -c '^mangosim replay ' || true)" -eq 0 ] && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with GOWORK set: rc=$rc, want 1 naming GOWORK and no replay; out: $OUT"; bad=1; }
+	# portable: GOWORK=off is the accepted value (the positive control)
+	fresh
+	rc=0
+	cir GOWORK=off -- portable || rc=$?
+	{ [ "$rc" -eq 0 ] && lastis 'ci: portable OK'; } ||
+		{ echo "  portable with GOWORK=off: rc=$rc, want 0; out: $OUT"; bad=1; }
+	# portable: the moved out dir's trace.txt count must be the manifest's trace-bearing row
+	# count (a trace the replay loop never sees must not pass)
+	fresh
+	rc=0
+	cir STUB_PORTABLE_EXTRA_TRACE=1 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'trace.txt files, want 2' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with an extra trace: rc=$rc, want 1 naming the count; out: $OUT"; bad=1; }
+	# portable: a step-3 replay whose verdict line is on stderr only fails (the check reads
+	# stdout, never merged stderr)
+	fresh
+	rc=0
+	cir FAKE_REPLAY_STDERR=1 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'replay printed no identical-trace verdict line on stdout' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with the verdict on stderr only: rc=$rc, want 1; out: $OUT"; bad=1; }
+	# portable: a bundle replay whose verdict line is on stderr only fails (the bundle's
+	# stdout-only check; merging stderr into stdout would pass it)
+	fresh
+	rc=0
+	cir FAKE_BUNDLE_STDERR=1 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has "bundle replay printed no 'class fail' identical-trace verdict line on stdout" && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with the bundle verdict on stderr only: rc=$rc, want 1; out: $OUT"; bad=1; }
+	# portable: a line that merely holds the words but is not replay's verdict fails
+	fresh
+	rc=0
+	cir FAKE_REPLAY_UNANCHORED=1 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'replay printed no identical-trace verdict line on stdout' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with an unanchored identical-trace line: rc=$rc, want 1; out: $OUT"; bad=1; }
+	# portable: a verdict whose class is not the manifest's fails
+	fresh
+	rc=0
+	cir FAKE_REPLAY_WRONG_CLASS=1 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'replay printed no identical-trace verdict line on stdout' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with the wrong class: rc=$rc, want 1; out: $OUT"; bad=1; }
+	# portable: a bundle verdict whose class is not the manifest's fails
+	fresh
+	rc=0
+	cir FAKE_BUNDLE_WRONG_CLASS=1 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has "bundle replay printed no 'class fail' identical-trace verdict line on stdout" && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with the wrong bundle class: rc=$rc, want 1; out: $OUT"; bad=1; }
+	# portable: no verdict line for a step-3 exec row (the exec check)
+	fresh
+	rc=0
+	cir FAKE_REPLAY_NO_VERDICT=exec -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'row a: replay printed no identical-trace verdict line on stdout' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with no exec verdict: rc=$rc, want 1 naming row a; out: $OUT"; bad=1; }
+	# portable: no verdict line for the raft row (the raft check)
+	fresh
+	rc=0
+	cir FAKE_REPLAY_NO_VERDICT=raft -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'row b: replay printed no identical-trace verdict line on stdout' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with no raft verdict: rc=$rc, want 1 naming row b; out: $OUT"; bad=1; }
+	# portable: no verdict line for the bundle (the bundle's check)
+	fresh
+	rc=0
+	cir FAKE_REPLAY_NO_VERDICT=bundle -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'bundle replay printed no .*identical-trace verdict line on stdout' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with no bundle verdict: rc=$rc, want 1 naming the bundle; out: $OUT"; bad=1; }
+	# portable: a bundle replay whose exit is not the manifest's fails (the bundle's exit
+	# compare; a job that dropped it would pass, so this row is the mutant's killer)
+	fresh
+	rc=0
+	cir FAKE_BUNDLE_RC=0 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'portable: bundle replay exit 0, want 1' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with a wrong bundle exit: rc=$rc, want 1 naming the bundle exit; out: $OUT"; bad=1; }
+	# portable-foreign: a missing artifact directory fails before any record
+	fresh
+	rc=0
+	cir -- portable-foreign "$TDIR/no-such-artifact" || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable-foreign FAILED (rc 1)' && has "the artifact directory '$TDIR/no-such-artifact' does not exist" &&
+		[ "$(calls | /usr/bin/grep -c '^go test ' || true)" -eq 0 ] && ! has '^ci: portable-foreign OK$'; } ||
+		{ echo "  portable-foreign with no artifact: rc=$rc, want 1 naming the missing dir and no go test; out: $OUT"; bad=1; }
+	# portable-foreign: an artifact with no out dir is refused
+	fresh
+	mkdir -p "$TDIR/empty-artifact" || { echo "  portable-foreign: cannot make the empty artifact"; bad=1; }
+	rc=0
+	cir -- portable-foreign "$TDIR/empty-artifact" || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable-foreign FAILED (rc 1)' && has "holds no out dir at $TDIR/empty-artifact/out" && ! has '^ci: portable-foreign OK$'; } ||
+		{ echo "  portable-foreign with no out dir: rc=$rc, want 1 naming the missing out dir; out: $OUT"; bad=1; }
+	# portable-foreign: an empty out dir is refused by the trace count (before any record)
+	fresh
+	mkdir -p "$TDIR/empty-out/out" "$TDIR/empty-out/bundle" || { echo "  portable-foreign: cannot make the empty out"; bad=1; }
+	rc=0
+	cir -- portable-foreign "$TDIR/empty-out" || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable-foreign FAILED (rc 1)' && has 'the foreign out dir holds 0 trace.txt files, want 2' &&
+		[ "$(calls | /usr/bin/grep -c '^go test ' || true)" -eq 0 ] && ! has '^ci: portable-foreign OK$'; } ||
+		{ echo "  portable-foreign with an empty out dir: rc=$rc, want 1 naming the count; out: $OUT"; bad=1; }
+	# portable-foreign: an artifact with no bundle is refused
+	fresh
+	mkforeign "$TDIR/no-bundle" && rm -rf "$TDIR/no-bundle/bundle" || { echo "  portable-foreign: cannot make the bundle-less artifact"; bad=1; }
+	rc=0
+	cir -- portable-foreign "$TDIR/no-bundle" || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable-foreign FAILED (rc 1)' && has "holds no bundle at $TDIR/no-bundle/bundle" && ! has '^ci: portable-foreign OK$'; } ||
+		{ echo "  portable-foreign with no bundle: rc=$rc, want 1 naming the missing bundle; out: $OUT"; bad=1; }
+	# portable-foreign: a foreign guest_sha256 that is not this build's fails (the sha check's
+	# mutant killer: a job that dropped it would replay the wrong guest)
+	fresh
+	STUB_PORTABLE_GUEST=$(printf 'b%.0s' $(seq 64)) mkforeign "$TDIR/other-guest" || { echo "  portable-foreign: cannot make the other-guest artifact"; bad=1; }
+	rc=0
+	cir -- portable-foreign "$TDIR/other-guest" || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable-foreign FAILED (rc 1)' && has "is not this build's" &&
+		[ "$(calls | /usr/bin/grep -c '^mangosim replay ' || true)" -eq 0 ] && ! has '^ci: portable-foreign OK$'; } ||
+		{ echo "  portable-foreign with a foreign guest: rc=$rc, want 1 naming the mismatch and no replay; out: $OUT"; bad=1; }
+	# portable-foreign: a trace count that is not the manifest's fails (an extra trace; the count
+	# check's mutant killer)
+	fresh
+	mkforeign "$TDIR/extra-foreign" && mkdir -p "$TDIR/extra-foreign/out/extra" && : >"$TDIR/extra-foreign/out/extra/trace.txt" ||
+		{ echo "  portable-foreign: cannot make the extra-trace artifact"; bad=1; }
+	rc=0
+	cir -- portable-foreign "$TDIR/extra-foreign" || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable-foreign FAILED (rc 1)' && has 'the foreign out dir holds 3 trace.txt files, want 2' && ! has '^ci: portable-foreign OK$'; } ||
+		{ echo "  portable-foreign with an extra trace: rc=$rc, want 1 naming the count; out: $OUT"; bad=1; }
+	# portable-foreign: a replay that prints no identical-trace verdict fails
+	fresh
+	mkforeign "$TDIR/no-verdict" || { echo "  portable-foreign: cannot make the no-verdict artifact"; bad=1; }
+	rc=0
+	cir FAKE_REPLAY_NO_VERDICT=exec -- portable-foreign "$TDIR/no-verdict" || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable-foreign FAILED (rc 1)' && has 'row a: replay printed no identical-trace verdict line on stdout' && ! has '^ci: portable-foreign OK$'; } ||
+		{ echo "  portable-foreign with no verdict: rc=$rc, want 1 naming row a; out: $OUT"; bad=1; }
+	# portable-foreign: a replay exit that is not the manifest's fails (the bundle's exit compare)
+	fresh
+	mkforeign "$TDIR/wrong-exit" || { echo "  portable-foreign: cannot make the wrong-exit artifact"; bad=1; }
+	rc=0
+	cir FAKE_BUNDLE_RC=0 -- portable-foreign "$TDIR/wrong-exit" || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable-foreign FAILED (rc 1)' && has 'portable: bundle replay exit 0, want 1' && ! has '^ci: portable-foreign OK$'; } ||
+		{ echo "  portable-foreign with a wrong bundle exit: rc=$rc, want 1 naming the bundle exit; out: $OUT"; bad=1; }
+	# portable: a missing row dir (the trace count still the manifest's, an extra trace standing
+	# in for the skipped row) names the row dir instead of dying silently in find under pipefail
+	fresh
+	rc=0
+	cir STUB_PORTABLE_SKIP_ROW=b STUB_PORTABLE_EXTRA_TRACE=1 -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' && has 'portable: row b: cannot list' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with a missing row dir: rc=$rc, want 1 naming row b's dir; out: $OUT"; bad=1; }
+	# portable-foreign: the same, in the foreign guests check
+	fresh
+	mkforeign "$TDIR/missing-row" && rm -rf "$TDIR/missing-row/out/b" && mkdir -p "$TDIR/missing-row/out/extra" &&
+		: >"$TDIR/missing-row/out/extra/trace.txt" ||
+		{ echo "  portable-foreign missing row: cannot make the artifact"; bad=1; }
+	rc=0
+	cir -- portable-foreign "$TDIR/missing-row" || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable-foreign FAILED (rc 1)' && has 'row b: cannot list the foreign out dir .*/artifact/out/b' &&
+		! has '^ci: portable-foreign OK$'; } ||
+		{ echo "  portable-foreign with a missing row dir: rc=$rc, want 1 naming row b's dir; out: $OUT"; bad=1; }
 	return "$bad"
 }
 
@@ -775,6 +1342,24 @@ t_shards() { # the shards cover the list once, and a listing that is not one fai
 		[ "$(/usr/bin/grep . <<<"$got" | LC_ALL=C sort)" = "$want" ] ||
 			{ echo "  shards of |$(tr '\n' ' ' <<<"$list")| ran |$(tr '\n' ' ' <<<"$got")|, want each of |$(tr '\n' ' ' <<<"$want")| once"; bad=1; }
 	done
+	# the corpus compare is the portable job's: a shard must not run it (it needs the recorded
+	# corpus, and under CI it refuses to run without MANGOSIM_PORTABLE_OUT)
+	local corpus_list
+	corpus_list=$(printf 'Test%s\n' $(seq "$n"))$'\nTestPortableCorpus'
+	got=
+	for k in $(seq "$n"); do
+		fresh
+		printf '%s\n' "$corpus_list" >"$FBIN/tests"
+		rc=0
+		cir -- "test-cmd-$k" || rc=$?
+		[ "$rc" -eq 0 ] || { echo "  shard $k with TestPortableCorpus listed: rc=$rc; out: $OUT"; bad=1; }
+		got+=$(shard_run)$'\n'
+	done
+	[ "$(/usr/bin/grep -c '^TestPortableCorpus$' <<<"$got" || true)" -eq 0 ] ||
+		{ echo "  a shard ran TestPortableCorpus, which is the portable job's"; bad=1; }
+	want=$(printf 'Test%s\n' $(seq "$n") | LC_ALL=C sort)
+	[ "$(/usr/bin/grep . <<<"$got" | LC_ALL=C sort)" = "$want" ] ||
+		{ echo "  shards with TestPortableCorpus listed ran |$(tr '\n' ' ' <<<"$got")|, want |$(tr '\n' ' ' <<<"$want")|"; bad=1; }
 	shard_fails() { # <label> <listing or -> [env...]: every shard fails with no test run
 		local label=$1 l=$2
 		shift 2
@@ -897,7 +1482,9 @@ t_wf_matrix() { # the matrix is the job table: the same names, in the same order
 	# exactly one step runs the job
 	local got want
 	wf_ok || return 1
-	want=$(bash "$FX/scripts/ci.sh" --jobs)
+	# portable-foreign is not a matrix entry: it is the separate job t_wf_foreign checks, and it
+	# needs the portable entry's artifact.
+	want=$(bash "$FX/scripts/ci.sh" --jobs | /usr/bin/grep -vx -- "$separate_jobs")
 	[ -n "$want" ] || { no "ci.sh --jobs printed nothing"; return 1; }
 	got=$(wf_jobs)
 	[ "$got" = "$want" ] ||
@@ -905,9 +1492,12 @@ t_wf_matrix() { # the matrix is the job table: the same names, in the same order
 	# the block holds nothing but the lines wf_entries reads
 	got=$(wf_stray)
 	[ -z "$got" ] || { echo "  the matrix holds lines this script does not read, so an entry could hide in them:"; printf '%s\n' "$got" | /usr/bin/sed 's/^/    /'; return 1; }
-	# every os is one of the two runners, so no entry sits outside the checks below
-	got=$(wf_entries | awk '$2 != "ubuntu-latest" && $2 != "macos-latest" { print "  entry " $0 ": os is not ubuntu-latest or macos-latest" }')
+	# every os is one of the three runners, so no entry sits outside the checks below
+	got=$(wf_entries | awk '$2 != "ubuntu-latest" && $2 != "ubuntu-24.04-arm" && $2 != "macos-latest" { print "  entry " $0 ": os is not ubuntu-latest, ubuntu-24.04-arm or macos-latest" }')
 	[ -z "$got" ] || { printf '%s\n' "$got"; return 1; }
+	got=$(wf_entries | awk '$2 == "ubuntu-24.04-arm" { printf "%s%s", sep, $1; sep = " " }')
+	[ "$got" = "$arm_jobs" ] ||
+		{ echo "  the ubuntu-24.04-arm entries are '$got', want exactly '$arm_jobs'"; return 1; }
 	got=$(wf_entries | awk '$2 == "macos-latest" { printf "%s%s", sep, $1; sep = " " }')
 	[ "$got" = "$mac_jobs" ] ||
 		{ echo "  the macos-latest entries are '$got', want exactly '$mac_jobs'"; return 1; }
@@ -917,32 +1507,41 @@ t_wf_matrix() { # the matrix is the job table: the same names, in the same order
 		{ no "the workflow runs the job in $(/usr/bin/grep -c '^ *run: bash scripts/ci.sh \${{ matrix.job }}$' "$WF") steps, want exactly one: bash scripts/ci.sh \${{ matrix.job }}"; return 1; }
 }
 
-t_wf_lines() { # what the workflow may run or use: every run: is one of two lines (a command
-	# typed here as well as in ci.sh would drift), every uses: is one of three actions at a 40-hex SHA
-	local u bad=0
-	local -a allowed=() seen=()
+t_wf_lines() { # what the workflow may run or use: every run: is one of the three pinned lines (a
+	# command typed here as well as in ci.sh would drift), every uses: is one of five actions at a
+	# 40-hex SHA (the two artifact actions among them), and the only if:/continue-on-error are the
+	# codecov upload's and the portable upload's
+	local u bad=0 want
+	local -a allowed=() runs=() seen=()
 	wf_ok || return 1
 	mapfile -t allowed <<'WF'
 bash scripts/ci.sh ${{ matrix.job }}
 echo "version=$(sed -n 's/^toolchain go//p' go.mod)" >> "$GITHUB_OUTPUT"
+echo "version=$(sed -n 's/^toolchain go//p' go.mod)" >> "$GITHUB_OUTPUT"
+bash scripts/ci.sh portable-foreign portable-artifact
 WF
-	[ "$(wf_runs | wc -l)" -eq "${#allowed[@]}" ] || { echo "  the workflow has $(wf_runs | wc -l) run: lines, want ${#allowed[@]}:"; wf_runs | /usr/bin/sed 's/^/    /'; bad=1; }
-	while IFS= read -r u; do
-		local a ok=0
-		for a in "${allowed[@]}"; do [ "$u" = "$a" ] && ok=1; done
-		[ "$ok" -eq 1 ] || { echo "  run: is not one of the two allowed lines: $u"; bad=1; }
-	done < <(wf_runs)
+	mapfile -t runs < <(wf_runs | LC_ALL=C sort)
+	[ "$(printf '%s\n' "${runs[@]-}")" = "$(printf '%s\n' "${allowed[@]}" | LC_ALL=C sort)" ] ||
+		{ echo "  the workflow's run: lines are not the pinned set:"; diff <(printf '%s\n' "${allowed[@]}" | LC_ALL=C sort) <(printf '%s\n' "${runs[@]-}") | /usr/bin/sed 's/^/    /'; bad=1; }
+	# every uses: is a known action at a 40-hex SHA, and the multiset is exactly the pinned one
 	while IFS= read -r u; do
 		[ -n "$u" ] || continue
 		u=${u%% #*} # the version comment after the SHA
-		[[ "$u" =~ ^(actions/(checkout|setup-go)|codecov/codecov-action)@[0-9a-f]{40}$ ]] || { echo "  uses: '$u' is not actions/checkout, actions/setup-go or codecov/codecov-action at a 40-hex SHA"; bad=1; }
+		[[ "$u" =~ ^(actions/(checkout|setup-go|upload-artifact|download-artifact)|codecov/codecov-action)@[0-9a-f]{40}$ ]] ||
+			{ echo "  uses: '$u' is not actions/checkout, actions/setup-go, actions/upload-artifact, actions/download-artifact or codecov/codecov-action at a 40-hex SHA"; bad=1; }
 		seen+=("${u%%@*}")
 	done < <(/usr/bin/sed -n -e 's/^ *- *uses: *//p' "$WF")
-	[ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -eq 3 ] || { echo "  the workflow must use actions/checkout, actions/setup-go and codecov/codecov-action, once each at least: ${seen[*]-}"; bad=1; }
-	# the only if: is the codecov upload's, which skips every entry but the ubuntu-latest test: a
-	# macos-latest run must not upload (a second, or a wider, condition is refused)
-	[ "$(/usr/bin/grep -Ec '^ *(- +)?if:' "$WF")" -eq 1 ] && [ "$(/usr/bin/grep -cxF "        if: matrix.job == 'test' && matrix.os == 'ubuntu-latest'" "$WF")" -eq 1 ] ||
-		{ echo "  the workflow's if: lines are not exactly one, the codecov upload's \`matrix.job == 'test' && matrix.os == 'ubuntu-latest'\`: $(/usr/bin/grep -E '^ *(- +)?if:' "$WF" | tr '\n' '|')"; bad=1; }
+	want=$(printf '%s\n' actions/checkout actions/checkout actions/setup-go actions/setup-go actions/upload-artifact actions/download-artifact codecov/codecov-action | LC_ALL=C sort)
+	[ "$(printf '%s\n' "${seen[@]-}" | LC_ALL=C sort)" = "$want" ] ||
+		{ echo "  the workflow's actions are not checkout twice, setup-go twice, upload-artifact once, download-artifact once and codecov once: $(printf '%s\n' "${seen[@]-}" | LC_ALL=C sort | tr '\n' ' ')"; bad=1; }
+	# the if: lines are exactly the codecov upload's (ubuntu-latest test) and the portable upload's
+	# (ubuntu-latest portable); continue-on-error is the codecov upload's alone.
+	[ "$(/usr/bin/grep -Ec '^ *(- +)?if:' "$WF")" -eq 2 ] &&
+		[ "$(/usr/bin/grep -cxF "        if: matrix.job == 'test' && matrix.os == 'ubuntu-latest'" "$WF")" -eq 1 ] &&
+		[ "$(/usr/bin/grep -cxF "        if: matrix.job == 'portable' && matrix.os == 'ubuntu-latest'" "$WF")" -eq 1 ] ||
+		{ echo "  the workflow's if: lines are not exactly the codecov and portable uploads': $(/usr/bin/grep -E '^ *(- +)?if:' "$WF" | tr '\n' '|')"; bad=1; }
+	[ "$(/usr/bin/grep -c 'continue-on-error:' "$WF")" -eq 1 ] && [ "$(/usr/bin/grep -cxF '        continue-on-error: true' "$WF")" -eq 1 ] ||
+		{ echo "  continue-on-error is not exactly the codecov upload's one true line: $(/usr/bin/grep -n 'continue-on-error' "$WF" | tr '\n' '|')"; bad=1; }
 	return "$bad"
 }
 
@@ -954,10 +1553,11 @@ t_wf_shape() { # on, permissions and concurrency as written; one time limit per 
 	perms=$(awk '/^permissions:$/ { n++; inp = 1; next } inp && /^[^ ]/ { inp = 0 } inp { print } END { if (n != 1) print "permissions: blocks " n }' "$WF")
 	[ "$perms" = '  contents: read' ] && [ "$(/usr/bin/grep -c 'permissions:' "$WF")" -eq 1 ] ||
 		{ echo "  permissions: is not one block of exactly '  contents: read': $(printf '%s' "$perms" | tr '\n' '|')"; bad=1; }
-	# runs-on reads the matrix: a fixed label would run the macos-latest entries on that label and
-	# report them green
-	/usr/bin/grep -qxF '    runs-on: ${{ matrix.os }}' "$WF" && [ "$(/usr/bin/grep -c 'runs-on:' "$WF")" -eq 1 ] ||
-		{ echo "  the job's runs-on is not \${{ matrix.os }}, once"; bad=1; }
+	# the matrix job's runs-on reads the matrix (a fixed label would run every entry on that label
+	# and report them green); the separate portable-foreign job names its one runner
+	/usr/bin/grep -qxF '    runs-on: ${{ matrix.os }}' "$WF" && /usr/bin/grep -qxF '    runs-on: ubuntu-24.04-arm' "$WF" &&
+		[ "$(/usr/bin/grep -c 'runs-on:' "$WF")" -eq 2 ] ||
+		{ echo "  the jobs' runs-on lines are not \${{ matrix.os }} and ubuntu-24.04-arm, once each"; bad=1; }
 	# the job's display name tells the two runners' jobs of one name apart
 	[ "$(/usr/bin/grep -cxF '    name: ${{ matrix.job }} (${{ matrix.os }})' "$WF")" -eq 1 ] && [ "$(/usr/bin/grep -c '^    name:' "$WF")" -eq 1 ] ||
 		{ echo "  the job has no single name: \${{ matrix.job }} (\${{ matrix.os }}) line"; bad=1; }
@@ -965,11 +1565,36 @@ t_wf_shape() { # on, permissions and concurrency as written; one time limit per 
 	{ /usr/bin/grep -qx '  cancel-in-progress: true' <<<"$conc" && /usr/bin/grep -qx '  group: .*' <<<"$conc"; } ||
 		{ echo "  concurrency does not cancel the run it supersedes: $(printf '%s' "$conc" | tr '\n' '|')"; bad=1; }
 	/usr/bin/grep -qx '      fail-fast: false' "$WF" || { echo "  the matrix has no fail-fast: false"; bad=1; }
-	/usr/bin/grep -qx '    timeout-minutes: ${{ matrix.minutes }}' "$WF" || { echo "  the job's timeout-minutes does not come from the matrix"; bad=1; }
+	/usr/bin/grep -qx '    timeout-minutes: ${{ matrix.minutes }}' "$WF" && /usr/bin/grep -qx '    timeout-minutes: 30' "$WF" ||
+		{ echo "  the jobs' timeout-minutes are not the matrix's and the foreign job's 30"; bad=1; }
 	[ -n "$(wf_jobs)" ] || { echo "  the matrix names no job"; bad=1; }
 	# every entry: one job, one os, one minutes, the limit a positive whole number
 	n=$(wf_entries | awk 'NF != 3 || $0 ~ /\?/ || $3 !~ /^[1-9][0-9]*$/ { print "entry <" $0 ">" }')
 	[ -z "$n" ] || { echo "  the matrix's entries lack a job, an os or a time limit, or repeat one: $n"; bad=1; }
+	return "$bad"
+}
+
+t_wf_foreign() { # the separate portable-foreign job: after every ci entry (needs: ci), on
+	# linux/arm64, under one time limit, it downloads the portable entry's artifact and replays it;
+	# the artifact actions are pinned, and no run: line ignores a failure (`|| true`)
+	local bad=0 runs
+	wf_ok || return 1
+	[ "$(/usr/bin/grep -cxF '  portable-foreign:' "$WF")" -eq 1 ] ||
+		{ no "the workflow has no single portable-foreign job"; bad=1; }
+	[ "$(/usr/bin/grep -cxF '    needs: ci' "$WF")" -eq 1 ] ||
+		{ no "the portable-foreign job does not name needs: ci"; bad=1; }
+	[ "$(/usr/bin/grep -cxF '    runs-on: ubuntu-24.04-arm' "$WF")" -eq 1 ] ||
+		{ no "the portable-foreign job does not run on ubuntu-24.04-arm"; bad=1; }
+	[ "$(/usr/bin/grep -cxF '    timeout-minutes: 30' "$WF")" -eq 1 ] ||
+		{ no "the portable-foreign job has no single 30-minute time limit"; bad=1; }
+	[ "$(/usr/bin/grep -cE '^ *- *uses: *actions/download-artifact@[0-9a-f]{40}( #.*)?$' "$WF")" -eq 1 ] ||
+		{ no "the portable-foreign job does not download the artifact with actions/download-artifact at a 40-hex SHA once"; bad=1; }
+	[ "$(/usr/bin/grep -cE '^ *- *uses: *actions/upload-artifact@[0-9a-f]{40}( #.*)?$' "$WF")" -eq 1 ] ||
+		{ no "the workflow does not upload the artifact with actions/upload-artifact at a 40-hex SHA once"; bad=1; }
+	[ "$(/usr/bin/grep -cxF '        run: bash scripts/ci.sh portable-foreign portable-artifact' "$WF")" -eq 1 ] ||
+		{ no "the workflow does not run bash scripts/ci.sh portable-foreign portable-artifact once"; bad=1; }
+	runs=$(wf_runs | /usr/bin/grep -F '|| true' || true)
+	[ -z "$runs" ] || { echo "  a run: line ignores its failure with || true: $runs"; bad=1; }
 	return "$bad"
 }
 
@@ -978,8 +1603,10 @@ t_wf_toolchain_step() { # the step that picks the Go to install reads go.mod's t
 	# whose Go ci.sh's own check then accepts
 	local step rc=0 out v id
 	wf_ok || return 1
-	step=$(wf_runs | /usr/bin/grep -F 'GITHUB_OUTPUT')
-	[ "$(printf '%s\n' "$step" | wc -l)" -eq 1 ] || { no "$(printf '%s\n' "$step" | wc -l) steps write \$GITHUB_OUTPUT, want one"; return 1; }
+	# one step per job (ci and portable-foreign), both the same line, so sort -u leaves one
+	step=$(wf_runs | /usr/bin/grep -F 'GITHUB_OUTPUT' | LC_ALL=C sort -u)
+	{ [ "$(printf '%s\n' "$step" | wc -l)" -eq 1 ] && [ "$(wf_runs | /usr/bin/grep -cF 'GITHUB_OUTPUT')" -eq 2 ]; } ||
+		{ no "$(wf_runs | /usr/bin/grep -cF 'GITHUB_OUTPUT') steps write \$GITHUB_OUTPUT in $(printf '%s\n' "$step" | wc -l) shapes, want two identical (one per job)"; return 1; }
 	out=$TDIR/github_output
 	(cd "$FX" && GITHUB_OUTPUT="$out" bash -c "$step") >"$TDIR/step.out" 2>&1 || rc=$?
 	v=$(/usr/bin/sed -n 's/^version=//p' "$out" 2>/dev/null)
@@ -988,10 +1615,11 @@ t_wf_toolchain_step() { # the step that picks the Go to install reads go.mod's t
 	rc=0
 	cir FAKE_GOVERSION="go$v" -- lint || rc=$?
 	{ [ "$rc" -eq 0 ] && lastis 'ci: lint OK'; } || { no "ci.sh refuses the version the workflow installs ($v): $OUT"; return 1; }
-	# setup-go installs that step's output: the step's one id is the one go-version reads
-	id=$(/usr/bin/sed -n 's/^ *id: *//p' "$WF")
-	{ [[ "$id" =~ ^[a-z][a-z0-9_-]*$ ]] && /usr/bin/grep -qxF "          go-version: \${{ steps.$id.outputs.version }}" "$WF"; } ||
-		{ no "setup-go's go-version does not read the toolchain step's output (ids: $(printf '%s' "$id" | tr '\n' '|'))"; return 1; }
+	# setup-go installs that step's output: each job's one id is the one its go-version reads
+	id=$(/usr/bin/sed -n 's/^ *id: *//p' "$WF" | LC_ALL=C sort -u)
+	{ [ "$(printf '%s\n' "$id" | wc -l)" -eq 1 ] && [[ "$id" =~ ^[a-z][a-z0-9_-]*$ ]] &&
+		[ "$(/usr/bin/grep -cxF "          go-version: \${{ steps.$id.outputs.version }}" "$WF")" -eq 2 ]; } ||
+		{ no "setup-go's go-version does not read each job's toolchain step output (ids: $(printf '%s' "$id" | tr '\n' '|'))"; return 1; }
 }
 
 t_wf_reader() { # the rows above, run on a planted copy of the workflow: five shapes of an extra
@@ -1022,8 +1650,8 @@ t_wf_reader() { # the rows above, run on a planted copy of the workflow: five sh
 }
 
 [ -f "$CI" ] || { echo "ci_test: no ci.sh at $CI" >&2; exit 2; }
-for row in table usage run fails toolchain-jobs toolchain-shapes pin-read pin-empty pin-file pin-shapes shards list \
-	quickstart-docs quickstart-paths wf-matrix wf-lines wf-shape wf-reader wf-toolchain-step; do
+for row in table usage run hostchange fails toolchain-jobs toolchain-shapes pin-read pin-empty pin-file pin-shapes shards list \
+	quickstart-docs quickstart-paths wf-matrix wf-lines wf-shape wf-foreign wf-reader wf-toolchain-step; do
 	t "$row" "t_${row//-/_}"
 done
 echo "ci_test: $pass passed, $fail failed"

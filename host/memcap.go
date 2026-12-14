@@ -88,8 +88,22 @@ type capMem struct {
 func (m *capMem) Reallocate(size uint64) []byte {
 	if size > m.a.cap {
 		m.a.n.memCapHit = true
+		// The clock-read streak up to the refusal (node.capMonoReads): Go's
+		// runtime parks in poll_oneoff after a refused grow, resetting
+		// node.monoReads before it throws out of memory, so exec's spin-stall
+		// hint must read the streak from here.
+		m.a.n.recordCapMonoReads()
 		return nil
 	}
+	if n := m.a.n; !n.growMonoSeen || n.monoReads == n.growMonoReads {
+		// No grow since the last block, or no clock read since the previous
+		// grow: this grow is not inside a clock-read run, so it starts a new
+		// baseline. A finished loop's reads are excluded once the allocation
+		// work continues without reads (review pr77-gemini-r3 claim 1).
+		n.monoBase = n.monoReads
+	}
+	m.a.n.growMonoReads = m.a.n.monoReads
+	m.a.n.growMonoSeen = true
 	if size < uint64(len(m.buf)) {
 		clear(m.buf[size:])
 	}
@@ -110,6 +124,36 @@ func (m *capMem) Reallocate(size uint64) []byte {
 // either way). The bytes become garbage when the closed module does,
 // which is why exited drops the node's references to it (B3).
 func (m *capMem) Free() {}
+
+// recordCapMonoReads records the clock reads that belong to the stall at the
+// refusal: the reads since the last successful grow that was not itself inside
+// a clock-read run (monoBase), or since the last real block when no grow
+// followed it. A finite clock-read loop that ended before the allocation work
+// that reached the cap is excluded as soon as the allocation work continues
+// without reads, so its reads are no evidence of a stall at the bound even
+// when one read during the allocation work would pass a mere freshness check;
+// a spin that keeps reading between the grows (the badger shape) keeps
+// counting from before its first read (review pr77-gemini-r3 claim 1). A
+// refusal with no clock read since the last successful grow records nothing
+// (review pr77-gemini-r4). Both
+// places a refusal is seen call this (capMem.Reallocate and node.exited's
+// watched grow).
+func (n *node) recordCapMonoReads() {
+	base := 0
+	if n.growMonoSeen {
+		if n.monoReads == n.growMonoReads {
+			// No clock read since the last successful grow: the guest is
+			// not reading the clock at the refusal, so nothing it read
+			// before is evidence of a stall here, even when that grow was
+			// still inside an earlier read run (review pr77-gemini-r4).
+			return
+		}
+		base = n.monoBase
+	}
+	if n.monoReads > base {
+		n.capMonoReads = max(n.capMonoReads, n.monoReads-base)
+	}
+}
 
 // instantiate instantiates cm for n with n's own capAlloc. A module whose
 // declared minimum is already past the cap is refused here, as wazero's

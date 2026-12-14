@@ -8,8 +8,8 @@ import (
 
 // TestSameSource exercises sameSource and sourceDir directly over every input
 // class: identical spellings, symlinks in either argument position, distinct
-// directories, dangling symlinks, nonexistent paths, empty Replace.Dir
-// fallbacks, and version/missing modules.
+// directories, dangling symlinks, symlink loops, nonexistent paths, empty
+// Replace.Dir fallbacks, and version/missing modules.
 func TestSameSource(t *testing.T) {
 	tmp := t.TempDir()
 	realA := filepath.Join(tmp, "realA")
@@ -23,6 +23,8 @@ func TestSameSource(t *testing.T) {
 	linkA2 := filepath.Join(tmp, "linkA2")
 	linkB := filepath.Join(tmp, "linkB")
 	dangling := filepath.Join(tmp, "dangling")
+	loopA := filepath.Join(tmp, "loopA")
+	loopB := filepath.Join(tmp, "loopB")
 	missingA := filepath.Join(tmp, "missingA")
 	missingB := filepath.Join(tmp, "missingB")
 	for link, target := range map[string]string{
@@ -30,6 +32,8 @@ func TestSameSource(t *testing.T) {
 		linkA2:   realA,
 		linkB:    realB,
 		dangling: filepath.Join(tmp, "no-such-dir"),
+		loopA:    loopB,
+		loopB:    loopA,
 	} {
 		if err := os.Symlink(target, link); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
@@ -55,6 +59,10 @@ func TestSameSource(t *testing.T) {
 		{"symlink to distinct dir", replDir(linkB, ""), mainMod(realA), false},
 		{"dangling vs real", replDir(dangling, ""), mainMod(realA), false},
 		{"real vs dangling", mainMod(realA), replDir(dangling, ""), false},
+		{"loop vs real dir", replDir(loopA, ""), mainMod(realA), false},
+		{"real dir vs loop", mainMod(realA), replDir(loopA, ""), false},
+		{"loop vs other loop link", replDir(loopA, ""), replDir(loopB, ""), false},
+		{"loop vs dangling", replDir(loopA, ""), replDir(dangling, ""), false},
 		{"two distinct missing paths", replDir(missingA, ""), replDir(missingB, ""), false},
 		{"identical missing path", replDir(missingA, ""), replDir(missingA, ""), true},
 		{"empty Dir fallback same Path", replDir("", "../foo"), replDir("", "../foo"), true},

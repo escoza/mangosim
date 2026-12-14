@@ -548,6 +548,124 @@ func TestWriteOutMarkedEndsPartial(t *testing.T) {
 	})
 }
 
+// TestWriteOutArmTailReset pins both tail = -1 resets in node.writeOut (after
+// an eventMark strips RS and after a newline inside a write). Without either
+// reset, a stale tail from a pending partial line matches a raw ^V frame byte
+// at that offset on the next line emitted from the same write, wrongly arming
+// or disarming the fault window. Each negative row is paired with a control
+// whose ^V genuinely begins its own write at the same offset.
+func TestWriteOutArmTailReset(t *testing.T) {
+	rows := []struct {
+		name       string      // case name
+		steps      []writeStep // writes to replay in order; nil = none
+		want       []string    // exact guest trace lines expected; nil = none
+		wantArmed  bool        // expected s.arm.armed after replay; false = closed
+		wantFramed bool        // expected s.arm.framed after replay; false = plain mode
+		wantNoRS   bool        // raw trace must contain no 0x1e byte; false = not checked
+	}{
+		{
+			name:       "event mark resets tail so frame in EV line does not arm",
+			steps:      []writeStep{{1, []string{"abc"}}, {1, []string{"\x1eEV \x16=== RUN   TestFoo\n"}}},
+			want:       []string{"abc", "EV \x16=== RUN   TestFoo"},
+			wantArmed:  false,
+			wantFramed: false,
+			wantNoRS:   true,
+		},
+		{
+			name:       "control: EV prefix then frame starting its own write arms",
+			steps:      []writeStep{{1, []string{"EV "}}, {1, []string{"\x16=== RUN   TestFoo\n"}}},
+			want:       []string{"EV \x16=== RUN   TestFoo"},
+			wantArmed:  true,
+			wantFramed: true,
+		},
+		{
+			name:       "control: partial and marked EV in one write does not arm",
+			steps:      []writeStep{{1, []string{"abc\x1eEV \x16=== RUN   TestFoo\n"}}},
+			want:       []string{"abc", "EV \x16=== RUN   TestFoo"},
+			wantArmed:  false,
+			wantFramed: false,
+			wantNoRS:   true,
+		},
+		{
+			name:       "split event mark resets tail so frame in EV line does not arm",
+			steps:      []writeStep{{1, []string{"\x1eEV"}}, {1, []string{" \x16=== RUN   TestFoo\n"}}},
+			want:       []string{"EV \x16=== RUN   TestFoo"},
+			wantArmed:  false,
+			wantFramed: false,
+			wantNoRS:   true,
+		},
+		{
+			name:       "event mark resets tail so frame in EV line does not disarm framed window",
+			steps:      []writeStep{{1, []string{"\x16=== RUN   TestFoo\n"}}, {1, []string{"abc"}}, {1, []string{"\x1eEV \x16--- PASS: TestFoo (0.00s)\n"}}},
+			want:       []string{"\x16=== RUN   TestFoo", "abc", "EV \x16--- PASS: TestFoo (0.00s)"},
+			wantArmed:  true,
+			wantFramed: true,
+			wantNoRS:   true,
+		},
+		{
+			name:       "control: EV prefix then framed verdict starting its own write disarms",
+			steps:      []writeStep{{1, []string{"\x16=== RUN   TestFoo\n"}}, {1, []string{"EV "}}, {1, []string{"\x16--- PASS: TestFoo (0.00s)\n"}}},
+			want:       []string{"\x16=== RUN   TestFoo", "EV \x16--- PASS: TestFoo (0.00s)"},
+			wantArmed:  false,
+			wantFramed: true,
+		},
+		{
+			name:       "newline resets tail so frame at stale offset on next line does not arm",
+			steps:      []writeStep{{1, []string{"abc"}}, {1, []string{"\nxyz\x16=== RUN   TestFoo\n"}}},
+			want:       []string{"abc", "xyz\x16=== RUN   TestFoo"},
+			wantArmed:  false,
+			wantFramed: false,
+		},
+		{
+			name:       "control: prefix then frame starting its own write arms",
+			steps:      []writeStep{{1, []string{"xyz"}}, {1, []string{"\x16=== RUN   TestFoo\n"}}},
+			want:       []string{"xyz\x16=== RUN   TestFoo"},
+			wantArmed:  true,
+			wantFramed: true,
+		},
+		{
+			name:       "control: partial and newline with frame in one write does not arm",
+			steps:      []writeStep{{1, []string{"abc\nxyz\x16=== RUN   TestFoo\n"}}},
+			want:       []string{"abc", "xyz\x16=== RUN   TestFoo"},
+			wantArmed:  false,
+			wantFramed: false,
+		},
+		{
+			name:       "newline resets zero tail so echoed framed verdict in one write does not disarm",
+			steps:      []writeStep{{1, []string{"\x16=== RUN   TestFoo\n"}}, {1, []string{"echo\n\x16--- PASS: TestFoo (0.00s)\n"}}},
+			want:       []string{"\x16=== RUN   TestFoo", "echo", "\x16--- PASS: TestFoo (0.00s)"},
+			wantArmed:  true,
+			wantFramed: true,
+		},
+		{
+			name:       "control: echoed line then framed verdict in its own write disarms",
+			steps:      []writeStep{{1, []string{"\x16=== RUN   TestFoo\n"}}, {1, []string{"echo\n"}}, {1, []string{"\x16--- PASS: TestFoo (0.00s)\n"}}},
+			want:       []string{"\x16=== RUN   TestFoo", "echo", "\x16--- PASS: TestFoo (0.00s)"},
+			wantArmed:  false,
+			wantFramed: true,
+		},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			s := armSim(verdictOf)
+			n := &node{sim: s, id: 0, name: "n0.0", fds: map[int32]*fdEntry{}}
+			writeSteps(t, s, n, r.steps)
+			if r.wantNoRS && strings.Contains(s.trace.String(), "\x1e") {
+				t.Errorf("marker byte 0x1e appeared in trace:\n%q", s.trace.String())
+			}
+			if got := guestOutLines(t, s); !slices.Equal(got, r.want) {
+				t.Errorf("guest lines = %q, want %q", got, r.want)
+			}
+			if s.arm.armed != r.wantArmed {
+				t.Errorf("armed = %v, want %v", s.arm.armed, r.wantArmed)
+			}
+			if s.arm.framed != r.wantFramed {
+				t.Errorf("framed = %v, want %v", s.arm.framed, r.wantFramed)
+			}
+		})
+	}
+}
+
 // TestWriteOutMarkerAfterCompleteLines verifies that writeOut limits its
 // "\x1eEV " search to the first line (before the first '\n') when one write
 // contains complete lines ahead of a marker, so every line goes through

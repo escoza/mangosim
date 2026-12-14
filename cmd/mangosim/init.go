@@ -26,7 +26,9 @@ var initData embed.FS
 // package name the test file is written into.
 const initToken = "__PACKAGE__"
 
-// initAgentsFile is the embedded AGENTS.md body; initAgentsBegin/End frame it.
+// initAgentsFile is the embedded AGENTS.md body, the crash kit's recipe (guide
+// chapter 11 includes it byte for byte: TestKitDocs in examples);
+// initAgentsBegin/End frame it.
 const (
 	initAgentsFile  = "initdata/agents_crash.md"
 	initAgentsBegin = "<!-- mangosim:crash begin -->"
@@ -68,7 +70,7 @@ type initRequest struct {
 	agentsExist bool        // whether agentsPath existed at plan time; false creates it
 	agentsOld   []byte      // AGENTS.md bytes read at plan time; nil when absent or no go.mod
 	agentsNew   []byte      // AGENTS.md bytes to write; nil when no go.mod was found
-	agentsMode  os.FileMode // permission bits for AGENTS.md (0o644 when absent); 0 when unchanged
+	agentsMode  os.FileMode // permission bits for AGENTS.md: 0o644 when absent, else the file's own
 }
 
 // initCmd is `mangosim init crash [-shape kv|log] [-dir <package dir>]`: it
@@ -191,23 +193,23 @@ func initPlan(a initArgs) (initRequest, error) {
 }
 
 // initReadAgents reads a regular AGENTS.md via Lstat (refusing symlinks and
-// directories). A missing file returns exist=false and mode 0o644.
-func initReadAgents(path string) ([]byte, os.FileMode, bool, error) {
+// directories). A missing file returns info nil and exist=false.
+func initReadAgents(path string) ([]byte, os.FileInfo, bool, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0o644, false, nil
+		return nil, nil, false, nil
 	}
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, false, fmt.Errorf("%s: %w", path, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, 0, false, fmt.Errorf("%s: not a regular file", path)
+		return nil, nil, false, fmt.Errorf("%s: not a regular file", path)
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, false, fmt.Errorf("%s: %w", path, err)
 	}
-	return b, info.Mode().Perm(), true, nil
+	return b, info, true, nil
 }
 
 // initPlanAgents populates req's AGENTS.md fields from the nearest go.mod at
@@ -229,9 +231,19 @@ func initPlanAgents(req *initRequest) error {
 		return fmt.Errorf("read %s: %w", initAgentsFile, err)
 	}
 	path := filepath.Join(root, "AGENTS.md")
-	old, mode, exist, err := initReadAgents(path)
+	old, info, exist, err := initReadAgents(path)
 	if err != nil {
 		return err
+	}
+	mode := os.FileMode(0o644)
+	if exist {
+		mode = info.Mode().Perm()
+		if mode&0o200 == 0 {
+			return fmt.Errorf("%s: read-only (no owner write bit), not changed", path)
+		}
+		if n, ok := initLinkCount(info); ok && n > 1 {
+			return fmt.Errorf("%s: has %d hard links, not changed (a rename would split the link)", path, n)
+		}
 	}
 	next, err := initAgentsBytes(path, old, exist, body)
 	if err != nil {
@@ -254,6 +266,8 @@ func initAgentsBytes(path string, old []byte, exist bool, body []byte) ([]byte, 
 		return section, nil
 	}
 	var beginLine, endLine, beginStart, endEnd int
+	var fenceChar byte
+	fenceLen, fenceLine, fenceIndent := 0, 0, 0
 	for pos, lineNo := 0, 1; pos < len(old); lineNo++ {
 		next := len(old)
 		if i := bytes.IndexByte(old[pos:], '\n'); i >= 0 {
@@ -264,24 +278,43 @@ func initAgentsBytes(path string, old []byte, exist bool, body []byte) ([]byte, 
 		if len(content) < len(line) {
 			content = strings.TrimSuffix(content, "\r")
 		}
-		switch content {
-		case initAgentsBegin:
-			if beginLine != 0 {
-				return nil, fmt.Errorf("%s:%d: duplicate %s marker (first at line %d)", path, lineNo, initAgentsBegin, beginLine)
+		indent, closerIndent := initFenceIndent(content, fenceIndent)
+		consumed := false
+		if fenceChar != 0 {
+			consumed = true
+			if closerIndent && initFenceCloses(content[indent:], fenceChar, fenceLen) {
+				fenceChar, fenceLen = 0, 0
 			}
-			beginLine, beginStart = lineNo, pos
-		case initAgentsEnd:
-			if endLine != 0 {
-				return nil, fmt.Errorf("%s:%d: duplicate %s marker (first at line %d)", path, lineNo, initAgentsEnd, endLine)
+		} else if ch, n := initFenceOpens(content[indent:]); n >= 3 {
+			fenceChar, fenceLen, fenceLine, fenceIndent = ch, n, lineNo, indent
+			consumed = true
+		}
+		if !consumed {
+			switch content {
+			case initAgentsBegin:
+				if beginLine != 0 {
+					return nil, fmt.Errorf("%s:%d: duplicate %s marker (first at line %d)", path, lineNo, initAgentsBegin, beginLine)
+				}
+				beginLine, beginStart = lineNo, pos
+			case initAgentsEnd:
+				if endLine != 0 {
+					return nil, fmt.Errorf("%s:%d: duplicate %s marker (first at line %d)", path, lineNo, initAgentsEnd, endLine)
+				}
+				endLine, endEnd = lineNo, next
 			}
-			endLine, endEnd = lineNo, next
 		}
 		pos = next
+	}
+	if fenceChar != 0 {
+		return nil, fmt.Errorf("%s:%d: unclosed code fence, not changed", path, fenceLine)
 	}
 	switch {
 	case beginLine != 0 && endLine == 0:
 		return nil, fmt.Errorf("%s:%d: %s without matching %s", path, beginLine, initAgentsBegin, initAgentsEnd)
 	case beginLine == 0 && endLine != 0:
+		if bytes.HasPrefix(old, []byte{0xEF, 0xBB, 0xBF}) {
+			return nil, fmt.Errorf("%s:%d: %s without matching %s (the file starts with a byte-order mark, so line 1 is text, not a marker)", path, endLine, initAgentsEnd, initAgentsBegin)
+		}
 		return nil, fmt.Errorf("%s:%d: %s without matching %s", path, endLine, initAgentsEnd, initAgentsBegin)
 	case beginLine != 0 && endLine < beginLine:
 		return nil, fmt.Errorf("%s:%d: %s before %s (line %d)", path, endLine, initAgentsEnd, initAgentsBegin, beginLine)
@@ -293,6 +326,55 @@ func initAgentsBytes(path string, old []byte, exist bool, body []byte) ([]byte, 
 		out = append(out, nl...)
 	}
 	return append(append(out, nl...), section...), nil
+}
+
+// initFenceIndent returns the number of leading spaces on s and whether s may
+// close a fence opened with base leading spaces: at most base+3 leading spaces
+// and no tab. A tab or a fourth space past the opener indents to a code block,
+// so such a line is fence content rather than a closing fence (CommonMark).
+func initFenceIndent(s string, base int) (int, bool) {
+	n := 0
+	for n < len(s) && s[n] == ' ' {
+		n++
+	}
+	if n > base+3 || (n < len(s) && s[n] == '\t') {
+		return n, false
+	}
+	return n, true
+}
+
+// initFenceOpens reports the fence character and run length when s, a line
+// with its leading spaces removed, opens a fenced code block: three or more
+// backticks or tildes. A leading tab is not stripped, so a tab-indented line
+// does not open a fence.
+func initFenceOpens(s string) (byte, int) {
+	if s == "" || (s[0] != '`' && s[0] != '~') {
+		return 0, 0
+	}
+	n := 0
+	for n < len(s) && s[n] == s[0] {
+		n++
+	}
+	if n < 3 {
+		return 0, 0
+	}
+	return s[0], n
+}
+
+// initFenceCloses reports whether s, a line after its leading spaces, closes a
+// block opened by ch repeated at least n times: the same character, at least
+// as many, and nothing else but trailing spaces or tabs.
+func initFenceCloses(s string, ch byte, n int) bool {
+	s = strings.TrimRight(s, " \t")
+	if len(s) < n {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] != ch {
+			return false
+		}
+	}
+	return true
 }
 
 // initPackage reads the package name of dir from the non-test files the go
@@ -362,8 +444,10 @@ func initRun(p initRequest) error {
 }
 
 // initWriteAgents confirms p.agentsPath matches initPlan, then atomically
-// writes p.agentsNew with p.agentsMode via a temp file in the same directory.
-func initWriteAgents(p initRequest) (err error) {
+// writes p.agentsNew with p.agentsMode via a temp file in the same directory,
+// synced before the rename and with the directory synced after it. Every path
+// after CreateTemp removes the temp name.
+func initWriteAgents(p initRequest) error {
 	cur, _, exist, err := initReadAgents(p.agentsPath)
 	if err != nil {
 		return fmt.Errorf("%s: changed since plan: %w", p.agentsPath, err)
@@ -376,23 +460,30 @@ func initWriteAgents(p initRequest) (err error) {
 		return fmt.Errorf("%s: temp file: %w", p.agentsPath, err)
 	}
 	tmpName := tmp.Name()
-	defer func() {
-		tmp.Close()
-		if err != nil {
-			os.Remove(tmpName)
-		}
-	}()
-	if _, err = tmp.Write(p.agentsNew); err != nil {
+	defer os.Remove(tmpName)
+	defer tmp.Close()
+	if _, err := tmp.Write(p.agentsNew); err != nil {
 		return fmt.Errorf("%s: write: %w", p.agentsPath, err)
 	}
-	if err = tmp.Chmod(p.agentsMode); err != nil {
+	if err := tmp.Chmod(p.agentsMode); err != nil {
 		return fmt.Errorf("%s: chmod: %w", p.agentsPath, err)
 	}
-	if err = tmp.Close(); err != nil {
+	if err := tmp.Sync(); err != nil {
+		return fmt.Errorf("%s: sync: %w", p.agentsPath, err)
+	}
+	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("%s: close: %w", p.agentsPath, err)
 	}
-	if err = os.Rename(tmpName, p.agentsPath); err != nil {
+	if err := os.Rename(tmpName, p.agentsPath); err != nil {
 		return fmt.Errorf("%s: rename: %w", p.agentsPath, err)
+	}
+	dir, err := os.Open(filepath.Dir(p.agentsPath))
+	if err != nil {
+		return fmt.Errorf("%s: open directory: %w", p.agentsPath, err)
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return fmt.Errorf("%s: sync directory: %w", p.agentsPath, err)
 	}
 	return nil
 }

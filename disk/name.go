@@ -292,7 +292,7 @@ func (fs *FS) Rename(odir *Inode, opath string, ndir *Inode, npath string) Errno
 	if replace && (fs.mode.TornProfile.ordered() || fs.prof().renameFlush) && !src.Dir {
 		// ext4's auto_da_alloc starts writeback of the pages dirty at
 		// rename time (C52); later writes are not part of it.
-		j.carry, j.snap, j.snapPersist, j.snapTrunc = true, fs.flushed(src), src.persistSeq, src.truncSeq
+		j.carry, j.snap, j.snapPersist, j.snapTrunc, j.snapW = true, fs.flushed(src), src.persistSeq, src.truncSeq, src.wLive
 		if src.wbMap && src.wbSnap != nil {
 			// After the flusher wakeup (Inode.wbSnap) the rename's flush
 			// maps the pages dirty now in the transaction the map commit

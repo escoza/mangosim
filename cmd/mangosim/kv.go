@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/internal/finals"
 	"go.escoza.com/mangosim/shard"
 )
 
@@ -32,7 +33,7 @@ type kvTally struct {
 // add records seed's result. The sweep calls it under its mutex.
 func (t *kvTally) add(seed uint64, r *host.Result) {
 	t.runs++
-	if _, diverged := finals(r.Trace, r.Nodes); diverged {
+	if _, diverged := finals.Of(r.Trace, r.Nodes); diverged {
 		t.diverged = append(t.diverged, seed)
 	}
 	if rs := shard.MemCapReasons(r.MemCapHit); len(rs) > 0 {
@@ -90,7 +91,7 @@ func kvOne(stdout io.Writer, wasm []byte, cfg host.Config, tracePath string, kvG
 	if tracePath != "" {
 		os.WriteFile(tracePath, r.Trace, 0o644)
 	}
-	_, diverged := finals(r.Trace, r.Nodes)
+	_, diverged := finals.Of(r.Trace, r.Nodes)
 	fmt.Fprintf(stdout, "seed=%d trace_sha256=%s lines=%d steps=%d events=%d virt=%v wall=%v compile=%v diverged=%v\n",
 		cfg.Seed, r.TraceHash, strings.Count(string(r.Trace), "\n"), r.Steps, r.Events, r.VirtEnd, r.Wall.Round(time.Millisecond), r.Compile.Round(time.Millisecond), diverged)
 	if kvGuest {
@@ -140,37 +141,10 @@ func kvSweep(wasm []byte, mk func(uint64) host.Config, n, jobs int, hashes strin
 	return t, el, nil
 }
 
-// finals extracts the last FINAL line of each node and checks convergence.
-func finals(trace []byte, nodes int) (map[int]string, bool) {
-	out := map[int]string{}
-	for _, line := range strings.Split(string(trace), "\n") {
-		i := strings.Index(line, "| FINAL ")
-		if i < 0 {
-			continue
-		}
-		var id, inc int
-		f := strings.Fields(line)
-		if len(f) < 2 || strings.Contains(f[1], "/") {
-			continue // a child process ("n0.0/p4", proc.go) is not its node
-		}
-		fmt.Sscanf(f[1], "n%d.%d", &id, &inc)
-		out[id] = line[i+len("| FINAL "):]
-	}
-	if len(out) != nodes {
-		return out, true
-	}
-	for i := 1; i < nodes; i++ {
-		if out[i] != out[0] {
-			return out, true
-		}
-	}
-	return out, false
-}
-
 // printFinals writes the kv guest's FINAL lines, one per node, as the bare
 // mode always has: a node that printed none prints an empty payload.
 func printFinals(w io.Writer, trace []byte, nodes int) {
-	final, _ := finals(trace, nodes)
+	final, _ := finals.Of(trace, nodes)
 	for i := 0; i < nodes; i++ {
 		fmt.Fprintf(w, "  n%d FINAL %s\n", i, final[i])
 	}

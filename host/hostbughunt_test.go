@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.escoza.com/mangosim/disk"
+	"go.escoza.com/mangosim/internal/finals"
 )
 
 // Host bug hunt (engineering-excellence host lane, step 1). Each test here
@@ -232,14 +233,14 @@ func TestPowerLossAllNegativeRestartRejected(t *testing.T) {
 	}
 }
 
-// A child process's stdout is traced under its own name, "n0.0/p4", which
-// finals parsed with "n%d.%d" as node 0: a child's FINAL line replaced its
+// A child process's stdout is traced under its own name, "n0.0/p4", which a
+// parser using "n%d.%d" once read as node 0: a child's FINAL line replaced its
 // node's, and Result.Diverged reported a divergence the nodes never had.
 func TestFinalsIgnoreChildProcesses(t *testing.T) {
 	tr := []byte("0.100000000 n0.0  | FINAL a\n" +
 		"0.200000000 n0.0/p4 | FINAL from-a-child\n" +
 		"0.300000000 n1.0  | FINAL a\n")
-	final, div := finals(tr, 2)
+	final, div := finals.Of(tr, 2)
 	if div || final[0] != "a" {
 		t.Fatalf("finals = %v, diverged %v; want node 0's own FINAL and no divergence", final, div)
 	}

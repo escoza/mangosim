@@ -48,6 +48,7 @@ var envSettings = []envSetting{
 	{"MANGOSIM_FAULT_SURFACED_OK", envStable, "exec: fault-surfaced tests (a fault-fail whose own check reported the injected error) do not fail the package"},
 	{"MANGOSIM_FD", envInternal, "lab native probe: the lockstep host's file descriptor"},
 	{"MANGOSIM_FLAKY_OK", envStable, "exec: flaky tests do not fail the package"},
+	{execFSEnv, envExperimental, "exec: the filesystem profile of the test's disk, posix, ext4 or xfs"},
 	{"MANGOSIM_INCONCLUSIVE_OK", envStable, "exec: inconclusive tests do not fail the package"},
 	{"MANGOSIM_J", envStable, "exec and sim.Run: parallel runs"},
 	{"MANGOSIM_KEEP_DISK", envExperimental, "exec and sim.Run with MANGOSIM_REPLAY: write the replayed seed's surviving files to this directory (replay -keep-disk)"},

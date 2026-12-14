@@ -515,24 +515,25 @@ func (b *bundle) checkFile(f bundleFile, data []byte, i int) error {
 
 // replayBundle replays the bundle in dir (RR2): the recorded (test, seed)
 // from the bundle's own trace.txt, test.wasm and time zone database, with the
-// package directory found by the exec lookup from the working directory. Exit
-// codes are mangosim replay's for an exec trace: 0 passes now, 1 reproduced, 2
-// refused, 3 differs or not a failure.
-func replayBundle(dir string, policy execHostPolicy, keep *diskkeep.Request, stdout, stderr io.Writer) int {
-	rc, _ := reproduceBundleKeep(dir, policy, keep, stdout, stderr)
+// package directory found by the exec lookup from the working directory, or
+// named by dirPath (-dir, "" = no flag). Exit codes are mangosim replay's for
+// an exec trace: 0 passes now, 1 reproduced, 2 refused, 3 differs or not a
+// failure.
+func replayBundle(dir, dirPath string, policy execHostPolicy, keep *diskkeep.Request, stdout, stderr io.Writer) int {
+	rc, _ := reproduceBundleKeep(dir, dirPath, policy, keep, stdout, stderr)
 	return keepGuard(keep, rc, stderr)
 }
 
 // reproduceBundle is replayBundle, also returning the run's outcome (the zero
 // outcome when it is refused before running): report's default bundle check.
 func reproduceBundle(dir string, stdout, stderr io.Writer) (int, outcome) {
-	return reproduceBundleKeep(dir, execHostWarn, nil, stdout, stderr)
+	return reproduceBundleKeep(dir, "", execHostWarn, nil, stdout, stderr)
 }
 
 // reproduceBundleKeep is reproduceBundle with policy and replay's disk capture
 // (keep, nil when off): the bundle's own trace is the recorded body, and the
 // tree is ended after the verdict (keepRun).
-func reproduceBundleKeep(dir string, policy execHostPolicy, keep *diskkeep.Request, stdout, stderr io.Writer) (int, outcome) {
+func reproduceBundleKeep(dir, dirPath string, policy execHostPolicy, keep *diskkeep.Request, stdout, stderr io.Writer) (int, outcome) {
 	b, err := loadBundle(dir, host.TraceForRerun) // replayBundle and report's bundle check rerun the trace
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim replay: %v\n", err)
@@ -543,7 +544,7 @@ func reproduceBundleKeep(dir string, policy execHostPolicy, keep *diskkeep.Reque
 	if bundleHas(roleZone, b.h) {
 		zone = filepath.Join(dir, bundleName(roleZone))
 	}
-	x, err := loadExecRunBundle(tr, b.h, filepath.Join(dir, bundleName(roleWasm)), zone, policy, stderr)
+	x, err := loadExecRunBundle(tr, b.h, filepath.Join(dir, bundleName(roleWasm)), dirPath, zone, policy, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim replay: %v\n", err)
 		if errors.Is(err, errBuildDiffers) {

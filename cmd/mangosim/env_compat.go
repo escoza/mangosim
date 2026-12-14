@@ -16,6 +16,7 @@ import (
 
 	"go.escoza.com/mangosim/compat"
 	"go.escoza.com/mangosim/internal/gitignore"
+	"go.escoza.com/mangosim/internal/goflags"
 	"go.escoza.com/mangosim/stdoverlay"
 )
 
@@ -623,9 +624,9 @@ func compatEnvBaseOf(goCmd, cwd, modfile string, settings compat.Settings) (comp
 	}
 	modRoot := filepath.Dir(me.gomod)
 	work := me.gowork != "" && me.gowork != "off"
-	goflags := me.goflags // as the go command sees them (environment or go env -w)
+	gf := me.goflags // as the go command sees them (environment or go env -w)
 	if modfile == "" {
-		modfile, _ = flagValue(goflags, "modfile")
+		modfile, _ = goflags.Value(gf, "modfile")
 	}
 	base := me.gomod
 	if modfile != "" {
@@ -646,8 +647,8 @@ func compatEnvBaseOf(goCmd, cwd, modfile string, settings compat.Settings) (comp
 	if !work {
 		vendor, _ = os.ReadFile(filepath.Join(modRoot, "vendor", "modules.txt"))
 	}
-	settings.GOFLAGS = goflags
-	settings.Mod, _ = flagValue(goflags, "mod")
+	settings.GOFLAGS = gf
+	settings.Mod, _ = goflags.Value(gf, "mod")
 	modRel, err := filepath.Rel(modRoot, base)
 	if err != nil {
 		modRel = base
@@ -663,7 +664,7 @@ func compatEnvBaseOf(goCmd, cwd, modfile string, settings compat.Settings) (comp
 		}
 	}
 	if settings.Tags == "" { // the caller's own -tags win over GOFLAGS', as the go command's command line does
-		settings.Tags, _ = flagValue(goflags, "tags")
+		settings.Tags, _ = goflags.Value(gf, "tags")
 	}
 	key := compatKey(me.version, modRel, modBytes, sumBytes, settings, vendor, repl, mainFingerprint(modRoot, modPath, settings), wsFiles)
 	b = compatEnvBase{me: me, work: work, modRoot: modRoot, base: base, modRel: modRel, settings: settings, key: key, repl: repl,
@@ -768,10 +769,10 @@ func mainOverlayNotes(src compatSource) []string {
 	return nil
 }
 
-// userOverlay is the -overlay of goflags (the caller's GOFLAGS), made
+// userOverlay is the -overlay of gf (the caller's GOFLAGS), made
 // absolute from cwd as the go command would, or "".
-func userOverlay(goflags, cwd string) string {
-	uo, _ := flagValue(goflags, "overlay")
+func userOverlay(gf, cwd string) string {
+	uo, _ := goflags.Value(gf, "overlay")
 	if uo != "" && !filepath.IsAbs(uo) {
 		uo = filepath.Join(cwd, uo)
 	}

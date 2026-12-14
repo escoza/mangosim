@@ -160,6 +160,10 @@ const crashkvDir = "../../examples/crashkv"
 // planted bugs are selected by MANGOSIM_DEMO_BUG (examples/crashlog/store.go).
 const crashlogDir = "../../examples/crashlog"
 
+// crashqueueDir is the crash kit's queue example: a durable FIFO queue whose
+// planted bugs are selected by MANGOSIM_DEMO_BUG (examples/crashqueue/store.go).
+const crashqueueDir = "../../examples/crashqueue"
+
 // kitKillRules are the crash kit's four rule ids as their failure lines
 // start. The ids come from mangosim/crashtest's exported constants, one
 // source of truth (rules.go); the ": " keeps one id from matching another's
@@ -179,6 +183,7 @@ type kitKill struct {
 	bug   string // the MANGOSIM_DEMO_BUG value that plants the bug
 	rule  string // the crash-kit rule the bug must break, and no other
 	seeds string // the row's seed range, as MANGOSIM_SEEDS reads it
+	fs    string // MANGOSIM_FS override; "" = default (ext4), "posix" for torn-append rows (nocrc, strict-open)
 }
 
 // kitKills is the crash kit plan's kill matrix (section 6): each row is one
@@ -186,20 +191,28 @@ type kitKill struct {
 // mangosim exec. The seed range is the example's measurement. crashkv's
 // chunk-split is not a row: it is flaky (it fails with faults off too) and
 // breaks two rules. crashlog has no remove, so no bug of it breaks
-// no-resurrection.
+// no-resurrection; crashqueue's pop-nosync is the queue's no-resurrection row.
+// The nocrc and strict-open bugs specifically exercise a torn unsynced append
+// at any instant (a posix-only tear, absent under ext4's writeback timing), so
+// those rows pin MANGOSIM_FS=posix; every other row and control runs under the
+// ext4 crash default.
 var kitKills = []kitKill{
-	{crashkvDir, "TestCrashKV", "nosync", crashtest.RuleAckedSurvives, "1:50"},
-	{crashkvDir, "TestCrashKV", "delete-nosync", crashtest.RuleNoResurrection, "1:50"},
-	{crashkvDir, "TestCrashKV", "nocrc", crashtest.RulePrefixConsistency, "1:50"},
-	{crashkvDir, "TestCrashKV", "strict-open", crashtest.RuleOpensAfterCrash, "1:50"},
-	{crashkvDir, "TestCrashKVModel", "nosync", crashtest.RuleAckedSurvives, "1:50"},
-	{crashkvDir, "TestCrashKVModel", "delete-nosync", crashtest.RuleNoResurrection, "1:50"},
-	{crashkvDir, "TestCrashKVModel", "nocrc", crashtest.RulePrefixConsistency, "1:50"},
-	{crashkvDir, "TestCrashKVModel", "strict-open", crashtest.RuleOpensAfterCrash, "1:50"},
-	{crashlogDir, "TestCrashLog", "nosync", crashtest.RuleAckedSurvives, "1:50"},
-	{crashlogDir, "TestCrashLog", "roll-early", crashtest.RulePrefixConsistency, "1:50"},
-	{crashlogDir, "TestCrashLog", "nocrc", crashtest.RulePrefixConsistency, "1:50"},
-	{crashlogDir, "TestCrashLog", "strict-open", crashtest.RuleOpensAfterCrash, "1:50"},
+	{crashkvDir, "TestCrashKV", "nosync", crashtest.RuleAckedSurvives, "1:50", ""},
+	{crashkvDir, "TestCrashKV", "delete-nosync", crashtest.RuleNoResurrection, "1:50", ""},
+	{crashkvDir, "TestCrashKV", "nocrc", crashtest.RulePrefixConsistency, "1:50", "posix"},
+	{crashkvDir, "TestCrashKV", "strict-open", crashtest.RuleOpensAfterCrash, "1:50", "posix"},
+	{crashkvDir, "TestCrashKVModel", "nosync", crashtest.RuleAckedSurvives, "1:50", ""},
+	{crashkvDir, "TestCrashKVModel", "delete-nosync", crashtest.RuleNoResurrection, "1:50", ""},
+	{crashkvDir, "TestCrashKVModel", "nocrc", crashtest.RulePrefixConsistency, "1:50", "posix"},
+	{crashkvDir, "TestCrashKVModel", "strict-open", crashtest.RuleOpensAfterCrash, "1:50", "posix"},
+	{crashlogDir, "TestCrashLog", "nosync", crashtest.RuleAckedSurvives, "1:50", ""},
+	{crashlogDir, "TestCrashLog", "roll-early", crashtest.RulePrefixConsistency, "1:50", ""},
+	{crashlogDir, "TestCrashLog", "nocrc", crashtest.RulePrefixConsistency, "1:50", "posix"},
+	{crashlogDir, "TestCrashLog", "strict-open", crashtest.RuleOpensAfterCrash, "1:50", "posix"},
+	{crashqueueDir, "TestCrashQueue", "nosync", crashtest.RuleAckedSurvives, "1:50", ""},
+	{crashqueueDir, "TestCrashQueue", "pop-nosync", crashtest.RuleNoResurrection, "1:50", ""},
+	{crashqueueDir, "TestCrashQueue", "nocrc", crashtest.RulePrefixConsistency, "1:50", "posix"},
+	{crashqueueDir, "TestCrashQueue", "strict-open", crashtest.RuleOpensAfterCrash, "1:50", "posix"},
 }
 
 // kitControl is one control run of TestExecKitKills: the example's correct
@@ -218,6 +231,7 @@ var kitControlList = []kitControl{
 	{crashkvDir, "TestCrashKV"},
 	{crashkvDir, "TestCrashKVModel"},
 	{crashlogDir, "TestCrashLog"},
+	{crashqueueDir, "TestCrashQueue"},
 }
 
 // kitControls derives TestExecKitKills's control list from kitKills: the
@@ -359,11 +373,15 @@ func TestKillRuleProblems(t *testing.T) {
 }
 
 // TestExecKitKills is the crash kit plan's kill matrix (section 6): every
-// planted bug of examples/crashkv and examples/crashlog under mangosim exec
-// is fault-fail, and every failing seed's trace names its own rule and no
-// other (killRuleProblems); the correct store of each example (kitControls,
-// pinned to the hand-written kitControlList) is stable-pass, and the
-// controls the loop actually ran are checked against that list. Each
+// planted bug of examples/crashkv, examples/crashlog and examples/crashqueue
+// under mangosim exec is fault-fail, and every failing seed's trace names its
+// own rule and no other (killRuleProblems); the correct store of each example
+// (kitControls, pinned to the hand-written kitControlList) is stable-pass. The
+// derived list is checked against the hand-written one before any control
+// subtest runs, so the check holds whatever -run selects; a control whose
+// subtest was entered but returned without completing (a t.Skip survives the
+// subtest itself) fails the parent, so a skipped or unfinished control fails
+// while a subtest -run filtered out never enters and is not required. Each
 // crashkv nosync row replays its first failing seed to the identical trace
 // and shrinks it to the one
 // crash-point that still fails. Before, no test in cmd/mangosim ran the
@@ -378,11 +396,15 @@ func TestExecKitKills(t *testing.T) {
 	}
 	for _, row := range kitKills {
 		t.Run(row.test+"/"+row.bug, func(t *testing.T) {
-			rc, out, rep := runExec(t, row.dir, wasm[row.dir], map[string]string{
+			env := map[string]string{
 				"MANGOSIM_DEMO_BUG": row.bug,
 				"MANGOSIM_SEEDS":    row.seeds,
 				"MANGOSIM_J":        "4",
-			}, "-test.run=^"+row.test+"$")
+			}
+			if row.fs != "" {
+				env[execFSEnv] = row.fs
+			}
+			rc, out, rep := runExec(t, row.dir, wasm[row.dir], env, "-test.run=^"+row.test+"$")
 			tt := testByName(rep, row.test)
 			if rc != 1 || tt == nil || tt.Rollup != rollFaultFail || len(tt.Failing) == 0 {
 				t.Fatalf("kill row %s bug %q: exit %d, %+v; want exit 1, fault-fail and a failing seed\n%s", row.dir, row.bug, rc, tt, out)
@@ -405,18 +427,31 @@ func TestExecKitKills(t *testing.T) {
 			}
 		})
 	}
-	var ran []kitControl
-	for _, c := range kitControls(kitKills) {
-		ran = append(ran, c)
+	// The derived control list is checked against the hand-written one here,
+	// outside t.Run and before any control runs, as the check read before it
+	// moved under the oracle: a closure -run filtered out is never entered,
+	// so a list check on what the closures did would fail every filtered run.
+	// Completion is per entered closure instead: not t.Parallel (R27), the
+	// closure has returned before t.Run returns, so its flags are read from
+	// the loop; a closure that returns without completing (a t.Skip, the
+	// #2353 r2 follow-up, survives the subtest itself) fails the parent.
+	list := kitControls(kitKills)
+	if !slices.Equal(list, kitControlList) {
+		t.Errorf("TestExecKitKills's control list %v, want the hand-written list %v", list, kitControlList)
+	}
+	for _, c := range list {
+		var entered, completed bool
 		t.Run("control/"+c.test, func(t *testing.T) {
+			entered = true
 			rc, out, rep := runExec(t, c.dir, wasm[c.dir], map[string]string{"MANGOSIM_SEEDS": "1:50", "MANGOSIM_J": "4"}, "-test.run=^"+c.test+"$")
 			if tt := testByName(rep, c.test); rc != 0 || tt == nil || tt.Rollup != rollStablePass || len(tt.Seeds) != 50 {
 				t.Fatalf("control %s %s: exit %d, %+v; want exit 0 and stable-pass over 50 seeds\n%s", c.dir, c.test, rc, tt, out)
 			}
+			completed = true
 		})
-	}
-	if !slices.Equal(ran, kitControlList) {
-		t.Errorf("TestExecKitKills ran controls %v, want the hand-written list %v", ran, kitControlList)
+		if entered && !completed {
+			t.Errorf("control %s %s: its subtest was entered and returned without completing; a skipped or unfinished control must fail", c.dir, c.test)
+		}
 	}
 }
 

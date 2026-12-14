@@ -1,13 +1,7 @@
 package main
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"testing"
-
-	"go.escoza.com/mangosim/compat"
 )
 
 // xsysGuestTest runs under mangosim exec: it calls unix.Stat, Lstat and Fstat on
@@ -84,42 +78,7 @@ func TestStatFileTypes(t *testing.T) {
 // through the any-version overlay sees the file type in Stat_t.Mode, as on
 // Linux: S_IFMT is S_IFREG or S_IFDIR, from Stat, Lstat and Fstat.
 func TestExecXsysStatFileTypes(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds x/sys for wasip1")
-	}
-	const ver = "v0.49.0"
-	out, err := exec.Command("go", "env", "GOMODCACHE").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	info := filepath.Join(strings.TrimSpace(string(out)), "cache", "download", "golang.org", "x", "sys", "@v", ver+".info")
-	if _, err := os.Stat(info); err != nil {
-		t.Skipf("golang.org/x/sys@%s is not in the module cache", ver)
-	}
-	dir := t.TempDir()
-	for name, body := range map[string]string{
-		"go.mod":       "module xsysprobe\n\ngo 1.24\n\nrequire golang.org/x/sys " + ver + "\n",
-		"stat_test.go": xsysGuestTest,
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("GOPROXY", "off")
-	t.Setenv("GOSUMDB", "off")
-	t.Setenv("GOFLAGS", "-mod=mod")
-	p := compat.Prepare("go", dir, "", t.TempDir())
-	if p.Note != "" || len(p.Applied) != 1 || p.Applied[0].Path != "golang.org/x/sys" {
-		t.Fatalf("compat.Prepare: %+v", p)
-	}
-	wasm := filepath.Join(t.TempDir(), "pkg.test.wasm")
-	args := append(append([]string{"test", "-c", "-o", wasm}, p.Flags()...), ".")
-	cmd := exec.Command("go", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
-	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go test -c: %v\n%s", err, b)
-	}
+	wasm := buildXsysGuest(t, xsysGuestTest)
 	rc, so, rep := runExec(t, syscallStubDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2"})
 	if got := classes(rep)["TestStatFileTypes"]; got != rollStablePass || rc != 0 {
 		t.Errorf("TestStatFileTypes: %q rc %d, want %q\n%s", got, rc, rollStablePass, so)

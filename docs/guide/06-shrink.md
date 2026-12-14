@@ -88,8 +88,8 @@ mangosim shrink -exec mangosim-out/exec/example.com/shrinkdemo/store/TestKeepsDa
 ```
 
 ```text
-mangosim shrink: exec:TestKeepsData: 2 -> 2 faults in 4 runs, keeps "fail (data_test.go:26, testing.go:1619)" (trace 5738cf086b1e)
-mangosim shrink: replay: cd /home/you/shrinkdemo/store && MANGOSIM_PLAN=/home/you/shrinkdemo/shrunk.json MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=/usr/local/go/lib/time/zoneinfo.zip mangosim exec /home/you/shrinkdemo/mangosim-out/exec/example.com/shrinkdemo/store/test-abf57d0dbcc9.wasm -test.paniconexit0 -test.timeout=10m0s -test.count=1 -test.v=true '-test.run=^TestKeepsData$'
+mangosim shrink: exec:TestKeepsData: 2 -> 2 faults in 4 runs, keeps "fail (data_test.go:26, testing.go:1619)" (trace cb311010f556)
+mangosim shrink: replay: cd /home/you/shrinkdemo/store && MANGOSIM_PLAN=/home/you/shrinkdemo/shrunk.json MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s MANGOSIM_FS=posix ZONEINFO=/usr/local/go/lib/time/zoneinfo.zip mangosim exec /home/you/shrinkdemo/mangosim-out/exec/example.com/shrinkdemo/store/test-50f7f6c0e140.wasm -test.paniconexit0 -test.timeout=10m0s -test.count=1 -test.v=true '-test.run=^TestKeepsData$'
 ```
 
 Exit code 0. Both faults stayed: with either one alone the test failed as `fail (data_test.go:26)`, not the exact failure it started from.
@@ -106,7 +106,7 @@ mangosim shrink -exec mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/Te
 ```
 
 ```text
-mangosim shrink: mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetch/91/trace.txt has no fault plan (it ran with MANGOSIM_FAULTS=none): nothing to shrink
+mangosim shrink: mangosim-out/exec/go.escoza.com/mangosim/examples/flaky/TestFetch/91/trace.txt has no fault plan (it ran with MANGOSIM_FAULTS=none and the crash helper injected no crash-point: no faults.json beside it): nothing to shrink
 ```
 
 Exit code 2. To shrink it, run the test again with a fault profile set, as above.
@@ -124,10 +124,10 @@ mangosim shrink -target raft -seed 415 -o shrunk.json
 The shrink prints one line per run, then a summary (the wall time varies):
 
 ```text
-shrunk 6 -> 6 fault(s) in 41 runs (40 shrinking + 1 replay check), wall 1m57.03s, keeping "log matching (stored entries)"
+shrunk 6 -> 6 fault(s) in 40 runs (39 shrinking + 1 replay check), wall 58.156s, keeping "log matching (stored entries)"
 ```
 
-Exit code 0. Every fault of seed 415 stayed: dropping any one of them lost the violation. The shrink still halved one power-loss window (three times) and stopped the client at 13.6 s instead of the end of the run, so the plan is smaller than the seed even though the fault count is not. Then run the shrunk plan:
+Exit code 0. Every fault of seed 415 stayed: dropping any one of them lost the violation. The shrink still halved one power-loss window (three times) and cut the workload to one client, so the plan is smaller than the seed even though the fault count is not. Then run the shrunk plan:
 
 <!-- doccheck: not run: needs raft.wasm and the shrunk.json written above -->
 ```sh
@@ -135,8 +135,7 @@ mangosim raftsim -plan shrunk.json
 ```
 
 ```text
-  VIOLATION log matching: entry (index 274, term 6) stored as type/hash 0/ff97a20b by n2.1 and 0/025f3ed2 by n1.1
-  VIOLATION log matching: entry (index 275, term 6) stored as type/hash 0/9ea199dc by n2.1 and 0/2948179a by n1.1
+  VIOLATION log matching: entry (index 100, term 6) stored as type/hash 0/cdd8256e by n2.1 and 4/811c9dc5 by n1.1
 ```
 
 Exit code 1: the violation reproduced from the shrunk plan. Other registered targets are refused with `has no mangosim shrink yet`.

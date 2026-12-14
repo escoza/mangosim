@@ -355,7 +355,7 @@ func TestCommandsReadRaftFromTheRegistry(t *testing.T) {
 			"guest module (default: raft.wasm near the trace, in the working directory, or /raft.wasm)",
 			"experimental: resume the raft trace `FILE` from a mid-run state: run its seed to -at, snapshot, and check the resumed run reproduces the rest of the trace",
 			"experimental: do not replay a violating raft trace with the realistic torn rule (-tornprofile ordered in place of posix) to tag it survives, strict-only (likely model artefact; confirm with a causal A/B) or n/a",
-			"usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>",
+			"usage: mangosim replay [-wasm raft.wasm] [-dir DIR] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>",
 			"       mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]",
 			"       mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]",
 		}},

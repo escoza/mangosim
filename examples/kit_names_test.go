@@ -24,6 +24,22 @@ var kitRoots = []string{
 	"examples/crashkv",
 	"examples/crashlog",
 	"examples/crashqueue",
+	"examples/crashstore",
+}
+
+// uncoveredExamples returns, sorted, each dir whose name starts with "crash"
+// and for which "examples/"+dir is not in roots: a crash example directory the
+// kit's name guard would never scan. A dir that does not start with "crash"
+// never comes back.
+func uncoveredExamples(dirs, roots []string) []string {
+	var missing []string
+	for _, dir := range dirs {
+		if strings.HasPrefix(dir, "crash") && !slices.Contains(roots, "examples/"+dir) {
+			missing = append(missing, dir)
+		}
+	}
+	slices.Sort(missing)
+	return missing
 }
 
 var projectsRe = regexp.MustCompile(`(\d+) Go projects\b`)
@@ -90,16 +106,22 @@ func nameByte(b byte) bool {
 		b >= '0' && b <= '9' || b == '/' || b == '-' || b == '_' || b == '.'
 }
 
-// nameHits returns the 1-based line numbers of text that contain any name,
-// case-insensitive and as a substring (the meaning of grep -i). The last line
-// counts even without a trailing newline.
-func nameHits(names []string, text string) []int {
-	var hits []int
+// nameHit is one line of text that names a project.
+type nameHit struct {
+	line int    // 1-based number of the line that names a project; 0 never appears
+	name string // first name in names order the line contains, as names holds it
+}
+
+// nameHits returns one nameHit per line of text that contains any name,
+// case-insensitive and as a substring (the meaning of grep -i), in line order.
+// The last line counts even without a trailing newline.
+func nameHits(names []string, text string) []nameHit {
+	var hits []nameHit
 	for i, line := range strings.Split(text, "\n") {
 		low := strings.ToLower(line)
 		for _, name := range names {
 			if name != "" && strings.Contains(low, strings.ToLower(name)) {
-				hits = append(hits, i+1)
+				hits = append(hits, nameHit{line: i + 1, name: name})
 				break
 			}
 		}
@@ -107,20 +129,9 @@ func nameHits(names []string, text string) []int {
 	return hits
 }
 
-// hitName returns the first name that appears in line, for the failure text.
-func hitName(names []string, line string) string {
-	low := strings.ToLower(line)
-	for _, name := range names {
-		if name != "" && strings.Contains(low, strings.ToLower(name)) {
-			return name
-		}
-	}
-	return ""
-}
-
 // kitFile reports whether the file name under root belongs to the kit: the
 // non-test .go files of crashtest, everything under initdata, and every .go
-// file of the three crash examples.
+// file of the four crash examples.
 func kitFile(root, name string) bool {
 	switch root {
 	case "mangosim/crashtest":
@@ -152,9 +163,8 @@ func kitHits(root string, names []string) ([]string, error) {
 			if err != nil {
 				return err
 			}
-			lines := strings.Split(string(data), "\n")
-			for _, n := range nameHits(names, string(data)) {
-				hits = append(hits, fmt.Sprintf("%s:%d: %s", path, n, hitName(names, lines[n-1])))
+			for _, h := range nameHits(names, string(data)) {
+				hits = append(hits, fmt.Sprintf("%s:%d: %s", path, h.line, h.name))
 			}
 			return nil
 		})
@@ -229,22 +239,30 @@ func buildKitTree(t *testing.T, readme string, files map[string]string) string {
 }
 
 // TestKitNamesFixture is the guard's positive control. It builds one kit root
-// per real root under a temp directory, plants a different README project name
-// in a scanned file of each (an import path, upper case, a name in the middle
-// of a line, the last name, and a name with a dash), adds files the kit
-// excludes, and checks that checkKitNames reports exactly one hit per root
-// with the right file and name.
+// per real root under a temp directory, plants a README project name in a
+// scanned file of every root in kitRoots (covering an import path, upper case,
+// a name in the middle of a line, the last name, a name with a dash, and a
+// default plant for any further root), adds files the kit excludes, and checks
+// that checkKitNames reports one hit per root with the right file and name.
 func TestKitNamesFixture(t *testing.T) {
 	readme, err := os.ReadFile("../README.md")
 	if err != nil {
 		t.Fatalf("read README: %v", err)
 	}
-	clean := map[string]string{
-		"mangosim/crashtest/main.go":     "package main\n",
-		"cmd/mangosim/initdata/crash.md": "clean\n",
-		"examples/crashkv/store.go":      "package crashkv\n",
-		"examples/crashlog/store.go":     "package crashlog\n",
-		"examples/crashqueue/store.go":   "package crashqueue\n",
+	names, err := readmeProjects(string(readme))
+	if err != nil {
+		t.Fatalf("readmeProjects: %v", err)
+	}
+	clean := map[string]string{}
+	for _, rel := range kitRoots {
+		switch rel {
+		case "mangosim/crashtest":
+			clean[rel+"/main.go"] = "package main\n"
+		case "cmd/mangosim/initdata":
+			clean[rel+"/crash.md"] = "clean\n"
+		default:
+			clean[rel+"/store.go"] = "package " + filepath.Base(rel) + "\n"
+		}
 	}
 	t.Run("clean", func(t *testing.T) {
 		if err := checkKitNames(buildKitTree(t, string(readme), clean)); err != nil {
@@ -252,25 +270,56 @@ func TestKitNamesFixture(t *testing.T) {
 		}
 	})
 	t.Run("one per root", func(t *testing.T) {
+		type rootPlant struct {
+			file string // scanned filename under the kit root
+			body string // file contents holding name at line
+			line int    // 1-based line number of the planted hit
+			name string // README project name expected at line
+		}
+		special := map[string]rootPlant{
+			"mangosim/crashtest":    {"main.go", "package main\n\nimport _ \"github.com/dgraph-io/badger/v4\"\n", 3, "badger"},
+			"cmd/mangosim/initdata": {"crash.md", "Use BBOLT here.\n", 1, "bbolt"},
+			"examples/crashkv":      {"store_test.go", "package crashkv\n\n// a pebble-shaped layout\n", 3, "pebble"},
+			"examples/crashlog":     {"store.go", "package crashlog\n\n// rosedb layout\n", 3, "rosedb"},
+			"examples/crashqueue":   {"store.go", "package crashqueue\n\n// go-sqlite3 layout\n", 3, "go-sqlite3"},
+		}
+		// The loops below walk kitRoots, so a dropped root is simply never
+		// planted and the fixture still passes. special pins every root with
+		// a hand-written plant; require each in kitRoots so dropping one, or
+		// widening it to a parent that kitFile scans differently, fails here
+		// instead of leaving that directory unscanned.
+		var missing []string
+		for rel := range special {
+			if !slices.Contains(kitRoots, rel) {
+				missing = append(missing, rel)
+			}
+		}
+		slices.Sort(missing)
+		if len(missing) > 0 {
+			t.Fatalf("special roots missing from kitRoots: %v", missing)
+		}
 		files := map[string]string{
-			"mangosim/crashtest/main.go":      "package main\n\nimport _ \"github.com/dgraph-io/badger/v4\"\n",
 			"mangosim/crashtest/main_test.go": "package main\n\n// nutsdb is not scanned\n",
 			"mangosim/crashtest/notes.txt":    "nsq is not scanned\n",
-			"cmd/mangosim/initdata/crash.md":  "Use BBOLT here.\n",
-			"examples/crashkv/store_test.go":  "package crashkv\n\n// a pebble-shaped layout\n",
 			"examples/crashkv/notes.md":       "nutsdb is not scanned\n",
-			"examples/crashlog/store.go":      "package crashlog\n\n// rosedb layout\n",
-			"examples/crashqueue/store.go":    "package crashqueue\n\n// go-sqlite3 layout\n",
+		}
+		plants := make([]rootPlant, len(kitRoots))
+		for i, rel := range kitRoots {
+			p, ok := special[rel]
+			if !ok {
+				name := names[i%len(names)]
+				p = rootPlant{"store.go", fmt.Sprintf("package %s\n\n// %s layout\n", filepath.Base(rel), name), 3, name}
+			}
+			plants[i] = p
+			files[rel+"/"+p.file] = p.body
 		}
 		root := buildKitTree(t, string(readme), files)
-		want := strings.Join([]string{
-			fmt.Sprintf("%s:3: badger", filepath.Join(root, "mangosim/crashtest/main.go")),
-			fmt.Sprintf("%s:1: bbolt", filepath.Join(root, "cmd/mangosim/initdata/crash.md")),
-			fmt.Sprintf("%s:3: pebble", filepath.Join(root, "examples/crashkv/store_test.go")),
-			fmt.Sprintf("%s:3: rosedb", filepath.Join(root, "examples/crashlog/store.go")),
-			fmt.Sprintf("%s:3: go-sqlite3", filepath.Join(root, "examples/crashqueue/store.go")),
-		}, "\n")
-		wantErr := "crash kit files name a project from the README's bug list:\n" + want
+		wantLines := make([]string, len(kitRoots))
+		for i, rel := range kitRoots {
+			p := plants[i]
+			wantLines[i] = fmt.Sprintf("%s:%d: %s", filepath.Join(root, rel, p.file), p.line, p.name)
+		}
+		wantErr := "crash kit files name a project from the README's bug list:\n" + strings.Join(wantLines, "\n")
 		err := checkKitNames(root)
 		if err == nil || err.Error() != wantErr {
 			t.Fatalf("checkKitNames = %v, want %q", err, wantErr)
@@ -334,14 +383,18 @@ func TestKitNamesHelpers(t *testing.T) {
 	for _, tc := range []struct {
 		name, text string
 		names      []string
-		want       []int
+		want       []nameHit
 	}{
 		{"empty", "", []string{"badger"}, nil},
-		{"whole word", "x\nbadger\ny\n", []string{"badger"}, []int{2}},
-		{"longer word", "x\nnotbadgerx\ny\n", []string{"badger"}, []int{2}},
-		{"upper case", "x\nBADGER\ny\n", []string{"badger"}, []int{2}},
-		{"last line no newline", "x\nbadger", []string{"badger"}, []int{2}},
+		{"whole word", "x\nbadger\ny\n", []string{"badger"}, []nameHit{{line: 2, name: "badger"}}},
+		{"longer word", "x\nnotbadgerx\ny\n", []string{"badger"}, []nameHit{{line: 2, name: "badger"}}},
+		{"upper case", "x\nBADGER\ny\n", []string{"badger"}, []nameHit{{line: 2, name: "badger"}}},
+		{"last line no newline", "x\nbadger", []string{"badger"}, []nameHit{{line: 2, name: "badger"}}},
 		{"no hit", "x\ny\n", []string{"badger"}, nil},
+		{"two names on one line", "x\nbadger and rosedb\ny\n", []string{"rosedb", "badger"}, []nameHit{{line: 2, name: "rosedb"}}},
+		{"empty name never matches", "x\nbadger\ny\n", []string{"", "badger"}, []nameHit{{line: 2, name: "badger"}}},
+		{"two hit lines, line order", "badger\ny\nrosedb\n", []string{"badger", "rosedb"},
+			[]nameHit{{line: 1, name: "badger"}, {line: 3, name: "rosedb"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := nameHits(tc.names, tc.text); !slices.Equal(got, tc.want) {
@@ -360,10 +413,56 @@ func TestKitNamesHelpers(t *testing.T) {
 			t.Fatal("kitHits on empty kit directories = nil error, want error")
 		}
 	})
-	t.Run("roots", func(t *testing.T) {
-		roots := []string{"mangosim/crashtest", "cmd/mangosim/initdata", "examples/crashkv", "examples/crashlog", "examples/crashqueue"}
-		if !slices.Equal(kitRoots, roots) {
-			t.Fatalf("kitRoots = %v, want %v", kitRoots, roots)
+}
+
+// TestKitRootsCoverExamples pins uncoveredExamples with rows, then checks the
+// real examples directory: a crash* directory under . missing from kitRoots
+// fails (the name guard would never scan it), so does no crash directory at
+// all, and so does a kitRoots entry that is not a directory under ...
+func TestKitRootsCoverExamples(t *testing.T) {
+	seen := make(map[string]bool, len(kitRoots))
+	for _, rel := range kitRoots {
+		if seen[rel] {
+			t.Fatalf("kitRoots lists %q twice", rel)
 		}
-	})
+		seen[rel] = true
+	}
+	for _, tc := range []struct {
+		name  string
+		dirs  []string
+		roots []string
+		want  []string
+	}{
+		{"missing returned", []string{"store", "crashnew"}, []string{"examples/crashkv"}, []string{"crashnew"}},
+		{"all present", []string{"crashkv", "crashlog"}, []string{"examples/crashkv", "examples/crashlog"}, nil},
+		{"not a crash dir, look-alike prefix", []string{"store", "Crashkv", "crasgkv", ""}, []string{"examples/crashkv"}, nil},
+		{"two missing sorted", []string{"crashb", "crasha"}, []string{"examples/crashkv"}, []string{"crasha", "crashb"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := uncoveredExamples(tc.dirs, tc.roots); !slices.Equal(got, tc.want) {
+				t.Fatalf("uncoveredExamples(%v, %v) = %v, want %v", tc.dirs, tc.roots, got, tc.want)
+			}
+		})
+	}
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dirs []string
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs = append(dirs, e.Name())
+		}
+	}
+	if missing := uncoveredExamples(dirs, kitRoots); len(missing) > 0 {
+		t.Fatalf("crash example directories missing from kitRoots: %v", missing)
+	}
+	if crash := uncoveredExamples(dirs, nil); len(crash) == 0 {
+		t.Fatalf("no directory under . starts with crash: a scan of nothing must not pass; dirs = %v", dirs)
+	}
+	for _, root := range kitRoots {
+		if st, err := os.Stat(filepath.Join("..", root)); err != nil || !st.IsDir() {
+			t.Fatalf("kitRoots entry %q is not a directory under ..: %v", root, err)
+		}
+	}
 }

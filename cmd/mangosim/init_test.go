@@ -39,11 +39,31 @@ func initStoreFixture(t *testing.T) []byte {
 	return b
 }
 
+// initTempDir is t.TempDir checked to have no go.mod at or above it: the
+// command walks up from -dir for the module root, so a go.mod above $TMPDIR
+// would make the test write into that module's AGENTS.md.
+func initTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for d := abs; ; d = filepath.Dir(d) {
+		if info, err := os.Stat(filepath.Join(d, "go.mod")); err == nil && !info.IsDir() {
+			t.Fatalf("%s: a go.mod at %s is at or above this test's temp dir; the command would write into that module's root", dir, d)
+		}
+		if parent := filepath.Dir(d); parent == d {
+			return dir
+		}
+	}
+}
+
 // initValidDir is a temp directory holding the fixture store.go, so every
 // refusal but the one under test can pass.
 func initValidDir(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := initTempDir(t)
 	if err := os.WriteFile(filepath.Join(dir, "store.go"), initStoreFixture(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +121,7 @@ func TestInitCrashGolden(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := initTempDir(t)
 			if err := os.WriteFile(filepath.Join(dir, "store.go"), initStoreFixture(t), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -223,7 +243,7 @@ func checkCrashExample(t *testing.T, shape initShape, run func(*exec.Cmd) ([]byt
 	if len(example) == 0 {
 		t.Fatalf("crash_test.go holds no commented example line (//\\t...):\n%s", b)
 	}
-	root := t.TempDir()
+	root := initTempDir(t)
 	write := func(name, body string) {
 		t.Helper()
 		p := filepath.Join(root, name)
@@ -337,7 +357,7 @@ func lastEnv(env []string, key string) string {
 // GOWORK off, Dir root and the build args. The build-based test cannot see
 // these, since a call site with a fixed GOFLAGS would still build.
 func TestCrashBuildCmdEnv(t *testing.T) {
-	root := t.TempDir()
+	root := initTempDir(t)
 	for _, c := range []struct{ goflags, want string }{
 		{"-p=2", "-p=2 -mod=mod"},
 		{"", "-mod=mod"},
@@ -497,7 +517,7 @@ func TestCrashBuildCallSite(t *testing.T) {
 // TestInitCrashPackageName: the package name comes from the directory's
 // non-test .go files, not its name, and a _test.go file is not read.
 func TestInitCrashPackageName(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "x-y")
+	dir := filepath.Join(initTempDir(t), "x-y")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -538,14 +558,14 @@ func TestInitCrashRefusals(t *testing.T) {
 		{
 			name: "no argument",
 			setup: func(t *testing.T) (string, []string) {
-				return t.TempDir(), nil
+				return initTempDir(t), nil
 			},
 			needles: []string{"usage: mangosim init crash"},
 		},
 		{
 			name: "first argument is not crash",
 			setup: func(t *testing.T) (string, []string) {
-				return t.TempDir(), []string{"nope"}
+				return initTempDir(t), []string{"nope"}
 			},
 			needles: []string{"usage: mangosim init crash"},
 		},
@@ -568,7 +588,7 @@ func TestInitCrashRefusals(t *testing.T) {
 		{
 			name: "dir does not exist",
 			setup: func(t *testing.T) (string, []string) {
-				root := t.TempDir()
+				root := initTempDir(t)
 				return root, []string{"crash", "-dir", filepath.Join(root, "missing")}
 			},
 			needles: []string{"not a directory"},
@@ -576,7 +596,7 @@ func TestInitCrashRefusals(t *testing.T) {
 		{
 			name: "dir is a file",
 			setup: func(t *testing.T) (string, []string) {
-				root := t.TempDir()
+				root := initTempDir(t)
 				write(t, root, "plain", []byte("x\n"))
 				return root, []string{"crash", "-dir", filepath.Join(root, "plain")}
 			},
@@ -585,7 +605,7 @@ func TestInitCrashRefusals(t *testing.T) {
 		{
 			name: "no Go package",
 			setup: func(t *testing.T) (string, []string) {
-				root := t.TempDir()
+				root := initTempDir(t)
 				write(t, root, "notes.txt", []byte("x\n"))
 				return root, []string{"crash", "-dir", root}
 			},
@@ -594,7 +614,7 @@ func TestInitCrashRefusals(t *testing.T) {
 		{
 			name: "two packages",
 			setup: func(t *testing.T) (string, []string) {
-				root := t.TempDir()
+				root := initTempDir(t)
 				write(t, root, "a.go", []byte("package alpha\n"))
 				write(t, root, "b.go", []byte("package beta\n"))
 				return root, []string{"crash", "-dir", root}
@@ -604,7 +624,7 @@ func TestInitCrashRefusals(t *testing.T) {
 		{
 			name: "a package clause does not parse",
 			setup: func(t *testing.T) (string, []string) {
-				root := t.TempDir()
+				root := initTempDir(t)
 				write(t, root, "a.go", []byte("package alpha\n"))
 				write(t, root, "bad.go", []byte("package\n"))
 				return root, []string{"crash", "-dir", root}
@@ -767,7 +787,7 @@ func TestInitCrashIgnoredFiles(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := initTempDir(t)
 			write(t, dir, row.files)
 			p, err := initPlan(initArgs{shape: initShapes[0].name, dir: dir})
 			if row.err != "" {
@@ -792,7 +812,7 @@ func TestInitCrashIgnoredFiles(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skipf("euid %d reads a mode 000 file, so MatchFile cannot fail", os.Geteuid())
 		}
-		dir := t.TempDir()
+		dir := initTempDir(t)
 		write(t, dir, []file{{"store.go", store}, {"bad.go", "package other\n"}})
 		bad := filepath.Join(dir, "bad.go")
 		if err := os.Chmod(bad, 0); err != nil {
@@ -814,7 +834,7 @@ func TestInitCrashIgnoredFiles(t *testing.T) {
 // before anything is written; no -dir still means the current directory.
 func TestInitParseEmptyDir(t *testing.T) {
 	t.Run("D1 an explicit empty -dir is refused", func(t *testing.T) {
-		dir := t.TempDir()
+		dir := initTempDir(t)
 		before := initTreeSnapshot(t, dir)
 		rc, so, se := runInit(t, dir, "crash", "-dir", "")
 		const want = "mangosim init: -dir is empty (use -dir . for the current directory)\n"
@@ -878,7 +898,7 @@ func TestInitCrashWriteRace(t *testing.T) {
 	})
 	t.Run("a symlink appears", func(t *testing.T) {
 		p := initPlanFor(t, initValidDir(t))
-		victim := filepath.Join(t.TempDir(), "victim")
+		victim := filepath.Join(initTempDir(t), "victim")
 		if err := os.WriteFile(victim, []byte(sentinel), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -965,7 +985,7 @@ func TestInitCrashWriteFailure(t *testing.T) {
 // TestInitCrashRelativeDir: a relative -dir is named ./<dir> in the next
 // steps, not <dir>.
 func TestInitCrashRelativeDir(t *testing.T) {
-	root := t.TempDir()
+	root := initTempDir(t)
 	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1026,7 +1046,7 @@ func TestInitCrashShapesTable(t *testing.T) {
 // TestInitCrashDefaultDir: with no -dir the command writes into the current
 // directory and names the package ".".
 func TestInitCrashDefaultDir(t *testing.T) {
-	dir := t.TempDir()
+	dir := initTempDir(t)
 	if err := os.WriteFile(filepath.Join(dir, "store.go"), initStoreFixture(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1059,7 +1079,7 @@ func initMust(t *testing.T, err error) {
 // initModuleDir creates a temp module with go.mod and one valid Go package per rel.
 func initModuleDir(t *testing.T, rels ...string) (string, []string) {
 	t.Helper()
-	root := t.TempDir()
+	root := initTempDir(t)
 	initMust(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ex\n\ngo 1.26.0\n"), 0o644))
 	dirs := make([]string, len(rels))
 	for i, rel := range rels {
@@ -1079,8 +1099,10 @@ func TestInitAgentsSection(t *testing.T) {
 	body, err := initData.ReadFile(initAgentsFile)
 	initMust(t, err)
 	text := string(body)
-	if lines := strings.Count(strings.TrimSuffix(text, "\n"), "\n") + 1; lines > 15 {
-		t.Errorf("%s has %d lines, want <= 15", initAgentsFile, lines)
+	// The section is the crash kit's recipe (guide chapter 11 includes it,
+	// TestKitDocs in examples); the cap keeps it a page an agent reads whole.
+	if lines := strings.Count(strings.TrimSuffix(text, "\n"), "\n") + 1; lines > 120 {
+		t.Errorf("%s has %d lines, want <= 120", initAgentsFile, lines)
 	}
 	for _, want := range []string{
 		"## Crash tests (mangosim)", "go test -race -count=1 -run '^TestCrash' ./...",
@@ -1155,7 +1177,7 @@ func TestInitAgentsModuleRoot(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			outer := t.TempDir()
+			outer := initTempDir(t)
 			if row.nested {
 				initMust(t, os.WriteFile(filepath.Join(outer, "go.mod"), []byte("module outer\n\ngo 1.26.0\n"), 0o644))
 			}
@@ -1243,7 +1265,7 @@ func TestInitAgentsRefusals(t *testing.T) {
 			ap := filepath.Join(root, "AGENTS.md")
 			switch row.kind {
 			case "symlink":
-				target := filepath.Join(t.TempDir(), "real.md")
+				target := filepath.Join(initTempDir(t), "real.md")
 				initMust(t, os.WriteFile(target, []byte("# t\n"), 0o644))
 				initMust(t, os.Symlink(target, ap))
 			case "dir":
@@ -1301,5 +1323,391 @@ func TestInitAgentsWriteRace(t *testing.T) {
 				t.Errorf("failed run left stray files:\nwant: %v\ngot:  %v", want, after)
 			}
 		})
+	}
+}
+
+// initAgentsSectionText is the AGENTS.md section the command writes for a
+// file without markers, with LF line endings.
+func initAgentsSectionText(t *testing.T) string {
+	t.Helper()
+	body, err := initData.ReadFile(initAgentsFile)
+	initMust(t, err)
+	return initAgentsBegin + "\n" + string(body) + initAgentsEnd + "\n"
+}
+
+// TestInitAgentsFences: a marker line inside a fenced code block is plain
+// text. A document that shows the markers as an example keeps the fence byte
+// for byte and gets the section appended; a real pair after the fence is the
+// one replaced. Every near-miss closer sits before the markers, so a false
+// close would expose them and lose the example text.
+func TestInitAgentsFences(t *testing.T) {
+	body, err := initData.ReadFile(initAgentsFile)
+	initMust(t, err)
+	sec := initAgentsSectionText(t)
+	beg, end := initAgentsBegin, initAgentsEnd
+	rows := []struct {
+		name string // subtest name
+		old  string // AGENTS.md bytes
+		want string // whole file after init
+	}{
+		{
+			name: "markers in a backtick fence are shown text",
+			old:  "# A\n```\n" + beg + "\nold\n" + end + "\n```\ntail\n",
+			want: "# A\n```\n" + beg + "\nold\n" + end + "\n```\ntail\n\n" + sec,
+		},
+		{
+			name: "markers in a tilde fence, then a real section",
+			old:  "# A\n~~~\n" + beg + "\nold\n" + end + "\n~~~\n" + beg + "\nold2\n" + end + "\ntail\n",
+			want: "# A\n~~~\n" + beg + "\nold\n" + end + "\n~~~\n" + sec + "tail\n",
+		},
+		{
+			name: "an indented fence opens",
+			old:  "  ```\n" + beg + "\nx\n" + end + "\n  ```\n",
+			want: "  ```\n" + beg + "\nx\n" + end + "\n  ```\n\n" + sec,
+		},
+		{
+			name: "a short closer does not close a longer fence",
+			old:  "````\n```\n" + beg + "\nUSER\n" + end + "\n````\n",
+			want: "````\n```\n" + beg + "\nUSER\n" + end + "\n````\n\n" + sec,
+		},
+		{
+			name: "a backtick line does not close a tilde fence",
+			old:  "~~~\n```\n" + beg + "\nUSER\n" + end + "\n~~~\n",
+			want: "~~~\n```\n" + beg + "\nUSER\n" + end + "\n~~~\n\n" + sec,
+		},
+		{
+			name: "a closer with trailing spaces still closes",
+			old:  "```\nuser\n```   \n" + beg + "\nold\n" + end + "\ntail\n",
+			want: "```\nuser\n```   \n" + sec + "tail\n",
+		},
+		{
+			name: "a closer with trailing text does not close",
+			old:  "```\n``` x\n" + beg + "\nUSER\n" + end + "\n```\n",
+			want: "```\n``` x\n" + beg + "\nUSER\n" + end + "\n```\n\n" + sec,
+		},
+		{
+			name: "a two-backtick line does not open a fence",
+			old:  "``\n" + beg + "\nold\n" + end + "\n``\n",
+			want: "``\n" + sec + "``\n",
+		},
+		{
+			name: "a three-space closer closes",
+			old:  "```\nuser\n   ```\n" + beg + "\nold\n" + end + "\ntail\n",
+			want: "```\nuser\n   ```\n" + sec + "tail\n",
+		},
+		{
+			name: "a four-space closer does not close",
+			old:  "```\nuser\n    ```\n" + beg + "\nUSER\n" + end + "\n```\n",
+			want: "```\nuser\n    ```\n" + beg + "\nUSER\n" + end + "\n```\n\n" + sec,
+		},
+		{
+			name: "a tab-indented closer does not close",
+			old:  "```\nuser\n\t```\n" + beg + "\nUSER\n" + end + "\n```\n",
+			want: "```\nuser\n\t```\n" + beg + "\nUSER\n" + end + "\n```\n\n" + sec,
+		},
+		{
+			name: "four-space and tab closers keep the user's text",
+			old:  "```\n    ```\n" + beg + "\nUSER\n" + end + "\n\t```\n" + beg + "\nUSER2\n" + end + "\n```\n",
+			want: "```\n    ```\n" + beg + "\nUSER\n" + end + "\n\t```\n" + beg + "\nUSER2\n" + end + "\n```\n\n" + sec,
+		},
+		{
+			name: "a list-indented fence closes",
+			old:  "# Build\n1. Install:\n    ```sh\n    go install ./...\n    ```\n\n" + beg + "\nold\n" + end + "\n",
+			want: "# Build\n1. Install:\n    ```sh\n    go install ./...\n    ```\n\n" + sec,
+		},
+		{
+			name: "a closer three spaces past an indented opener closes",
+			old:  "    ```\nuser\n       ```\n" + beg + "\nold\n" + end + "\ntail\n",
+			want: "    ```\nuser\n       ```\n" + sec + "tail\n",
+		},
+		{
+			name: "a closer four spaces past an indented opener does not close",
+			old:  "    ```\nuser\n        ```\n" + beg + "\nUSER\n" + end + "\n    ```\n",
+			want: "    ```\nuser\n        ```\n" + beg + "\nUSER\n" + end + "\n    ```\n\n" + sec,
+		},
+		{
+			name: "a tab after an indented opener's spaces does not close",
+			old:  "    ```\nuser\n    \t```\n" + beg + "\nUSER\n" + end + "\n    ```\n",
+			want: "    ```\nuser\n    \t```\n" + beg + "\nUSER\n" + end + "\n    ```\n\n" + sec,
+		},
+		{
+			name: "a tab-indented line does not open a fence",
+			old:  "\t```sh\n\tgo test\n\t```\n" + beg + "\nold\n" + end + "\n",
+			want: "\t```sh\n\tgo test\n\t```\n" + sec,
+		},
+		{
+			name: "an indented fence does not widen the next top-level fence's closer indent",
+			old:  "    ```\nx\n    ```\n```\n    ```\n" + beg + "\nUSER\n" + end + "\n```\n",
+			want: "    ```\nx\n    ```\n```\n    ```\n" + beg + "\nUSER\n" + end + "\n```\n\n" + sec,
+		},
+		{
+			name: "empty file",
+			old:  "",
+			want: sec,
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			got, err := initAgentsBytes("AGENTS.md", []byte(row.old), true, body)
+			if err != nil {
+				t.Fatalf("initAgentsBytes: %v", err)
+			}
+			if string(got) != row.want {
+				t.Errorf("whole file differs:\n%s", lineDiff(row.want, string(got)))
+			}
+		})
+	}
+	t.Run("a list-indented fence writes via CLI", func(t *testing.T) {
+		root, dirs := initModuleDir(t, "pkg")
+		ap := filepath.Join(root, "AGENTS.md")
+		old := "# Build\n1. Install:\n    ```sh\n    go install ./...\n    ```\n\n" + beg + "\nold\n" + end + "\n"
+		want := "# Build\n1. Install:\n    ```sh\n    go install ./...\n    ```\n\n" + sec
+		initMust(t, os.WriteFile(ap, []byte(old), 0o644))
+		rc, so, se := runInit(t, "", "crash", "-dir", dirs[0])
+		if rc != 0 || se != "" {
+			t.Fatalf("rc=%d stdout=%q stderr=%q; want 0 and empty stderr", rc, so, se)
+		}
+		if b, err := os.ReadFile(ap); err != nil || string(b) != want {
+			t.Errorf("AGENTS.md err=%v diff:\n%s", err, lineDiff(want, string(b)))
+		}
+	})
+}
+
+// TestInitFenceParsers tables the fence helpers directly: the run length's
+// boundary, the closer's character and trailing text, and the base+3 space
+// indentation a closing fence may have.
+func TestInitFenceParsers(t *testing.T) {
+	opens := []struct {
+		name string // subtest name
+		line string // the line after its leading spaces
+		ch   byte   // expected fence character
+		n    int    // expected run length
+	}{
+		{"three backticks", "```", '`', 3},
+		{"three tildes", "~~~", '~', 3},
+		{"four backticks and text", "````x", '`', 4},
+		{"two backticks", "``", 0, 0},
+		{"two tildes", "~~", 0, 0},
+		{"leading tab", "\t```", 0, 0},
+		{"other character first", "x```", 0, 0},
+		{"empty", "", 0, 0},
+	}
+	for _, row := range opens {
+		t.Run("opens/"+row.name, func(t *testing.T) {
+			ch, n := initFenceOpens(row.line)
+			if ch != row.ch || n != row.n {
+				t.Errorf("initFenceOpens(%q) = %q,%d, want %q,%d", row.line, ch, n, row.ch, row.n)
+			}
+		})
+	}
+	closes := []struct {
+		name string // subtest name
+		line string // the line after its leading spaces
+		ch   byte   // the opening fence character
+		n    int    // the opening run length
+		want bool   // whether the line closes the block
+	}{
+		{"exact", "```", '`', 3, true},
+		{"longer", "````", '`', 3, true},
+		{"shorter", "``", '`', 3, false},
+		{"trailing spaces", "```   ", '`', 3, true},
+		{"trailing tab", "```\t", '`', 3, true},
+		{"trailing text", "``` x", '`', 3, false},
+		{"other character", "~~~", '`', 3, false},
+		{"tilde closes tilde", "~~~", '~', 3, true},
+	}
+	for _, row := range closes {
+		t.Run("closes/"+row.name, func(t *testing.T) {
+			if got := initFenceCloses(row.line, row.ch, row.n); got != row.want {
+				t.Errorf("initFenceCloses(%q, %q, %d) = %v, want %v", row.line, row.ch, row.n, got, row.want)
+			}
+		})
+	}
+	indents := []struct {
+		name   string // subtest name
+		line   string // the line
+		base   int    // the opening fence's leading spaces
+		indent int    // expected leading spaces
+		ok     bool   // whether it may be a closing fence
+	}{
+		{"none", "```", 0, 0, true},
+		{"one space", " ```", 0, 1, true},
+		{"three spaces", "   ```", 0, 3, true},
+		{"four spaces", "    ```", 0, 4, false},
+		{"tab", "\t```", 0, 0, false},
+		{"space then tab", " \t```", 0, 1, false},
+		{"base 4, same indent", "    ```", 4, 4, true},
+		{"base 4, less indent", "  ```", 4, 2, true},
+		{"base 4, plus 3", "       ```", 4, 7, true},
+		{"base 4, plus 4", "        ```", 4, 8, false},
+		{"base 4, spaces then tab", "    \t```", 4, 4, false},
+	}
+	for _, row := range indents {
+		t.Run("indent/"+row.name, func(t *testing.T) {
+			indent, ok := initFenceIndent(row.line, row.base)
+			if indent != row.indent || ok != row.ok {
+				t.Errorf("initFenceIndent(%q, %d) = %d,%v, want %d,%v", row.line, row.base, indent, ok, row.indent, row.ok)
+			}
+		})
+	}
+}
+
+// TestInitAgentsUnclosedFence: a file that ends inside a fenced block is
+// refused, naming the line of the opening fence, and left byte-identical.
+func TestInitAgentsUnclosedFence(t *testing.T) {
+	body, err := initData.ReadFile(initAgentsFile)
+	initMust(t, err)
+	beg, end := initAgentsBegin, initAgentsEnd
+	rows := []struct {
+		name string // subtest name
+		old  string // AGENTS.md bytes
+		line int    // the opening fence's line
+	}{
+		{"only a fence line", "```\n", 1},
+		{"four backticks closed by three", "````\n" + beg + "\nx\n" + end + "\n```\n", 1},
+		{"a tilde fence is not closed by backticks", "~~~\n" + beg + "\nx\n" + end + "\n```\n", 1},
+		{"unclosed fence before a marker pair", "# A\n```\n" + beg + "\nold\n" + end + "\n", 2},
+		{"a four-space closer leaves it open", "```\nx\n    ```\n", 1},
+		{"a tab closer leaves it open", "```\nx\n\t```\n", 1},
+		{"a closer four spaces past an indented opener leaves it open", "    ```\nx\n        ```\n", 1},
+		{"a tab after an indented opener's spaces leaves it open", "    ```\nx\n    \t```\n", 1},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			got, err := initAgentsBytes("AGENTS.md", []byte(row.old), true, body)
+			want := fmt.Sprintf("AGENTS.md:%d: unclosed code fence, not changed", row.line)
+			if err == nil || err.Error() != want || got != nil {
+				t.Errorf("initAgentsBytes: got %q, %v; want nil, %q", got, err, want)
+			}
+		})
+	}
+	t.Run("two runs refuse and keep the file", func(t *testing.T) {
+		root, dirs := initModuleDir(t, "pkg")
+		ap := filepath.Join(root, "AGENTS.md")
+		const old = "# A\n```\nunclosed\n"
+		initMust(t, os.WriteFile(ap, []byte(old), 0o644))
+		before := initTreeSnapshot(t, root)
+		want := "mangosim init: " + ap + ":2: unclosed code fence, not changed\n"
+		for run := 1; run <= 2; run++ {
+			rc, so, se := runInit(t, "", "crash", "-dir", dirs[0])
+			if rc != 2 || so != "" || se != want {
+				t.Errorf("run %d: rc=%d stdout=%q stderr=%q; want 2, empty stdout, %q", run, rc, so, se, want)
+			}
+			if b, err := os.ReadFile(ap); err != nil || string(b) != old {
+				t.Errorf("run %d: %s holds %q (read error %v), want unchanged %q", run, ap, b, err, old)
+			}
+		}
+		if after := initTreeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+			t.Errorf("refusal changed tree:\nbefore: %v\nafter:  %v", before, after)
+		}
+	})
+}
+
+// TestInitAgentsReadOnly: a file with no owner write bit is refused with exit
+// 2 before any write, and its bytes and mode are unchanged.
+func TestInitAgentsReadOnly(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file mode bits; the read-only refusal row is skipped as the plan says")
+	}
+	root, dirs := initModuleDir(t, "pkg")
+	ap := filepath.Join(root, "AGENTS.md")
+	const old = "# A\nkeep\n"
+	initMust(t, os.WriteFile(ap, []byte(old), 0o444))
+	initMust(t, os.Chmod(ap, 0o444))
+	before := initTreeSnapshot(t, root)
+	rc, so, se := runInit(t, "", "crash", "-dir", dirs[0])
+	want := "mangosim init: " + ap + ": read-only (no owner write bit), not changed\n"
+	if rc != 2 || so != "" || se != want {
+		t.Errorf("rc=%d stdout=%q stderr=%q; want 2, empty stdout, %q", rc, so, se, want)
+	}
+	if b, err := os.ReadFile(ap); err != nil || string(b) != old {
+		t.Errorf("%s holds %q (read error %v), want unchanged %q", ap, b, err, old)
+	}
+	if info, err := os.Stat(ap); err != nil || info.Mode().Perm() != 0o444 {
+		t.Errorf("%s mode err=%v got=%v, want 0444", ap, err, info)
+	}
+	if after := initTreeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Errorf("refusal changed tree:\nbefore: %v\nafter:  %v", before, after)
+	}
+}
+
+// TestInitAgentsHardLinks: a file with more than one hard link is refused
+// with exit 2 before any write, and both names still reach the same inode.
+func TestInitAgentsHardLinks(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the hard-link refusal row is skipped as root, as the plan says")
+	}
+	root, dirs := initModuleDir(t, "pkg")
+	ap := filepath.Join(root, "AGENTS.md")
+	const old = "# A\nkeep\n"
+	initMust(t, os.WriteFile(ap, []byte(old), 0o644))
+	link := filepath.Join(root, "AGENTS.link")
+	initMust(t, os.Link(ap, link))
+	before := initTreeSnapshot(t, root)
+	rc, so, se := runInit(t, "", "crash", "-dir", dirs[0])
+	want := fmt.Sprintf("mangosim init: %s: has 2 hard links, not changed (a rename would split the link)\n", ap)
+	if rc != 2 || so != "" || se != want {
+		t.Errorf("rc=%d stdout=%q stderr=%q; want 2, empty stdout, %q", rc, so, se, want)
+	}
+	a, err := os.Stat(ap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := os.Stat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(a, l) {
+		t.Errorf("%s and %s no longer name the same inode", ap, link)
+	}
+	if b, err := os.ReadFile(ap); err != nil || string(b) != old {
+		t.Errorf("%s holds %q (read error %v), want unchanged %q", ap, b, err, old)
+	}
+	if after := initTreeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Errorf("refusal changed tree:\nbefore: %v\nafter:  %v", before, after)
+	}
+}
+
+// TestInitAgentsByteOrderMark: the first line of a file that starts with a
+// byte-order mark is text, not a marker; the refusal says so.
+func TestInitAgentsByteOrderMark(t *testing.T) {
+	root, dirs := initModuleDir(t, "pkg")
+	ap := filepath.Join(root, "AGENTS.md")
+	old := "\ufeff" + initAgentsBegin + "\nold\n" + initAgentsEnd + "\n"
+	initMust(t, os.WriteFile(ap, []byte(old), 0o644))
+	before := initTreeSnapshot(t, root)
+	rc, so, se := runInit(t, "", "crash", "-dir", dirs[0])
+	want := "mangosim init: " + ap + ":3: " + initAgentsEnd + " without matching " + initAgentsBegin +
+		" (the file starts with a byte-order mark, so line 1 is text, not a marker)\n"
+	if rc != 2 || so != "" || se != want {
+		t.Errorf("rc=%d stdout=%q stderr=%q; want 2, empty stdout, %q", rc, so, se, want)
+	}
+	if after := initTreeSnapshot(t, root); !reflect.DeepEqual(before, after) {
+		t.Errorf("refusal changed tree:\nbefore: %v\nafter:  %v", before, after)
+	}
+}
+
+// TestInitAgentsGoModDirectory: a go.mod directory at the package's level is
+// not a module; the real go.mod one level up is the module root.
+func TestInitAgentsGoModDirectory(t *testing.T) {
+	root := initTempDir(t)
+	initMust(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ex\n\ngo 1.26.0\n"), 0o644))
+	dir := filepath.Join(root, "pkg")
+	initMust(t, os.Mkdir(dir, 0o755))
+	initMust(t, os.WriteFile(filepath.Join(dir, "store.go"), initStoreFixture(t), 0o644))
+	initMust(t, os.Mkdir(filepath.Join(dir, "go.mod"), 0o755))
+	rc, so, se := runInit(t, "", "crash", "-dir", dir)
+	if rc != 0 || se != "" {
+		t.Fatalf("rc %d, stderr %q; want 0 and none", rc, se)
+	}
+	ap := filepath.Join(root, "AGENTS.md")
+	if b, err := os.ReadFile(ap); err != nil || string(b) != initAgentsSectionText(t) {
+		t.Errorf("%s err=%v diff:\n%s", ap, err, lineDiff(initAgentsSectionText(t), string(b)))
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Errorf("%s/AGENTS.md exists (err=%v); the go.mod directory is not a module root", dir, err)
+	}
+	if want := "wrote " + ap + " (section mangosim:crash)\n"; !strings.Contains(so, want) {
+		t.Errorf("stdout lacks %q:\n%s", want, so)
 	}
 }

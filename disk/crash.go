@@ -44,8 +44,11 @@ func (r CrashReport) String() string {
 // Crash simulates power loss: the page cache is rebuilt from durable state.
 // A torn crash (Mode.Torn) tears only the files FS.inFlight reports: under
 // the ext4 and xfs profiles a file whose write was never issued keeps its
-// durable data. On return every file has data == dur, no dirty sectors and
-// no wbAt, dirtyAt, syncAt, writeAt, pullAt, commitSize or syncCommit mark.
+// durable data, grown with zeros to the size a commit ext4 performs carried
+// (commitFloor), as is every file a crash does not tear, plain crashes
+// included. On return every file has data == dur, no dirty sectors and no
+// wbAt, dirtyAt, syncAt, writeAt, pullAt, commitSize, floorSize or
+// syncCommit mark.
 func (fs *FS) Crash() CrashReport {
 	fs.tick()
 	if fs.lostPending() { // a lost fsync the periodic commit and writeback had not yet rescued
@@ -102,17 +105,21 @@ func (fs *FS) Crash() CrashReport {
 		}
 		if torn && (len(in.dirty) > 0 || len(in.data) != len(in.dur)) && fs.inFlight(in, now) {
 			cross.tear(fs, in, &rep, tags, now) // fs.tear, a pick's a or b forced after its draws
+		} else {
+			fs.commitFloor(in) // no draw
 		}
 		if fs.renameLost(in) {
 			renLost = append(renLost, in.Ino)
 		}
 		in.lastSyncFailed, in.renUnsynced = false, false // the unsynced data is gone
 		in.data = append([]byte(nil), in.dur...)         // the page cache is rebuilt from durable state
+		// The unsynced writes are gone; the durable ones stay (Inode.wDur).
+		in.wLive, in.wDur = 0, min(in.wDur, int64(len(in.dur)))
 		in.holes = nil
 		in.dirty = map[int64]struct{}{}
 		in.dropped = false
 		in.truncDur = in.truncSeq
-		in.wbAt, in.dirtyAt, in.syncAt, in.writeAt, in.pullAt, in.commitSize = 0, 0, 0, 0, 0, 0 // a write waiting at the power loss never returns
+		in.wbAt, in.dirtyAt, in.syncAt, in.writeAt, in.pullAt, in.commitSize, in.floorSize, in.sizeUp = 0, 0, 0, 0, 0, 0, 0, 0 // a write waiting at the power loss never returns
 		in.wbMap, in.wbSnap = false, nil
 		in.syncCommit = false
 		in.sizePending = false
@@ -392,7 +399,9 @@ func (fs *FS) tearSplit(in *Inode, dsize, csize int64) (over, app []int64, cut i
 
 // tearOrdered is a torn crash under TornOrdered of a file that grew
 // (len(data) > len(dur)), or of one truncated to 0 since its data was
-// last durable (trunc), whatever its size. A dirty sector wholly below the durable size is
+// last durable (trunc), whatever its size. It never reads Inode.floorSize:
+// a torn file keeps its draws, old among them (commitFloor floors only the
+// files Crash does not tear). A dirty sector wholly below the durable size is
 // an overwrite, kept or dropped per overGrain in offset order (overKeep:
 // per page under TornOrdered on ext4, xfs and an ext4 image, per sector
 // under TornOrdered512 and FSPosix; C44 for the sector). The other
@@ -700,6 +709,28 @@ func (fs *FS) tearBytes(in *Inode, keep []int64, size, dsize int64, trunc bool) 
 		}
 	}
 	return nd
+}
+
+// commitFloor makes file in's durable data, at a crash that does not tear
+// it, grow with zeros to the size the last commit real ext4 performs
+// carried (Inode.floorSize): ext4's delalloc write-end raised i_disksize at
+// once for a write ending in a mapped, written block (Inode.sizeUp,
+// FS.wrote; ext4_da_should_update_i_disksize, tearSynced cites the lines),
+// so data=ordered had nothing to order and the commit made the size
+// durable before the data (row D16; the pageend fixture's arm g at mark
+// end, 21 of 21 cells Cz on 6.1.190, 6.18.60 and 7.2.15). The written-block
+// and hole tests are FS.wrote's, made at the write as ext4 makes them.
+// One guard keeps the old size, on the lax side: none while the file waits
+// in its map window (mapWait: the mapped size is pinned there,
+// TestMapCommitCrossing). It draws nothing.
+func (fs *FS) commitFloor(in *Inode) {
+	d, n := int64(len(in.dur)), in.floorSize
+	if n <= d || fs.mapWait(in) {
+		return
+	}
+	nd := make([]byte, n)
+	copy(nd, in.dur)
+	in.dur = nd
 }
 
 // tearSynced is tearOrdered's durable size and kept count of appended

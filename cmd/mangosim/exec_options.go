@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/host"
 )
 
@@ -105,6 +106,16 @@ experimental options (may change or be removed in any 0.x release):
                           mode is recorded in the trace header, which replays use,
                           and a recording or plan with no sched entry is random. An
                           error for a binary without the set.
+  MANGOSIM_FS=NAME          the filesystem profile of the test's disk: ext4 (default for
+                          crash tests using crashtest; the measured kernel's writeback
+                          timers, commit and full-disk rules), xfs (the same for xfs), or
+                          posix (default for every other run; every ordering a power loss
+                          may keep, stricter than any measured filesystem, which never
+                          tore an unsynced append at every instant). Under ext4 and xfs
+                          an fsync costs 1ms of virtual time. The crash helper's image
+                          tears under it. Recorded in the trace header (disk) and in
+                          every fault plan; a plan's entry wins and the environment may
+                          only repeat it
   MANGOSIM_FAULT_RATE=X     multiply every probability of the profile (EIO, ENOSPC, slow,
                           drop, reset, loss, probe) by X >= 0, each clamped to 1; latencies
                           stay. The profile's rates are low (a test with a few disk
@@ -318,6 +329,9 @@ type execOpts struct {
 	excused     map[string]bool     // the MANGOSIM_*_OK excuses that are set (setExcuses), by the class each excuses (execExcuses); nil or an absent class = not excused, so the class fails the package
 	sched       string              // MANGOSIM_SCHED; resolveSched fills "" for a sched binary (random, fresh or under a plan), and a binary without the set keeps ""
 	knobs       string              // MANGOSIM_KNOBS this run passes to the guest: the environment's value, or the plan's pins when it has them (setKnobs)
+	fs          disk.FSProfile      // MANGOSIM_FS (execFSEnv), or the plan's: the run's disk.Model FS; zero = posix, filled by resolveFS with fsDefault when !fsSet
+	fsSet       bool                // whether MANGOSIM_FS or MANGOSIM_PLAN fixed fs (setFS); false = resolveFS applies fsDefault
+	fsDefault   disk.FSProfile      // default FS profile for this run kind (resolveFS): execCrashFSDefault (ext4) for a crash binary, posix (zero) otherwise; faultsLabel names fs when fs != fsDefault
 	pairsReq    bool                // MANGOSIM_PAIRS_REQUIRE=1: a test's missing pair (declared, never reached) fails the package (execExit)
 }
 
@@ -414,6 +428,9 @@ func execOptions(getenv func(string) string) (*execOpts, error) {
 	o.out = getenv("MANGOSIM_OUT")
 	o.whole = getenv("MANGOSIM_WHOLE") == "1"
 	if err := o.setExcuses(getenv); err != nil {
+		return nil, err
+	}
+	if err := o.setFS(getenv(execFSEnv)); err != nil {
 		return nil, err
 	}
 	if err := o.setSched(getenv("MANGOSIM_SCHED")); err != nil {

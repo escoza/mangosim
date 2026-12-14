@@ -720,6 +720,7 @@ func (n *node) hostWait(tag uint8, d time.Duration) {
 	n.spin = 0
 	if tag != subSpin {
 		n.monoReads = 0
+		n.growMonoSeen = false
 	}
 }
 

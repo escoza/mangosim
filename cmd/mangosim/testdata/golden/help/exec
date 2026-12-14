@@ -54,13 +54,13 @@ options:
                                      (reads only of data not in the page cache),
                                      ENOSPC 0.5% (a write or fallocate that
                                      needs a new block, a mkdir, a create or a
-                                     rename; a growing truncate never takes it;
-                                     a failed write lands a seeded prefix),
-                                     fsync latency 2ms mean; never on the
-                                     package files (they are cached). No power
-                                     loss or torn writes: they need a crash and
-                                     a restart, which one test process does not
-                                     have
+                                     rename under the default filesystem; a
+                                     growing truncate never takes it; a failed
+                                     write lands a seeded prefix), fsync latency
+                                     2ms mean; never on the package files (they
+                                     are cached). No power loss or torn writes:
+                                     they need a crash and a restart, which one
+                                     test process does not have
                             net      per segment on host sockets
                                      (go.escoza.com/mangosim/simnet) after the
                                      test starts: latency 1-10ms, 5% +80ms, 5%
@@ -138,6 +138,16 @@ experimental options (may change or be removed in any 0.x release):
                           mode is recorded in the trace header, which replays use,
                           and a recording or plan with no sched entry is random. An
                           error for a binary without the set.
+  MANGOSIM_FS=NAME          the filesystem profile of the test's disk: ext4 (default for
+                          crash tests using crashtest; the measured kernel's writeback
+                          timers, commit and full-disk rules), xfs (the same for xfs), or
+                          posix (default for every other run; every ordering a power loss
+                          may keep, stricter than any measured filesystem, which never
+                          tore an unsynced append at every instant). Under ext4 and xfs
+                          an fsync costs 1ms of virtual time. The crash helper's image
+                          tears under it. Recorded in the trace header (disk) and in
+                          every fault plan; a plan's entry wins and the environment may
+                          only repeat it
   MANGOSIM_FAULT_RATE=X     multiply every probability of the profile (EIO, ENOSPC, slow,
                           drop, reset, loss, probe) by X >= 0, each clamped to 1; latencies
                           stay. The profile's rates are low (a test with a few disk

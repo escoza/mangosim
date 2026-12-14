@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.escoza.com/mangosim/internal/goflags"
 )
 
 // gomodPaired is the pairing of mangosim env's output, as envVars reads it:
@@ -14,13 +16,13 @@ import (
 // it wrote, or, when it wrote none, its -overlay (the module under test
 // alone, a vendor tree), or its -overlay beside a -modfile of the caller's
 // that the env kept (mangosim env -modfile F, compat writing no modfile).
-func gomodPaired(goflags, gomod string) bool {
+func gomodPaired(gf, gomod string) bool {
 	compat := func(f string) bool { return strings.HasPrefix(filepath.Base(filepath.Dir(f)), "compat-") }
 	paired := false
-	if f, _ := flagValue(goflags, "modfile"); compat(f) {
+	if f, _ := goflags.Value(gf, "modfile"); compat(f) {
 		paired = true
 	}
-	if o, _ := flagValue(goflags, "overlay"); compat(o) {
+	if o, _ := goflags.Value(gf, "overlay"); compat(o) {
 		paired = true
 	}
 	return (gomod != "") == paired

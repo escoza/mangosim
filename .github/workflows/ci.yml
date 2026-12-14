@@ -18,9 +18,13 @@ jobs:
       matrix:
         # Each entry is one `bash scripts/ci.sh <job>` step below, on the runner its os: names.
         # scripts/ci_test.sh fails unless the ubuntu-latest entries' job names equal
-        # `bash scripts/ci.sh --jobs`, and there is no macos-latest entry: macOS runs on CircleCI
-        # for release tags only (.circleci/config.yml), not on every push here.
-        # Measured on 4 cores (n4-standard-4, 16 GB), cold caches: lint 62 s, test 477-681 s, test-host 646-678 s, pin 42 s, quickstart 71-78 s, cmd/mangosim whole 1535 s (hence three shards, each under half of go test's -timeout 25m). lint, pin and quickstart get about 3x; test, test-host and test-cmd-<k> get 30, over go test's -timeout 25m so that it fires first with its goroutine dump.
+        # `bash scripts/ci.sh --jobs` minus `portable-foreign`, whose own job (below) needs this
+        # one's artifact. There is no macos-latest entry: macOS runs on CircleCI for release tags
+        # only (.circleci/config.yml), not on every push here, and no ubuntu-24.04-arm entry:
+        # linux/arm64 is the portable-foreign job, which records the corpus itself and replays the
+        # files linux/amd64 recorded. The ubuntu-latest portable entry uploads that recording and
+        # its report bundle as the `portable-artifact` artifact.
+        # Measured on 4 cores (n4-standard-4, 16 GB), cold caches: lint 62 s, test 477-681 s, test-host 646-678 s, pin 42 s, quickstart 71-78 s, cmd/mangosim whole 1535 s (hence three shards, each under half of go test's -timeout 25m). lint, pin and quickstart get about 3x; test, test-host and test-cmd-<k> get 30, over go test's -timeout 25m so that it fires first with its goroutine dump; portable gets 30 for its own go test -timeout 25m.
         include:
           - job: lint
             os: ubuntu-latest
@@ -46,6 +50,9 @@ jobs:
           - job: quickstart
             os: ubuntu-latest
             minutes: 3
+          - job: portable
+            os: ubuntu-latest
+            minutes: 30
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Go version (the toolchain line of go.mod)
@@ -55,6 +62,10 @@ jobs:
         with:
           go-version: ${{ steps.gover.outputs.version }}
       - name: ci.sh ${{ matrix.job }}
+        env:
+          # The portable entry records here so the upload step can ship it; every other entry
+          # ignores it (ci.sh only reads it in job_portable).
+          MANGOSIM_PORTABLE_ARTIFACT: ${{ github.workspace }}/portable-artifact
         run: bash scripts/ci.sh ${{ matrix.job }}
       # Coverage of the test job only (ci.sh test writes coverage.out): no second run of the suite.
       # The empty token of a repository without the secret is a tokenless upload, which a public
@@ -69,3 +80,39 @@ jobs:
           disable_search: true
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
+      # The ubuntu-latest portable entry's recording, for the portable-foreign job below. Only
+      # that entry uploads; if-no-files-found: error makes a dropped MANGOSIM_PORTABLE_ARTIFACT
+      # (no out dir) fail the run instead of shipping an empty artifact.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.job == 'portable' && matrix.os == 'ubuntu-latest'
+        with:
+          name: portable-artifact
+          path: portable-artifact
+          if-no-files-found: error
+  portable-foreign:
+    # Runs after every ci entry, so the ubuntu-latest portable entry's artifact exists. It records
+    # the corpus on linux/arm64 itself (the same record-and-compare as job_portable) and then
+    # replays the files linux/amd64 recorded, after checking every foreign trace's guest_sha256 is
+    # the one this build recorded. needs: ci means arm64 coverage waits for every matrix entry, so
+    # a red unrelated shard hides it until that shard is fixed. It cannot run before public main
+    # holds this file; the first real run is the release checklist's first push of public main.
+    needs: ci
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Go version (the toolchain line of go.mod)
+        id: gover
+        run: echo "version=$(sed -n 's/^toolchain go//p' go.mod)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: ${{ steps.gover.outputs.version }}
+      # A failed download fails the job: no continue-on-error, no `|| true`.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: portable-artifact
+          path: portable-artifact
+      - name: ci.sh portable-foreign
+        run: bash scripts/ci.sh portable-foreign portable-artifact

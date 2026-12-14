@@ -1,16 +1,18 @@
 exit 2
 --- stdout
 --- stderr
-usage: mangosim replay [-wasm raft.wasm] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>
+usage: mangosim replay [-wasm raft.wasm] [-dir DIR] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>
        mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]
        mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]
-       mangosim replay [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle, from a checkout of its commit)
+       mangosim replay [-strict-host] [-dir DIR] [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle; without -dir, from a checkout of its commit)
   -at duration
     	experimental: with -from: the branch point, virtual time (the first scheduler point at or after it, once every node has booted, with no node in an fsync or spin wait; a wait moves it to the next such point, noted on stderr, and a move past 1s is refused with the point to ask for instead)
   -branch A:B
     	experimental: with -from: fork the seeds A:B from the branch point, each re-seeded, and write each as a fork trace (-out). Forks are not seeds
   -cache string
     	persistent wazero compilation cache dir
+  -dir string
+    	experimental: the package directory to mount (default: the recorded directory, then the module around the working directory or the trace)
   -from FILE
     	experimental: resume the raft trace FILE from a mid-run state: run its seed to -at, snapshot, and check the resumed run reproduces the rest of the trace
   -keep-disk DIR

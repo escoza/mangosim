@@ -860,9 +860,10 @@ func TestPageEndTruncKept(t *testing.T) {
 	wantSizes(t, "ext4 own-fsync truncate-rewrite", seen, -1, 0, 4096, 8192, n)
 }
 
-// (f) the mark: a commit sets it for a file with a dirty append only (not a
+// (f) the marks: a commit sets commitSize, and floorSize when it carries
+// (b's fsync, syncCarries), for a file with a dirty append only (not a
 // clean one, not under xfs); a's own fsync, a crash and a truncate clear
-// it; a crash after a completed fsync is full.
+// both; a crash after a completed fsync is full.
 func TestPageEndMarksCleared(t *testing.T) {
 	var clk *int64
 	setup := func(fsp FSProfile) (*FS, *Inode, *Inode) {
@@ -879,17 +880,17 @@ func TestPageEndMarksCleared(t *testing.T) {
 		fsyncOther(t, fs, "b")
 		return fs, a, c
 	}
-	if _, a, c := setup(FSXFS); a.commitSize != 0 || c.commitSize != 0 {
-		t.Errorf("xfs: commitSize a=%d c=%d, want 0 0 (no commitEnd)", a.commitSize, c.commitSize)
+	if _, a, c := setup(FSXFS); a.commitSize != 0 || c.commitSize != 0 || a.floorSize != 0 || c.floorSize != 0 {
+		t.Errorf("xfs: commitSize a=%d c=%d, floorSize a=%d c=%d, want 0 0 0 0 (no commitEnd)", a.commitSize, c.commitSize, a.floorSize, c.floorSize)
 	}
 	fs, a, c := setup(FSExt4)
-	if a.commitSize != 57344 || c.commitSize != 0 {
-		t.Fatalf("ext4: commitSize a=%d c=%d, want 57344 0", a.commitSize, c.commitSize)
+	if a.commitSize != 57344 || c.commitSize != 0 || a.floorSize != 57344 || c.floorSize != 0 {
+		t.Fatalf("ext4: commitSize a=%d c=%d, floorSize a=%d c=%d, want 57344 0 57344 0 (b's fsync carries)", a.commitSize, c.commitSize, a.floorSize, c.floorSize)
 	}
 	fs.SyncBegin(a, 1)
 	fs.Fsync(a)
-	if a.commitSize != 0 {
-		t.Errorf("own fsync left commitSize %d", a.commitSize)
+	if a.commitSize != 0 || a.floorSize != 0 {
+		t.Errorf("own fsync left commitSize %d floorSize %d", a.commitSize, a.floorSize)
 	}
 	fs.Crash()
 	if got := len(fs.Dump()["a"]); got != 57341+127 {
@@ -898,8 +899,8 @@ func TestPageEndMarksCleared(t *testing.T) {
 
 	fs, a, _ = setup(FSExt4)
 	fs.Crash()
-	if a.commitSize != 0 {
-		t.Errorf("crash left commitSize %d", a.commitSize)
+	if a.commitSize != 0 || a.floorSize != 0 {
+		t.Errorf("crash left commitSize %d floorSize %d", a.commitSize, a.floorSize)
 	}
 
 	// syncCommit: set by a commit during a's fsync wait, cleared by the
@@ -946,8 +947,8 @@ func TestPageEndMarksCleared(t *testing.T) {
 	if e := fs.Truncate(a, 57341+100); e != OK {
 		t.Fatal(e)
 	}
-	if a.commitSize != 0 {
-		t.Errorf("truncate left commitSize %d", a.commitSize)
+	if a.commitSize != 0 || a.floorSize != 0 {
+		t.Errorf("truncate left commitSize %d floorSize %d", a.commitSize, a.floorSize)
 	}
 }
 

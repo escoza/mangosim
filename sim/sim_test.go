@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/internal/finals"
 	"go.escoza.com/mangosim/shard"
 )
 
@@ -285,7 +286,7 @@ func TestLinesAndChecks(t *testing.T) {
 		t.Fatalf("Converge: %q", v)
 	}
 	child := &Result{Seed: 1, Result: &host.Result{Trace: []byte("0.100000000 n0.0  | FINAL x\n0.200000000 n1.0  | FINAL x\n0.300000000 n0.0/p4  | FINAL y\n")}}
-	child.Final, child.Diverged = finals(child.Trace, 2)
+	child.Final, child.Diverged = finals.Of(child.Trace, 2)
 	if v := Converge(child); v != nil {
 		t.Fatalf("a child process's FINAL line is not its node's: %q", v)
 	}

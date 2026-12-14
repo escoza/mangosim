@@ -154,6 +154,10 @@ func (x *execPlan) planGuest(testArgs []string, mount []host.File, getenv func(s
 		x.notFast = err.Error()
 	}
 	x.imp, _ = fastImportNames(x.wasm)
+	// One resolution site: every reader of o.fs (the host spec, the trace
+	// header, the fault plan and the report's faults label) runs after this.
+	o.resolveFS(hasCrashHelper(x.imp))
+	rep.Faults = o.faultsLabel()
 	rep.Sched = "none"
 	if host.SchedMode(x.wasm) != "" {
 		// One resolution site: every reader of o.sched (the host spec, the
@@ -394,7 +398,7 @@ func execHostConfig(ctx context.Context, comp *host.Compiler, fast bool, spec ex
 // one (hostConfig) and the worker's (execWorkerPipe.config), are built from.
 func (x *execPlan) spec(crash host.CrashMode) execHostSpec {
 	o := x.o
-	return execHostSpec{vlimit: o.vlimit, fs: execModel(o.profile).FS, sched: o.sched, closeMode: o.tune.Close,
+	return execHostSpec{vlimit: o.vlimit, fs: execModel(o.profile, o.fs).FS, sched: o.sched, closeMode: o.tune.Close,
 		clockCharge: o.clockCharge, clockPhase: o.clockPhase, epoch: o.epoch, readLat: o.readLat, writeLat: o.writeLat, opLat: o.opLat,
 		spinYield: o.spinYield, watchdog: o.watchdog, crash: crash}
 }
@@ -785,6 +789,12 @@ func (x *execPlan) listOut(pat, what string, stderr io.Writer) ([]string, error)
 	// and TestMain consumed, which the spin-stall hint must not read as the
 	// test's own progress. It ran to an exit, so the clock is exact.
 	x.listVirt = int64(r.VirtEnd)
+	// The listing run's peak streak is TestMain's setup reads carried into
+	// every test (execRecord.listMono): the peak, not the end-of-run streak,
+	// because a TestMain teardown block after m.Run resets the end streak while
+	// a test run stopped inside m.Run never reaches that teardown (review
+	// pr77-gemini-r3 claim 2).
+	x.listMono = r.PeakMonoReads
 	g, exit, _, _, _ := guestLines(r.Trace)
 	out := g.plain()
 	if exit != 0 {
@@ -901,9 +911,10 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 		return execRecord{Test: displayName(test), Seed: seed}, err
 	}
 	oc := classify(x.marks, test, r, err, o.timeout.String(), o.watchdog.String())
-	rec := execRecord{Test: displayName(test), Seed: seed, Class: oc.Class, Reason: oc.Reason, Skipped: oc.Skipped, WallNS: int64(time.Since(t0)), out: oc.Out.plain(), rawOut: oc.Out, Net: x.rep.Net, verdict: oc.Verdict, failedEarly: oc.FailedEarly, virtBase: x.listVirt}
+	rec := execRecord{Test: displayName(test), Seed: seed, Class: oc.Class, Reason: oc.Reason, Skipped: oc.Skipped, WallNS: int64(time.Since(t0)), out: oc.Out.plain(), rawOut: oc.Out, Net: x.rep.Net, verdict: oc.Verdict, failedEarly: oc.FailedEarly, virtBase: x.listVirt, listMono: x.listMono}
 	if o.whole {
 		rec.virtBase = -1 // no listing run, so no per-test start (execRecord.virtBase)
+		rec.listMono = 0  // and no TestMain baseline to subtract
 	}
 	// The faults a run injected: under a fault profile, and the crash
 	// helper's crash-point under any profile, none included. A run that
@@ -924,6 +935,7 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 		rec.FaultsInjected, rec.FaultKinds = len(r.OpFaults), faultSummary(r.OpFaults)
 		rec.pendWait = r.MaxPendWait
 		rec.monoReads = r.MaxMonoReads
+		rec.capMonoReads = r.CapMonoReads
 		rec.crash = crashNote(r)
 		rec.unreached = unreachedPoints(o, r)
 		if baselineWanted(oc.Class, err, len(r.OpFaults), o.plan != nil) {
@@ -947,6 +959,7 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 		if errors.As(err, &st) {
 			rec.pendWait, rec.stopVirt = st.MaxPendWait, int64(st.VirtNow)
 			rec.monoReads = st.MaxMonoReads
+			rec.capMonoReads = st.CapMonoReads
 		}
 	}
 	return rec, werr

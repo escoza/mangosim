@@ -300,8 +300,16 @@ type stats struct {
 	Topics    []topicStats `json:"topics"`     // topics reported by nsqd, one in this scenario
 }
 
+// statsQuery is the /stats query. include_mem=false and include_clients=false
+// keep the runtime's heap numbers and the client lists out of the body (nsqd
+// v1.3.0 nsqd/http.go doStats: both default true), which the guest never
+// decodes. Request hygiene, not a layout fix: a data-layout change still
+// moves the target pin, because the guest's goroutine scheduling order
+// changes with the binary's layout (scripts/targethash.sh header).
+const statsQuery = "/stats?format=json&topic=" + topicName + "&include_mem=false&include_clients=false"
+
 func getStats(hc *http.Client) (*stats, error) {
-	resp, err := hc.Get("http://" + serverAddr + ":" + httpPort + "/stats?format=json&topic=" + topicName)
+	resp, err := hc.Get("http://" + serverAddr + ":" + httpPort + statsQuery)
 	if err != nil {
 		return nil, err
 	}

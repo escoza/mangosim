@@ -1698,7 +1698,10 @@ exit "${FAKE_GO_RC:-0}"
 // TestRunStepFaultsMissingCaptureDiag verifies that when run.sh exits early
 // before invoking stand-in go (leaving the capture file missing), the
 // diagnostic reports the stand-in's stderr, run.sh's exit code and
-// GITHUB_OUTPUT.
+// GITHUB_OUTPUT. It also asserts run.sh's outputs whole: exit 0, output rc=2
+// exactly, empty stdout and only the stand-in's stderr, so a script that
+// writes a different rc, appends further output lines or falls through to
+// go test fails too.
 func TestRunStepFaultsMissingCaptureDiag(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not found")
@@ -1758,8 +1761,23 @@ func TestRunStepFaultsMissingCaptureDiag(t *testing.T) {
 	if capErr == nil {
 		t.Fatal("expected capture file to be missing when mangosim env fails")
 	}
-	outRaw, _ := os.ReadFile(outFile)
+	outRaw, outErr := os.ReadFile(outFile)
+	if outErr != nil {
+		t.Fatalf("reading GITHUB_OUTPUT %s: %v", outFile, outErr)
+	}
 	diag := formatMissingCapture(capErr, exitCode, stderr.String(), stdout.String(), string(outRaw))
+	if exitCode != 0 {
+		t.Errorf("run.sh exit code = %d, want 0 (the step records the failure in output rc, it does not exit non-zero):\n%s", exitCode, diag)
+	}
+	if got := string(outRaw); got != "rc=2\n" {
+		t.Errorf("GITHUB_OUTPUT = %q, want exactly %q (whole contents, so rc=20 or appended output lines fail):\n%s", got, "rc=2\n", diag)
+	}
+	if got := stdout.String(); got != "" {
+		t.Errorf("run.sh stdout = %q, want empty (stand-in go must not run):\n%s", got, diag)
+	}
+	if got, want := stderr.String(), "fake-mangosim-stderr: env refused\n"; got != want {
+		t.Errorf("run.sh stderr = %q, want exactly %q (only the stand-in mangosim's saved stderr):\n%s", got, want, diag)
+	}
 	for _, want := range []string{"run.sh exit=0", "fake-mangosim-stderr: env refused", "rc=2"} {
 		if !strings.Contains(diag, want) {
 			t.Errorf("missing-capture diagnostic does not contain %q:\n%s", want, diag)

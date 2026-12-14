@@ -215,6 +215,7 @@ func (fs *FS) writeAt(in *Inode, p []byte, off int64) (int, Errno) {
 		in.addHole(old, off)
 	}
 	in.fillHoles(off, end)
+	fs.wrote(in, off, end, old)
 	if end > old {
 		nd := make([]byte, end)
 		copy(nd, in.data)
@@ -316,14 +317,19 @@ func (fs *FS) Allocate(in *Inode, off, n int64) Errno {
 
 func (fs *FS) truncate(in *Inode, size int64) {
 	old := int64(len(in.data))
-	in.commitSize = 0 // the size the next commit carries is the truncate's (commitSizes)
+	in.commitSize, in.floorSize, in.sizeUp = 0, 0, 0 // the size the next commit carries is the truncate's (commitSizes)
 	// The truncate's own size rides the journal, so the timer's landing
 	// persists the whole file as for a plain early timer, a sim choice.
 	in.wbMap, in.wbSnap = false, nil
 	if size != old || size == 0 {
 		// The image's size log (FS.ext4Image): a fsync since the last
 		// truncate committed every one logged, so they become the base
-		// before this one is logged. No draws.
+		// before this one is logged. Every truncate that advances truncSeq
+		// (size == 0, even when old == 0) must stay logged so a later fsync
+		// commits it into the base (foldLog, applyBase) and advances
+		// truncDur; otherwise truncSeq stays ahead of truncDur across
+		// commits and bypasses !trunc guards in tearOrdered (pulledUnmapped,
+		// syncOnly). No draws.
 		in.foldLog(fs.syncs)
 		in.logMark, in.logTo = fs.syncs+1, size
 	}
@@ -333,6 +339,7 @@ func (fs *FS) truncate(in *Inode, size int64) {
 	switch {
 	case size < old:
 		in.trimHoles(size)
+		in.wLive, in.wDur = min(in.wLive, size), min(in.wDur, size) // the lax side: wDur cut before the shrink commits
 		in.data = in.data[:size:size]
 		fs.markDirty(in, size, old)
 		if size < in.baseLen() && (in.cutLow == 0 || size < in.cutLow) {
@@ -417,7 +424,26 @@ func (fs *FS) Poke(in *Inode, p []byte, off int64) int {
 	end := min(off+int64(len(p)), int64(len(in.data)))
 	copy(in.data[off:end], p)
 	fs.markDirty(in, off, end)
+	fs.wrote(in, off, end, int64(len(in.data)))
 	return int(end - off)
+}
+
+// wrote records a write of bytes [off, end) to file in whose size was old
+// (WriteAt, Poke). Inode.sizeUp: ext4's delalloc write-end raises
+// i_disksize, page by page, to the end of the write's part in a mapped and
+// written block when that end is past the size (ext4_da_do_write_end,
+// ext4_da_should_update_i_disksize); the blocks below wDur's block end are
+// those. Inode.wLive: raised only for a write that starts at or below the
+// written run's block end, so every block below it holds a written byte.
+// It draws nothing.
+func (fs *FS) wrote(in *Inode, off, end, old int64) {
+	pg := fs.pageSize()
+	if up := min(end, (in.wDur+pg-1)/pg*pg); up > max(off, old) {
+		in.sizeUp = max(in.sizeUp, up)
+	}
+	if off/pg*pg <= (max(in.wDur, in.wLive)+pg-1)/pg*pg {
+		in.wLive = max(in.wLive, end)
+	}
 }
 
 // Preload creates path (and its missing parent directories) as a durable
@@ -445,6 +471,7 @@ func (fs *FS) Preload(path string, data []byte, dir bool) Errno {
 		if last && !dir {
 			in.data = append([]byte{}, data...)
 			in.dur = append([]byte{}, data...)
+			in.wDur = int64(len(data)) // a written file (FS.wrote)
 			fs.markCached(in, 0, int64(len(data)))
 		}
 		grow := fs.dirNeedsBlock(cur, c)

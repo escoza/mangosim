@@ -39,51 +39,6 @@ func vendoredMainov(t *testing.T) string {
 	return dir
 }
 
-// GOFLAGS is read as the go command reads it: both dash spellings, a quoted
-// field, the other white space of the go command's split, and the last flag
-// of a name winning.
-func TestGOFLAGSFields(t *testing.T) {
-	for _, c := range []struct {
-		goflags, mod string
-		ok           bool // the flag is there (also as "-mod", without a value)
-	}{
-		{"-mod=mod", "mod", true},
-		{"--mod=mod", "mod", true},
-		{"'-mod=mod'", "mod", true},
-		{`"-mod=vendor"`, "vendor", true},
-		{"-mod=readonly\t-trimpath", "readonly", true},
-		{"-tags=a -modfile=x.mod\n-mod=mod\r\n-trimpath", "mod", true},
-		{"-mod=vendor -mod=mod", "mod", true},
-		{"-mod=mod -mod=readonly", "readonly", true},
-		{"-mod", "", true},
-		{"-modfile=cache/compat-k/mangosim.mod", "", false},
-		{"-modx=mod", "", false},
-		{"-trimpath", "", false},
-		{"", "", false},
-	} {
-		if got, ok := compat.GOFlagValue(c.goflags, "mod"); got != c.mod || ok != c.ok {
-			t.Errorf("GOFlagValue(%q, \"mod\") = %q, %v; want %q, %v", c.goflags, got, ok, c.mod, c.ok)
-		}
-	}
-	if f := compat.GOFlagsFields("-mod=mod '-overlay=a b.json'\t-trimpath\n"); strings.Join(f, "|") != "-mod=mod|'-overlay=a b.json'|-trimpath" {
-		t.Errorf("GOFlagsFields: %q", f)
-	}
-	// The quote boundary: an empty quoted field is two bytes (+2), and an
-	// unterminated quote (IndexByte -1, +2 = 1) is the rest as one field.
-	for _, c := range []struct{ in, want string }{
-		{"'' -x", "''|-x"},
-		{`"" -x`, `""|-x`},
-		{"'a b' -x", "'a b'|-x"},
-		{"'abc", "'abc"},
-		{"'a b", "'a b"},
-		{"a'b c", "a'b|c"},
-	} {
-		if got := strings.Join(compat.GOFlagsFields(c.in), "|"); got != c.want {
-			t.Errorf("GOFlagsFields(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
 // buildTags reads the -tags value as the go command's tagsFlag does: a value
 // with a space or a single quote is space-separated (quoted fields, commas
 // kept inside a field), any other is comma-separated.

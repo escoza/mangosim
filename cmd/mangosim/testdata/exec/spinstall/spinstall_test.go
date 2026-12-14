@@ -1,9 +1,11 @@
 // Package spinstall is the mangosim exec fixture for the virtual-time spin-stall
-// report hint (exec_spinstall_test.go): tests whose goroutines stay runnable
-// while main sleeps, stalling virtual time at t=0 until a resource bound (a
-// wall timeout, or a deliberate out-of-bounds wasm trap, never the guest
-// memory cap) ends the run, alongside controls that pass, fail with a verdict at t=0, or spin
-// only after virtual time has advanced. Built for wasip1 only.
+// report hint (exec_spinstall_test.go, exec_spinmemcap_test.go): tests whose
+// goroutines stay runnable while main sleeps, stalling virtual time at t=0
+// until a resource bound (a wall timeout, a deliberate out-of-bounds wasm trap,
+// or the 4 GiB guest memory cap via memcapJump) ends the run, alongside tests
+// whose sleeps fire between clock reads (no stall), and controls that pass,
+// fail with a verdict at t=0, allocate to the cap without spinning, or advance
+// virtual time before hitting the bound. Built for wasip1 only.
 package spinstall
 
 import (
@@ -149,4 +151,105 @@ func TestSpinLate(t *testing.T) {
 	stop.Store(true)
 	wg.Wait()
 	_ = n
+}
+
+var (
+	// memcapHeld keeps the memory-cap fixture's slabs live so GC cannot reclaim them.
+	memcapHeld [][]byte
+	// spinSink keeps clock-read loops live so the compiler cannot drop them.
+	spinSink time.Duration
+)
+
+// memcapJump allocates 1 MiB blocks until linear memory outgrows wasm32's 4 GiB
+// limit. The growing heap reaches the exact 65536-page maximum, a request
+// wazero's own limit allows but the simulator's cap (one page below) refuses,
+// so capMem.Reallocate records the refusal, as it did for badger.
+func memcapJump() {
+	for {
+		b := make([]byte, 1<<20)
+		b[len(b)-1] = 1
+		memcapHeld = append(memcapHeld, b)
+	}
+}
+
+// TestSpinToMemCap is the badger shape: it spins on reads of monotonic time
+// (time.Since) with no blocking call between them, interleaved with the
+// allocations that reach the 4 GiB guest memory cap, so the unbroken streak
+// is still growing at the refusal while virtual time stays at 0s. Go's
+// runtime parks after the refusal and resets the end-of-run streak, as it
+// did for dgraph-io/badger TestCloseDBWhileReading.
+func TestSpinToMemCap(t *testing.T) {
+	t0 := time.Now()
+	for {
+		for range 100 {
+			spinSink += time.Since(t0)
+		}
+		b := make([]byte, 1<<20)
+		b[len(b)-1] = 1
+		memcapHeld = append(memcapHeld, b)
+	}
+}
+
+// TestSpinThenTimeout spins on reads of monotonic time with no blocking call
+// between them, so the unbroken streak grows while virtual time stays at 0s,
+// until the wall timeout stops the run.
+func TestSpinThenTimeout(t *testing.T) {
+	t0 := time.Now()
+	for {
+		spinSink += time.Since(t0)
+	}
+}
+
+// TestTimedSleepsMemCap is a healthy run, not a stall: each of 1100 iterations
+// sleeps 1us, so every sleep fires and advances virtual time, and only the
+// reads since the last sleep are in the streak when the guest memory cap
+// refuses the grow. The spin-stall hint must stay silent.
+func TestTimedSleepsMemCap(t *testing.T) {
+	for range 1100 {
+		s := time.Now()
+		time.Sleep(time.Microsecond)
+		spinSink += time.Since(s)
+	}
+	memcapJump()
+}
+
+// TestTimedSleepsTimeout is the same healthy shape ending on a wall timeout:
+// 1100 sleeps fire (virtual time advances), then a time.Now loop (which reads
+// no monotonic clock) runs until the wall limit. The hint must stay silent.
+func TestTimedSleepsTimeout(t *testing.T) {
+	for range 1100 {
+		s := time.Now()
+		time.Sleep(time.Microsecond)
+		spinSink += time.Since(s)
+	}
+	for {
+		spinSink += time.Duration(time.Now().UnixNano())
+	}
+}
+
+// TestAllocMemCapNoSpin allocates retained memory until the 4 GiB guest memory
+// cap without spinning or reading the clock: virtual time stays near zero, and
+// the spin-stall hint must stay silent.
+func TestAllocMemCapNoSpin(t *testing.T) {
+	for range 64 {
+		b := make([]byte, 1<<20)
+		b[len(b)-1] = 1
+		memcapHeld = append(memcapHeld, b)
+	}
+	memcapJump()
+}
+
+// TestAdvanceVirtThenMemCap reads the clock across sleeps that advance virtual
+// time well past spinStallMax (100ms) and then hits the guest memory cap:
+// normal virtual-time progress, so the spin-stall hint must stay silent even
+// though total monotonic clock reads exceed spinStallReads.
+func TestAdvanceVirtThenMemCap(t *testing.T) {
+	t0 := time.Now()
+	for range 20 {
+		for range 100 {
+			spinSink += time.Since(t0)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	memcapJump()
 }

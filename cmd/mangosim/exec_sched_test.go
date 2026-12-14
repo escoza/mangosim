@@ -451,8 +451,10 @@ func TestExecSchedPlanArgs(t *testing.T) {
 			t.Errorf("schedArgs for %q: %q, want none", s, a)
 		}
 	}
+	// The plan's last argument is the recorded profile (opPlan): a hand-built
+	// execOpts has the zero fs, posix.
 	p := opPlan(o, "TestX", 3, &host.Result{})
-	if got := strings.Join(p.Args, " "); got != "MANGOSIM_FAULTS=disk MANGOSIM_SCHED=pct:4" {
+	if got := strings.Join(p.Args, " "); got != "MANGOSIM_FAULTS=disk MANGOSIM_SCHED=pct:4 "+execFSEnv+"=posix" {
 		t.Errorf("plan args %q", got)
 	}
 	for _, c := range []struct {

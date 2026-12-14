@@ -179,6 +179,7 @@ func (s *Sim) clockTimeGet(ctx context.Context, m api.Module, st []uint64) {
 		}
 		if id == 1 && !n.realRead {
 			n.monoReads++ // the spin-stall streak (node.monoReads)
+			n.peakMonoReads = max(n.peakMonoReads, n.monoReads)
 		}
 		n.realRead = id == 0
 		t += s.clk.compSkew[n.id]
@@ -248,7 +249,7 @@ func (s *Sim) pollOneoff(ctx context.Context, m api.Module, st []uint64) {
 	if blocks {
 		n.state = stBlocked
 		n.booted = true
-		n.spin, n.monoReads = 0, 0
+		n.spin, n.monoReads, n.growMonoSeen = 0, 0, false
 		n.yield <- struct{}{}
 		if killed := <-n.resume; killed {
 			n.flushOut()

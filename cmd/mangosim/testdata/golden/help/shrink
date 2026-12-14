@@ -3,7 +3,7 @@ exit 2
 --- stderr
 usage: mangosim shrink [-seed N] [-class C] [-budget N] [-o shrunk.json] [raft options]
        mangosim shrink -plan faults.json [-class C] [-budget N] [-o shrunk.json] [raft options]
-       mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-q] [-merge]
+       mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-dir DIR] [-q] [-merge]
        mangosim shrink -sim <trace.txt> [-class C] [-budget N] [-o shrunk.json] [-q] [-merge]
   -args string
     	extra guest args

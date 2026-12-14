@@ -467,20 +467,29 @@ func TestRollBoundaries(t *testing.T) {
 	}
 }
 
-// TestSegIndexAndForeignEntries pins segIndex's name grammar, and that Open
-// reads only segment files: a foreign file, a wrong-digit name and a directory
-// named like a segment are all ignored.
+// TestSegIndexAndForeignEntries pins segIndex's name grammar: only the exact
+// name segName writes for an index counts, and Open reads only segment files, so
+// a foreign file, a wrong-digit name and a directory named like a segment are
+// all ignored.
 func TestSegIndexAndForeignEntries(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		idx  int
-		ok   bool
+		name string // the file name to parse
+		idx  int    // the index it encodes
+		ok   bool   // whether segIndex accepts it
 	}{
 		{segName(0), 0, true}, {segName(42), 42, true}, {segName(999999), 999999, true},
-		// strconv.Atoi accepts a sign, so this name parses: pinned as today's behaviour.
-		{"seg-+00001.log", 1, true},
+		// segName pads to six digits but prints a wider index in full, so the
+		// canonical name of 1000000 has seven.
+		{segName(1000000), 1000000, true},
+		// strconv.Atoi accepts a sign and extra zeros, and a case-insensitive
+		// filesystem may hand back another case, but none of these is the name
+		// segName writes for the index; a space is not a number at all.
+		{"seg-+00001.log", 0, false}, {"seg--00001.log", 0, false},
+		{"seg- 000001.log", 0, false}, {"seg-0000001.log", 0, false},
+		{" seg-000001.log", 0, false}, {"seg-000001.log ", 0, false},
+		{"SEG-000001.log", 0, false},
 		{"", 0, false}, {"seg-00000.log", 0, false}, {"seg-0000000.log", 0, false},
-		{"seg--00001.log", 0, false}, {"seg-00000a.log", 0, false}, {"seg-000000.txt", 0, false},
+		{"seg-00000a.log", 0, false}, {"seg-000000.txt", 0, false},
 		{"log-000000.log", 0, false}, {"seg-000000.log.bak", 0, false},
 	} {
 		if idx, ok := segIndex(tc.name); idx != tc.idx || ok != tc.ok {
@@ -498,6 +507,20 @@ func TestSegIndexAndForeignEntries(t *testing.T) {
 	must(t, err)
 	defer s.Close()
 	wantRecords(t, s, recs)
+
+	// A directory can hold the canonical seg-000001.log and the signed
+	// seg-+00001.log that a sign-accepting parser reads as the same index. The
+	// signed one is foreign, so Open reads the canonical segments only.
+	t.Run("signed-name-alongside-canonical", func(t *testing.T) {
+		recs := [][]byte{bytes.Repeat([]byte("a"), 10), bytes.Repeat([]byte("b"), 10)}
+		dir := t.TempDir()
+		writeAll(t, dir, 20, BugNone, recs) // the second record rolls into seg-000001.log
+		must(t, os.WriteFile(filepath.Join(dir, "seg-+00001.log"), []byte("foreign"), 0o644))
+		s, err := Open(dir, BugNone, 20)
+		must(t, err)
+		defer s.Close()
+		wantRecords(t, s, recs)
+	})
 }
 
 // TestNoCRCKeepsFileSize checks that nocrc's Open keeps a short tail's bytes on
@@ -533,11 +556,13 @@ func TestNoCRCKeepsFileSize(t *testing.T) {
 
 // TestStoreConcurrent checks that concurrent Appends on one store all land, with
 // Sync and Records running alongside; run it under -race (crashkv's
-// TestStoreConcurrent is the pattern, and Store.mu had no test).
+// TestStoreConcurrent is the pattern, and Store.mu had no test). It then reopens
+// the directory, so it checks what the appends wrote to the files too, not only
+// what the live store kept in memory.
 func TestStoreConcurrent(t *testing.T) {
-	s, err := Open(t.TempDir(), BugNone, 64)
+	dir := t.TempDir()
+	s, err := Open(dir, BugNone, 64)
 	must(t, err)
-	defer s.Close()
 	var wg sync.WaitGroup
 	for g := range 4 {
 		wg.Add(1)
@@ -555,6 +580,11 @@ func TestStoreConcurrent(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+	must(t, s.Sync())
+	must(t, s.Close())
+	s, err = Open(dir, BugNone, 64)
+	must(t, err)
+	defer s.Close()
 	got, err := s.Records()
 	must(t, err)
 	want := map[string]bool{}
@@ -564,13 +594,27 @@ func TestStoreConcurrent(t *testing.T) {
 		}
 	}
 	if len(got) != len(want) {
-		t.Fatalf("Records returned %d records; want %d", len(got), len(want))
+		t.Fatalf("reopened Records returned %d records; want %d", len(got), len(want))
 	}
+	seen := map[string]bool{}
+	next := [4]int{} // each writer's next k, which its records must name in order
 	for _, rec := range got {
-		if !want[string(rec)] {
-			t.Fatalf("record %q was not appended by any goroutine", rec)
+		name := string(rec)
+		if !want[name] {
+			t.Fatalf("reopened record %q was not appended by any goroutine", rec)
 		}
-		delete(want, string(rec))
+		if seen[name] {
+			t.Fatalf("reopened record %q appears more than once", rec)
+		}
+		seen[name] = true
+		var g, k int
+		if _, err := fmt.Sscanf(name, "g%d-k%d", &g, &k); err != nil {
+			t.Fatalf("record %q: %v", name, err)
+		}
+		if k != next[g] {
+			t.Fatalf("writer %d's records are out of order: %q came where k=%d was due", g, name, next[g])
+		}
+		next[g]++
 	}
 }
 

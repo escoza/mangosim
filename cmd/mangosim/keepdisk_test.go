@@ -603,7 +603,7 @@ func TestKeepDiskNeverOpenedIsError(t *testing.T) {
 	var so bytes.Buffer
 	se.Reset()
 	rc := replayExecKept(h, body, req, func(*keepRun) (runOnce, string, error) {
-		x, err := loadExecRun(trace, h, "", execHostWarn, &se)
+		x, err := loadExecRun(trace, h, "", "", execHostWarn, &se)
 		if err != nil {
 			return nil, "", err
 		}

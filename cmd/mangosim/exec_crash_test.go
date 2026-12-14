@@ -337,13 +337,14 @@ func TestCrashNote(t *testing.T) {
 
 // TestReplayEnvPrefixGuestEnv: a plan replay line repeats the recorded
 // value of each execGuestEnv variable, and no other variable of the
-// recorded environment.
+// recorded environment. The header records no disk model, so the line's
+// one other assignment is the posix profile its replay runs.
 func TestReplayEnvPrefixGuestEnv(t *testing.T) {
 	h := host.Header{Env: []string{"PWD=/p", "TMPDIR=/tmp", "MANGOSIM_DEMO_BUG=1"}}
-	if got := replayEnvPrefix(h, nil); got != " MANGOSIM_DEMO_BUG=1" {
+	if got := replayEnvPrefix(h, nil); got != " MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1" {
 		t.Errorf("replayEnvPrefix = %q", got)
 	}
-	if got := replayEnvPrefix(host.Header{Env: []string{"PWD=/p", "TMPDIR=/tmp"}}, nil); got != "" {
+	if got := replayEnvPrefix(host.Header{Env: []string{"PWD=/p", "TMPDIR=/tmp"}}, nil); got != " MANGOSIM_FS=posix" {
 		t.Errorf("replayEnvPrefix without the switch = %q", got)
 	}
 }
@@ -634,7 +635,10 @@ func crashKeptSectors(t *testing.T, tr string) (kept, dirty int) {
 // counts a kept sector), a seed whose image kept the old size passes, so
 // the log comes back at 512 and torn; no seed fails without a torn tail.
 // Which seeds fail is the image's stream's choice (crashImageAt); the test
-// pins no seed.
+// pins no seed. The tear at any instant is the posix profile's
+// (MANGOSIM_FS=posix, which the test asks for): under the ext4 default a
+// fault-fail comes from the profile's commit timing instead
+// (TestExecCrashSizeAhead), not from a torn tail.
 func TestExecCrashTornTail(t *testing.T) {
 	wasm := buildTestWasm(t, crashHuntDir)
 	var mu sync.Mutex
@@ -656,7 +660,7 @@ func TestExecCrashTornTail(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { execRunHook = nil })
-	rc, out, rep := runExec(t, crashHuntDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:30", "MANGOSIM_J": "4"}, "-test.run=^TestTornTail$", "-test.v")
+	rc, out, rep := runExec(t, crashHuntDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:30", "MANGOSIM_J": "4", execFSEnv: "posix"}, "-test.run=^TestTornTail$", "-test.v")
 	tt := testByName(rep, "TestTornTail")
 	if tt == nil || len(tt.Seeds) != 30 {
 		t.Fatalf("exit %d, %+v\n%s", rc, tt, out)

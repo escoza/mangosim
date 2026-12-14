@@ -625,7 +625,7 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 		Target: "exec:" + displayName(test), Replay: "mangosim replay " + shellQuote(p), Env: env, Plan: plan,
 		Exec: map[string]string{"wasm": wasmCopy, "dir": rep.Dir, "mount_sha256": rep.MountSHA256, "zoneinfo_src": rep.zoneSrc, "zoneinfo_guest": rep.zoneGuest, "zoneinfo_sha256": rep.ZoneinfoSHA, "virtual_limit": o.vlimit.String(),
 			"timeout": o.timeout.String(), "watchdog": o.watchdog.String(), "faults": o.faults, "test": test},
-		Disk: execModel(o.profile).String()}
+		Disk: execModel(o.profile, o.fs).String()}
 	if rep.GuestDir != "" {
 		h.Exec["pkg"], h.Exec["pkg_rel"] = rep.Package, rep.pkgRel // where to find the package in another checkout
 		h.Exec["guest_dir"] = rep.GuestDir                         // only for a -trimpath build, so older headers stay as they were
@@ -771,6 +771,17 @@ func replayEnvPrefix(h host.Header, p *host.Plan) string {
 	// value would contradict the pins. A plan without the argument (one
 	// written before the pins) still needs the recorded value, which is what
 	// K1's replay lines carry.
+	// The filesystem: the profile a replay of this header runs
+	// (execReplayModel: the header's disk model, or the posix legacy model of
+	// a header that records none), printed whatever it is, default or not.
+	// The line is pasted in a shell the printer cannot see: an inherited
+	// MANGOSIM_FS must not reach the run, and a plan file without the entry
+	// (version 3, written under the posix default) runs under the pasting
+	// release's default unless the line says posix. A plan that carries the
+	// entry agrees with it (setFS refuses any other).
+	if m, err := execReplayModel(h); err == nil {
+		b.WriteString(" " + execFSEnv + "=" + m.FS.String())
+	}
 	_, planPins := planKnobsArg(p)
 	for _, kv := range h.Env {
 		if k, v, _ := strings.Cut(kv, "="); slices.Contains(execGuestEnv, k) {
@@ -817,10 +828,11 @@ func goVersion() string { return runtime.Version() }
 // or an unverifiable host under execHostStrict), 3 when the trace
 // differs, there is no trace to compare (the replay hit the wall timeout), or
 // an identical trace reproduces an unsupported or inconclusive run (not a
-// failure; see replayExecExit).
-func replayExec(file string, h host.Header, body []byte, wasmPath string, policy execHostPolicy, keep *diskkeep.Request, stdout, stderr io.Writer) int {
+// failure; see replayExecExit). dirPath is replay's -dir ("" = no flag): the
+// package directory to mount, alone when given.
+func replayExec(file string, h host.Header, body []byte, wasmPath, dirPath string, policy execHostPolicy, keep *diskkeep.Request, stdout, stderr io.Writer) int {
 	return replayExecKept(h, body, keep, func(kr *keepRun) (runOnce, string, error) {
-		x, err := loadExecRun(file, h, wasmPath, policy, stderr)
+		x, err := loadExecRun(file, h, wasmPath, dirPath, policy, stderr)
 		if err != nil {
 			return nil, "", err
 		}

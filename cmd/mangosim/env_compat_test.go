@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"go.escoza.com/mangosim/compat"
+	"go.escoza.com/mangosim/internal/goflags"
 	"go.escoza.com/mangosim/stdoverlay"
 )
 
@@ -211,8 +212,8 @@ func TestEnvDropHasFlag(t *testing.T) {
 			t.Errorf("hasFlag(%q, %s) = %v, want %v", c.in, c.name, got, c.has)
 		}
 	}
-	if v, _ := flagValue("-overlay=a --overlay=b", "overlay"); v != "b" {
-		t.Errorf("flagValue: %q, want the last, b", v)
+	if v, _ := goflags.Value("-overlay=a --overlay=b", "overlay"); v != "b" {
+		t.Errorf("goflags.Value: %q, want the last, b", v)
 	}
 }
 

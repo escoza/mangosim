@@ -217,8 +217,16 @@ Files, by responsibility:
    `ParsePlan` returns the plan, a `PlanNote` and the error. The note says
    what a run of the plan here does and how to replay that run
    (`PlanNoteV1`); it is "" except for a version 1 plan (`planNote`), so
-   this host, which writes version 3 and reads 1 to 3, notes every version 1
-   plan and nothing else: a version 2 plan is a recorded run too, and keeps
+   this host, whose writer of plans without a filesystem profile
+   (`GeneratePlan`) writes version 3, whose record of a run that replayed a
+   plan (`RecordVersion`) is at the plan's own version (2 for a version 1
+   plan), whose one writer of plans with one (mangosim exec's `opPlan`,
+   under every profile: the ext4 default for crash runs, the posix default
+   for non-crash runs, and explicit `MANGOSIM_FS=posix`, `ext4` or `xfs`
+   alike) writes version 4 (`FSPlanVersion`), and which reads 1 to 4
+   (refusing version 4 without exactly one known `PlanFSEnv` argument, and
+   versions 1 to 3 carrying `PlanFSEnv`), notes every version 1 plan and
+   nothing else: a version 2 plan is a recorded run too, and keeps
    the SYN and FIN drops its seed drew, which its op faults do not decide
    (`Arm.OpsVersion` below `ctlPlanVersion`, `armCtl`). Every caller keeps
    the note and prints it before the plan runs. A record this host writes of
@@ -866,7 +874,7 @@ Files, by responsibility:
 - `Header`, `NewHeader`, `NewForkHeader`, `HostVersion`, `ReadTraceFile`, `Header.DiskModel`, `Header.CheckStreams`, `HostRelation`, `HostSame`, `HostDiffers`, `HostUnverifiable`, `HostMalformed`, `Header.HostRelation`, `Header.DiffBuild`, `ReplayHostWarning`,
   `ReplayHostUnverifiableWarning`, `ReplayHostUnverifiableNote`, `ReplayHostIdentical`, `ReplayHostDiffers`
 - `TraceUse`, `TraceForRerun`, `TraceForView`
-- `PlanNote`, `PlanNoteV1`, `RecordVersion`
+- `PlanNote`, `PlanNoteV1`, `RecordVersion`, `FSPlanVersion`, `PlanFSEnv`
 - `GeneratePlan`, `LiftPlan`, `ParsePlan`
 - `FaultMix`, `ParseMix`
 - `LivenessSpec`, `ResolveLiveness`

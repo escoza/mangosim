@@ -15,6 +15,7 @@ import (
 
 	"go.escoza.com/mangosim/compat"
 	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/internal/goflags"
 )
 
 // execStaleWarning is what mangosim exec prints on stderr (and the report
@@ -185,9 +186,9 @@ func binaryCompat(bi *debug.BuildInfo) compatReplace {
 // none, has no source.json.
 func shellCompat(getenv func(string) string) (src compatSource, dir string, ok bool) {
 	g := getenv("GOFLAGS")
-	f, _ := flagValue(g, "modfile")
+	f, _ := goflags.Value(g, "modfile")
 	if f == "" {
-		f, _ = flagValue(g, "overlay")
+		f, _ = goflags.Value(g, "overlay")
 	}
 	if f == "" || !filepath.IsAbs(f) {
 		return src, "", false
@@ -254,10 +255,10 @@ func shellCompatFile(getenv func(string) string) string {
 		return ""
 	}
 	g := getenv("GOFLAGS")
-	if f, _ := flagValue(g, "modfile"); f != "" && src.MangosimMod != "" {
+	if f, _ := goflags.Value(g, "modfile"); f != "" && src.MangosimMod != "" {
 		return "-modfile=" + f
 	}
-	if f, _ := flagValue(g, "overlay"); f != "" {
+	if f, _ := goflags.Value(g, "overlay"); f != "" {
 		return "-overlay=" + f
 	}
 	return ""

@@ -21,8 +21,11 @@ import (
 //     inconclusive record.
 //   - H8, H9 (bug 5): TestMain setup and MANGOSIM_SPIN_YIELD must not push a
 //     still-stalled run past the hint's reach.
-//   - H10, H12 (bug 6): the hint text is byte-identical across repeat runs
-//     and across -shuffle orders under MANGOSIM_WHOLE=1.
+//   - H10, H12 (bug 6): under MANGOSIM_WHOLE=1 the hint is empty and stays
+//     empty across -shuffle orders: a whole-binary run has no per-test start
+//     that would tell TestMain's reads from the test's, so the clock-read
+//     evidence never fires there (review pr77-gemini-r2 claim 2). The
+//     per-test H8 keeps the clock-read hint.
 //   - H13 (review 4472 item 1): no hint for a test that is only slow - a
 //     file-write loop, a log loop and a time.Now loop, each stopped by a
 //     tight wall timeout at virtual 0s with no timer pending.
@@ -233,8 +236,8 @@ func TestExecSpinHunt(t *testing.T) {
 				"MANGOSIM_WHOLE":           "1",
 			}
 			_, out, rep := runExec(t, spinsetupDir, setupWasm, env, "-test.run=^(TestSleepSpinAfterSetup|TestSleepSpinAgain)$", "-test.shuffle="+shuffle)
-			if rep.Hint == "" {
-				t.Fatalf("H10: shuffle=%s: hint empty, want the whole-binary stall named\n%s", shuffle, out)
+			if rep.Hint != "" {
+				t.Fatalf("H10: shuffle=%s: hint = %q, want empty: a whole-binary run has no per-test start, so the clock-read evidence never fires (review pr77-gemini-r2 claim 2)\n%s", shuffle, rep.Hint, out)
 			}
 			hints[shuffle] = rep.Hint
 		}

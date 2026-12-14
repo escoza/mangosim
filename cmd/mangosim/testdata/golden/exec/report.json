@@ -114,7 +114,7 @@
           "fault_kinds": "7 net-drop, 1 net-reset",
           "baseline": "pass",
           "tag": "fault-surfaced",
-          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
+          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s MANGOSIM_FS=posix ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
         },
         {
           "test": "TestTCPEcho",
@@ -132,7 +132,7 @@
           "fault_kinds": "6 net-drop, 1 net-loss",
           "baseline": "pass",
           "tag": "fault-surfaced",
-          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
+          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/2/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s MANGOSIM_FS=posix ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
         },
         {
           "test": "TestTCPEcho",
@@ -161,7 +161,7 @@
           "fault_kinds": "4 net-drop, 1 net-loss",
           "baseline": "pass",
           "tag": "fault-surfaced",
-          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/4/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/4/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
+          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/4/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/4/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s MANGOSIM_FS=posix ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
         },
         {
           "test": "TestTCPEcho",
@@ -179,7 +179,7 @@
           "fault_kinds": "1 net-reset",
           "baseline": "pass",
           "tag": "fault-surfaced",
-          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/5/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/5/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
+          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/5/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/5/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s MANGOSIM_FS=posix ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
         },
         {
           "test": "TestTCPEcho",
@@ -197,7 +197,7 @@
           "fault_kinds": "1 net-reset",
           "baseline": "pass",
           "tag": "fault-surfaced",
-          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/6/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/6/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
+          "plan_replay": "cd $MODULE/cmd/mangosim/testdata/exec/faults \u0026\u0026 MANGOSIM_PLAN=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/6/faults.json MANGOSIM_OUT=$SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/6/plan-replay MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s MANGOSIM_FS=posix ZONEINFO=$GOROOT/lib/time/zoneinfo.zip mangosim exec $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/test-$EXEC_GUEST12.wasm -test.paniconexit0 -test.timeout=10m0s -test.v=true '-test.run=^TestTCPEcho$'"
         }
       ]
     }

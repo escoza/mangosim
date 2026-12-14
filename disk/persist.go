@@ -2,6 +2,7 @@ package disk
 
 import (
 	"bytes"
+	"slices"
 )
 
 // ---- fsync and journal persistence ----
@@ -38,6 +39,7 @@ type jop struct {
 	carry                  bool
 	snap                   []byte // durable form of the source file's data at the rename (carry only); nil = none, never mutated
 	snapPersist, snapTrunc uint64 // persistSeq of the source at the rename; snapTrunc is its truncSeq (carry only)
+	snapW                  int64  // bytes; the source's Inode.wLive at the rename, the written run snap holds (carry only); 0 = none
 	// unsynced: the source of a rename had data not yet durable at the
 	// rename (dirty sectors or a size change): the data auto_da_alloc
 	// would flush with it (TagRenameOverUnsynced). Writes after the rename
@@ -104,7 +106,7 @@ func (fs *FS) Sync(in *Inode) (lost bool, e Errno) {
 	}
 	fs.syncs++ // a jbd2 commit on ext4 (Inode.logMark)
 	if in.Dir || fs.mode.FileSyncCommitsJournal {
-		fs.commitAll(fs.now()) // the same transaction a periodic commit closes (Mode.FS)
+		fs.commitAll(fs.now(), fs.syncCarries(in)) // the same transaction a periodic commit closes (Mode.FS)
 		if !in.Dir && fs.prof().orderedPull {
 			fs.pullLoose() // inFlight, rule 3
 		}
@@ -117,6 +119,29 @@ func (fs *FS) Sync(in *Inode) (lost bool, e Errno) {
 		fs.persistFile(in)
 	}
 	return false, OK
+}
+
+// syncCarries reports whether a successful fsync of in forces a jbd2
+// commit on Linux, so the commit Sync closes carries Inode.floorSize
+// (commitAll). It reads the running transaction, so Sync calls it before
+// commitAll empties it. A file carries with a size in the running
+// transaction: a pending truncate or allocate size (Inode.sizePending), or
+// data past its durable data that no carrying commit has covered (floorSize,
+// not commitSize, which a clean fsync's commit sets too): new blocks to
+// allocate or an i_disksize change, which fsync and fdatasync both commit
+// (ext4_sync_file). A directory or a new inode carries when an uncommitted
+// journal op names it: the directory was modified, or the inode created, in
+// the running transaction (__ext4_new_inode sets its sync tids, row D1).
+// Anything else does not: Linux forces no commit for a clean inode (row
+// D21), and the model does not tell fdatasync from fsync, so a file
+// rewritten in place is on the lax side (old). It draws nothing.
+func (fs *FS) syncCarries(in *Inode) bool {
+	if !in.Dir && (in.sizePending || (len(in.data) > len(in.dur) && int64(len(in.data)) > in.floorSize)) {
+		return true
+	}
+	return slices.ContainsFunc(fs.journal, func(op jop) bool {
+		return op.dir == in.Ino || op.dir2 == in.Ino || (op.kind == opLink && op.ino == in.Ino)
+	})
 }
 
 // syncFailed records a failed fsync of in for TagFsyncRetryPersisted: under
@@ -136,11 +161,12 @@ func (fs *FS) persistFile(in *Inode) {
 		in.dropped = !bytes.Equal(nd, in.data)
 	}
 	in.dur = nd
+	in.wDur, in.wLive = min(max(in.wDur, in.wLive), int64(len(nd))), 0 // the written bytes are durable now
 	in.dirty = map[int64]struct{}{}
 	in.persistSeq++
 	in.truncDur = in.truncSeq
 	in.lastSyncFailed, in.renUnsynced = false, false
-	in.wbAt, in.dirtyAt, in.syncAt, in.pullAt, in.commitSize = 0, 0, 0, 0, 0
+	in.wbAt, in.dirtyAt, in.syncAt, in.pullAt, in.commitSize, in.floorSize, in.sizeUp = 0, 0, 0, 0, 0, 0, 0
 	in.wbMap, in.wbSnap = false, nil
 	in.syncCommit = false
 	in.sizePending = false // the durable size is the live one now
@@ -176,6 +202,8 @@ func (fs *FS) applySnap(in *Inode, op jop) {
 		return // an fsync since the rename persisted newer data
 	}
 	in.dur = op.snap
+	// The rename's flush wrote the snapshot's blocks (auto_da_alloc).
+	in.wDur = min(max(in.wDur, op.snapW), int64(len(op.snap)))
 	in.clearImageMarks() // the snapshot holds the truncates before the rename
 	if op.snapTrunc > in.truncDur {
 		in.truncDur = op.snapTrunc
@@ -262,6 +290,7 @@ func (fs *FS) persistDirty(in *Inode) []byte {
 func (fs *FS) failWriteback(in *Inode) {
 	fs.Stats.FsyncDropped += len(in.dirty)
 	in.dirty = map[int64]struct{}{}
+	in.wLive = 0 // the dropped writes never reached a block (FS.wrote; the lax side)
 	in.errSeq++
 	in.dropped = !bytes.Equal(in.data, in.dur)
 }

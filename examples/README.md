@@ -54,7 +54,8 @@ inconclusive  0 errored`), each reported with a `replay:` line (the terminal lis
 scenario in the same run is clean (`httpretry-fixed 50 seeds 1:50  0
 violating`). Every example in the table above has a planted bug; none is
 bug-free. (b) grpcpool is a nested module: `go test ./examples` covers it
-through `TestGRPCPoolExample`. (e) cachemutex and (g) flaky run under other
+through `TestGRPCPoolExample`, and the two `refind/` modules through
+`TestRefindExamples`. (e) cachemutex and (g) flaky run under other
 paths (see their READMEs). Two packages are docs companions with no planted
 bug: [clientview](clientview) measures the client-view table in
 [docs/concepts.md](../docs/concepts.md), and [boundary](boundary) is the
@@ -68,6 +69,13 @@ test must keep its historic verdict).
 `TestGRPCPoolExample` in this directory runs its tests so `go test ./...`
 covers it. It needs the grpc modules in the module cache or a reachable
 `GOPROXY`, and adds about 25 s.
+
+The two crash-recovery examples under [refind/](refind/) are nested modules
+too (each needs a third-party store): `TestRefindExamples` there runs their
+native tests the same way. Natively there is no power loss, so they pass; the
+failing runs are the ones under `go test -exec 'mangosim exec'` that
+[diskqueue50/README.md](refind/diskqueue50/README.md) and
+[nutsdb707/README.md](refind/nutsdb707/README.md) give.
 
 (g) is the one that uses `mangosim exec` rather than a sweep; see
 [flaky/README.md](flaky/README.md).

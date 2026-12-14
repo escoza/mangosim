@@ -1,0 +1,33 @@
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | === RUN   TestTwoListenersSecondHangs
+0.000000000 sim   faults armed
+0.000000000 n0.0  listen n0:49152 fd=4
+0.000000000 n0.0  dial n0:49152 conn=1 fd=5 syn@0s
+0.000000000 net   conn=1 SYN arrived at n0:49152
+0.000000000 n0.0  accept conn=1 fd=6
+0.000000000 net   conn=1 deliver 6B 8e0117d4 to n0.0
+0.000000000 net   conn=1 deliver 2B 683af69a to n0.0
+0.000000000 n0.0  close listener n0:49152
+0.000000000 n0.0  listen n0:49154 fd=7
+0.000000000 n0.0  dial n0:49154 conn=2 fd=8 syn@0s
+0.000000000 net   conn=1 FIN to n0.0
+0.000000000 net   conn=1 FIN to n0.0
+0.000000000 net   conn=2 SYN arrived at n0:49154
+0.000000000 n0.0  accept conn=2 fd=9
+0.000000000 net   conn=2 deliver 6B 8e0117d4 to n0.0
+0.000000000 net   conn=3 probe open to n0:49154 syn@0s
+0.000000000 net   conn=3 SYN arrived at n0:49154
+0.000000000 n0.0  accept conn=3 fd=10
+0.000000000 net   conn=2 deliver 2B 683af69a to n0.0
+0.000000000 n0.0  close listener n0:49154
+0.000000000 net   conn=2 FIN to n0.0
+0.000000000 net   conn=2 FIN to n0.0
+5.000000000 n0.0  |     probe_test.go:155: server Close hung waiting for handlers (peers=[127.0.0.1:49155 127.0.0.1:65535])
+5.000000000 n0.0  | --- FAIL: TestTwoListenersSecondHangs (5.00s)
+5.000000000 sim   faults disarmed
+5.000000000 net   conn=3 probe close (window off)
+5.000000000 n0.0  | === NAME  
+5.000000000 n0.0  | FAIL
+5.000000000 n0.0  exit 1
+5.000000000 net   conn=3 FIN to n0.0
+5.000000000 sim   quiescent: nothing left to do

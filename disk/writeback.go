@@ -456,8 +456,14 @@ func (fs *FS) landWriteback(in *Inode, t int64) {
 		fs.persistFile(in)
 		return
 	}
+	wDur, wLive, up := in.wDur, in.wLive, in.sizeUp
 	fs.persistFile(in)
 	in.dur = snap
+	// The snapshot's writes are not told from those made since the wakeup,
+	// which stay dirty, so the written-run marks stay as they were (FS.wrote;
+	// the lax side).
+	in.wDur, in.wLive = min(wDur, int64(len(snap))), wLive
+	in.sizeUp = up // a raise past the snapshot stays in i_disksize for the next commit (TestCommitFloorRenameInWindow)
 	// Defensive (FS.loose): in is listed whenever this leaves it loose: snap
 	// is its data at the wakeup or the rename, so only a growing WriteAt moves
 	// the size past it, and that write's listLoose listed in (looseErr pins it).
@@ -573,7 +579,7 @@ func (fs *FS) tick() {
 			if dead {
 				fs.commitAt = nextPeriod(fs.commitAt, fs.prof().commit, now)
 			} else {
-				fs.commitAll(fs.commitAt) // closes at commitAt, maybe before now
+				fs.commitAll(fs.commitAt, true) // closes at commitAt, maybe before now; a transaction is running (armCommit), so it carries
 			}
 		}
 		fs.due = fs.commitAt
@@ -681,8 +687,10 @@ func (fs *FS) lostPending() bool {
 // mapped commits empty, whichever commit closes the transaction. Without
 // zeroSize it is commit(len(journal)). at is the virtual ns the commit
 // closes at: now for an fsync, commitAt for the timer (tick may apply it
-// late). It draws nothing.
-func (fs *FS) commitAll(at int64) {
+// late). carries is whether real ext4 performs this commit (the periodic
+// one, or an fsync syncCarries admits), so commitEnds sets Inode.floorSize
+// too. It draws nothing.
+func (fs *FS) commitAll(at int64, carries bool) {
 	var zero []*Inode
 	if p := fs.prof(); p.zeroSize {
 		for _, op := range fs.journal {
@@ -721,9 +729,9 @@ func (fs *FS) commitAll(at int64) {
 	fs.commitSizes()
 	var done func(visits int)
 	if commitCheck != nil {
-		done = commitCheck(fs, at)
+		done = commitCheck(fs, at, carries)
 	}
-	n := fs.commitEnds(at)
+	n := fs.commitEnds(at, carries)
 	if done != nil {
 		done(n)
 	}
@@ -748,10 +756,12 @@ func (fs *FS) commitAll(at int64) {
 // ones (Inode.sizeLoose), so it reads them off FS.loose after pruneLoose,
 // which leaves exactly the size-loose files in fs.inodes (commitAll's
 // commit, zero-size block and commitSizes list every file whose size they
-// change, listLoose): not every inode ever created. It returns the number
-// of inodes it visited, 0 under any other profile. Order-independent: each
-// mark reads and writes only its own file; no draw.
-func (fs *FS) commitEnds(at int64) int {
+// change, listLoose): not every inode ever created. When carries (a commit
+// real ext4 performs, commitAll), the size its write-end raised (sizeUp)
+// becomes the file's floorSize.
+// It returns the number of inodes it visited, 0 under any other profile.
+// Order-independent: each mark reads and writes only its own file; no draw.
+func (fs *FS) commitEnds(at int64, carries bool) int {
 	p := fs.prof()
 	if !p.commitEnd && !p.ioendCut {
 		return 0
@@ -762,6 +772,9 @@ func (fs *FS) commitEnds(at int64) int {
 		if !in.Dir && len(in.data) > len(in.dur) {
 			if p.commitEnd {
 				in.commitSize = min(int64(len(in.data)), (int64(len(in.dur))+pg-1)/pg*pg)
+				if carries {
+					in.floorSize = in.sizeUp
+				}
 			}
 			in.syncCommit = in.syncCommit || (in.syncAt != 0 && in.syncAt <= max(at, 1)) || fs.wbFlight(in, at)
 		}
@@ -891,8 +904,8 @@ var looseCheck func(fs *FS, pull bool)
 // before commitEnds, and the func it returns sees the number of inodes
 // commitEnds visited after it. Only the package's tests set it
 // (pullloose_test.go), to check commitEnds' marks against the walk over
-// fs.inodes it replaced; nil in every other build.
-var commitCheck func(fs *FS, at int64) func(visits int)
+// fs.inodes it replaced; carries is commitAll's. nil in every other build.
+var commitCheck func(fs *FS, at int64, carries bool) func(visits int)
 
 // ownFlight reports whether file in's own I/O is in flight at now: its
 // periodic writeback is due within fsProfile.flight (rule 1 of inFlight),
@@ -1026,7 +1039,9 @@ func (fs *FS) pulledUnmapped(in *Inode, now int64) bool {
 //     pulled file nothing of its own has mapped keeps no sector, only a size
 //     (pulledUnmapped, tearOrdered).
 //
-// It draws nothing.
+// A file not in flight keeps its durable data, grown with zeros to the size
+// a commit ext4 performs carried (Inode.floorSize, commitFloor). It draws
+// nothing.
 func (fs *FS) inFlight(in *Inode, now int64) bool {
 	return fs.ownFlight(in, now) || (in.pullAt != 0 && in.pullAt+int64(fs.prof().flight) > now && in.sizeLoose())
 }

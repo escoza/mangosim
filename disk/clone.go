@@ -83,7 +83,7 @@ func (fs *FS) Clone(rng *rand.Rand) (*FS, func(*Inode) *Inode) {
 		}
 		x := &Inode{Ino: in.Ino, Dir: in.Dir, dirty: make(map[int64]struct{}, len(in.dirty)), cache: make(map[int64]struct{}, len(in.cache)),
 			errSeq: in.errSeq, errSeen: in.errSeen, dropped: in.dropped,
-			persistSeq: in.persistSeq, truncSeq: in.truncSeq, truncDur: in.truncDur, lastSyncFailed: in.lastSyncFailed, dirGrown: in.dirGrown, renUnsynced: in.renUnsynced, sizePend: in.sizePend, sizeLow: in.sizeLow, sizePending: in.sizePending, wbAt: in.wbAt, wbIdle: in.wbIdle, wbEarly: in.wbEarly, wbMap: in.wbMap, dirtyAt: in.dirtyAt, syncAt: in.syncAt, writeAt: in.writeAt, pullAt: in.pullAt, commitSize: in.commitSize, syncCommit: in.syncCommit, looseListed: in.looseListed, growFrom: in.growFrom, growTo: in.growTo, cutLow: in.cutLow,
+			persistSeq: in.persistSeq, truncSeq: in.truncSeq, truncDur: in.truncDur, lastSyncFailed: in.lastSyncFailed, dirGrown: in.dirGrown, renUnsynced: in.renUnsynced, sizePend: in.sizePend, sizeLow: in.sizeLow, sizePending: in.sizePending, wbAt: in.wbAt, wbIdle: in.wbIdle, wbEarly: in.wbEarly, wbMap: in.wbMap, dirtyAt: in.dirtyAt, syncAt: in.syncAt, writeAt: in.writeAt, pullAt: in.pullAt, commitSize: in.commitSize, floorSize: in.floorSize, wLive: in.wLive, wDur: in.wDur, sizeUp: in.sizeUp, syncCommit: in.syncCommit, looseListed: in.looseListed, growFrom: in.growFrom, growTo: in.growTo, cutLow: in.cutLow,
 			logMark: in.logMark, logTo: in.logTo, baseSet: in.baseSet, baseSize: in.baseSize, baseLow: in.baseLow, baseTrunc: in.baseTrunc, unlinkedPath: in.unlinkedPath}
 		for k := range in.cache {
 			x.cache[k] = struct{}{}

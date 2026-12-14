@@ -289,6 +289,43 @@ type node struct {
 	// is not counted: a loop over the wall clock is no evidence of a timer.
 	// Metadata only, nothing traces it (H1, R15).
 	monoReads int
+	// capMonoReads is the largest count of monotonic clock reads seen at the
+	// moment the guest memory cap refused this incarnation a grow
+	// (capMem.Reallocate, or the watched grow's refusal at exit), before Go's
+	// runtime parks and resets monoReads on its way to throwing out of memory.
+	// Only the reads after the last successful grow that was not itself inside
+	// a clock-read run count (monoBase, growMonoSeen): a finite clock-read
+	// loop that ended before the allocation work that reached the cap is not
+	// evidence, even when one read during the allocation work passes a
+	// freshness check (review pr77-gemini-r3 claim 1). Result.CapMonoReads and
+	// StoppedError.CapMonoReads report the run-ending incarnation's value;
+	// exec's spin-stall hint reads it. 0 = no fresh reads at a refusal.
+	// Metadata only, nothing traces it (H1, R15).
+	capMonoReads int
+	// growMonoReads is node.monoReads at the last successful guest memory grow
+	// (capMem.Reallocate): equal to the next grow's monoReads when no clock
+	// read happened between the two, which marks that grow as not inside a
+	// clock-read run. Metadata only, nothing traces it (H1, R15).
+	growMonoReads int
+	// monoBase is node.monoReads at the last successful grow that was not
+	// itself inside a clock-read run (no read since the previous grow), or 0
+	// with no such grow since the last real block: the baseline a cap refusal
+	// counts its reads from, so a finished clock-read loop's reads are
+	// excluded once the allocation work continues without reads (review
+	// pr77-gemini-r3 claim 1). Metadata only, nothing traces it (H1, R15).
+	monoBase int
+	// growMonoSeen is whether a successful guest memory grow happened since
+	// the last real block, so monoBase is the baseline. false = no grow since
+	// the block, and a refusal counts reads from the block (monoReads 0).
+	// Metadata only, nothing traces it (H1, R15).
+	growMonoSeen bool
+	// peakMonoReads is the largest monoReads streak this incarnation reached at
+	// any moment of its life, a block after the streak included (monoReads is
+	// reset by a block, peakMonoReads is not): the listing run's TestMain setup
+	// reads survive a teardown block, so Result.PeakMonoReads can subtract them
+	// from a test run stopped inside m.Run (review pr77-gemini-r3 claim 2).
+	// Metadata only, nothing traces it (H1, R15).
+	peakMonoReads int
 	// realRead: the node's last clock_time_get read the realtime clock
 	// (clock 0), so a monotonic read next is time.Now's (monoReads).
 	realRead bool

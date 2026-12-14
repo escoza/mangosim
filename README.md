@@ -25,7 +25,7 @@ That puts the install directory first on `PATH`, then runs an HTTP payment servi
 ## Read on
 
 - **Get started**: the [quick start](https://escoza.com/mangosim/docs/quickstart/) and the [examples](https://escoza.com/mangosim/docs/examples/).
-- **Guide**: ten chapters read in order, from [testing your own service](https://escoza.com/mangosim/docs/guide/test-your-service/) and [running your existing tests](https://escoza.com/mangosim/docs/guide/run-existing-tests/) to [what mangosim cannot tell you](https://escoza.com/mangosim/docs/guide/limits/).
+- **Guide**: eleven chapters read in order, from [testing your own service](https://escoza.com/mangosim/docs/guide/test-your-service/) and [running your existing tests](https://escoza.com/mangosim/docs/guide/run-existing-tests/) to [testing a store with the crash kit](https://escoza.com/mangosim/docs/guide/crash-kit/).
 - **Reference**: the [command line](https://escoza.com/mangosim/docs/cli/), [`mangosim exec`](https://escoza.com/mangosim/docs/exec/), [writing tests in Go](https://escoza.com/mangosim/docs/writing-tests/), [concepts](https://escoza.com/mangosim/docs/concepts/) and [compatibility](https://escoza.com/mangosim/docs/compatibility/).
 - **Limits**: [what mangosim cannot tell you](https://escoza.com/mangosim/docs/guide/limits/): wasm is single-threaded, there is no cgo, and runs are slower than native.
 

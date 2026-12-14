@@ -117,7 +117,7 @@ func TestResolveExecMountZoneDotsWd(t *testing.T) {
 	// directory is gone.
 	h := host.Header{Exec: map[string]string{"dir": filepath.Join(root, "gone"), "guest_dir": execVirtualDir, "mount_sha256": mount.sha}}
 	t.Chdir(dotted) // sets PWD to the ".." spelling (TestExecDotsDir)
-	dir, _, _, err := resolveExecMountZone(trace, h, func(string) string { return "" }, "")
+	dir, _, _, err := resolveExecMountZone(trace, h, func(string) string { return "" }, "", "")
 	if err != nil {
 		t.Fatalf("resolveExecMountZone from %s: %v", dotted, err)
 	}

@@ -557,17 +557,14 @@ var convExceptions = map[string]string{
 	"sim-only b5 ext4 n7.52 full": convEarly,
 	"sim-only b5 ext4 n20 full":   convEarly,
 
-	// L1, plain side: after
-	// a journal commit ext4 gives the full size with a zero tail. A plain sim crash gives the old size; only a
-	// torn one reaches the zero tail (torn=y in the golden table). This is the
-	// known gap the torn probe was built for: the exceptions stay until a
-	// plain crash after a commit can leave the size ahead of the data. The
-	// torn kernel rows agree with the kernels (they build zerotail at
-	// committed too), so they do not lift these.
-	"kernel-only l1_commit ext4 committed zerotail": "ext4 l1_commit committed was zerotail in 5 of 5 runs on each of 6.1.190, 6.18.60 and 7.2.15 (testdata/l1/counts.txt); a plain sim crash after the unrelated fsync leaves only the old size (sim-only old, below), and the torn replays build zerotail at committed as well (testdata/l1torn/6.1.190/r1/l1torn-ext4.json: the l1_commit committed window's 128 subsets, 64 of them zerotail)",
-	"sim-only l1_commit ext4 committed old":         "the other side of the zerotail gap above: no kernel run left f at the old size after the commit (5 of 5 zerotail on 3 kernels)",
-	"kernel-only l1_wait ext4 committed zerotail":   "ext4 l1_wait committed was zerotail in 1 of 5 runs on 6.18.60 and 4 of 5 on 7.2.15 (counts.txt), old in 5 of 5 on 6.1.190. The torn replays are one log-order timeline (testdata/l1torn/<kernel>/r<n>/l1torn-ext4.json, l1_wait): flush point f32 (after appended) is old at 52664 bytes, and in 6.1.190 r1-r3 and 6.18.60 r1-r2 the periodic jbd2 commit lands between f32 and the committed mark, so the mark's flushed state is already zerotail at 52757 bytes (the 93-byte tail ends inside the block the prefix fsync wrote; by the ext4 write path, not yet probed: delalloc write-end updates i_disksize at write time for an in-block append and the commit carries it with no ordered data) and its torn window holds the data page, zerotail or full; in 6.18.60 r3 and 7.2.15 r1-r3 the commit had not landed (257 rows old each). The sim gives full (wbAt 5 s, 75 of 200 crashes at 5.5 s) or old (125 of 200), never zerotail, plain or torn: the in-block append arms the 5.1 s commit (FS.sizeRaised) and that commit records the size it carries (Inode.commitSize), but only a tear inside the file's own fsync reads it (tearSynced); commitAll makes only a new file's size durable (zeroSize), so outside an own fsync an appended size becomes durable only with its data (persistFile). Sim under-reach (in-block size commit): a state the sim never builds, so a bug that needs it is missed, never invented; follow-up (d) of the plan document revision 3",
-	"sim-only l1_wait ext4 committed full":          convEarly,
+	// L1, plain side: after a journal commit ext4 gives the full size with
+	// a zero tail, and so does the sim since 2x (Inode.floorSize,
+	// commitFloor): a commit ext4 performs carries the in-block size, and a
+	// crash that does not tear the file keeps it. The torn side still keeps
+	// old among its draws (tearOrdered never reads the floor).
+	"sim-only l1_commit ext4 committed old":  "the torn side of l1_commit: f is in flight by rule 3 at the mark (the unrelated fsync pulled it in within 4 s, inFlight), and the tear's draws keep old (tearOrdered never reads Inode.floorSize); no kernel run left f at the old size after the commit (5 of 5 zerotail on 3 kernels, testdata/l1/counts.txt). The plain side gives zerotail only (commitFloor, TestL1Sim); the floor inside the tears is a follow-up of the plan disk-inblock-append",
+	"kernel-only l1_wait ext4 committed old": "ext4 l1_wait committed was zerotail in 0 of 5 runs on 6.1.190, 1 of 5 on 6.18.60 and 4 of 5 on 7.2.15 (testdata/l1/counts.txt) and old in 5 of 5 on 6.1.190: in the old runs the kernel's periodic jbd2 commit had not landed by the mark, while the sim's lands at exactly 5.1 s, before the 5.5 s mark, and carries the in-block size (Inode.floorSize, commitFloor), so a plain sim crash at the mark gives zerotail or full, never old. A timing difference, not a missing state: old is the state before that commit, which the sim reaches before 5.1 s (row D16)",
+	"sim-only l1_wait ext4 committed full":   convEarly,
 }
 
 // convEarly is the reason of the sim-only full states of ext4 at 5.5 to 20

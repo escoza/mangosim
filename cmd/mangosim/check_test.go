@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"go.escoza.com/mangosim/diag"
+	"go.escoza.com/mangosim/internal/goflags"
 )
 
 // Findings and native builds of the checkExit tests: the limit, the real
@@ -651,13 +652,13 @@ func TestNativeFails(t *testing.T) {
 	}
 }
 
-// TestGoflagsSplitOneRule: every GOFLAGS edit mangosim makes (flagValue,
+// TestGoflagsSplitOneRule: every GOFLAGS edit mangosim makes (goflags.Value,
 // dropFlag, withTrimpath) splits at the go command's four bytes only, so a
 // -modfile value holding any other rune up to U+3100 survives a -tags edit
 // whole, and a value ending in U+00A0 keeps it.
 func TestGoflagsSplitOneRule(t *testing.T) {
 	for r := rune(1); r <= 0x3100; r++ {
-		if strings.ContainsRune(goflagsSep, r) {
+		if strings.ContainsRune(goflags.Sep, r) {
 			continue
 		}
 		v := "a" + string(r) + "b"
@@ -665,8 +666,8 @@ func TestGoflagsSplitOneRule(t *testing.T) {
 		if got := dropFlag(g, "tags"); got != "-modfile="+v {
 			t.Errorf("dropFlag(%q, tags) = %q", g, got)
 		}
-		if got, ok := flagValue(g, "modfile"); !ok || got != v {
-			t.Errorf("flagValue(%q, modfile) = %q, %v", g, got, ok)
+		if got, ok := goflags.Value(g, "modfile"); !ok || got != v {
+			t.Errorf("goflags.Value(%q, modfile) = %q, %v", g, got, ok)
 		}
 	}
 	for in, want := range map[string]string{"": "-trimpath", " \t": "-trimpath", "-modfile=a ": "-modfile=a  -trimpath", " -x ": " -x -trimpath"} {

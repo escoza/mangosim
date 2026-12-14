@@ -134,7 +134,7 @@ func TestResolveExecMountZoneAbs(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Chdir(base)
-			_, z, _, err := resolveExecMountZone(c.file, c.h, c.getenv, c.zoneFirst)
+			_, z, _, err := resolveExecMountZone(c.file, c.h, c.getenv, c.zoneFirst, "")
 			if err != nil {
 				t.Fatalf("resolveExecMountZone(%q): %v", c.file, err)
 			}

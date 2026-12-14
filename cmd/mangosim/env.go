@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"go.escoza.com/mangosim/compat"
+	"go.escoza.com/mangosim/internal/goflags"
 	"go.escoza.com/mangosim/stdoverlay"
 )
 
@@ -218,7 +219,7 @@ func computeEnv(sets []stdoverlay.Set, dir string, withCompat bool, modfile stri
 		}
 	}
 	e.user = userGoflags(os.Getenv, file)
-	if _, err := goflagsSplit(e.user); err != nil {
+	if _, err := goflags.Split(e.user); err != nil {
 		return e, fmt.Errorf("GOFLAGS %q: %v (the go command refuses it too)", e.user, err)
 	}
 	defer setenvFor("GOFLAGS=" + e.user)()
@@ -465,30 +466,30 @@ func goflagsFromFile(getenv func(string) string) bool {
 // another pattern leaves them on the packages only this one matches. The go
 // command passes these flags after its own -trimpath, and the last one, the
 // caller's, is the one that holds.
-func compilerTrimpath(goflags string) string {
-	fields := goflagsFields(goflags)
+func compilerTrimpath(gf string) string {
+	fields := goflags.Fields(gf)
 	last := ""
 	for i, f := range fields {
-		n := flagName(f)
+		n := goflags.Name(f)
 		if n != "gcflags" && n != "asmflags" {
 			continue
 		}
 		pattern, flags := patternFlags(f)
 		trim := false
-		for _, a := range goflagsFields(flags) {
-			trim = trim || flagName(a) == "trimpath"
+		for _, a := range goflags.Fields(flags) {
+			trim = trim || goflags.Name(a) == "trimpath"
 		}
 		if !trim {
 			continue
 		}
 		over := false
 		for _, g := range fields[i+1:] {
-			if p, _ := patternFlags(g); flagName(g) == n && (p == pattern || p == "all") {
+			if p, _ := patternFlags(g); goflags.Name(g) == n && (p == pattern || p == "all") {
 				over = true
 			}
 		}
 		if !over {
-			last = flagField(f)
+			last = goflags.Field(f)
 		}
 	}
 	return last
@@ -499,7 +500,7 @@ func compilerTrimpath(goflags string) string {
 // flags of the packages named on the command line if it starts with "-", else
 // pattern=flags.
 func patternFlags(f string) (pattern, flags string) {
-	_, v, _ := strings.Cut(flagField(f), "=")
+	_, v, _ := strings.Cut(goflags.Field(f), "=")
 	v = strings.TrimSpace(v)
 	if strings.HasPrefix(v, "-") {
 		return "", v
@@ -538,8 +539,8 @@ func userGoflags(getenv func(string) string, file string) string {
 	case cur == out:
 		g = user
 	default:
-		added := fieldDiff(goflagsFields(out), goflagsFields(user))
-		dropped := fieldDiff(goflagsFields(user), goflagsFields(out))
+		added := fieldDiff(goflags.Fields(out), goflags.Fields(user))
+		dropped := fieldDiff(goflags.Fields(user), goflags.Fields(out))
 		// A dropped flag is put back only while mangosim's flag of the same
 		// name that superseded it is still in GOFLAGS: a caller who cleared
 		// or replaced GOFLAGS, or removed that flag, has dropped it too.
@@ -548,15 +549,15 @@ func userGoflags(getenv func(string) string, file string) string {
 			isAdded[f] = true
 		}
 		still := map[string]bool{}
-		curF := goflagsFields(cur)
+		curF := goflags.Fields(cur)
 		for _, f := range curF {
 			if isAdded[f] {
-				still[flagName(f)] = true
+				still[goflags.Name(f)] = true
 			}
 		}
 		var restore []string
 		for _, f := range dropped {
-			if still[flagName(f)] {
+			if still[goflags.Name(f)] {
 				restore = append(restore, f)
 			}
 		}
@@ -568,8 +569,8 @@ func userGoflags(getenv func(string) string, file string) string {
 	}
 	own := filepath.Join(cache, "mangosim") + string(filepath.Separator)
 	var keep []string
-	for _, f := range goflagsFields(g) {
-		if n := flagName(f); n == "modfile" || n == "overlay" {
+	for _, f := range goflags.Fields(g) {
+		if n := goflags.Name(f); n == "modfile" || n == "overlay" {
 			if _, v, _ := strings.Cut(f, "="); strings.HasPrefix(v, own) { // a quoted field's value ends in its quote
 				continue
 			}
@@ -698,7 +699,7 @@ func stdEnvReuse(dir, stamp string) (stdoverlay.Build, bool) {
 // goflagsPathError is mangosim env's error when goflags (envGoflags) names one
 // of paths (the files it may add: -overlay, -modfile) and that path has
 // white space, nil otherwise. GOFLAGS is split at white space by mangosim's
-// own readers of it (flagValue, dropFlag, shellCompat), and by the go
+// own readers of it (goflags.Value, dropFlag, shellCompat), and by the go
 // command unless quoted, so such a flag would name a file that is not
 // there. The error names the path, and the user cache dir when the path is
 // in it; mangosim env does not move the files elsewhere behind the user's back.
@@ -792,101 +793,27 @@ func envGoflags(user string, std stdoverlay.Build, prep compat.Prep, merged, mod
 // checkout would not replay byte-identically from another (mangosim exec -h).
 // An explicit -trimpath flag, including -trimpath=false, is the user's choice
 // and is kept as it is.
-func withTrimpath(goflags string) string {
-	for _, f := range goflagsFields(goflags) {
-		if f := flagField(f); f == "-trimpath" || strings.HasPrefix(f, "-trimpath=") || f == "--trimpath" || strings.HasPrefix(f, "--trimpath=") {
-			return strings.Trim(goflags, goflagsSep)
+func withTrimpath(gf string) string {
+	for _, f := range goflags.Fields(gf) {
+		if f := goflags.Field(f); f == "-trimpath" || strings.HasPrefix(f, "-trimpath=") || f == "--trimpath" || strings.HasPrefix(f, "--trimpath=") {
+			return strings.Trim(gf, goflags.Sep)
 		}
 	}
-	return strings.Trim(strings.Trim(goflags, goflagsSep)+" -trimpath", goflagsSep)
+	return strings.Trim(strings.Trim(gf, goflags.Sep)+" -trimpath", goflags.Sep)
 }
 
-// flagName is the name of the GOFLAGS field f ("-x", "--x", "-x=v" or
-// "--x=v", quoted or not), or "" if f is not a flag.
-func flagName(f string) string {
-	f = flagField(f)
-	if !strings.HasPrefix(f, "-") {
-		return ""
-	}
-	n := strings.TrimPrefix(strings.TrimPrefix(f, "-"), "-")
-	n, _, _ = strings.Cut(n, "=")
-	return n
-}
-
-// flagValue is the value of the last -name=v entry of goflags, and whether
-// there is one.
-func flagValue(goflags, name string) (string, bool) {
-	v, ok := "", false
-	for _, f := range goflagsFields(goflags) {
-		if flagName(f) == name {
-			_, v, _ = strings.Cut(flagField(f), "=")
-			ok = true
-		}
-	}
-	return v, ok
-}
-
-// goflagsSep is the bytes the go command splits GOFLAGS at
-// (cmd/internal/quoted.Split, go1.27): other Unicode spaces stay inside a flag.
-const goflagsSep = " \t\n\r"
-
-// goflagsFields splits a GOFLAGS value into its fields the way the go command
-// does (cmd/internal/quoted.Split, go1.27): at goflagsSep, except that a field
-// that starts with ' or " runs to the next same quote, white space included,
-// and ends there. A field keeps its quotes, so that fields joined with a space
-// split the same way again; flagField is the flag the go command sees. Every
-// split of GOFLAGS in mangosim goes through it, so a flag value the go command
-// keeps whole (-modfile=a<U+00A0>b, '-gcflags=-l -N') stays whole. After an
-// unterminated quote, which the go command refuses (goflagsSplit), the rest is
-// one field.
-func goflagsFields(goflags string) []string {
-	f, _ := goflagsSplit(goflags)
-	return f
-}
-
-// goflagsSplit is goflagsFields, with the go command's error for an
-// unterminated quote.
-func goflagsSplit(s string) ([]string, error) {
-	var fields []string
-	for {
-		s = strings.TrimLeft(s, goflagsSep)
-		if s == "" {
-			return fields, nil
-		}
-		n := strings.IndexAny(s, goflagsSep)
-		if q := s[0]; q == '\'' || q == '"' {
-			n = strings.IndexByte(s[1:], q) + 2
-			if n == 1 {
-				return append(fields, s), fmt.Errorf("unterminated %c string", q)
-			}
-		} else if n < 0 {
-			n = len(s)
-		}
-		fields, s = append(fields, s[:n]), s[n:]
-	}
-}
-
-// flagField is the GOFLAGS field f (goflagsFields) as the go command reads
-// it: without the quotes around a quoted field.
-func flagField(f string) string {
-	if len(f) >= 2 && (f[0] == '\'' || f[0] == '"') && f[len(f)-1] == f[0] {
-		return f[1 : len(f)-1]
-	}
-	return f
-}
-
-// hasFlag reports whether goflags has the flag name, in any spelling.
-func hasFlag(goflags, name string) bool {
-	_, ok := flagValue(goflags, name)
+// hasFlag reports whether gf has the flag name, in any spelling.
+func hasFlag(gf, name string) bool {
+	_, ok := goflags.Value(gf, name)
 	return ok
 }
 
-// dropFlag is goflags without the flag name, in any spelling. (GOFLAGS
+// dropFlag is gf without the flag name, in any spelling. (GOFLAGS
 // entries are whole flags, -name=value, never -name value.)
-func dropFlag(goflags, name string) string {
+func dropFlag(gf, name string) string {
 	var keep []string
-	for _, f := range goflagsFields(goflags) {
-		if flagName(f) != name {
+	for _, f := range goflags.Fields(gf) {
+		if goflags.Name(f) != name {
 			keep = append(keep, f)
 		}
 	}

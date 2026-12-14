@@ -26,12 +26,18 @@
 # with the plant's size.
 # The first differing line of nsq seed 1 is class 3: every event before it is
 # equal, and the same 1092B /stats?format=json response, at the same virtual
-# time, has another payload hash. nsqd's stats body carries runtime.MemStats
-# (heap_objects, heap_idle/in_use/released_bytes, next_gc_bytes, gc runs),
-# which moves with the heap layout; the guest decodes only start_time and
-# topics, so the verdict stays ok and only the trace hash moves. nats seed 2's
-# first differing line is the same class (a 183B server message, other bytes,
-# same events before).
+# time, has another payload hash; nats seed 2's first differing line is the
+# same class (a 183B server message, other bytes, same events before). The
+# verdict stays ok and only the trace hash moves. The cause is measured: the
+# goroutine scheduling order inside the guest changes with the binary's
+# layout, and the trace records the events in that order. Taking the memory
+# stats and client lists out of the /stats request
+# (adapters/nsq/guest/main.go getStats) shrank, but did not remove, the
+# effect: the same plant moves nsq on 25 of 30 seeds with the change and on
+# 30 of 30 without it (jobs nsqc1-plant2, nsqc1-plantbase2, default GOGC).
+# One binary and seed still give one trace — the order is a function of the
+# layout, not of the wall clock — so the plant-on-both-sides procedure below
+# stays.
 # So a pin that moves under the plant says nothing about your change: add the
 # plant to main and run `check <target>` on both before blaming it. Re-record
 # only what a change really moves, with the record form in Env below:

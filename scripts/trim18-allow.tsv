@@ -22,7 +22,9 @@ cloud/worker.Dockerfile	RUN set -u;      gb() { GOOS=wasip1 GOARCH=wasm go build
 
 # Host builds (no GOOS: mangosim, raftsim, natsim and probe binaries, the native guest baseline).
 # They keep their plain argv: -buildvcs=false on a host binary drops its vcs revision, which
-# host.HostVersion writes into every trace header.
+# host.HostVersion writes into every trace header. portable.sh's is -trimpath on purpose: when
+# a job has no .git to stamp a revision from, HostVersion falls back to the exe digest, and
+# portable-foreign replays an artifact another job recorded in another build directory.
 adapters/badger/build.sh	( cd ../.. && "$GO" build -o "$BIN/mangosim" ./cmd/mangosim )
 adapters/bbolt/build.sh	(cd ../.. && $GO build -o "$tmp/mangosim" ./cmd/mangosim)
 adapters/memberlist/build.sh	(cd ../.. && $GO build -o "$tmp/mangosim" ./cmd/mangosim)
@@ -49,6 +51,7 @@ lab/scripts/pilot-a1/pilot-a1.sh	go build -o natsim ./cmd/natsim
 lab/scripts/pilot-a2/run.sh	go build -o "$out/raftsim" ./cmd/raftsim
 lab/scripts/pilot-c1/run.sh	go build -o "$out/raftsim" ./cmd/raftsim || return 1
 scripts/pingate.sh	go build -o "$w/mangosim" ./cmd/mangosim || { echo "build failed (raftsim)"; exit 1; }
+scripts/portable.sh	go build -trimpath -o "$bin/mangosim" ./cmd/mangosim || { echo "portable: go build ./cmd/mangosim failed" >&2; exit 1; }
 scripts/storefault-sweep.sh	[ -x "$B/mangosim" ] || go build -o "$B/mangosim" ./cmd/mangosim
 scripts/sweep_lib.sh	( cd adapters/nats && MASK=${MASKBUILD:-none} ./build.sh && go build -o "$bindir/natsim" ./cmd/natsim ) || exit 1
 scripts/sweep_lib.sh	( cd "$PKG" && bash ./build.sh "$wasm" && go build -o "$bindir/$KIND" "./cmd/$KIND" ) || exit 1

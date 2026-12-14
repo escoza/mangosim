@@ -660,8 +660,8 @@ func TestDropFaultsOnlyFaults(t *testing.T) {
 // plan's: the plan a trace at another layout embeds is refused for a rerun
 // by the trace reader and shown for a view, and the plan alone parses.
 func TestPlanParseVersions(t *testing.T) {
-	if PlanVersion != 3 || maxPlanVersion != 3 || ctlPlanVersion != 3 {
-		t.Fatalf("PlanVersion %d, ctlPlanVersion %d, maxPlanVersion %d: these rows are for a host that writes 3 and reads 3", PlanVersion, ctlPlanVersion, maxPlanVersion)
+	if PlanVersion != 3 || FSPlanVersion != 4 || maxPlanVersion != 4 || ctlPlanVersion != 3 {
+		t.Fatalf("PlanVersion %d, FSPlanVersion %d, ctlPlanVersion %d, maxPlanVersion %d: these rows are for a host that writes 3 (4 for FS) and reads 4", PlanVersion, FSPlanVersion, ctlPlanVersion, maxPlanVersion)
 	}
 	p, err := GeneratePlan(planCfg(3))
 	if err != nil {
@@ -676,6 +676,8 @@ func TestPlanParseVersions(t *testing.T) {
 		t.Fatalf("version 3, as written: err %v, note %q, plan %+v", err, note, q)
 	}
 	const one = `{"format":"mangosim-fault-plan","version":VERSION,"seed":3,"faults":[{"id":0,"at":"1.5s","kind":"kill","nodes":[1],"dur":"200ms"}]}`
+	const oneFS = `{"format":"mangosim-fault-plan","version":VERSION,"seed":3,"args":["MANGOSIM_FS=ext4"],"faults":[{"id":0,"at":"1.5s","kind":"kill","nodes":[1],"dur":"200ms"}]}`
+	const onePosix = `{"format":"mangosim-fault-plan","version":VERSION,"seed":3,"args":["MANGOSIM_FS=posix"],"faults":[{"id":0,"at":"1.5s","kind":"kill","nodes":[1],"dur":"200ms"}]}`
 	for _, tc := range []struct {
 		name, json, want, note string // want, note: "" for none, else a substring of the error, or the whole note
 		version                int
@@ -683,15 +685,20 @@ func TestPlanParseVersions(t *testing.T) {
 		{"version 1", strings.ReplaceAll(one, "VERSION", "1"), "", string(PlanNoteV1), 1},
 		{"version 2", strings.ReplaceAll(one, "VERSION", "2"), "", "", 2},
 		{"version 3", strings.ReplaceAll(one, "VERSION", "3"), "", "", 3},
-		{"version 4 is newer", strings.ReplaceAll(one, "VERSION", "4"), "written by a newer mangosim (plan version 4, this one reads up to 3); run it with the release that wrote it", "", 0},
-		{"version 4 with a new key is newer", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "4"), `"dur":"200ms"`, `"dur":"200ms","later":1`), "written by a newer mangosim (plan version 4,", "", 0},
+		{"version 4 with FS", strings.ReplaceAll(oneFS, "VERSION", "4"), "", "", 4},
+		{"version 4 without FS", strings.ReplaceAll(one, "VERSION", "4"), "version 4 requires MANGOSIM_FS in args", "", 0},
+		{"version 3 with FS", strings.ReplaceAll(oneFS, "VERSION", "3"), "version 3 carries MANGOSIM_FS; filesystem plans require version 4", "", 0},
+		{"version 4 with posix", strings.ReplaceAll(onePosix, "VERSION", "4"), "", "", 4},
+		{"version 3 with posix", strings.ReplaceAll(onePosix, "VERSION", "3"), "version 3 carries MANGOSIM_FS; filesystem plans require version 4", "", 0},
+		{"version 5 is newer", strings.ReplaceAll(one, "VERSION", "5"), "written by a newer mangosim (plan version 5, this one reads up to 4); run it with the release that wrote it", "", 0},
+		{"version 5 with a new key is newer", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "5"), `"dur":"200ms"`, `"dur":"200ms","later":1`), "written by a newer mangosim (plan version 5,", "", 0},
 		{"version 1000 is newer", strings.ReplaceAll(one, "VERSION", "1000"), "plan version 1000,", "", 0},
-		{"no version key", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "1"), `"version":1,`, ``), "version 0, this host reads versions 1 to 3", "", 0},
+		{"no version key", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "1"), `"version":1,`, ``), "version 0, this host reads versions 1 to 4", "", 0},
 		{"no format key", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "1"), `"format":"mangosim-fault-plan",`, ``), `format ""`, "", 0},
 		{"another format", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "1"), `"format":"mangosim-fault-plan"`, `"format":"other"`), `format "other"`, "", 0},
 		{"version a string", strings.ReplaceAll(one, "VERSION", `"2"`), "fault plan: json: cannot unmarshal string", "", 0},
 		{"version a float", strings.ReplaceAll(one, "VERSION", "2.5"), "fault plan: json: cannot unmarshal number 2.5", "", 0},
-		{"version negative", strings.ReplaceAll(one, "VERSION", "-1"), "version -1, this host reads versions 1 to 3", "", 0},
+		{"version negative", strings.ReplaceAll(one, "VERSION", "-1"), "version -1, this host reads versions 1 to 4", "", 0},
 		{"an unknown key", strings.ReplaceAll(strings.ReplaceAll(one, "VERSION", "1"), `"dur":"200ms"`, `"dur":"200ms","typo":1`), "unknown field", "", 0},
 	} {
 		q, note, err := ParsePlan([]byte(tc.json))
@@ -757,7 +764,7 @@ func TestPlanNote(t *testing.T) {
 	if got := planNote(1, PlanVersion); got != PlanNoteV1 {
 		t.Errorf("planNote(1, PlanVersion) = %q, want %q: this host writes version 3", got, PlanNoteV1)
 	}
-	for _, v := range []int{2, 3} {
+	for _, v := range []int{2, 3, 4} {
 		if got := planNote(v, PlanVersion); got != "" {
 			t.Errorf("planNote(%d, PlanVersion) = %q: a version %d plan is a recorded run, note nothing", v, got, v)
 		}
@@ -770,7 +777,7 @@ func TestPlanNote(t *testing.T) {
 // TestRecordVersion: a record of a run that replayed a version 1 plan is a
 // version 2 plan (RecordVersion): the lowest version that replays the record
 // to the run's trace and is not a 0.1.x plan, so its replay prints no note.
-// A version 2 or 3 plan is recorded at its own version, and so is every
+// A version 2, 3 or 4 plan is recorded at its own version, and so is every
 // version a parser hands over, 1 to maxPlanVersion (ParsePlan refuses the
 // rest). recordVersion walks ctl (ctlPlanVersion, the first version whose op
 // faults decide the SYN and FIN drops): while version 2 is below it, both
@@ -780,8 +787,8 @@ func TestPlanNote(t *testing.T) {
 // The replay itself is TestExecPlanV2KeepsSYNDrop's (cmd/mangosim) and
 // TestRaftsimPlanV1Record's (internal/raftcmd).
 func TestRecordVersion(t *testing.T) {
-	if PlanVersion != 3 || maxPlanVersion != 3 || ctlPlanVersion != 3 {
-		t.Fatalf("PlanVersion %d, maxPlanVersion %d, ctlPlanVersion %d: these rows are for a host that writes 3, reads 3 and decides the drops from 3", PlanVersion, maxPlanVersion, ctlPlanVersion)
+	if PlanVersion != 3 || FSPlanVersion != 4 || maxPlanVersion != 4 || ctlPlanVersion != 3 {
+		t.Fatalf("PlanVersion %d, FSPlanVersion %d, maxPlanVersion %d, ctlPlanVersion %d: these rows are for a host that writes 3 (4 for FS), reads 4 and decides the drops from 3", PlanVersion, FSPlanVersion, maxPlanVersion, ctlPlanVersion)
 	}
 	for v := 1; v <= maxPlanVersion; v++ {
 		want := v

@@ -417,6 +417,158 @@ func TestMonoReadCount(t *testing.T) {
 	}
 }
 
+// TestCapMonoReads: Result.CapMonoReads and StoppedError.CapMonoReads carry
+// the fresh monoReads count of the run-ending incarnation when the guest
+// memory cap refused it a grow, at the refusal itself (capMem.Reallocate), not
+// at the end of the run after Go's runtime has parked and reset the streak.
+// Only reads after the last successful grow that was not itself inside a
+// clock-read run count (review pr77-gemini-r3 claim 1): a finite clock-read
+// loop that ended before the allocation work that reached the cap is excluded
+// once the allocation work continues without reads, even when one read during
+// the allocation work follows it. The value is the
+// run-ending incarnation's (the last cap refusal in exit order), and a child
+// process's streak never stands in for the run-ending node's (claim 3).
+func TestCapMonoReads(t *testing.T) {
+	// A refused grow records the streak on the incarnation's node.
+	n := &node{monoReads: 517632}
+	a := &capAlloc{n: n, cap: 1 << 20}
+	m := &capMem{a: a, buf: make([]byte, 0, 16)}
+	if got := m.Reallocate(2 << 20); got != nil {
+		t.Fatalf("Reallocate past the cap returned %d bytes, want nil", len(got))
+	}
+	if !n.memCapHit || n.capMonoReads != 517632 {
+		t.Fatalf("refused grow: memCapHit=%v capMonoReads=%d, want true and 517632", n.memCapHit, n.capMonoReads)
+	}
+	// A later, lower streak does not lower the record.
+	n.monoReads = 6
+	if got := m.Reallocate(2 << 20); got != nil || n.capMonoReads != 517632 {
+		t.Fatalf("second refused grow: capMonoReads=%d, want 517632 kept", n.capMonoReads)
+	}
+	// A grow under the cap records nothing.
+	n2 := &node{monoReads: 3000}
+	a2 := &capAlloc{n: n2, cap: 1 << 20}
+	m2 := &capMem{a: a2, buf: make([]byte, 0, 16)}
+	if got := m2.Reallocate(1 << 19); got == nil {
+		t.Fatal("Reallocate under the cap returned nil")
+	}
+	if n2.memCapHit || n2.capMonoReads != 0 {
+		t.Fatalf("grow under the cap: memCapHit=%v capMonoReads=%d, want false and 0", n2.memCapHit, n2.capMonoReads)
+	}
+	// A successful grow makes the current streak the baseline: a refusal
+	// straight after it (no read since) records nothing.
+	n3 := &node{monoReads: 3000}
+	a3 := &capAlloc{n: n3, cap: 1 << 20}
+	m3 := &capMem{a: a3, buf: make([]byte, 0, 16)}
+	if got := m3.Reallocate(1 << 19); got == nil || n3.growMonoReads != 3000 {
+		t.Fatalf("grow under the cap: got nil=%v growMonoReads=%d, want a grow and 3000", got == nil, n3.growMonoReads)
+	}
+	if got := m3.Reallocate(2 << 20); got != nil || n3.capMonoReads != 0 {
+		t.Fatalf("refusal after the last grow: capMonoReads=%d, want 0 (a stale streak)", n3.capMonoReads)
+	}
+	// The first successful grow since the last block is the baseline, so one
+	// read after it counts as one read, not the whole streak (round-3 claim 1).
+	n3.monoReads++
+	if got := m3.Reallocate(2 << 20); got != nil || n3.capMonoReads != 1 {
+		t.Fatalf("refusal after one more read: capMonoReads=%d, want 1", n3.capMonoReads)
+	}
+	// Round-3 claim 1: a finished 2000-read loop, then the allocation work
+	// with one read per grow. The first grow after the loop is the baseline,
+	// so the loop's reads are not evidence and the refusal records only the
+	// reads after it.
+	n5 := &node{monoReads: 2000}
+	a5 := &capAlloc{n: n5, cap: 1 << 20}
+	m5 := &capMem{a: a5, buf: make([]byte, 0, 16)}
+	if got := m5.Reallocate(1 << 19); got == nil || n5.growMonoReads != 2000 {
+		t.Fatalf("stale loop then first grow: got nil=%v growMonoReads=%d, want a grow and 2000", got == nil, n5.growMonoReads)
+	}
+	n5.monoReads++
+	if got := m5.Reallocate(2 << 20); got != nil || n5.capMonoReads != 1 {
+		t.Fatalf("stale loop then refusal after one read: capMonoReads=%d, want 1 (not the loop's 2000)", n5.capMonoReads)
+	}
+	// A grow with reads since the previous grow is inside a clock-read run:
+	// the reads stay in the evidence and the baseline does not move.
+	n6 := &node{monoReads: 2000}
+	a6 := &capAlloc{n: n6, cap: 1 << 20}
+	m6 := &capMem{a: a6, buf: make([]byte, 0, 16)}
+	if got := m6.Reallocate(1 << 19); got == nil || n6.monoBase != 2000 {
+		t.Fatalf("first grow: got nil=%v monoBase=%d, want a grow and 2000", got == nil, n6.monoBase)
+	}
+	n6.monoReads += 100
+	if got := m6.Reallocate(1 << 19); got == nil || n6.monoBase != 2000 {
+		t.Fatalf("second grow: got nil=%v monoBase=%d, want the first grow's 2000 kept", got == nil, n6.monoBase)
+	}
+	n6.monoReads++
+	if got := m6.Reallocate(2 << 20); got != nil || n6.capMonoReads != 101 {
+		t.Fatalf("refusal after two grows: capMonoReads=%d, want 101 (reads since the first grow)", n6.capMonoReads)
+	}
+	// A grow with no read since the previous grow is not inside a clock-read
+	// run: it resets the baseline, so a finished loop's reads are excluded.
+	n7 := &node{}
+	a7 := &capAlloc{n: n7, cap: 1 << 20}
+	m7 := &capMem{a: a7, buf: make([]byte, 0, 16)}
+	if got := m7.Reallocate(1 << 19); got == nil || n7.monoBase != 0 {
+		t.Fatalf("silent first grow: got nil=%v monoBase=%d, want a grow and 0", got == nil, n7.monoBase)
+	}
+	n7.monoReads = 2000 // the finished loop
+	if got := m7.Reallocate(1 << 19); got == nil || n7.monoBase != 0 {
+		t.Fatalf("grow after the loop: got nil=%v monoBase=%d, want 0 kept (the loop is still inside the run)", got == nil, n7.monoBase)
+	}
+	if got := m7.Reallocate(1 << 19); got == nil || n7.monoBase != 2000 {
+		t.Fatalf("silent grow after the loop: got nil=%v monoBase=%d, want 2000 (the loop excluded)", got == nil, n7.monoBase)
+	}
+	n7.monoReads += 100
+	if got := m7.Reallocate(1 << 19); got == nil || n7.monoBase != 2000 {
+		t.Fatalf("read grow: got nil=%v monoBase=%d, want 2000 kept", got == nil, n7.monoBase)
+	}
+	n7.monoReads++
+	if got := m7.Reallocate(2 << 20); got != nil || n7.capMonoReads != 101 {
+		t.Fatalf("refusal after the silent reset: capMonoReads=%d, want 101 (the loop excluded)", n7.capMonoReads)
+	}
+	// Round-4: a finished loop, then one grow (still inside the read run, so
+	// the baseline stays before the loop), then a refusal with no read since
+	// that grow. Nothing is read at the refusal, so nothing is recorded.
+	n8 := &node{}
+	a8 := &capAlloc{n: n8, cap: 1 << 20}
+	m8 := &capMem{a: a8, buf: make([]byte, 0, 16)}
+	if got := m8.Reallocate(1 << 19); got == nil || n8.monoBase != 0 {
+		t.Fatalf("r4 silent first grow: got nil=%v monoBase=%d, want a grow and 0", got == nil, n8.monoBase)
+	}
+	n8.monoReads = 2000 // the finished loop
+	if got := m8.Reallocate(1 << 19); got == nil || n8.monoBase != 0 || n8.growMonoReads != 2000 {
+		t.Fatalf("r4 grow after the loop: got nil=%v monoBase=%d growMonoReads=%d, want 0 and 2000", got == nil, n8.monoBase, n8.growMonoReads)
+	}
+	if got := m8.Reallocate(2 << 20); got != nil || n8.capMonoReads != 0 {
+		t.Fatalf("r4 refusal with no read since the last grow: capMonoReads=%d, want 0 (the finished loop is no evidence)", n8.capMonoReads)
+	}
+	// recordCapMonoReads is the one place the freshness rule lives: the
+	// watched grow's refusal at exit (node.exited) calls it too, so its
+	// stale/fresh split is the same.
+	n4 := &node{monoReads: 2000, growMonoReads: 2000, monoBase: 2000, growMonoSeen: true}
+	n4.recordCapMonoReads()
+	if n4.capMonoReads != 0 {
+		t.Fatalf("recordCapMonoReads on a stale streak: capMonoReads=%d, want 0", n4.capMonoReads)
+	}
+	n4.monoReads = 2001
+	n4.recordCapMonoReads()
+	if n4.capMonoReads != 1 {
+		t.Fatalf("recordCapMonoReads after one read past the baseline: capMonoReads=%d, want 1", n4.capMonoReads)
+	}
+	// Stopped run: StoppedError.CapMonoReads carries maxCapMonoReads at the
+	// stop (load-independent, through result()).
+	root := &node{name: "n0.0", state: stDead, monoReads: 7, capMonoReads: 4321}
+	stoppedSim := &Sim{
+		stopped: true,
+		ctx:     context.Background(),
+		nodes:   []*node{root},
+		byName:  map[string]*node{"n0.0": root},
+		mem:     simMem{memCapHit: []string{"n0.0"}},
+	}
+	var se *StoppedError
+	if _, err := stoppedSim.result(time.Now(), 0); !errors.As(err, &se) || se.CapMonoReads != 4321 || se.MaxMonoReads != 7 {
+		t.Fatalf("stopped result(): err=%v se=%+v, want CapMonoReads=4321 MaxMonoReads=7", err, se)
+	}
+}
+
 // TestSpinYieldDeterministic: two runs of a spin with a kill give the same
 // trace, and Fast and the plain-instantiation path (Fast=false) agree.
 func TestSpinYieldDeterministic(t *testing.T) {

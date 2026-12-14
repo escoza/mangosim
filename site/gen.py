@@ -4,6 +4,7 @@
 Usage:
   gen.py [--root DIR] [--nav FILE] [--paths FILE] [--base PATH] [--repo URL] --out DIR
   gen.py --check-built DIR [--base PATH]
+  gen.py --latest-release CHANGELOG   (prints vX.Y.Z of the newest released section; the footer's release)
 
 The first form reads the navigation file (site/nav.tsv), copies ONLY the sources it lists into
 DIR/content, and writes front matter there; the repo's own files are never changed. For each page:
@@ -495,6 +496,19 @@ def check_built(top, base):
     return errors, len(parsed), offsite
 
 
+RELEASE_HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}\s*$")
+
+
+def latest_release(text):
+    """The newest release in a Keep a Changelog file: the first `## [X.Y.Z] - YYYY-MM-DD` heading,
+    as vX.Y.Z (`## [Unreleased]` and anything else are skipped). ValueError when there is none."""
+    for line in text.splitlines():
+        m = RELEASE_HEADING.match(line)
+        if m:
+            return "v" + m.group(1)
+    raise ValueError("no `## [X.Y.Z] - YYYY-MM-DD` release heading")
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="gen.py")
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -505,7 +519,16 @@ def main(argv):
     ap.add_argument("--repo", default=REPO)
     ap.add_argument("--out")
     ap.add_argument("--check-built")
+    ap.add_argument("--latest-release", metavar="CHANGELOG")
     a = ap.parse_args(argv)
+    if a.latest_release:
+        try:
+            with open(a.latest_release, encoding="utf-8") as f:
+                print(latest_release(f.read()))
+        except (OSError, ValueError) as e:
+            fail("%s: %s" % (a.latest_release, e))
+            return 1
+        return 0
     if a.check_built:
         errors, n, offsite = check_built(a.check_built, a.base)
         for e in errors:

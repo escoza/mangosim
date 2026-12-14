@@ -467,8 +467,8 @@ func TestArmCtlOldPlan(t *testing.T) {
 		ver  int
 		want string // "" accepted, else a substring of the error
 	}{
-		{-1, "OpsVersion -1 with Ops set"}, {0, "OpsVersion 0 with Ops set"}, {1, ""}, {maxPlanVersion, ""},
-		{maxPlanVersion + 1, "OpsVersion 4 with Ops set"}, {1000, "OpsVersion 1000 with Ops set"},
+		{-1, "OpsVersion -1 with Ops set"}, {0, "OpsVersion 0 with Ops set"}, {1, ""}, {PlanVersion, ""}, {maxPlanVersion, ""},
+		{maxPlanVersion + 1, fmt.Sprintf("OpsVersion %d with Ops set", maxPlanVersion+1)}, {1000, "OpsVersion 1000 with Ops set"},
 	} {
 		c := tcponceCfg(3, rates, []FaultEvent{})
 		c.Arm.OpsVersion = tc.ver

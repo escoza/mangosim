@@ -425,5 +425,4 @@ files and pins, the matching section in `X7.md`, and run
   `mainCheck`, `checkAddPackage`, `addPackageNames`, `checkAcrossTestness`,
   `collisions`, `parseDecls`, `overlayIdentity`,
   `mainOverlayFiles`, `mainOverlay`, `mainWarnings`, `mainVendor`,
-  `overlayImports`, `withoutUnmet`, `knownModule`, `goflagsFields`,
-  `flagValue`, `vendorMode`
+  `overlayImports`, `withoutUnmet`, `knownModule`, `vendorMode`

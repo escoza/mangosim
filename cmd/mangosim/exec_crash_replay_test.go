@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,7 +93,10 @@ func TestExecCrashShrinkPlanNote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A version 1 plan carries no MANGOSIM_FS entry (host.checkPlanFS refuses
+	// versions 1 to 3 with one).
 	p.Version = 1
+	p.Args = slices.DeleteFunc(slices.Clone(p.Args), func(a string) bool { return strings.HasPrefix(a, execFSEnv+"=") })
 	if err := os.WriteFile(rec.FaultPlan, p.Marshal(), 0o644); err != nil {
 		t.Fatal(err)
 	}

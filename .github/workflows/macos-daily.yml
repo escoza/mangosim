@@ -1,0 +1,153 @@
+name: macos-daily
+
+# A daily, non-gating macOS run. It is the one stated exception to the rule
+# that no workflow runs on a schedule: it is free for the public
+# repository, tests the published main, and gates nothing (no pull_request or push trigger).
+# A missed day is fine; a red run is a finding, not a CI fix. The macOS job's time limit and the
+# watchdog's wait are pinned by internal/codecheck/macosdaily_test.go, which also reads this file
+# through a YAML parser, so a trigger or permission a line-wise check cannot see fails the test.
+on:
+  schedule:
+    - cron: '17 6 * * *' # once a day, 06:17 UTC; GitHub's schedule is always UTC
+  workflow_dispatch: # a manual run, for the release checklist's first real run
+
+# Everything is read-only except the watchdog job's own actions: write, which it needs to cancel.
+permissions:
+  contents: read
+
+# The next day's run replaces a stalled one if the watchdog's cancel fails: one group per ref,
+# and a newer run cancels the older one.
+concurrency:
+  group: macos-daily-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    # Records the portable corpus on linux/amd64 and uploads it for the macOS job to replay. It
+    # runs the same `ci.sh portable` job ci.yml runs (record, compare, replay from an empty dir);
+    # MANGOSIM_PORTABLE_ARTIFACT keeps the recorded out dir and the report bundle for the upload.
+    # It cannot run before public main holds this file; the first real run is the release
+    # checklist's first push of public main.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Go version (the toolchain line of go.mod)
+        id: gover
+        run: |
+          version=$(sed -n 's/^toolchain go//p' go.mod)
+          if [ -z "$version" ]; then
+            echo "go.mod has no toolchain line; refusing to use the runner's Go" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: ${{ steps.gover.outputs.version }}
+      - name: ci.sh portable
+        env:
+          MANGOSIM_PORTABLE_ARTIFACT: ${{ github.workspace }}/portable-artifact
+        run: bash scripts/ci.sh portable
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: portable-artifact
+          path: portable-artifact
+          if-no-files-found: error
+
+  macos:
+    # The job id is the name the watchdog's API call selects on: keep it `macos`. It replays the
+    # files the linux job recorded (portable-foreign), after recording this machine's own corpus
+    # and checking every foreign trace's guest_sha256 is this build's.
+    needs: linux
+    runs-on: macos-latest
+    # Unmeasured on macOS: the ubuntu entries of ci.yml allow 30 + 3 + 30 minutes for these three
+    # jobs, and macOS runners are slower, so 120 is about twice that. A run that hits it is a
+    # finding, not a limit to raise silently.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Go version (the toolchain line of go.mod)
+        id: gover
+        run: |
+          version=$(sed -n 's/^toolchain go//p' go.mod)
+          if [ -z "$version" ]; then
+            echo "go.mod has no toolchain line; refusing to use the runner's Go" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: ${{ steps.gover.outputs.version }}
+      # A failed download fails the job: no continue-on-error, no `|| true`.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: portable-artifact
+          path: portable-artifact
+      - name: ci.sh test
+        run: bash scripts/ci.sh test
+      - name: ci.sh quickstart
+        run: bash scripts/ci.sh quickstart
+      - name: ci.sh portable-foreign
+        run: bash scripts/ci.sh portable-foreign portable-artifact
+
+  watchdog:
+    # A runner that never picks the macOS job leaves the run queued all day. This job waits, then
+    # cancels the whole run (itself included) if the macOS job is still queued. Its first real run
+    # is the release checklist's first push of public main, since GitHub runs only what is there.
+    # needs: linux is the clock: the 1200 s window starts when the linux job finishes, the first
+    # moment the macOS job can be queued (macos itself needs linux). Started at run start it would
+    # cancel a healthy run whose linux job alone takes longer than the wait.
+    needs: linux
+    runs-on: ubuntu-latest
+    # The wait plus one poll interval and the API calls.
+    timeout-minutes: 30
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the run if macOS is still queued
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WAIT_SECONDS: "1200"
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date +%s) + WAIT_SECONDS ))
+          jobs_url="repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs"
+          gh_api() {
+            local tries=0 out
+            # Capture each attempt: a failed gh api prints the API's JSON error body to
+            # stdout, and letting it reach the caller's head -n 1 closes that pipe (the
+            # retries then die with SIGPIPE) or glues the body to the next try's state.
+            # Print only a successful attempt's output.
+            until out=$(gh api "$@"); do
+              tries=$((tries + 1))
+              if [ "$tries" -ge 3 ]; then
+                echo "gh api failed after ${tries} tries: $*" >&2
+                return 1
+              fi
+              sleep 2
+            done
+            printf '%s\n' "$out"
+          }
+          macos_state() {
+            gh_api "$jobs_url" --jq '.jobs[] | select(.name == "macos") | .status' | head -n 1
+          }
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            state=$(macos_state)
+            case "$state" in
+              queued|waiting|pending|requested) sleep 30 ;;
+              "") sleep 30 ;; # not visible yet: keep polling, do not stop early
+              *) echo "macOS job is ${state}; nothing to cancel"; exit 0 ;;
+            esac
+          done
+          state=$(macos_state)
+          case "$state" in
+            queued|waiting|pending|requested)
+              echo "macOS job still ${state} after ${WAIT_SECONDS}s; cancelling run ${GITHUB_RUN_ID}"
+              gh_api --method POST "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/cancel"
+              ;;
+            *) echo "macOS job is ${state:-not visible}; nothing to cancel" ;;
+          esac

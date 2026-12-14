@@ -176,7 +176,7 @@ func TestReplayExecUnstampedHost(t *testing.T) {
 	// Zero policy passed to loadExecRunZone: refused (fail closed) naming the
 	// omission, even for a completely valid recorded trace.
 	t.Run("zero policy refused", func(t *testing.T) {
-		if _, err := loadExecRunZone(trace, h, "", "", execHostPolicy(0), os.Getenv, io.Discard); err == nil || !strings.Contains(err.Error(), "host policy") {
+		if _, err := loadExecRunZone(trace, h, "", "", "", execHostPolicy(0), os.Getenv, io.Discard); err == nil || !strings.Contains(err.Error(), "host policy") {
 			t.Errorf("loadExecRunZone(zero policy) = %v, want error naming omitted host policy", err)
 		}
 	})
@@ -272,8 +272,10 @@ func TestReplayExecGuestStillHard(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := writeRewrittenTrace(t, h, body, func(hh *host.Header, _ *[]byte) { hh.Host = tc.host })
 			rc, so, se := runReplay("-wasm", otherWasm, p)
-			wantSE := fmt.Sprintf("mangosim replay: refusing to replay %s (seed %d): %s\n  guest_sha256: trace has %s, this build has %s\n",
-				p, h.Seed, errBuildDiffers, h.GuestSHA256, hex.EncodeToString(otherSum[:]))
+			// -wasm is the only candidate: other bytes are refused by hash,
+			// never silently replaced by the recorded copy beside the trace.
+			wantSE := fmt.Sprintf("mangosim replay: refusing to replay %s: no test binary has the trace's guest_sha256 %s; tried:\n  %s: sha256 %s\n(pass -wasm <the test binary>)\n",
+				p, h.GuestSHA256, otherWasm, hex.EncodeToString(otherSum[:]))
 			if rc != 2 || so != "" || se != wantSE {
 				t.Errorf("rc=%d\nstdout=%q\nstderr=%q\nwant  =%q", rc, so, se, wantSE)
 			}

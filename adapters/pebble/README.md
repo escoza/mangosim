@@ -151,15 +151,17 @@ The fault arms by hand: `bash targets/pebble/arms.sh J ARM:A:B ...` (its usage l
 
 ## Pre-flight and C5 baseline (TestArm, 50 seeds per pre-flight arm; see the PR for the commit)
 
+Re-measured 2026-12-08 on the page-grain model for the ext4, xfs, canary, torn-ordered and lost-fsync rows; the other rows and the min ops column are from the first run. Every clean arm stayed `bad=0`. The same five rows gave the same counts on origin/main `f4459a1e` (2026-12-14), after the trace freeze.
+
 | Arm | Seeds | Clean | Bad | Inconclusive | min ops |
 |---|---|---|---|---|---|
 | faults 0 | 50 | 50 | 0 | 0 | 1996 |
-| ext4 (target) | 50 | 47 | 0 | 3 (unread fail-stop, EIO) | 1081 |
-| xfs | 50 | 50 | 0 | 0 | 1074 |
-| canary `-bug nosync` | 50 | 2 | **48** (ack-without-effect 48, kv linearizability 30) | 0 | 1354 |
+| ext4 (target) | 50 | 48 | 0 | 2 (unread fail-stop, EIO) | 1081 |
+| xfs | 50 | 47 | 0 | 3 | 1074 |
+| canary `-bug nosync` | 50 | 0 | **50** (ack-without-effect 50, kv linearizability 35) | 0 | 1354 |
 | C5 kill -9 only (posix) | 20 | 20 | 0 | 0 | 1617 |
-| C5 power loss, torn ordered (posix) | 300 | 300 | 0 | 0 | 1360 |
-| C5 lost fsync 0.05, torn ordered | 100 | 71 | 29 (C5: 35) | 0 | 161 |
+| C5 power loss, torn ordered (posix) | 100 | 100 | 0 | 0 | 1360 |
+| C5 lost fsync 0.05, torn ordered | 50 | 34 | 16 (C5: 35) | 0 | 161 |
 | C5 EIO 0.002, fsyncerr linux | 100 | see PR | | | |
 | C5 ENOSPC 0.002 | 100 | 40 | 3 (restart failure 1, 2 other) | 57 | 307 |
 

@@ -425,7 +425,10 @@ func TestShrinkExecKnobUntaken(t *testing.T) {
 	if _, ok := planKnobsArg(h.Plan); !ok {
 		t.Fatalf("the recorded plan pins no knob: %q", h.Plan.Args)
 	}
-	h.Plan = &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: h.Plan.Seed, Args: h.Plan.Args,
+	// The plan keeps the recorded plan's version with its arguments: a
+	// version 4 plan carries MANGOSIM_FS, and versions 1 to 3 must not
+	// (host.checkPlanFS).
+	h.Plan = &host.Plan{Format: host.PlanFormat, Version: h.Plan.Version, Seed: h.Plan.Seed, Args: h.Plan.Args,
 		Faults: []host.FaultEvent{{ID: 0, Kind: host.FDiskENOSPC, Nodes: []int{0}, Op: 1}}}
 	trace := writeKnobTraceFile(t, h, body)
 

@@ -239,7 +239,7 @@ func TestExecReplayCrossCheckout(t *testing.T) {
 		t.Helper()
 		t.Chdir(cwd)
 		var so, se bytes.Buffer
-		code := replayExec(trace, h, body, "", execHostWarn, nil, &so, &se)
+		code := replayExec(trace, h, body, "", "", execHostWarn, nil, &so, &se)
 		return code, so.String() + se.String()
 	}
 	t.Run("checkout B", func(t *testing.T) {
@@ -303,7 +303,7 @@ func TestExecReplayRecordedStillWorks(t *testing.T) {
 		t.Helper()
 		t.Chdir(cwd)
 		var so, se bytes.Buffer
-		code := replayExec(trace, hdr, body, "", execHostWarn, nil, &so, &se)
+		code := replayExec(trace, hdr, body, "", "", execHostWarn, nil, &so, &se)
 		return code, so.String() + se.String()
 	}
 	t.Run("modified B, A intact", func(t *testing.T) {
@@ -384,7 +384,7 @@ func TestExecDirCandidates(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Chdir(c.cwd)
-			got, _ := execDirCandidates(c.trace, trimmed)
+			got, _ := execDirCandidates(c.trace, trimmed, "")
 			if want := []string{gone, pkgDir}; !reflect.DeepEqual(got, want) {
 				t.Errorf("candidates = %q, want %q", got, want)
 			}
@@ -401,14 +401,14 @@ func TestExecDirCandidates(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Chdir(root2)
-		got, _ := execDirCandidates(traceIn(root), trimmed)
+		got, _ := execDirCandidates(traceIn(root), trimmed, "")
 		if want := []string{gone, pkg2, pkgDir}; !reflect.DeepEqual(got, want) {
 			t.Errorf("candidates = %q, want %q", got, want)
 		}
 	})
 	t.Run("no checkout", func(t *testing.T) {
 		t.Chdir(other)
-		got, _ := execDirCandidates(traceIn(other), trimmed)
+		got, _ := execDirCandidates(traceIn(other), trimmed, "")
 		if !reflect.DeepEqual(got, []string{gone}) {
 			t.Errorf("candidates = %q, want only the recorded %q", got, gone)
 		}
@@ -420,7 +420,7 @@ func TestExecDirCandidates(t *testing.T) {
 	t.Run("without trimpath", func(t *testing.T) {
 		t.Chdir(root)
 		h := host.Header{Exec: map[string]string{"dir": gone, "zoneinfo_src": "/z"}}
-		got, _ := execDirCandidates(traceIn(root), h)
+		got, _ := execDirCandidates(traceIn(root), h, "")
 		zs := execZoneCandidates(h, func(string) string { return "" })
 		if !reflect.DeepEqual(got, []string{gone}) || !reflect.DeepEqual(zs, []string{"/z"}) {
 			t.Errorf("got %q, %q; want only the recorded %q and /z", got, zs, gone)

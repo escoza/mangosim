@@ -1,0 +1,8 @@
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | === RUN   TestFetch
+0.048500000 n0.0  |     flaky_test.go:19: Fetch: flaky: backend timed out
+0.048500000 n0.0  | --- FAIL: TestFetch (0.05s)
+0.048500000 n0.0  | === NAME  
+0.048500000 n0.0  | FAIL
+0.048500000 n0.0  exit 1
+0.048500000 sim   quiescent: nothing left to do

@@ -285,6 +285,129 @@ func TestExecSpinStallHint(t *testing.T) {
 				wantBound: "",
 			},
 			{
+				// A cap ending is decided by the refusal-time streak alone:
+				// the end-of-run streak can still carry a clock-read loop that
+				// ended before the allocation work (review pr77-gemini-r3
+				// claim 1).
+				name:      "memcap_end_streak_ignored",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), pendWait: 0, monoReads: spinStallReads, capMonoReads: 0},
+				wantBound: "",
+			},
+			{
+				// Badger shape: the runtime parks after the refused grow and
+				// resets monoReads below spinStallReads, while the streak at
+				// the refusal (capMonoReads) crossed it and virtual time
+				// stayed within spinStallMax (2ms).
+				name:      "memcap_cap_streak_stall",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), pendWait: 0, monoReads: 6, capMonoReads: spinStallReads, VirtualNS: int64(2 * time.Millisecond)},
+				wantBound: "the guest memory cap",
+			},
+			{
+				name:      "memcap_cap_streak_below",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), pendWait: 0, monoReads: 6, capMonoReads: spinStallReads - 1, VirtualNS: int64(2 * time.Millisecond)},
+				wantBound: "",
+			},
+			{
+				// 1023 reads at the refusal, as a literal: pins the threshold
+				// itself.
+				name:      "memcap_cap_streak_1023",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), capMonoReads: 1023, VirtualNS: int64(2 * time.Millisecond)},
+				wantBound: "",
+			},
+			{
+				// A cap refusal some other ending followed (a wall timeout,
+				// or a child that exited on its own cap) is not this test's
+				// stall: the refusal-time streak is evidence only for a run
+				// the cap ended (review pr77-gemini-r2 claim 4).
+				name:      "wall_timeout_cap_streak_ignored",
+				rec:       execRecord{Test: "TestA", Seed: 1, Class: clsTimeout, Reason: "wall timeout 500ms (MANGOSIM_TIMEOUT): the guest did not finish", pendWait: 0, monoReads: 0, capMonoReads: spinStallReads, stopVirt: int64(2 * time.Millisecond)},
+				wantBound: "",
+			},
+			{
+				// The same restriction on the wasm-trap bound.
+				name:      "trap_cap_streak_ignored",
+				rec:       execRecord{Test: "TestC", Seed: 1, Class: clsFail, Reason: trapReason + "(exit 255): host: wasm error: out of bounds memory access", pendWait: 0, capMonoReads: spinStallReads},
+				wantBound: "",
+			},
+			{
+				// The TestMain baseline is subtracted: a streak the listing
+				// run already carried is not the test's own (claim 1's
+				// TestMain half, per-test mode).
+				name:      "mono_testmain_baseline_ignored",
+				rec:       execRecord{Test: "TestA", Seed: 1, Class: clsTimeout, Reason: "wall timeout 500ms (MANGOSIM_TIMEOUT): the guest did not finish", monoReads: spinStallReads, listMono: spinStallReads},
+				wantBound: "",
+			},
+			{
+				name:      "mono_testmain_residual_fires",
+				rec:       execRecord{Test: "TestA", Seed: 1, Class: clsTimeout, Reason: "wall timeout 500ms (MANGOSIM_TIMEOUT): the guest did not finish", monoReads: 2 * spinStallReads, listMono: spinStallReads},
+				wantBound: "wall timeout",
+			},
+			{
+				name:      "memcap_cap_testmain_baseline_ignored",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), capMonoReads: spinStallReads, listMono: spinStallReads, VirtualNS: int64(2 * time.Millisecond)},
+				wantBound: "",
+			},
+			{
+				name:      "memcap_cap_testmain_residual_fires",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), capMonoReads: 2 * spinStallReads, listMono: spinStallReads, VirtualNS: int64(2 * time.Millisecond)},
+				wantBound: "the guest memory cap",
+			},
+			{
+				// MANGOSIM_WHOLE (virtBase < 0): the end-of-run streak is
+				// TestMain's too, and no per-test start exists to tell them
+				// apart, so the clock-read evidence never fires (claim 2).
+				name:      "whole_mono_streak_ignored",
+				rec:       execRecord{Test: "(whole binary)", Seed: 1, Class: clsTimeout, Reason: "wall timeout 500ms (MANGOSIM_TIMEOUT): the guest did not finish", monoReads: 10 * spinStallReads, virtBase: -1},
+				wantBound: "",
+			},
+			{
+				// The pending-timer evidence still fires under MANGOSIM_WHOLE.
+				name:      "whole_pendwait_fires",
+				rec:       execRecord{Test: "(whole binary)", Seed: 1, Class: clsTimeout, Reason: "wall timeout 500ms (MANGOSIM_TIMEOUT): the guest did not finish", pendWait: stall, virtBase: -1},
+				wantBound: "wall timeout",
+			},
+			{
+				name:      "memcap_cap_streak_at_window_edge",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), capMonoReads: spinStallReads, virtBase: int64(time.Millisecond), VirtualNS: int64(time.Millisecond + spinStallMax)},
+				wantBound: "the guest memory cap",
+			},
+			{
+				name:      "memcap_cap_streak_past_window",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), capMonoReads: spinStallReads, virtBase: int64(time.Millisecond), VirtualNS: int64(time.Millisecond + spinStallMax + 1)},
+				wantBound: "",
+			},
+			{
+				// A streak of exactly spinStallReads fires (the boundary is
+				// >=, not >): the threshold itself is pinned.
+				name:      "memcap_cap_streak_at_threshold",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), capMonoReads: spinStallReads, VirtualNS: int64(2 * time.Millisecond)},
+				wantBound: "the guest memory cap",
+			},
+			{
+				name:      "memcap_cap_streak_verdict_pass_ignored",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), capMonoReads: 10 * spinStallReads, VirtualNS: int64(2 * time.Millisecond), verdict: "PASS"},
+				wantBound: "",
+			},
+			{
+				// MANGOSIM_WHOLE (virtBase < 0): no per-test start exists to
+				// tell TestMain's reads from the test's, so the clock-read
+				// evidence never fires there, however close the run ended to
+				// virtual 0.
+				name:      "memcap_cap_streak_whole_ignored",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), capMonoReads: spinStallReads, virtBase: -1, VirtualNS: int64(spinStallMax)},
+				wantBound: "",
+			},
+			{
+				name:      "memcap_cap_streak_whole_past_window",
+				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), capMonoReads: spinStallReads, virtBase: -1, VirtualNS: int64(spinStallMax + 1)},
+				wantBound: "",
+			},
+			{
+				name:      "wall_timeout_cap_streak_whole_ignored",
+				rec:       execRecord{Test: "TestA", Seed: 1, Class: clsTimeout, Reason: "wall timeout 500ms (MANGOSIM_TIMEOUT): the guest did not finish", capMonoReads: spinStallReads, virtBase: -1, stopVirt: int64(time.Second)},
+				wantBound: "",
+			},
+			{
 				name:      "verdict_pass_memcap_ignored",
 				rec:       execRecord{Test: "TestB", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), pendWait: stall, verdict: "PASS"},
 				wantBound: "",
@@ -540,6 +663,35 @@ func TestExecSpinStallHint(t *testing.T) {
 				repHint.Tests[0].Rollup, repHint.Tests[0].Seeds[0].Class)
 		}
 		if repPlain.Hint != "" || !strings.Contains(repHint.Hint, "TestV stopped on wall timeout with a pending timer") {
+			t.Errorf("hints: plain %q, hint %q", repPlain.Hint, repHint.Hint)
+		}
+	})
+
+	t.Run("cap_streak_spinyield_past_window_ignored", func(t *testing.T) {
+		// Under a remedy knob (where spinStallNearStart is exempt), a normal run
+		// that advanced 1s of virtual time must not fire via capMonoReads.
+		rec := execRecord{Test: "TestN", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), capMonoReads: 10 * spinStallReads, VirtualNS: int64(time.Second)}
+		o := &execOpts{vlimit: time.Hour, spinYield: time.Millisecond}
+		_, _, rep := reportWith(t, withExecSet, o, []string{"TestN"}, [][]execRecord{{rec}})
+		if rep.Hint != "" {
+			t.Errorf("hint = %q, want empty at 1s virtual time under SpinYield", rep.Hint)
+		}
+	})
+
+	t.Run("report_preserves_verdict_memcap", func(t *testing.T) {
+		plain := execRecord{Test: "TestM", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), VirtualNS: int64(2 * time.Millisecond)}
+		stallRec := execRecord{Test: "TestM", Seed: 1, Class: clsInconclusive, Reason: memCapReason([]string{"n0.0"}), capMonoReads: spinStallReads, VirtualNS: int64(2 * time.Millisecond)}
+		rcPlain, _, repPlain := reportWith(t, withExecSet, nil, []string{"TestM"}, [][]execRecord{{plain}})
+		rcHint, _, repHint := reportWith(t, withExecSet, nil, []string{"TestM"}, [][]execRecord{{stallRec}})
+		if rcHint != 3 || rcHint != rcPlain || repHint.Exit != repPlain.Exit {
+			t.Errorf("exit changed: plain %d/%d vs hint %d/%d", rcPlain, repPlain.Exit, rcHint, repHint.Exit)
+		}
+		if repHint.Tests[0].Rollup != repPlain.Tests[0].Rollup || repHint.Tests[0].Seeds[0].Class != repPlain.Tests[0].Seeds[0].Class {
+			t.Errorf("verdict changed: plain %s/%s vs hint %s/%s",
+				repPlain.Tests[0].Rollup, repPlain.Tests[0].Seeds[0].Class,
+				repHint.Tests[0].Rollup, repHint.Tests[0].Seeds[0].Class)
+		}
+		if repPlain.Hint != "" || !strings.Contains(repHint.Hint, "TestM stopped on the guest memory cap while reading the clock without blocking") {
 			t.Errorf("hints: plain %q, hint %q", repPlain.Hint, repHint.Hint)
 		}
 	})

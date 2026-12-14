@@ -243,9 +243,47 @@ type Inode struct {
 	// file's own fsync's carried while an append of it was still dirty,
 	// min(len(data), durable size rounded up to the page), where ext4's
 	// delalloc write-end leaves i_disksize (fsProfile.commitEnd); 0 = none.
-	// tearSynced reads it. Set by commitAll, cleared by persistFile,
-	// truncate and Crash; no draws.
+	// tearSynced reads it. Set by every commitAll, also one Linux would not
+	// make (a clean fsync, row D21), cleared by persistFile, truncate and
+	// Crash; no draws.
 	commitSize int64
+	// floorSize: sizeUp as read by the last journal commit that real
+	// ext4 performs (commitAll's carries: the periodic commit, or an fsync
+	// with something of the fsynced inode in the running transaction,
+	// syncCarries); 0 = none. A crash that does not tear the file makes
+	// its durable data grow with zeros to it (commitFloor, row D16): the
+	// delalloc write-end raised i_disksize inside the already-mapped block
+	// and the commit carried it with no ordered data. Set by commitAll,
+	// cleared by persistFile, truncate and Crash; no draws.
+	floorSize int64
+	// wLive: bytes; the end of a run of written blocks: every block below
+	// it holds a byte a write (WriteAt, Poke) put there since the file's
+	// data was last durable (persistFile), or one wDur counts; 0 = none. A
+	// write raises it only when it starts at or below the run's block end
+	// (FS.wrote), so a write past a whole unwritten block is not counted
+	// (the lax side). Allocate and a growing truncate write nothing
+	// (unwritten extents, holes). Cut by a shrinking truncate, folded into
+	// wDur by persistFile, cleared by Crash and by a failed fsync's drop
+	// (failWriteback); no draws.
+	wLive int64
+	// wDur: bytes; the end of a run of durably written blocks: every block
+	// below it holds a byte a write put there that a persistFile (or a
+	// replacing rename's commit, applySnap; or Preload) made durable, so
+	// ext4 allocated and wrote the block. It survives a power loss (cut at
+	// the durable size), unlike Inode.holes; FS.wrote reads it: ext4's
+	// write-end raises i_disksize only in a mapped, written block
+	// (ext4_da_should_update_i_disksize's buffer_mapped test, false for a
+	// sparse block, and its buffer_unwritten test). Cut by a shrinking
+	// truncate and by Crash; 0 = none; no draws.
+	wDur int64
+	// sizeUp: bytes; the size ext4's delalloc write-end raised i_disksize
+	// to since the file's data was last durable: the end of a write's part
+	// in the last block wDur counts, when past the size before the write
+	// (FS.wrote; ext4_da_do_write_end, per page); 0 = none. A commit real
+	// ext4 performs carries it (commitEnds sets floorSize). Cleared by
+	// persistFile (kept by a map landing, landWriteback), truncate and
+	// Crash; no draws.
+	sizeUp int64
 	// syncCommit: a journal commit (fsProfile.commitEnd or ioendCut: ext4
 	// or xfs) landed while an fsync of this file waited on the device
 	// (syncAt != 0) or while its periodic writeback was in flight

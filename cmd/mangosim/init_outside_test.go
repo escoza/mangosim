@@ -120,7 +120,7 @@ func outsideSplice(t *testing.T, path, blank string) {
 // stdout names the file it wrote.
 func outsideModule(t *testing.T, root, bin, shape string) string {
 	t.Helper()
-	mod := t.TempDir()
+	mod := initTempDir(t)
 	sum, err := os.ReadFile(filepath.Join(moduleRoot(), "go.sum"))
 	if err != nil {
 		t.Fatal(err)
@@ -202,29 +202,92 @@ func outsideReport(t *testing.T, path, out string) *execReport {
 	return &rep
 }
 
-// outsideShapes checks outsideFill against initShapes both ways: every
-// outsideFill row names a shape, and every shape has a fill row.
+// emptyTable is the problem a table with no rows is: a check that loops over
+// it runs nothing and passes, so the caller must refuse, not go on.
+func emptyTable(name string, n int) string {
+	if n > 0 {
+		return ""
+	}
+	return name + " is empty: no row ran"
+}
+
+// outsideShapeProblems is outsideShapes' check, pure: every way fill and
+// shapes drift, in this order, the empty-table line, then every fill key
+// (sorted) with no shape of that name, then every shape with no fill row. It
+// looks names up in its shapes argument, not in the global table, so tests
+// pass their own rows.
+func outsideShapeProblems(fill map[string]string, shapes []initShape) []string {
+	var p []string
+	if m := emptyTable("initShapes", len(shapes)); m != "" {
+		p = append(p, m)
+	}
+	for _, name := range slices.Sorted(maps.Keys(fill)) {
+		found := false
+		for _, s := range shapes {
+			if s.name == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			p = append(p, "outsideFill row "+name+": no initShapes row of that name")
+		}
+	}
+	for _, sh := range shapes {
+		if fill[sh.name] == "" {
+			p = append(p, "initShapes row "+sh.name+": no outsideFill row, so the shape cannot be filled")
+		}
+	}
+	return p
+}
+
+// outsideShapes checks outsideFill against initShapes both ways: neither
+// table empty (an empty table would check nothing and pass), every
+// outsideFill row naming a shape, and every shape having a fill row.
 // TestInitCrashOutsideShapes runs it under -short, and
 // TestInitCrashOutsideModule calls it too, so the two cannot drift.
 func outsideShapes(t *testing.T) {
 	t.Helper()
-	for name := range outsideFill {
-		if _, ok := initShapeOf(name); !ok {
-			t.Fatalf("outsideFill row %s: no initShapes row of that name", name)
-		}
-	}
-	for _, s := range initShapes {
-		if outsideFill[s.name] == "" {
-			t.Fatalf("initShapes row %s: no outsideFill row, so the shape cannot be filled", s.name)
-		}
+	if p := outsideShapeProblems(outsideFill, initShapes); len(p) > 0 {
+		t.Fatalf("%s", strings.Join(p, "\n"))
 	}
 }
 
 // TestInitCrashOutsideShapes is the table check alone: no build and no
 // subprocess, so the unit gate's -short run catches a new initShapes row
-// with no outsideFill row.
+// with no outsideFill row. The rows below pin outsideShapeProblems and
+// emptyTable themselves: an emptied table must fail here, not pass.
 func TestInitCrashOutsideShapes(t *testing.T) {
 	outsideShapes(t)
+	for _, tt := range []struct {
+		name   string
+		fill   map[string]string
+		shapes []initShape
+		want   []string
+	}{
+		{"both tables empty", map[string]string{}, nil,
+			[]string{"initShapes is empty: no row ran"}},
+		{"shapes empty, fill x", map[string]string{"x": "f"}, nil,
+			[]string{"initShapes is empty: no row ran", "outsideFill row x: no initShapes row of that name"}},
+		{"fill x with no shape", map[string]string{"a": "f", "x": "f"}, []initShape{{name: "a"}},
+			[]string{"outsideFill row x: no initShapes row of that name"}},
+		{"shape b with no fill", map[string]string{"a": "f"}, []initShape{{name: "a"}, {name: "b"}},
+			[]string{"initShapes row b: no outsideFill row, so the shape cannot be filled"}},
+		{"shapes a and b, both filled", map[string]string{"a": "f", "b": "f"}, []initShape{{name: "a"}, {name: "b"}},
+			nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := outsideShapeProblems(tt.fill, tt.shapes); !slices.Equal(got, tt.want) {
+				t.Fatalf("outsideShapeProblems(%s) = %q, want %q", tt.name, got, tt.want)
+			}
+		})
+	}
+	if got := emptyTable("t", 0); got != "t is empty: no row ran" {
+		t.Fatalf(`emptyTable("t", 0) = %q, want "t is empty: no row ran"`, got)
+	}
+	if got := emptyTable("t", 1); got != "" {
+		t.Fatalf(`emptyTable("t", 1) = %q, want ""`, got)
+	}
 }
 
 // TestInitCrashOutsideModule is the crash kit's end-to-end proof from an
@@ -235,7 +298,7 @@ func TestInitCrashOutsideModule(t *testing.T) {
 		t.Skip("builds mangosim and runs go test -exec in a module outside the repo")
 	}
 	outsideShapes(t)
-	root, binDir := moduleRoot(), t.TempDir()
+	root, binDir := moduleRoot(), initTempDir(t)
 	bin := filepath.Join(binDir, "mangosim")
 	cmd := exec.Command("go", "build", "-o", bin, "go.escoza.com/mangosim/cmd/mangosim")
 	cmd.Dir, cmd.Env = root, outsideEnv(binDir)

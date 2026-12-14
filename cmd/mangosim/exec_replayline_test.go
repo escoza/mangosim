@@ -39,10 +39,13 @@ func knobVal(i int) string {
 }
 
 // TestExecReplayLineEnvPrefix: replayEnvPrefix sets MANGOSIM_WHOLE=1 for a
-// whole-binary header, then every knob the header's exec section records and
-// nothing else, one assignment per knob in execReplayKnobs order whatever the
-// map's order, each value shell-quoted.
+// whole-binary header, then every knob the header's exec section records,
+// then the filesystem profile, and nothing else, one assignment per knob in
+// execReplayKnobs order whatever the map's order, each value shell-quoted.
+// Every header here records no disk model, so its profile is the posix one
+// its replay runs (TestExecReplayLineFS covers the recorded ones).
 func TestExecReplayLineEnvPrefix(t *testing.T) {
+	const fs = " MANGOSIM_FS=posix"
 	// The keys a header holds that are not knobs never reach the line, nor
 	// the fault tune the plan file carries.
 	base := map[string]string{"wasm": "/t.wasm", "dir": "/t", "test": "T", "compat": "none", "zoneinfo_src": "/z",
@@ -50,7 +53,7 @@ func TestExecReplayLineEnvPrefix(t *testing.T) {
 	for i, k := range execReplayKnobs {
 		e := maps.Clone(base)
 		e[k.key] = knobVal(i)
-		if got, want := replayEnvPrefix(host.Header{Exec: e}, nil), " "+k.env+"="+knobVal(i); got != want {
+		if got, want := replayEnvPrefix(host.Header{Exec: e}, nil), " "+k.env+"="+knobVal(i)+fs; got != want {
 			t.Errorf("%s=%s: prefix %q, want %q", k.key, knobVal(i), got, want)
 		}
 	}
@@ -59,25 +62,25 @@ func TestExecReplayLineEnvPrefix(t *testing.T) {
 		exec map[string]string
 		want string
 	}{
-		{map[string]string{"test": ""}, " MANGOSIM_WHOLE=1"},
-		{map[string]string{"test": "T"}, ""},
-		{map[string]string{"test": " "}, ""},
-		{map[string]string{"wasm": "/t.wasm"}, ""},
-		{nil, ""},
-		{map[string]string{"test": "", "clock_charge": "1µs", "timeout": "1m0s"}, " MANGOSIM_WHOLE=1 MANGOSIM_TIMEOUT=1m0s MANGOSIM_CLOCK_CHARGE=1us"},
-		{map[string]string{"test": "T", "clock_charge": "1µs"}, " MANGOSIM_CLOCK_CHARGE=1us"},
+		{map[string]string{"test": ""}, " MANGOSIM_WHOLE=1" + fs},
+		{map[string]string{"test": "T"}, fs},
+		{map[string]string{"test": " "}, fs},
+		{map[string]string{"wasm": "/t.wasm"}, fs},
+		{nil, fs},
+		{map[string]string{"test": "", "clock_charge": "1µs", "timeout": "1m0s"}, " MANGOSIM_WHOLE=1 MANGOSIM_TIMEOUT=1m0s MANGOSIM_CLOCK_CHARGE=1us" + fs},
+		{map[string]string{"test": "T", "clock_charge": "1µs"}, " MANGOSIM_CLOCK_CHARGE=1us" + fs},
 	} {
 		if got := replayEnvPrefix(host.Header{Exec: c.exec}, nil); got != c.want {
 			t.Errorf("exec %v: prefix %q, want %q", c.exec, got, c.want)
 		}
 	}
-	if got := replayEnvPrefix(host.Header{Exec: base}, nil); got != "" {
-		t.Errorf("a header recording no knob (exec %v): prefix %q, want \"\"", base, got)
+	if got := replayEnvPrefix(host.Header{Exec: base}, nil); got != fs {
+		t.Errorf("a header recording no knob (exec %v): prefix %q, want %q", base, got, fs)
 	}
 	// A knob recorded with an empty value is left out: execOptions reads an
 	// empty MANGOSIM_ variable as an unset one.
-	if got := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_phase": "", "clock_charge": ""}}, nil); got != "" {
-		t.Errorf("empty values: prefix %q, want \"\"", got)
+	if got := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_phase": "", "clock_charge": ""}}, nil); got != fs {
+		t.Errorf("empty values: prefix %q, want %q", got, fs)
 	}
 	// Every knob: the table's order, every time. The table is not in
 	// sorted-key order, or this could not tell its order from a walk of the
@@ -86,6 +89,7 @@ func TestExecReplayLineEnvPrefix(t *testing.T) {
 	for i, k := range execReplayKnobs {
 		all[k.key], want, envOf[k.key] = knobVal(i), want+" "+k.env+"="+knobVal(i), k.env
 	}
+	want += fs
 	sorted := ""
 	for _, k := range slices.Sorted(maps.Keys(all)) {
 		if envOf[k] != "" {
@@ -105,16 +109,16 @@ func TestExecReplayLineEnvPrefix(t *testing.T) {
 	// writes it) is printed as us, every time it occurs, and nothing else
 	// changes.
 	for _, c := range []struct{ val, want string }{
-		{"1µs", " MANGOSIM_CLOCK_PHASE=1us"},
-		{"1.5µs", " MANGOSIM_CLOCK_PHASE=1.5us"},
-		{"1µsµs", " MANGOSIM_CLOCK_PHASE=1usus"},
-		{"1µ", " MANGOSIM_CLOCK_PHASE='1µ'"},
-		{"1ms", " MANGOSIM_CLOCK_PHASE=1ms"},
-		{"pct:50", " MANGOSIM_CLOCK_PHASE=pct:50"},
-		{"two words", " MANGOSIM_CLOCK_PHASE='two words'"},
-		{"it's", ` MANGOSIM_CLOCK_PHASE='it'\''s'`},
-		{"$HOME", ` MANGOSIM_CLOCK_PHASE='$HOME'`},
-		{"\x1b[2J", ` MANGOSIM_CLOCK_PHASE=$'\x1b[2J'`},
+		{"1µs", " MANGOSIM_CLOCK_PHASE=1us" + fs},
+		{"1.5µs", " MANGOSIM_CLOCK_PHASE=1.5us" + fs},
+		{"1µsµs", " MANGOSIM_CLOCK_PHASE=1usus" + fs},
+		{"1µ", " MANGOSIM_CLOCK_PHASE='1µ'" + fs},
+		{"1ms", " MANGOSIM_CLOCK_PHASE=1ms" + fs},
+		{"pct:50", " MANGOSIM_CLOCK_PHASE=pct:50" + fs},
+		{"two words", " MANGOSIM_CLOCK_PHASE='two words'" + fs},
+		{"it's", ` MANGOSIM_CLOCK_PHASE='it'\''s'` + fs},
+		{"$HOME", ` MANGOSIM_CLOCK_PHASE='$HOME'` + fs},
+		{"\x1b[2J", ` MANGOSIM_CLOCK_PHASE=$'\x1b[2J'` + fs},
 	} {
 		got := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_phase": c.val}}, nil)
 		if got != c.want {
@@ -125,7 +129,7 @@ func TestExecReplayLineEnvPrefix(t *testing.T) {
 		}
 	}
 	// What a header really records parses back to the recorded value.
-	if got, want := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_charge": time.Microsecond.String()}}, nil), " MANGOSIM_CLOCK_CHARGE=1us"; got != want {
+	if got, want := replayEnvPrefix(host.Header{Exec: map[string]string{"clock_charge": time.Microsecond.String()}}, nil), " MANGOSIM_CLOCK_CHARGE=1us"+fs; got != want {
 		t.Errorf("clock_charge=%s: prefix %q, want %q", time.Microsecond, got, want)
 	}
 }
@@ -156,7 +160,7 @@ var execHeaderKeys = map[string]struct{ kind, why, cond string }{
 	"plan":                 {keyPlan, "the plan file itself (writePlanFile)", ""},
 	"env":                  {keyMeta, "the guest environment mangosim exec builds itself (ZONEINFO from exec.zoneinfo_guest); the line's run builds it again, and replayEnvPrefix prints its execGuestEnv variables", "only when it is not empty"},
 	"sched":                {keyMeta, "the build's sched set, which guest_sha256 pins; the mode is exec.sched", "only for a binary built with the sched set"},
-	"disk":                 {keyPlan, "execModel of the fault profile, which the plan's args carry (setFaults)", ""},
+	"disk":                 {keyPrinted, "the run's disk model (execModel): its failed-fsync model is the fault profile's, which the plan's args carry (setFaults); its filesystem profile is what MANGOSIM_FS names, which replayEnvPrefix prints under every profile (and the plan's args carry, fsArgs)", ""},
 	"exec.wasm":            {keyPrinted, "the line's wasm argument", ""},
 	"exec.dir":             {keyPrinted, "the line's cd", ""},
 	"exec.test":            {keyPrinted, `replayEnvPrefix's MANGOSIM_WHOLE=1 for the whole binary (""); a named test is the line's -test.run (args)`, ""},
@@ -207,7 +211,7 @@ func TestExecReplayLineHeaderKeys(t *testing.T) {
 		"MANGOSIM_NETCLOSE": "linux", "MANGOSIM_SCHED": "fifo", "MANGOSIM_SEEDS": "1:6", "MANGOSIM_J": "2",
 		"MANGOSIM_TIMEOUT": "5m", "MANGOSIM_VIRTUAL_LIMIT": "30m", "MANGOSIM_WATCHDOG": "1m",
 		"MANGOSIM_CLOCK_CHARGE": "1us", "MANGOSIM_CLOCK_PHASE": "seed", "MANGOSIM_CLOCK_EPOCH": "2026-12-01T00:00:00Z", "MANGOSIM_READ_LAT": "2us", "MANGOSIM_WRITE_LAT": "3us",
-		"MANGOSIM_OP_LAT": "4us", "MANGOSIM_SPIN_YIELD": "5us",
+		"MANGOSIM_OP_LAT": "4us", "MANGOSIM_SPIN_YIELD": "5us", execFSEnv: "ext4",
 		"MANGOSIM_FLAKY_OK": "1", "MANGOSIM_INCONCLUSIVE_OK": "1", "MANGOSIM_UNSUPPORTED_OK": "1", "MANGOSIM_FAULT_SURFACED_OK": "1",
 		// The compile cache knobs, not at their defaults: a dir of this
 		// test's own and a cap under the default. They choose where the
@@ -300,6 +304,9 @@ func TestExecReplayLineHeaderKeys(t *testing.T) {
 	}
 	if !slices.Contains(h.Env, "MANGOSIM_DEMO_BUG=1") || !strings.Contains(head+" ", " MANGOSIM_DEMO_BUG=1 ") {
 		t.Errorf("MANGOSIM_DEMO_BUG=1: recorded env %q; the line must repeat it:\n%s", h.Env, rec.PlanReplay)
+	}
+	if !strings.Contains(head+" ", " "+execFSEnv+"=ext4 ") || !strings.HasPrefix(h.Disk, "ext4+") {
+		t.Errorf("%s=ext4: header disk %q; the line must repeat it:\n%s", execFSEnv, h.Disk, rec.PlanReplay)
 	}
 	if !slices.Contains(h.Env, "MANGOSIM_KNOBS=draw") {
 		t.Errorf("MANGOSIM_KNOBS=draw: recorded env %q", h.Env)

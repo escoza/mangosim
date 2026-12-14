@@ -270,9 +270,12 @@ func TestReplayEnvPrefixKnobs(t *testing.T) {
 		p    *host.Plan
 		want string
 	}{
-		{"no plan", nil, " MANGOSIM_DEMO_BUG=1 MANGOSIM_KNOBS=draw"},
-		{"plan without the argument", &host.Plan{Args: []string{"MANGOSIM_FAULTS=disk"}}, " MANGOSIM_DEMO_BUG=1 MANGOSIM_KNOBS=draw"},
-		{"plan with the argument", &host.Plan{Args: []string{"MANGOSIM_FAULTS=disk", "MANGOSIM_KNOBS=a=7,b=20"}}, " MANGOSIM_DEMO_BUG=1"},
+		// The header records no disk model, so the line sets MANGOSIM_FS to
+		// the posix profile its replay runs (TestExecReplayLineFS) before the
+		// guest's variables.
+		{"no plan", nil, " MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1 MANGOSIM_KNOBS=draw"},
+		{"plan without the argument", &host.Plan{Args: []string{"MANGOSIM_FAULTS=disk"}}, " MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1 MANGOSIM_KNOBS=draw"},
+		{"plan with the argument", &host.Plan{Args: []string{"MANGOSIM_FAULTS=disk", "MANGOSIM_KNOBS=a=7,b=20"}}, " MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1"},
 	} {
 		if got := replayEnvPrefix(h, c.p); got != c.want {
 			t.Errorf("%s: prefix %q, want %q", c.name, got, c.want)

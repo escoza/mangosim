@@ -111,6 +111,7 @@ type hostVersionSite struct {
 var execHostVersionSites = []hostVersionSite{
 	{"execPrepare:NewModuleHeader", "the report's guest_sha256 and host: the exec process's one evaluation of the host version"},
 	{"loadExecRunZone:NewModuleHeader", "a replay's build check against the recorded header, once per replay"},
+	{"resolveExecWasm:NewModuleHeader", "a candidate's guest_sha256, compared with the trace's before any run and the header discarded; one per candidate read, and only the Module's sum is used (the Host field is not)"},
 }
 
 // TestExecHostVersionOnce is the source belt over the host version: in the

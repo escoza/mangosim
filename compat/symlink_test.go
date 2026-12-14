@@ -516,3 +516,53 @@ func TestWorkspaceFilesAndCheckSymlink(t *testing.T) {
 		})
 	}
 }
+
+// TestMainOverlayBrokenModuleRoot pins what a module directory that does not
+// resolve does at the entry point: a dangling symlink and a two-link loop both
+// make Resolve report an error (the go command cannot list there; the text is
+// the go command's or the OS's, so only err != nil is asserted), Prepare fails
+// closed with a note and no overlay flags, and the real module tree the broken
+// links sit beside is left untouched. Every broken root runs under two PWD
+// values: a stale one, as every caller has, and the intact tree beside it.
+func TestMainOverlayBrokenModuleRoot(t *testing.T) {
+	for _, c := range []struct {
+		name  string            // subtest label
+		links map[string]string // symlinks created beside real: link -> target, both under the same parent
+		dir   string            // the broken module directory handed to Resolve, one of links' names
+	}{
+		{"dangling symlink", map[string]string{"m": "missing"}, "m"},
+		{"symlink loop", map[string]string{"loopA": "loopB", "loopB": "loopA"}, "loopA"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			real := filepath.Join(t.TempDir(), "real")
+			writeFiles(t, real, mainovSources())
+			base := filepath.Dir(real)
+			for link, target := range c.links {
+				if err := os.Symlink(filepath.Join(base, target), filepath.Join(base, link)); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			}
+			before := snapshot(t, real)
+			broken := filepath.Join(base, c.dir)
+			for _, pwd := range []struct {
+				name string // subtest label
+				val  string // the PWD the entry point sees
+			}{
+				{"stale pwd", t.TempDir()},
+				{"real pwd", real},
+			} {
+				t.Run(pwd.name, func(t *testing.T) {
+					t.Setenv("PWD", pwd.val)
+					if _, err := compat.Resolve(goCmd, broken, ""); err == nil {
+						t.Errorf("Resolve in %s with PWD %s: nil error, want failure", broken, pwd.val)
+					}
+					p := compat.Prepare(goCmd, broken, "", t.TempDir())
+					if len(p.Flags()) != 0 || p.Note == "" {
+						t.Errorf("Prepare in %s with PWD %s: Flags = %v, Note = %q, want no overlay flags and a note", broken, pwd.val, p.Flags(), p.Note)
+					}
+					assertSnapshotUnchanged(t, real, before)
+				})
+			}
+		})
+	}
+}

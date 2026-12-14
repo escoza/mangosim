@@ -3,10 +3,12 @@ package main
 import (
 	"reflect"
 	"testing"
+
+	"go.escoza.com/mangosim/internal/goflags"
 )
 
 // diagGOFLAGS joins the environment's GOFLAGS and the diagnosis's flags the
-// way the go command reads them: trimmed at goflagsSep only, so another
+// way the go command reads them: trimmed at goflags.Sep only, so another
 // Unicode space at either end stays inside its flag.
 func TestDiagGOFLAGS(t *testing.T) {
 	for _, c := range []struct {
@@ -31,8 +33,8 @@ func TestDiagGOFLAGS(t *testing.T) {
 		}
 		// The helper only inserts one separator and trims separators at the
 		// ends, so the fields are the environment's and the flags', in order.
-		wantF := append(goflagsFields(c.env), goflagsFields(c.flags)...)
-		gotF := goflagsFields(got)
+		wantF := append(goflags.Fields(c.env), goflags.Fields(c.flags)...)
+		gotF := goflags.Fields(got)
 		if len(gotF) != len(wantF) || (len(wantF) > 0 && !reflect.DeepEqual(gotF, wantF)) {
 			t.Errorf("%s: fields of %q = %q, want %q", c.name, got, gotF, wantF)
 		}

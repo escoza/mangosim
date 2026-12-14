@@ -1,0 +1,20 @@
+{
+  "format": "mangosim-fault-plan",
+  "version": 3,
+  "target": "exec:TestX",
+  "seed": 7,
+  "args": [
+    "MANGOSIM_FAULTS=disk"
+  ],
+  "faults": [
+    {
+      "id": 0,
+      "at": "0s",
+      "kind": "disk-eio",
+      "nodes": [
+        0
+      ],
+      "op": 3
+    }
+  ]
+}

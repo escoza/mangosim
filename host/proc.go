@@ -555,7 +555,7 @@ func (s *Sim) procWait(ctx context.Context, m api.Module, st []uint64) {
 		}
 		n.state = stRunning
 		n.subs = nil
-		n.spin, n.monoReads = 0, 0
+		n.spin, n.monoReads, n.growMonoSeen = 0, 0, false
 	}
 	m.Memory().WriteUint32Le(out, p.status)
 	s.reap(n, p)

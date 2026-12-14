@@ -63,4 +63,4 @@ Not every action works on every kind of run today. `mangosim test` runs your own
 - **Resume and fork.** Only raft traces can be resumed or forked. See [resuming and forking a run](../concepts.md#resuming-and-forking-a-run).
 - **Disk defaults differ by entry point.** The built-in commands start with torn crashes on, and `mangosim test` and `mangosim exec` start with the strict profile, so compare runs only from one entry point. See [the simulated disk](../concepts.md#the-simulated-disk).
 
-Next: [crash recovery](10-crash-recovery.md), the last chapter. Reference: [concepts](../concepts.md#limits-of-the-platform), [compatibility](../compatibility.md#what-a-result-does-not-say), [troubleshooting](../troubleshooting.md).
+Next: [crash recovery](10-crash-recovery.md). Reference: [concepts](../concepts.md#limits-of-the-platform), [compatibility](../compatibility.md#what-a-result-does-not-say), [troubleshooting](../troubleshooting.md).

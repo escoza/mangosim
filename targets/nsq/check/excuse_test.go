@@ -1027,6 +1027,40 @@ func TestCaveatsTornMetaLostEdges(t *testing.T) {
 	}
 }
 
+// metaTornLost checks holds at the power loss P, not at the later parse error
+// e.at. With two servers (n0, n1; client n2), a channel created on n1 between
+// n0's power loss at 4s and n0's metadata read failure at 5.1s still leaves n0's
+// topic queue holding the message at P (excused with tornWhy); the same channel
+// created on n1 before the message's pub.ok means t no longer held it at P.
+func TestCaveatsTornMetaLostHoldsAtPowerLoss(t *testing.T) {
+	base := edit(tornBase, func(l string) []string { return keep(strings.Replace(l, " n1.0  |", " n2.0  |", 1)) })
+	for _, c := range []struct {
+		name string   // subtest name describing where n1 creates the channel; "" = unnamed
+		ls   []string // trace lines in chronological order; nil = empty trace
+		id   string   // publish op id passed to metaTornLost; "" = no matching pub.ok
+		want string   // exact excuse string expected; "" = not excused
+	}{
+		{
+			name: "channel created on other server between power loss and parse error",
+			ls:   after(base, "4.000000000 n0.0  KILL (power loss)", "4.200000000 n1.0  | nsqd INFO: TOPIC(t): new channel(ch)"),
+			id:   "a",
+			want: tornWhy,
+		},
+		{
+			name: "control: channel created on other server before pub.ok",
+			ls:   after(base, "1.000000000 n0.0  spawn", "1.500000000 n1.0  | nsqd INFO: TOPIC(t): new channel(ch)"),
+			id:   "a",
+			want: "",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := newCaveats(lines(c.ls...), 2).metaTornLost(c.id); got != c.want {
+				t.Errorf("metaTornLost(%q) = %q, want %q", c.id, got, c.want)
+			}
+		})
+	}
+}
+
 // The whole Check path on a synthetic trace: the kit reports a and b as
 // ack-without-effect losses, the torn-metadata rule excuses a (acked before
 // the power loss) and keeps b (acked after the restarted nsqd's parse error).

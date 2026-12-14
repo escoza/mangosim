@@ -25,7 +25,8 @@ import (
 // identically (the version 1 record would print the 0.1.x note about a
 // record this release wrote, and a version 3 record would decide the SYN
 // drop), and shrink -exec of either writes a version 2 plan; the recorded
-// version 3 plan's replay writes version 3.
+// plan's own replay writes the version a run with no plan writes (version 4,
+// naming posix for this non-crash binary).
 func TestExecPlanV2KeepsSYNDrop(t *testing.T) {
 	wasm := faultsFixture(t)
 	const test = "TestTCPEcho"
@@ -44,7 +45,10 @@ func TestExecPlanV2KeepsSYNDrop(t *testing.T) {
 		t.Fatalf("no failing seed of 1:12 injects a syn-drop under the net profile at rate 10:\n%s", out)
 	}
 	replayIdentical(t, wasm, rec, test)
-	recorded := recordVersion(t, rec, host.PlanVersion) // a run with no plan writes this host's version
+	recorded := recordVersion(t, rec, host.FSPlanVersion) // a run with no plan writes this host's version, naming its profile
+	if !slices.Contains(recorded.Args, execFSEnv+"=posix") {
+		t.Errorf("the recorded plan of seed %d does not name the posix profile it ran under: %v", rec.Seed, recorded.Args)
+	}
 	if !slices.ContainsFunc(recorded.Faults, func(e host.FaultEvent) bool { return e.Kind == host.FSYNDrop }) {
 		t.Errorf("the recorded plan of seed %d holds no syn-drop: %+v", rec.Seed, recorded.Faults)
 	}
@@ -84,9 +88,12 @@ func TestExecPlanV2KeepsSYNDrop(t *testing.T) {
 	recordVersion(t, v1, 2)
 	replayIdentical(t, wasm, v1, test)
 	shrinkWritesVersion(t, v1, 2)
-	// The recorded version 3 plan's replay writes version 3.
+	// The recorded plan's replay writes the same version, naming the profile
+	// again; the same faults as a version 3 plan (no profile: a release
+	// before the ext4 default wrote it) run on posix too and decide no SYN
+	// drop.
 	_, r3 := replayPlan(t, wasm, rec.FaultPlan, test)
-	recordVersion(t, r3, host.PlanVersion)
+	recordVersion(t, r3, host.FSPlanVersion)
 	_, v3 := replayPlan(t, wasm, plan(3), test)
 	if v3.TraceSHA256 == rec.TraceSHA256 || v3.FaultsInjected != len(data) {
 		t.Errorf("the same faults as a version 3 plan: trace %s, %d faults; want the SYN kept (another trace) and %d faults", v3.TraceSHA256, v3.FaultsInjected, len(data))

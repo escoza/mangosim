@@ -38,8 +38,8 @@ func TestPrepareRaftDiskModel(t *testing.T) {
 	}
 }
 
-// mangosim exec records its run's model (posix FS; the profile's failed-fsync
-// model), and a re-run takes the recorded one, or, for a header without one,
+// mangosim exec records its run's model (the run's filesystem profile and the
+// profile's failed-fsync model), and a re-run takes the recorded one, or, for a header without one,
 // the profile name's model as it was before the header had the field.
 func TestExecDiskModel(t *testing.T) {
 	for name, p := range execProfiles {
@@ -47,8 +47,11 @@ func TestExecDiskModel(t *testing.T) {
 		if name == "disk-linux" || name == "all-linux" {
 			want.FsyncErr = disk.FsyncErrLinux
 		}
-		if got := execModel(p); got != want {
-			t.Errorf("execModel(%s) = %v, want %v", name, got, want)
+		for _, fs := range []disk.FSProfile{disk.FSPosix, disk.FSExt4, disk.FSXFS} {
+			w := disk.Model{FS: fs, FsyncErr: want.FsyncErr}
+			if got := execModel(p, fs); got != w {
+				t.Errorf("execModel(%s, %v) = %v, want %v", name, fs, got, w)
+			}
 		}
 		if got := execLegacyModel(name); got != want {
 			t.Errorf("execLegacyModel(%s) = %v, want %v", name, got, want)
@@ -66,9 +69,11 @@ func TestExecDiskModel(t *testing.T) {
 	if c := x.hostConfig(context.Background(), host.CrashSeeded, nil, nil, nil); c.Disk.FS != disk.FSXFS {
 		t.Errorf("re-run config FS = %v, want the recorded xfs", c.Disk.FS)
 	}
-	var o execOpts
-	o.profile = execProfiles["disk-linux"]
-	if c := (&execPlan{o: &o, comp: host.DefaultCompiler()}).hostConfig(context.Background(), host.CrashSeeded, 1, nil, nil, nil); c.Disk.FS != disk.FSPosix {
-		t.Errorf("exec run config FS = %v, want posix", c.Disk.FS)
+	for _, fs := range []disk.FSProfile{disk.FSPosix, disk.FSExt4, disk.FSXFS} {
+		var o execOpts
+		o.profile, o.fs = execProfiles["disk-linux"], fs
+		if c := (&execPlan{o: &o, comp: host.DefaultCompiler()}).hostConfig(context.Background(), host.CrashSeeded, 1, nil, nil, nil); c.Disk.FS != fs {
+			t.Errorf("exec run config FS = %v, want MANGOSIM_FS's %v", c.Disk.FS, fs)
+		}
 	}
 }

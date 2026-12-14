@@ -1,0 +1,58 @@
+id	file	old	new
+F01-no-floor	disk/crash.go	\t\t\tfs.commitFloor(in) // no draw	\t\t\t_ = in // no draw
+F02-floor-after-tear	disk/crash.go	\t\t} else {\n\t\t\tfs.commitFloor(in) // no draw	\t\t}\n\t\t{\n\t\t\tfs.commitFloor(in) // no draw
+F03-sync-carries-always	disk/persist.go	fs.commitAll(fs.now(), fs.syncCarries(in))	fs.commitAll(fs.now(), true)
+F04-periodic-no-carry	disk/writeback.go	fs.commitAll(fs.commitAt, true)	fs.commitAll(fs.commitAt, false)
+F05-file-rule-off	disk/persist.go	if !in.Dir && (in.sizePending || (len(in.data) > len(in.dur) && int64(len(in.data)) > in.floorSize)) {	if false {
+F06-dir-rule-off	disk/persist.go	return op.dir == in.Ino || op.dir2 == in.Ino ||	return op.dir2 == in.Ino ||
+F07-dir2-rule-off	disk/persist.go	return op.dir == in.Ino || op.dir2 == in.Ino ||	return op.dir == in.Ino ||
+F08-oplink-rule-off	disk/persist.go	op.dir2 == in.Ino || (op.kind == opLink && op.ino == in.Ino)	op.dir2 == in.Ino
+F09-no-floorsize-term	disk/persist.go	len(in.data) > len(in.dur) && int64(len(in.data)) > in.floorSize	len(in.data) > len(in.dur)
+F10-commitsize-for-floorsize	disk/persist.go	int64(len(in.data)) > in.floorSize	int64(len(in.data)) > in.commitSize
+F11-sizepending-off	disk/persist.go	in.sizePending || (len(in.data)	false || (len(in.data)
+F12-carries-ignored	disk/writeback.go	\t\t\t\tif carries {	\t\t\t\tif carries || true {
+F13-xfs-floor	disk/writeback.go	\t\t\tin.syncCommit = in.syncCommit || (in.syncAt != 0 && in.syncAt <= max(at, 1)) || fs.wbFlight(in, at)	\t\t\tin.floorSize = min(int64(len(in.data)), (int64(len(in.dur))+pg-1)/pg*pg)\n\t\t\tin.syncCommit = in.syncCommit || (in.syncAt != 0 && in.syncAt <= max(at, 1)) || fs.wbFlight(in, at)
+F14-floor-to-page-end	disk/crash.go	d, n := int64(len(in.dur)), in.floorSize	d, n := int64(len(in.dur)), (int64(len(in.dur))+fs.pageSize()-1)/fs.pageSize()*fs.pageSize()*min(in.floorSize, 1)
+F15-data-not-zeros	disk/crash.go	\tnd := make([]byte, n)\n\tcopy(nd, in.dur)	\tnd := append([]byte(nil), in.data[:min(n, int64(len(in.data)))]...)\n\tnd = append(nd, make([]byte, n-int64(len(nd)))...)\n\tcopy(nd, in.dur)
+F19-guard2-off	disk/crash.go	if n <= d || fs.mapWait(in) {	if n <= d {
+F20-guard2-wide	disk/crash.go	if n <= d || fs.mapWait(in) {	if n <= d || in.wbMap {
+F21-crash-clear	disk/crash.go	in.pullAt, in.commitSize, in.floorSize, in.sizeUp = 0, 0, 0, 0, 0, 0, 0, 0	in.pullAt, in.commitSize, in.sizeUp = 0, 0, 0, 0, 0, 0, 0
+F22-truncate-clear	disk/data.go	in.commitSize, in.floorSize, in.sizeUp = 0, 0, 0 // the size	in.commitSize, in.sizeUp = 0, 0 // the size
+F23-persist-clear	disk/persist.go	in.pullAt, in.commitSize, in.floorSize, in.sizeUp = 0, 0, 0, 0, 0, 0, 0	in.pullAt, in.commitSize, in.sizeUp = 0, 0, 0, 0, 0, 0
+F24-clone-drops-floor	disk/clone.go	floorSize: in.floorSize, 	floorSize: 0, 
+F25-flight-edge	disk/writeback.go	in.pullAt+int64(fs.prof().flight) > now	in.pullAt+int64(fs.prof().flight) >= now
+F29-journal-last-only	disk/persist.go	return slices.ContainsFunc(fs.journal, func(op jop) bool {	return slices.ContainsFunc(fs.journal[max(len(fs.journal)-1, 0):], func(op jop) bool {
+F30-journal-first-only	disk/persist.go	return slices.ContainsFunc(fs.journal, func(op jop) bool {	return slices.ContainsFunc(fs.journal[:min(len(fs.journal), 1)], func(op jop) bool {
+F31-write-not-recorded	disk/data.go	\tfs.wrote(in, off, end, old)\n	\t_ = old\n
+F32-allocate-counts-written	disk/data.go	\tin.fillHoles(off, end)\n\treturn OK	\tin.fillHoles(off, end)\n\tin.wLive = max(in.wLive, end)\n\treturn OK
+F33-crash-forgets-wdur	disk/crash.go	in.wLive, in.wDur = 0, min(in.wDur, int64(len(in.dur)))	in.wLive, in.wDur = 0, 0
+F34-crash-keeps-wlive	disk/crash.go	in.wLive, in.wDur = 0, min(in.wDur, int64(len(in.dur)))	in.wDur = min(in.wDur, int64(len(in.dur)))
+F35-persist-skips-wlive	disk/persist.go	in.wDur, in.wLive = min(max(in.wDur, in.wLive), int64(len(nd))), 0	in.wDur, in.wLive = min(in.wDur, int64(len(nd))), 0
+F36-shrink-keeps-wdur	disk/data.go	in.wLive, in.wDur = min(in.wLive, size), min(in.wDur, size)	in.wLive = min(in.wLive, size)
+F37-clone-drops-wdur	disk/clone.go	wDur: in.wDur, 	wDur: 0, 
+W01-sizeup-ignores-off	disk/data.go	if up := min(end, (in.wDur+pg-1)/pg*pg); up > max(off, old) {	if up := min(end, (in.wDur+pg-1)/pg*pg); up > old {
+W02-sizeup-ignores-old	disk/data.go	if up := min(end, (in.wDur+pg-1)/pg*pg); up > max(off, old) {	if up := min(end, (in.wDur+pg-1)/pg*pg); up > off {
+W03-sizeup-boundary	disk/data.go	if up := min(end, (in.wDur+pg-1)/pg*pg); up > max(off, old) {	if up := min(end, (in.wDur+pg-1)/pg*pg); up >= max(off, old) {
+W04-sizeup-delalloc-mapped	disk/data.go	if up := min(end, (in.wDur+pg-1)/pg*pg); up > max(off, old) {	if up := min(end, (max(in.wDur, in.wLive)+pg-1)/pg*pg); up > max(off, old) {
+W05-sizeup-no-roundup	disk/data.go	if up := min(end, (in.wDur+pg-1)/pg*pg); up > max(off, old) {	if up := min(end, in.wDur); up > max(off, old) {
+W06-run-any-offset	disk/data.go	if off/pg*pg <= (max(in.wDur, in.wLive)+pg-1)/pg*pg {	if true {
+W07-run-boundary	disk/data.go	if off/pg*pg <= (max(in.wDur, in.wLive)+pg-1)/pg*pg {	if off/pg*pg < (max(in.wDur, in.wLive)+pg-1)/pg*pg {
+W08-run-live-only	disk/data.go	if off/pg*pg <= (max(in.wDur, in.wLive)+pg-1)/pg*pg {	if off/pg*pg <= (in.wLive+pg-1)/pg*pg {
+W09-run-end-only	disk/data.go	in.wLive = max(in.wLive, end)	in.wLive = end
+W10-poke-not-written	disk/data.go	\tfs.wrote(in, off, end, int64(len(in.data)))\n	
+W11-preload-not-written	disk/data.go	\t\t\tin.wDur = int64(len(data)) // a written file (FS.wrote)\n	
+W12-snap-not-written	disk/persist.go	in.wDur = min(max(in.wDur, op.snapW), int64(len(op.snap)))	_ = 0
+W13-snap-records-nothing	disk/name.go	src.truncSeq, src.wLive	src.truncSeq, 0
+W14-failed-keeps-live	disk/persist.go	\tin.wLive = 0 // the dropped writes	_ = 0 // the dropped writes
+W15-landing-folds	disk/writeback.go	\tin.wDur, in.wLive = min(wDur, int64(len(snap))), wLive\n	\t_, _ = wDur, wLive\n
+W16-floor-from-commitsize	disk/writeback.go	in.floorSize = in.sizeUp	in.floorSize = in.commitSize
+W17-clone-drops-sizeup	disk/clone.go	sizeUp: in.sizeUp, 	sizeUp: 0, 
+W18-crash-keeps-sizeup	disk/crash.go	in.pullAt, in.commitSize, in.floorSize, in.sizeUp = 0, 0, 0, 0, 0, 0, 0, 0	in.pullAt, in.commitSize, in.floorSize = 0, 0, 0, 0, 0, 0, 0
+W19-truncate-keeps-sizeup	disk/data.go	in.commitSize, in.floorSize, in.sizeUp = 0, 0, 0 // the size	in.commitSize, in.floorSize = 0, 0 // the size
+W20-landing-drops-sizeup	disk/writeback.go	in.sizeUp = up // a raise	in.sizeUp = min(up, int64(len(snap))) // a raise
+G01-persist-wlive-only	disk/persist.go	in.wDur, in.wLive = min(max(in.wDur, in.wLive), int64(len(nd))), 0	in.wDur, in.wLive = min(in.wLive, int64(len(nd))), 0
+G03-clone-drops-wlive	disk/clone.go	wLive: in.wLive, 	wLive: 0, 
+R1-landing-raises-to-live	disk/writeback.go	in.sizeUp = up // a raise	in.sizeUp = max(up, int64(len(data))) // a raise
+R3b-landing-drops-wlive	disk/writeback.go	in.wDur, in.wLive = min(wDur, int64(len(snap))), wLive	in.wDur, in.wLive = min(wDur, int64(len(snap))), wLive*0
+R3c-landing-drops-wdur	disk/writeback.go	in.wDur, in.wLive = min(wDur, int64(len(snap))), wLive	in.wDur, in.wLive = 0*min(wDur, int64(len(snap))), wLive
+R4-floor-boundary	disk/crash.go	if n <= d || fs.mapWait(in) {	if n <= d+1 || fs.mapWait(in) {

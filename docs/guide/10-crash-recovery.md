@@ -92,17 +92,22 @@ MANGOSIM_DEMO_BUG=1 MANGOSIM_SEEDS=1:50 go test -count=1 -timeout 0 -exec 'mango
     store_test.go:44: lost acked key key-03 (crashed: true)
     store_test.go:44: lost acked key key-04 (crashed: true)
     store_test.go:44: lost acked key key-05 (crashed: true)
+    store_test.go:44: lost acked key key-06 (crashed: true)
+    store_test.go:44: lost acked key key-07 (crashed: true)
+    store_test.go:44: lost acked key key-08 (crashed: true)
+    store_test.go:44: lost acked key key-09 (crashed: true)
+    store_test.go:44: lost acked key key-10 (crashed: true)
 --- FAIL: TestStoreSurvivesPowerLoss (0.00s)
 mangosim exec: go.escoza.com/mangosim/examples/crashstore: 2 tests x seeds 1:50 (faults none + crash helper): 1 fault-fail, 1 stable-pass
 mangosim exec: faults: 1 of 2 tests had no fault injected at any seed (their passes say nothing about faults)
-mangosim exec:   fault-fail    TestStoreSurvivesPowerLoss failing seeds [2 3 5 8 11 12 13 14 16 18 ... (33)]: 33 of 50 seeds fail only under faults: fails under faults (1 crash-point injected), passes with faults off at this seed
-mangosim exec:     replay: mangosim replay /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/2/trace.txt
-mangosim exec:     view:   mangosim view /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/2/trace.txt
-mangosim exec:     seed 2 fault plan /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/2/faults.json (1 crash-point; crash-point: power loss after disk op 7 of 21)
+mangosim exec:   fault-fail    TestStoreSurvivesPowerLoss failing seeds [1 2 3 4 5 6 8 9 11 12 ... (46)]: 46 of 50 seeds fail only under faults: fails under faults (1 crash-point injected), passes with faults off at this seed
+mangosim exec:     replay: mangosim replay /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/1/trace.txt
+mangosim exec:     view:   mangosim view /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/1/trace.txt
+mangosim exec:     seed 1 fault plan /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/1/faults.json (1 crash-point; crash-point: power loss after disk op 12 of 21)
 mangosim exec: unsupported: 0
 mangosim exec: report /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/report.md
 FAIL
-FAIL	go.escoza.com/mangosim/examples/crashstore
+FAIL	go.escoza.com/mangosim/examples/crashstore	0.624s
 FAIL
 ```
 
@@ -111,10 +116,10 @@ Exit code 1. One line of the summary is left out above: `plan replay:`, a comman
 Read it from the bottom up:
 
 - `fault-fail` is the verdict. The test failed with the crash and passed at the same seed with no crash, so what the test found is a store that loses data in a power loss, and not a test that fails by itself. A plain `fail` would mean the test fails without a crash too.
-- `33 of 50 seeds` fail. The seed decides which disk operation the power goes at, and what the torn disk keeps of it; the other 17 seeds pass.
+- `46 of 50 seeds` fail. The seed decides which disk operation the power goes at. Under the default `ext4` profile the writes of this short test are never written back before the power goes, so no appended page survives any crash: every seed whose power goes after a key is acked loses acked keys. The other 4 seeds pass because their power goes after disk op 1 of 21, the create of the log, before the first `Put` is acked. `MANGOSIM_FS=posix`, the default of the earlier releases, has no writeback window and tears an unsynced append at any instant, so the same build fails 33 of 50 ([experimental settings](../exec.md#experimental-settings)).
 - `faults none + crash helper` says that no fault profile was on and the crash came from the helper alone. Under `mangosim exec`, the helper is on under every `MANGOSIM_FAULTS` profile (`none` included). A `MANGOSIM_PLAN` crashes only at its `crash-point` (if any), and a plan with a `disk-pick` event fails the test: the host refuses the scope (`ENOTSUP`). If `write` makes no disk-modifying call, no crash is injected. In the faults-off baseline re-run (no crash) and the listing run, crashes are off and no crash is injected.
-- `power loss after disk op 7 of 21` names the crash point: of the 21 operations `write` made that change the disk and succeeded, the power went after the 7th.
-- The test's own lines come first. Six keys had been acked when the power went (`key-00` to `key-05`), and none of them is in the store afterwards.
+- `power loss after disk op 12 of 21` names the crash point: of the 21 operations `write` made that change the disk and succeeded, the power went after the 12th.
+- The test's own lines come first. Eleven keys had been acked when the power went (`key-00` to `key-10`), and none of them is in the store afterwards.
 
 The other test of the package, `TestStoreReopens`, never calls the helper, so no fault is injected into it; that is the `faults:` line.
 
@@ -127,22 +132,22 @@ MANGOSIM_SEEDS=1:50 go test -count=1 -timeout 0 -exec 'mangosim exec' ./examples
 ```
 
 ```text
-ok  	go.escoza.com/mangosim/examples/crashstore	0.853s
+ok  	go.escoza.com/mangosim/examples/crashstore	0.424s
 ```
 
 Exit code 0. Each run cut the power at one operation its seed picked (seeds can pick the same one), and every acked key was there after each of them. That is a result about the crash points those 50 seeds picked: more seeds can cover more points.
 
 ## Replay the failing seed
 
-The `replay:` line of the summary re-runs seed 2 and meets the same crash point:
+The `replay:` line of the summary re-runs seed 1 and meets the same crash point:
 
 <!-- doccheck: not run: reads the trace of the 50-seed run above -->
 ```sh
-mangosim replay mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/2/trace.txt
+mangosim replay mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/1/trace.txt
 ```
 
 ```text
-mangosim replay: exec:TestStoreSurvivesPowerLoss seed 2: identical trace a77b27c0d5445af094ed13f64ebc005cf05334382d942d8499054b628e1010f1; class fail
+mangosim replay: exec:TestStoreSurvivesPowerLoss seed 1: identical trace e29ba013c68c20abfc0adf6b806b35f16ed6115d54ba38c5070ff83acdfafeb8; class fail
 ```
 
 Exit code 1, the right answer: the seed fails again, and "identical trace" says the re-run matched the recording event for event. `MANGOSIM_DEMO_BUG=1` is not needed: the trace header records it, so the replay runs the buggy store.
@@ -151,17 +156,17 @@ The trace says what the crash did to the directory:
 
 <!-- doccheck: not run: reads the trace of the 50-seed run above -->
 ```sh
-grep -nE 'crash scope|disk crash' mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/2/trace.txt
+grep -nE 'crash scope|disk crash' mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/1/trace.txt
 ```
 
 ```text
-4:0.000000000 n0.0  crash scope: armed dir=/tmp/TestStoreSurvivesPowerLoss297565152/001/crash3618072660 mode=seeded
-5:0.000000000 n0.0  crash scope: power loss after disk op 7 of 21
-6:0.000000000 n0.0  disk crash: sectors kept 0/1, journal ops kept 1/1, files 5 profile=ordered
-7:0.000000000 n0.0  crash scope: 1 files, 0 bytes survive in /tmp/TestStoreSurvivesPowerLoss297565152/001/crash3618072660
+4:0.000000000 n0.0  crash scope: armed dir=/tmp/TestStoreSurvivesPowerLoss1955296120/001/crash356654179 mode=seeded
+5:0.000000000 n0.0  crash scope: power loss after disk op 12 of 21
+6:0.000000000 n0.0  disk crash: sectors kept 0/1, journal ops kept 1/1, files 5 profile=ordered fs=ext4
+7:0.000000000 n0.0  crash scope: 1 files, 0 bytes survive in /tmp/TestStoreSurvivesPowerLoss1955296120/001/crash356654179
 ```
 
-Exit code 0. Line 7 is the answer: `1 files, 0 bytes survive`. The store acked 6 keys, and the disk kept the log's name but none of its bytes. Line 6 shows the tear: `journal ops kept 1/1` means the one unsynced name operation, the create of the log, survived. No appended page did: the buggy `Put` never fsyncs, so the model may keep a prefix of the appended pages or none, and on this seed the file came back at its old length, here 0. So `recover` opened an empty log and every key was lost. Another seed drops the create too, since the buggy `Open` does not fsync the directory either, and then no file is left at all: on seed 3 the trace says `journal ops kept 0/1` and `0 files, 0 bytes survive`. 23 of the 33 failing seeds end that way; the other 10 keep the empty log, as seed 2 does.
+Exit code 0. Line 7 is the answer: `1 files, 0 bytes survive`. The store acked 11 keys, and the disk kept the log's name but none of its bytes. Line 6 shows the tear: `journal ops kept 1/1` means the one unsynced name operation, the create of the log, survived, and `sectors kept 0/1` means the append kept none of its sector. Under the default `ext4` profile the buggy `Put`'s writes are never written back before the power goes, so an unsynced append is lost whole and no prefix of the log survives any crash. `recover` opened an empty log and every key was lost. Another seed drops the create too, since the buggy `Open` does not fsync the directory either, and then no file is left at all: on seed 3 the trace says `journal ops kept 0/1` and `0 files, 0 bytes survive`. 23 of the 46 failing seeds end that way; the other 23 keep the empty log, as seed 1 does.
 
 ## Shrink to the crash point
 
@@ -169,16 +174,16 @@ A run with a crash has one fault per `CrashRecover` call whose `write` changed t
 
 <!-- doccheck: not run: reads the trace of the 50-seed run above -->
 ```sh
-mangosim shrink -exec mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/2/trace.txt
+mangosim shrink -exec mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/1/trace.txt
 ```
 
 ```text
 run  1  original                                     faults=1 classes=[fail (store_test.go:44)]; keeping "fail (store_test.go:44)"
 run  2  drop faults [0]                              rejected faults=0 classes=[pass]
-fault plan: seed 2, 1 fault(s), options MANGOSIM_FAULTS=none
-  note: shrunk from mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/2/trace.txt: 1 of 1 faults, 2 runs
-  0s             crash-point    n0 power loss after crash-scope disk op #7
-mangosim shrink: exec:TestStoreSurvivesPowerLoss: 1 -> 1 faults in 3 runs, keeps "fail (store_test.go:44)" (trace b5f31d886d10)
+fault plan: seed 1, 1 fault(s), options MANGOSIM_FAULTS=none MANGOSIM_FS=ext4
+  note: shrunk from mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/1/trace.txt: 1 of 1 faults, 2 runs
+  0s             crash-point    n0 power loss after crash-scope disk op #12
+mangosim shrink: exec:TestStoreSurvivesPowerLoss: 1 -> 1 faults in 3 runs, keeps "fail (store_test.go:44)" (trace 42c7b824e35e)
 ```
 
 Exit code 0. The `faults=0 ... [pass]` line is the proof the point is needed: with it dropped, the test passes. A `1 -> 1 faults` shrink is not an error here. Under `MANGOSIM_FAULTS=none` the failing plan holds the crash points alone, one per `CrashRecover` call, and shrinking confirms that this one-point plan is minimal; a test with several calls has several points, and shrink drops each one the failure does not need: the summary prints its `shrink:` line for such a plan. Under a fault profile such as `disk`, the plan holds the profile's faults beside the crash points, and shrinking drops the ones the failure does not need and keeps each crash point when it does ([crash and recover](../exec.md#crash-and-recover)). The last line of the real output, a `replay:` command that re-runs the shrunk plan, is left out above.
@@ -203,36 +208,36 @@ MANGOSIM_DEMO_BUG=chunk-split MANGOSIM_KNOBS=draw MANGOSIM_SEEDS=1:50 go test -c
 ```text
 === RUN   TestCrashKV
 EV knob name=read-chunk value=16384 from=draw
-    kv.go:345: crashtest: kv workload gen=1 seed=17842740148102749163 ops=200 keys=16 clients=1 sync=call
-    kv.go:468: crashtest: acked-survives: key k000001: absent, want put version 10 (began after candidate 312, acked at 314); crash after candidate 319
-    kv.go:468: crashtest: acked-survives: key k000002: absent, want put version 6 (began after candidate 302, acked at 304); crash after candidate 319
-    kv.go:468: crashtest: acked-survives: key k000003: absent, want put version 9 (began after candidate 270, acked at 272); crash after candidate 319
-    kv.go:468: crashtest: acked-survives: key k000005: absent, want put version 6 (began after candidate 306, acked at 308); crash after candidate 319
-    kv.go:468: crashtest: acked-survives: key k000006: absent, want put version 5 (began after candidate 304, acked at 306); crash after candidate 319
-    kv.go:468: crashtest: acked-survives: key k000007: absent, want put version 7 (began after candidate 300, acked at 302); crash after candidate 319
-    kv.go:468: crashtest: acked-survives: key k000008: absent, want put version 7 (began after candidate 298, acked at 300); crash after candidate 319
-    kv.go:468: crashtest: acked-survives: key k000010: holds the older value of put version 1 (began after candidate 4, acked at 6), want put version 11 (began after candidate 292, acked at 294); crash after candidate 319
-    kv.go:468: crashtest: acked-survives: key k000012: absent, want put version 11 (began after candidate 316, acked at 318); crash after candidate 319
-    kv.go:468: crashtest: acked-survives: key k000014: absent, want put version 3 (began after candidate 280, acked at 282); crash after candidate 319
+    kv.go:345: crashtest: kv workload gen=1 seed=16095789058450765481 ops=200 keys=16 clients=1 sync=call
+    kv.go:468: crashtest: acked-survives: key k000000: absent, want put version 4 (began after candidate 216, acked at 218); crash after candidate 254
+    kv.go:468: crashtest: acked-survives: key k000001: absent, want put version 7 (began after candidate 238, acked at 240); crash after candidate 254
+    kv.go:468: crashtest: acked-survives: key k000002: absent, want put version 12 (began after candidate 244, acked at 246); crash after candidate 254
+    kv.go:468: crashtest: acked-survives: key k000003: absent, want put version 4 (began after candidate 198, acked at 200); crash after candidate 254
+    kv.go:468: crashtest: acked-survives: key k000004: absent, want put version 3 (began after candidate 226, acked at 228); crash after candidate 254
+    kv.go:468: crashtest: acked-survives: key k000006: absent, want put version 2 (began after candidate 70, acked at 72); crash after candidate 254
+    kv.go:468: crashtest: acked-survives: key k000007: absent, want put version 6 (began after candidate 210, acked at 212); crash after candidate 254
+    kv.go:468: crashtest: acked-survives: key k000010: holds the older value of put version 1 (began after candidate 4, acked at 6), want put version 13 (began after candidate 250, acked at 252); crash after candidate 254
+    kv.go:468: crashtest: acked-survives: key k000012: absent, want put version 9 (began after candidate 206, acked at 208); crash after candidate 254
+    kv.go:468: crashtest: acked-survives: key k000014: absent, want put version 6 (began after candidate 240, acked at 242); crash after candidate 254
     kv.go:468: crashtest: and 1 more violations
-    rules.go:141: acked-survives: key k000001: absent, want put version 10 (began after candidate 312, acked at 314); crash after candidate 319 (seed=17842740148102749163)
---- FAIL: TestCrashKV (0.00s)
-mangosim exec: go.escoza.com/mangosim/examples/crashkv: 6 tests x seeds 1:50 (faults none + crash helper): 1 flaky, 5 stable-pass
-mangosim exec: faults: 5 of 6 tests had no fault injected at any seed (their passes say nothing about faults)
-mangosim exec:   flaky         TestCrashKV failing seeds [1 3 4 5 6 7 8 9 10 11 ... (39)]: 39 of 50 seeds fail
-mangosim exec:     replay: mangosim replay /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashkv/TestCrashKV/1/trace.txt
-mangosim exec:     view:   mangosim view /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashkv/TestCrashKV/1/trace.txt
+    rules.go:141: acked-survives: key k000000: absent, want put version 4 (began after candidate 216, acked at 218); crash after candidate 254 (seed=16095789058450765481)
+--- FAIL: TestCrashKV (0.20s)
+mangosim exec: go.escoza.com/mangosim/examples/crashkv: 15 tests x seeds 1:50 (faults none + crash helper): 1 flaky, 14 stable-pass
+mangosim exec: faults: 11 of 15 tests had no fault injected at any seed (their passes say nothing about faults)
+mangosim exec:   flaky         TestCrashKV failing seeds [3 4 6 7 8 10 11 12 14 15 ... (35)]: 35 of 50 seeds fail
+mangosim exec:     replay: mangosim replay /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashkv/TestCrashKV/3/trace.txt
+mangosim exec:     view:   mangosim view /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashkv/TestCrashKV/3/trace.txt
 mangosim exec:     knobs: read-chunk=16384
 mangosim exec: unsupported: 0
 mangosim exec: report /home/you/mangosim/mangosim-out/exec/go.escoza.com/mangosim/examples/crashkv/report.md
 FAIL
-FAIL	go.escoza.com/mangosim/examples/crashkv	7.167s
+FAIL	go.escoza.com/mangosim/examples/crashkv	15.724s
 FAIL
 ```
 
 Exit code 1. The first line of the test's own output, `EV knob name=read-chunk value=16384 from=draw`, is the drawn value in the trace, and the summary prints the same value in its `knobs:` line under the failing seed's `replay:` and `view:` lines; `report.json` records every seed's `knobs` beside its class. These seeds are plain failures beside passes (`flaky`), not `fault-fail` seeds, so the summary prints no `plan replay:` line. The failing seed's `faults.json` still pins the values the run resolved, in its `args` (`MANGOSIM_KNOBS=read-chunk=16384`), so a run under that plan draws nothing instead of drawing again.
 
-On a planted bug (crashkv's `chunk-split`), drawing the read chunk took the failing seeds from 128 to 724 per 1000.
+On a planted bug (crashkv's `chunk-split`), drawing the read chunk took the failing seeds from 139 to 708 per 1000.
 
 ## Keep the disk and look at it
 
@@ -240,11 +245,11 @@ On a planted bug (crashkv's `chunk-split`), drawing the read chunk took the fail
 
 <!-- doccheck: not run: reads the trace of the 50-seed run above, and writes a directory -->
 ```sh
-mangosim replay -keep-disk keep1 mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/2/trace.txt
+mangosim replay -keep-disk keep1 mangosim-out/exec/go.escoza.com/mangosim/examples/crashstore/TestStoreSurvivesPowerLoss/1/trace.txt
 ```
 
 ```text
-mangosim replay: exec:TestStoreSurvivesPowerLoss seed 2: identical trace a77b27c0d5445af094ed13f64ebc005cf05334382d942d8499054b628e1010f1; class fail
+mangosim replay: exec:TestStoreSurvivesPowerLoss seed 1: identical trace e29ba013c68c20abfc0adf6b806b35f16ed6115d54ba38c5070ff83acdfafeb8; class fail
 mangosim replay: -keep-disk: kept 3 captures (14 files, 1238712 bytes) in /home/you/mangosim/keep1
 ```
 
@@ -262,17 +267,17 @@ find keep1 -path '*/tmp/*' | sort
 ```
 
 ```text
-keep1/crash-0001-n0/tmp/TestStoreSurvivesPowerLoss297565152
-keep1/crash-0001-n0/tmp/TestStoreSurvivesPowerLoss297565152/001
-keep1/crash-0001-n0/tmp/TestStoreSurvivesPowerLoss297565152/001/crash3618072660
-keep1/crash-0001-n0/tmp/TestStoreSurvivesPowerLoss297565152/001/crash3618072660/log
-keep1/fail-n0/tmp/TestStoreSurvivesPowerLoss297565152
-keep1/fail-n0/tmp/TestStoreSurvivesPowerLoss297565152/001
-keep1/fail-n0/tmp/TestStoreSurvivesPowerLoss297565152/001/crash3618072660
-keep1/fail-n0/tmp/TestStoreSurvivesPowerLoss297565152/001/crash3618072660/log
+keep1/crash-0001-n0/tmp/TestStoreSurvivesPowerLoss1955296120
+keep1/crash-0001-n0/tmp/TestStoreSurvivesPowerLoss1955296120/001
+keep1/crash-0001-n0/tmp/TestStoreSurvivesPowerLoss1955296120/001/crash356654179
+keep1/crash-0001-n0/tmp/TestStoreSurvivesPowerLoss1955296120/001/crash356654179/log
+keep1/fail-n0/tmp/TestStoreSurvivesPowerLoss1955296120
+keep1/fail-n0/tmp/TestStoreSurvivesPowerLoss1955296120/001
+keep1/fail-n0/tmp/TestStoreSurvivesPowerLoss1955296120/001/crash356654179
+keep1/fail-n0/tmp/TestStoreSurvivesPowerLoss1955296120/001/crash356654179/log
 ```
 
-Exit code 0. This is the trace's line 7 on disk: both captures hold the directory `crash3618072660` (the `c.Dir` of the run) with one file, `log`, of 0 bytes: the log the crash left in `crash-0001-n0`, and the same file in `fail-n0`, where `recover` opened it and found no key. The same variable works through `go test` as `MANGOSIM_REPLAY=<trace> MANGOSIM_KEEP_DISK=<dir>`; use it for a test binary you built yourself.
+Exit code 0. This is the trace's line 7 on disk: both captures hold the directory `crash356654179` (the `c.Dir` of the run) with one file, `log`, of 0 bytes: the log the crash left in `crash-0001-n0`, and the same file in `fail-n0`, where `recover` opened it and found no key. The same variable works through `go test` as `MANGOSIM_REPLAY=<trace> MANGOSIM_KEEP_DISK=<dir>`; use it for a test binary you built yourself.
 
 ## What the helper does not do
 
@@ -284,4 +289,4 @@ Exit code 0. This is the trace's line 7 on disk: both captures hold the director
 - **Under plain `go test` there is no crash.** The helper runs `write` and `recover` in order, with `c.Crashed()` false. The test must pass natively, as `TestStoreSurvivesPowerLoss` does.
 - **No verdict on its own.** A pass means the store held on the crash points that the seeds picked. The check is whatever `recover` asserts: a `recover` that does not read the acked keys finds nothing.
 
-Next: this is the last chapter. Reference: [crash and recover](../exec.md#crash-and-recover), [replay](../cli.md#mangosim-replay), [the settings you will use](../exec.md#the-settings-you-will-use), [compatibility](../compatibility.md#what-a-result-does-not-say).
+Next: [the crash kit](11-crash-kit.md), the last chapter: it writes the workload and the check for you. Reference: [crash and recover](../exec.md#crash-and-recover), [replay](../cli.md#mangosim-replay), [the settings you will use](../exec.md#the-settings-you-will-use), [compatibility](../compatibility.md#what-a-result-does-not-say).

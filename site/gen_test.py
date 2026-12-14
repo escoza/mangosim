@@ -184,5 +184,43 @@ class GenTest(unittest.TestCase):
                 self.assertEqual(self.page("docs/guide--second.md")[0].get("description"), want)
 
 
+
+class LatestReleaseTest(unittest.TestCase):
+    """gen.py --latest-release: the footer's release comes from CHANGELOG.md, never from a hand-kept value."""
+
+    def run_on(self, text):
+        d = tempfile.mkdtemp(prefix="gen_test_rel.")
+        self.addCleanup(shutil.rmtree, d)
+        p = os.path.join(d, "CHANGELOG.md")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+        return subprocess.run([sys.executable, GEN, "--latest-release", p], capture_output=True, text=True)
+
+    def test_newest_released_section_skips_unreleased(self):
+        r = self.run_on("# Changelog\n\n## [Unreleased]\n\n- next\n\n## [0.3.2] - 2026-12-12\n\n- a\n\n"
+                        "## [0.3.1] - 2026-12-11\n\n- b\n\n## [0.1.1] - 2026-11-28\n")
+        self.assertEqual((r.returncode, r.stdout), (0, "v0.3.2\n"), r.stderr)
+
+    def test_heading_without_a_date_is_not_a_release(self):
+        r = self.run_on("## [0.4.0]\n\n## [0.3.2] - 2026-12-12\n")
+        self.assertEqual((r.returncode, r.stdout), (0, "v0.3.2\n"), r.stderr)
+
+    def test_pre_release_is_not_the_latest_release(self):
+        r = self.run_on("## [0.4.0-rc.1] - 2026-12-20\n\n## [0.3.2] - 2026-12-12\n")
+        self.assertEqual((r.returncode, r.stdout), (0, "v0.3.2\n"), r.stderr)
+
+    def test_no_release_fails(self):
+        r = self.run_on("# Changelog\n\n## [Unreleased]\n\n- next\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("no `## [X.Y.Z] - YYYY-MM-DD` release heading", r.stderr)
+
+    def test_repo_changelog_has_a_release(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        r = subprocess.run([sys.executable, GEN, "--latest-release", os.path.join(here, "..", "CHANGELOG.md")],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"^v\d+\.\d+\.\d+\n$")
+
 if __name__ == "__main__":
     unittest.main()

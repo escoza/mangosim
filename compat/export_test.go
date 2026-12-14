@@ -57,11 +57,6 @@ func (l layered) ReadDir(name string) ([]fs.DirEntry, error) {
 	return out, nil
 }
 
-// GOFlagValue and GOFlagsFields are the package's GOFLAGS readers, for a test
-// of the go command's split and spellings.
-func GOFlagValue(goflags, name string) (string, bool) { return flagValue(goflags, name) }
-func GOFlagsFields(goflags string) []string           { return goflagsFields(goflags) }
-
 // BuildTags is the package's -tags reader, for a test of the spellings the go
 // command accepts.
 func BuildTags(tags string) []string { return buildTags(tags) }

@@ -1,0 +1,16 @@
+id	file	old	new
+M1-drop-compare	cmd/mangosim/portable_test.go	func comparePortableRow(row portableRow, committed []byte, rec portableRecorded) error {\n	func comparePortableRow(row portableRow, committed []byte, rec portableRecorded) error {\n\tif true {\n\t\treturn nil\n\t}\n
+M2-skip-missing-test	cmd/mangosim/portable_test.go	\tif tt == nil {\n\t\treturn fmt.Errorf("row %s: the report holds no test %q: the row did not run", row.Name, row.Test)\n\t}	\tif tt == nil {\n\t\treturn nil\n\t}
+M3-exit2-as-want	cmd/mangosim/portable_test.go	\tif rec.report.Exit != row.WantExit {	\tif rec.report.Exit != row.WantExit && rec.report.Exit != 2 {
+M4-drop-body-compare	cmd/mangosim/portable_test.go	\tif rec.body == nil {\n\t\treturn fmt.Errorf("row %s: class %s but no trace body was recorded", row.Name, row.WantClass)\n\t}\n\tif !bytes.Equal(rec.body, committed) {	\tif rec.body == nil {\n\t\treturn fmt.Errorf("row %s: class %s but no trace body was recorded", row.Name, row.WantClass)\n\t}\n\tif false {
+M5-drop-class-check	cmd/mangosim/portable_test.go	\tif found.Class != row.WantClass {	\tif false {
+M6-pass-trace-allowed	cmd/mangosim/portable_test.go	\t\tif found.Trace != "" || rec.body != nil {	\t\tif false {
+M7-duplicate-row-allowed	cmd/mangosim/portable_test.go	\t\tif seen[row.Name] {	\t\tif false {
+M8-unknown-class-allowed	cmd/mangosim/portable_test.go	\tif !portableClassOK(row.WantClass) {	\tif false {
+M9-path-row-name-allowed	cmd/mangosim/portable_test.go	\t\tif row.Name == "" || strings.ContainsAny(row.Name, `/\`) {	\t\tif false {
+M10-ignore-compare-error	cmd/mangosim/portable_test.go	\t\tif err := comparePortableRow(row, committed, rec); err != nil {	\t\tif err := comparePortableRow(row, committed, rec); err != nil && false {
+M11-first-row-skipped	cmd/mangosim/portable_test.go	\tfor _, row := range rows {	\tfor _, row := range rows[1:] {
+M12-last-row-skipped	cmd/mangosim/portable_test.go	\tfor _, row := range rows {	\tfor _, row := range rows[:len(rows)-1] {
+M13-count-not-incremented	cmd/mangosim/portable_test.go	\t\tcompared++	\t\tcompared += 0
+M14-pass-body-accepted	cmd/mangosim/portable_test.go	\tif row.WantClass == clsPass {\n\t\tif err == nil {\n\t\t\treturn nil, fmt.Errorf("row %s: a passing row has a committed body (%d bytes); it must have no %s.trace", row.Name, len(b), row.Name)\n\t\t}\n\t\tif !errors.Is(err, fs.ErrNotExist) {\n\t\t\treturn nil, fmt.Errorf("row %s: reading the committed body: %w", row.Name, err)\n\t\t}\n\t\treturn nil, nil\n\t}	\tif row.WantClass == clsPass {\n\t\treturn nil, nil\n\t}
+M15-missing-body-is-empty	cmd/mangosim/portable_test.go	\tif err != nil {\n\t\treturn nil, fmt.Errorf("row %s: no committed body: %w", row.Name, err)\n\t}\n\treturn b, nil	\tif err != nil && !errors.Is(err, fs.ErrNotExist) {\n\t\treturn nil, fmt.Errorf("row %s: no committed body: %w", row.Name, err)\n\t}\n\treturn b, nil

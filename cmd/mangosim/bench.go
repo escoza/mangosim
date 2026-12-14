@@ -29,6 +29,7 @@ import (
 
 	"go.escoza.com/mangosim/fastpath"
 	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/internal/finals"
 	"go.escoza.com/mangosim/raftguest/scenario"
 	"go.escoza.com/mangosim/shard"
 	"go.escoza.com/mangosim/sim"
@@ -210,7 +211,7 @@ func (b *benchOpts) kvSweep(n, j int) (sweepResult, error) {
 // kvRowBad is the kv row's bad column for result r: whether the guest
 // diverged. It reads the finished trace with the node count the run used.
 func kvRowBad(r *host.Result) bool {
-	_, bad := finals(r.Trace, r.Nodes)
+	_, bad := finals.Of(r.Trace, r.Nodes)
 	return bad
 }
 

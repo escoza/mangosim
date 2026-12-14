@@ -476,11 +476,12 @@ var (
 // with no header is an error: it cannot be checked against a build. The
 // version is checked first (CheckTraceVersion), so a file from a newer
 // release is reported as newer, not as a bad key or disk model. Then the
-// disk model and the stream layout, which cannot be negative; then, for a
-// rerun, the layout itself (Header.CheckStreams). The body is checked last,
-// against the header's trace_sha256 (checkBody). A use that is neither
-// TraceForRerun nor TraceForView (the zero TraceUse) is an error: nothing is
-// read on it.
+// embedded plan's version against its filesystem argument (checkPlanFS, the
+// rule ParsePlan applies to a plan file), the disk model and the stream
+// layout, which cannot be negative; then, for a rerun, the layout itself
+// (Header.CheckStreams). The body is checked last, against the header's
+// trace_sha256 (checkBody). A use that is neither TraceForRerun nor
+// TraceForView (the zero TraceUse) is an error: nothing is read on it.
 func ReadTraceFile(b []byte, use TraceUse) (Header, []byte, error) {
 	var h Header
 	if use != TraceForRerun && use != TraceForView {
@@ -495,6 +496,11 @@ func ReadTraceFile(b []byte, use TraceUse) (Header, []byte, error) {
 	}
 	if err := json.Unmarshal(line[len(headerPrefix):], &h); err != nil {
 		return h, nil, fmt.Errorf("bad trace header: %w", err)
+	}
+	if h.Plan != nil {
+		if err := checkPlanFS(h.Plan.Version, h.Plan.Args); err != nil {
+			return h, nil, fmt.Errorf("bad trace header (embedded plan): %w", err)
+		}
 	}
 	if _, err := h.DiskModel(); err != nil {
 		return h, nil, fmt.Errorf("bad trace header (written by another mangosim?): %w", err)

@@ -1,0 +1,20 @@
+0.000000000 n0.0  spawn
+0.000000000 n0.0  | === RUN   TestRequestWithinTimeout
+0.000000000 sim   faults armed
+0.000000000 n0.0  listen n0:49152 fd=4
+0.000000000 n0.0  dial n0:49152 conn=1 fd=5 syn@7.924359ms
+0.000000000 net   conn=1 RESET fault
+0.007924359 net   conn=1 SYN arrived at n0:49152
+0.007924359 n0.0  accept conn=1 fd=6
+0.008059852 net   conn=1 RST to n0.0
+0.008059852 net   conn=1 RST to n0.0
+0.008059852 n0.0  |     nettimeout_test.go:25: request: Get "http://127.0.0.1:49152": read tcp 127.0.0.1:49153->127.0.0.1:49152: fd_read: connection reset by peer
+0.008059852 n0.0  close listener n0:49152
+0.008059852 n0.0  | --- FAIL: TestRequestWithinTimeout (0.01s)
+0.008059852 sim   faults disarmed
+0.008059852 n0.0  | === NAME  
+0.008059852 n0.0  | FAIL
+0.008059852 n0.0  exit 1
+0.011168338 net   conn=1 FIN to n0.0
+0.013559057 net   conn=1 FIN to n0.0
+0.013559057 sim   quiescent: nothing left to do

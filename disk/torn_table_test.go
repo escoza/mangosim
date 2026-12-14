@@ -180,7 +180,10 @@ func tornTableRun(t *testing.T, seed uint64, c tornTableCell) string {
 // size sz reaches, pinned from the bound's semantics — the numbers below are
 // the shapes' arithmetic (the page is the ext4 profile's 4 KiB, the sector
 // 512 B), not any run's output, and code that disagrees fails here: an idle
-// file is never torn and keeps its durable prefix alone; a file pulled in by
+// file is never torn and keeps its durable prefix, or that prefix with zeros
+// up to the size the trigger's fsync's commit carried (commitFloor: the
+// durable size rounded up to the page, 4096 for the crossed file; the prefix
+// alone on the seeds still in their map window, mapWait); a file pulled in by
 // rule 3 with no durable data keeps nothing at all (pulledUnmapped: no
 // allocated block, so the commit carries its size only); any other file in
 // flight keeps whole prefixes of its append too, the full file included; the
@@ -217,7 +220,7 @@ func tornTableWant(subj tornRuleState, sz tornTableSize) map[string]bool {
 	pg := (sz.dur + 4095) / 4096 * 4096 // the crossed shape's last allocated page end: 4096
 	switch subj {
 	case tornRuleIdle:
-		return m([2]int{sz.dur, sz.dur})
+		return m([2]int{sz.dur, sz.dur}, [2]int{min(full, pg), sz.dur})
 	case tornRulePull:
 		return m([2]int{sz.dur, sz.dur}, [2]int{pg, sz.dur}, [2]int{pg, pg}, [2]int{full, full})
 	case tornRuleSync:

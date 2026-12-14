@@ -163,7 +163,9 @@ const spinStallMax = 10 * time.Millisecond
 
 // spinStallReads is the streak of monotonic clock reads without one real
 // block that the spin-stall hint takes as stall evidence (host
-// Result.MaxMonoReads). A single-goroutine loop of file writes, logging or
+// Result.MaxMonoReads, or Result.CapMonoReads at a refused memory.grow, less
+// the listing run's carried streak, execRecord.listMono). A
+// single-goroutine loop of file writes, logging or
 // time.Now calls past MANGOSIM_TIMEOUT reads no monotonic clock of its own:
 // time.Now's monotonic read is not counted (host node.monoReads). The
 // runtime's scheduling-latency tracking reads it on every 8th goroutine
@@ -176,24 +178,31 @@ const spinStallMax = 10 * time.Millisecond
 // A real stall passes 1024 within milliseconds of wall time.
 const spinStallReads = 1024
 
+// spinCapBound is the bound phrase stallBoundOf returns for a run the guest
+// memory cap ended (and that the refusal-time clock-read streak is evidence
+// for).
+const spinCapBound = "the guest memory cap"
+
 // spinStallHint returns the report hint when a record ended without a verdict
 // for the test on a resource bound (wall timeout, guest memory cap, wasm
 // trap, or an out-of-memory exit) while it carries a stall evidence (a clock
-// subscription stayed pending past spinStallMax, or the guest's scheduler
-// read the monotonic clock spinStallReads times without one real block):
-// runnable goroutines stalled the virtual clock, so the sleep or timer the
-// test waits on never fired. Otherwise "". The text names a pending timer
-// only when a clock subscription was pending; on the clock-read streak
-// alone it makes the timer conditional and also says to raise
+// subscription stayed pending past spinStallMax, the guest read the monotonic
+// clock spinStallReads times without one real block beyond the listing run's
+// carried streak, or the guest memory cap ended the run after a fresh
+// spinStallReads-read streak while virtual time stayed within spinStallMax of
+// the test's start): runnable goroutines stalled the virtual clock, so the
+// sleep or timer the test waits on never fired. Otherwise "". The text names
+// a pending timer only when a clock subscription was pending; on clock-read
+// evidence alone it makes the timer conditional and also says to raise
 // MANGOSIM_TIMEOUT, since a test polling the clock (time.Since in a loop) or
 // handing work between goroutines reads it with no timer of its own.
 func spinStallHint(r execRecord, o *execOpts) string {
-	if !spinStallStalled(r) {
-		return "" // no stall evidence: no clock wait pending, no clock-read streak
-	}
 	bound := spinStallBound(r)
 	if bound == "" {
 		return ""
+	}
+	if !spinStallStalled(r, bound) {
+		return "" // no stall evidence: no clock wait pending, no fresh clock-read streak
 	}
 	if !spinStallNearStart(r, o) {
 		return ""
@@ -234,16 +243,64 @@ func spinStallHint(r execRecord, o *execOpts) string {
 		r.Test, bound, advanced, knobs)
 }
 
-// spinStallStalled reports whether r carries one of the spin-stall hint's
-// two stall evidences: a clock subscription still waiting past spinStallMax
-// at the end (pendWait), or a streak of spinStallReads monotonic clock reads
-// without one real block (monoReads). A guest whose goroutines stay runnable
-// while a timer is pending produces one or the other — one that also idles
-// into poll_oneoff leaves a pending wait, one that never idles leaves the
-// streak — and a guest that blocks normally, or is only slow in one
-// goroutine, leaves neither.
-func spinStallStalled(r execRecord) bool {
-	return r.pendWait > spinStallMax || r.monoReads >= spinStallReads
+// spinStallStalled reports whether r carries stall evidence for the spin-stall
+// hint on bound:
+//   - a clock subscription still waiting past spinStallMax at the end
+//     (pendWait),
+//   - an unbroken streak of spinStallReads monotonic clock reads since the
+//     last real block at the end (monoReads), for a bound other than the guest
+//     memory cap, or
+//   - a fresh unbroken streak of spinStallReads monotonic clock reads at the
+//     moment the guest memory cap refused a grow (capMonoReads), while virtual
+//     time stayed within spinStallMax of the test's start
+//     (spinStallVirtAtStart).
+//
+// The third branch covers a clock-reading spin whose streak is reset by a
+// blocking call after the bound: Go's runtime parks twice for 1ms in
+// poll_oneoff after a refused memory.grow before throwing out of memory
+// (dgraph-io/badger TestCloseDBWhileReading ends at 2ms with monoReads=6 after
+// 517,632 reads), so the end-of-run streak has lost the evidence. Reading the
+// streak at the refusal keeps it true: the reads piled up with no real block
+// between them, while a test whose sleeps fire between its reads has a small
+// streak there however many reads it made in total. The refusal-time streak
+// must belong to the stall (host node.capMonoReads: the reads since the last
+// successful grow that was not inside a clock-read run), so a finite clock-read loop
+// that ended before the allocation work that reached the cap is not evidence
+// even when one read during the allocation work follows it (review
+// pr77-gemini-r3 claim 1), and only the run-ending incarnation's streak counts
+// (claim 3).
+//
+// Both clock-read branches need a per-test start (virtBase >= 0): a
+// whole-binary run (MANGOSIM_WHOLE) has none that would tell TestMain's reads
+// from the test's, so they never fire there (when unsure, print no hint), and
+// the listing run's carried streak (listMono) is subtracted from both. The
+// refusal-time streak is evidence only for a run the cap ended (bound is the
+// guest memory cap): a cap refusal some other ending followed (a wall timeout,
+// or a child that exited on its own cap) is not the test's stall. For a cap
+// ending the refusal-time value alone decides: the end-of-run streak can still
+// carry a clock-read loop that ended before the allocation work (the runtime
+// need not park after every refusal), and the refusal-time value is the
+// precise measurement (review pr77-gemini-r3 claim 1).
+func spinStallStalled(r execRecord, bound string) bool {
+	if r.pendWait > spinStallMax {
+		return true
+	}
+	if r.virtBase < 0 {
+		return false
+	}
+	if bound != spinCapBound && r.monoReads-r.listMono >= spinStallReads {
+		return true
+	}
+	return bound == spinCapBound && spinStallVirtAtStart(r) && r.capMonoReads-r.listMono >= spinStallReads
+}
+
+// spinStallVirtAtStart reports whether r ended within spinStallMax of its
+// test's own virtual start (virtBase, or 0 for a whole-binary run where
+// virtBase < 0).
+func spinStallVirtAtStart(r execRecord) bool {
+	base := max(r.virtBase, 0)
+	virt := max(r.VirtualNS, r.stopVirt)
+	return virt-base <= int64(spinStallMax)
 }
 
 // spinStallNearStart reports whether r ended at (or near) its test's own
@@ -254,7 +311,7 @@ func spinStallStalled(r execRecord) bool {
 // why no number it reaches is printed. A run with a remedy knob set is
 // exempt: the knob advances the clock itself, so clock past the start is the
 // knob's doing, not the test's progress. A whole-binary run has no per-test
-// baseline (virtBase < 0): the pending wait alone decides there.
+// baseline (virtBase < 0): the stall evidence alone decides there.
 func spinStallNearStart(r execRecord, o *execOpts) bool {
 	if r.virtBase < 0 {
 		return true
@@ -262,8 +319,7 @@ func spinStallNearStart(r execRecord, o *execOpts) bool {
 	if o != nil && (o.clockCharge > 0 || o.spinYield > 0) {
 		return true
 	}
-	virt := max(r.VirtualNS, r.stopVirt)
-	return virt-r.virtBase <= int64(spinStallMax)
+	return spinStallVirtAtStart(r)
 }
 
 // spinStallBound returns the resource bound that ended r without a verdict
@@ -299,7 +355,7 @@ func stallBoundOf(class, reason string, out []string) string {
 		}
 	case clsInconclusive:
 		if strings.HasPrefix(reason, shard.MemCapPrefix) {
-			return "the guest memory cap"
+			return spinCapBound
 		}
 	case clsFail:
 		const faultTrapPrefix = "fault: a fault was injected before the failure; " + trapReason

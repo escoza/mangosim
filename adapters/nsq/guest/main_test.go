@@ -4,11 +4,16 @@ package main
 // and also builds natively: mangosim.Event only writes a line).
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"math/rand"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +31,42 @@ func parseStats(t *testing.T, body string) *stats {
 		t.Fatal(err)
 	}
 	return &s
+}
+
+// The /stats request asks nsqd to leave out the runtime memory stats and the
+// client lists. The guest decodes neither, so the body carries only what it
+// reads; the request stops carrying the heap numbers that moved with the
+// guest module's heap layout. The pin still moves with the binary's layout
+// (the guest's goroutine scheduling order changes with it), so this is
+// request hygiene, not a layout fix. The client's dialer sends the guest's
+// fixed server address to an httptest server, which records the query
+// getStats actually sent.
+func TestGetStatsAsksForNoMemoryOrClients(t *testing.T) {
+	queries := make(chan url.Values, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries <- r.URL.Query()
+		io.WriteString(w, `{"start_time":1,"topics":[]}`)
+	}))
+	defer srv.Close()
+	hc := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+		},
+	}}
+	if _, err := getStats(hc); err != nil {
+		t.Fatalf("getStats: %v", err)
+	}
+	q := <-queries
+	for _, c := range []struct{ name, want string }{
+		{"format", "json"},
+		{"topic", topicName},
+		{"include_mem", "false"},
+		{"include_clients", "false"},
+	} {
+		if got := q.Get(c.name); got != c.want {
+			t.Errorf("%s = %q, want %q (query %q)", c.name, got, c.want, q.Encode())
+		}
+	}
 }
 
 // empty is true only when the topic and our channel are listed and hold

@@ -86,6 +86,8 @@ else
 fi
 
 [ -z "$commit" ] || [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "SITE_COMMIT is not a full commit id: $commit"
+# The footer's "latest release" is the newest released section of CHANGELOG.md, never a value kept by hand.
+release=$(python3 "$site/gen.py" --latest-release "$root/CHANGELOG.md") || die "no release in $root/CHANGELOG.md"
 
 src=$work/src
 rm -rf "$src"
@@ -95,7 +97,7 @@ cp "$flex" "$src/assets/lib/flexsearch.bundle.min.js"
 python3 "$site/gen.py" --root "$root" --out "$src" --lastmod "$lastmod" ${paths:+--paths "$paths"}
 
 rm -rf "$out/mangosim"
-HUGO_PARAMS_COMMIT=$commit "$hugo" --source "$src" --themesDir "$themes" --minify --quiet \
+HUGO_PARAMS_COMMIT=$commit HUGO_PARAMS_RELEASE=$release "$hugo" --source "$src" --themesDir "$themes" --minify --quiet \
 	--destination "$out/mangosim"
 cp -R "$site/root/." "$out/"
 cp "$site/redirects" "$out/_redirects" # after site/root/, so a _redirects there never wins
@@ -107,4 +109,7 @@ python3 "$site/gen.py" --check-built "$out/mangosim"
 bad=$(grep -rhoE 'mangosim/commit/[^"> ]*' "$out/mangosim" --include='*.html' | sort -u |
 	grep -vxF "mangosim/commit/${commit:-none}" || true)
 [ -z "$bad" ] || die "footer commit link is not the public commit: $(echo "$bad" | head -1)"
-echo "build: OK $(find "$out/mangosim" -name '*.html' | wc -l) HTML files in $out/mangosim (commit ${commit:-none})"
+# Every release link names exactly the changelog's newest release.
+rels=$(grep -rhoE 'mangosim/releases/tag/[^"> ]*' "$out/mangosim" --include='*.html' | sort -u)
+[ "$rels" = "mangosim/releases/tag/$release" ] || die "footer release links are not $release: $(echo "$rels" | head -2 | tr '\n' ' ')"
+echo "build: OK $(find "$out/mangosim" -name '*.html' | wc -l) HTML files in $out/mangosim (commit ${commit:-none}, release $release)"

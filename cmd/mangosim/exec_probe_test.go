@@ -146,8 +146,8 @@ func TestExecProbeReplayShrink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Version != host.PlanVersion || planProfile(p) != "probe" {
-		t.Errorf("plan version=%d profile=%q, want %d and \"probe\" (args=%v)", p.Version, planProfile(p), host.PlanVersion, p.Args)
+	if p.Version != host.FSPlanVersion || planProfile(p) != "probe" { // every plan a run records is version 4, naming its profile
+		t.Errorf("plan version=%d profile=%q, want %d and \"probe\" (args=%v)", p.Version, planProfile(p), host.FSPlanVersion, p.Args)
 	}
 	opts, err := execOptions(func(k string) string {
 		return map[string]string{"MANGOSIM_PLAN": rec.FaultPlan}[k]
@@ -164,7 +164,7 @@ func TestExecProbeReplayShrink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	xr, err := loadExecRun(rec.Trace, h, "", execHostWarn, &bytes.Buffer{})
+	xr, err := loadExecRun(rec.Trace, h, "", "", execHostWarn, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("loadExecRun: %v", err)
 	}

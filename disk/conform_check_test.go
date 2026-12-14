@@ -485,8 +485,9 @@ func TestL1Real(t *testing.T) {
 }
 
 // TestL1Sim: the sim side of L1 gives the control's full data, and the zero
-// tail only in a torn crash (a plain crash reaching it closes the known gap:
-// drop the zerotail exceptions then).
+// tail in a torn crash and, since 2x, in a plain one: the unrelated fsync's
+// commit carries the in-block size (Inode.floorSize) and a crash that does
+// not tear the file keeps it (commitFloor), as on all three kernels.
 func TestL1Sim(t *testing.T) {
 	run := func(torn bool, variant string) []string {
 		return conformSet(FSExt4, torn, func(m Mode, s uint64) string { return l1Sim(m, s, variant, "committed") })
@@ -497,7 +498,7 @@ func TestL1Sim(t *testing.T) {
 	if got := run(true, probe.L1Commit); !slices.Contains(got, "zerotail") {
 		t.Errorf("l1_commit committed torn = %v, want zerotail among them", got)
 	}
-	if got := run(false, probe.L1Commit); slices.Contains(got, "zerotail") {
-		t.Errorf("l1_commit committed plain = %v: the L1 gap is closed, drop the zerotail exceptions in convExceptions", got)
+	if got := run(false, probe.L1Commit); fmt.Sprint(got) != "[zerotail]" {
+		t.Errorf("l1_commit committed plain = %v, want [zerotail] (the commit ext4 performs carried the size, commitFloor)", got)
 	}
 }

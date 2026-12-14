@@ -97,6 +97,9 @@ func checkServeSizeChange(t *testing.T, name, label string, mutate func([]byte) 
 // size, not the hash refusal a read-then-compare would give. run.json, whose
 // size the document does not record, is refused by its content check.
 func TestServeFileGrewAfterLoad(t *testing.T) {
+	if m := emptyTable("bundleFiles", len(bundleFiles)); m != "" {
+		t.Fatal(m)
+	}
 	for _, f := range bundleFiles {
 		t.Run(f.name, func(t *testing.T) {
 			checkServeSizeChange(t, f.name, "grew by one byte", func(b []byte) []byte { return append(b, 'x') })
@@ -108,6 +111,9 @@ func TestServeFileGrewAfterLoad(t *testing.T) {
 // the load, pinning the size refusal for the files the document lists and the
 // content-check answer for run.json (whose trailing newline the edit removes).
 func TestServeFileShrunkAfterLoad(t *testing.T) {
+	if m := emptyTable("bundleFiles", len(bundleFiles)); m != "" {
+		t.Fatal(m)
+	}
 	for _, f := range bundleFiles {
 		t.Run(f.name, func(t *testing.T) {
 			checkServeSizeChange(t, f.name, "shrunk by one byte", func(b []byte) []byte {

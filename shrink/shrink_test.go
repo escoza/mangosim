@@ -120,37 +120,9 @@ func TestShrinkBudget(t *testing.T) {
 // single fault can go, but one isolation covering both windows can, once the
 // pause moves 150ms earlier. A pause and a kill never merge.
 func TestShrinkMergeRetime(t *testing.T) {
-	s := func(v string) host.Dur { d, _ := time.ParseDuration(v); return host.Dur(d) }
-	p := &host.Plan{Format: host.PlanFormat, Version: host.PlanVersion, Seed: 1, Faults: []host.FaultEvent{
-		{ID: 5, At: s("2s"), Kind: host.FIsolate, Dur: s("1s")},
-		{ID: 4, At: s("2.5s"), Kind: host.FIsolate, Dur: s("1.5s"), OneWay: true},
-		{ID: 3, At: s("6s"), Kind: host.FPause, Nodes: []int{2}, Dur: s("1s")},
-		{ID: 1, At: s("7s"), Kind: host.FKill, Nodes: []int{2}, Dur: s("1s")},
-	}}
-	test := func(c Candidate) ([]string, string, error) {
-		var iso []host.FaultEvent
-		var pause *host.FaultEvent
-		for i, e := range c.Plan.Faults {
-			switch e.Kind {
-			case host.FIsolate:
-				iso = append(iso, e)
-			case host.FPause:
-				pause = &c.Plan.Faults[i]
-			}
-		}
-		if pause == nil || pause.Dur != s("1s") {
-			return nil, "", nil
-		}
-		if len(iso) == 2 && pause.At == s("6s") {
-			return []string{"log matching (stored entries)"}, "orig", nil
-		}
-		if len(iso) == 1 && iso[0].At == s("2s") && iso[0].Dur == s("2s") && !iso[0].OneWay && iso[0].ID == 4 && pause.At == s("5.85s") {
-			return []string{"log matching (stored entries)"}, "merged", nil
-		}
-		return []string{"linearizability"}, "other", nil
-	}
+	c, test, _ := mergeFixture()
 	var log strings.Builder
-	r, err := Shrink(Candidate{Plan: p}, test, Options{Budget: 50, Log: &log})
+	r, err := Shrink(c, test, Options{Budget: 50, Log: &log})
 	t.Logf("%s", log.String())
 	if err != nil {
 		t.Fatal(err)
@@ -162,14 +134,14 @@ func TestShrinkMergeRetime(t *testing.T) {
 		t.Fatalf("derived %q", r.Derived)
 	}
 	// -merge=false: a subset, so the 1-minimal 3 faults.
-	r2, err := Shrink(Candidate{Plan: p}, test, Options{Budget: 50, NoMerge: true})
+	r2, err := Shrink(c, test, Options{Budget: 50, NoMerge: true})
 	if err != nil || len(r2.Best.Plan.Faults) != 3 || len(r2.Derived) != 0 || r2.ID != "orig" {
 		t.Fatalf("NoMerge: %v %v %q %s", err, r2.Best.Plan.Faults, r2.Derived, r2.ID)
 	}
-	if _, ok := merge(p.Faults[2], p.Faults[3]); ok {
+	if _, ok := merge(c.Plan.Faults[2], c.Plan.Faults[3]); ok {
 		t.Fatal("merged a pause with a kill")
 	}
-	if _, ok := merge(p.Faults[3], host.FaultEvent{Kind: host.FKill, Nodes: []int{2}}); ok {
+	if _, ok := merge(c.Plan.Faults[3], host.FaultEvent{Kind: host.FKill, Nodes: []int{2}}); ok {
 		t.Fatal("merged two point faults")
 	}
 }

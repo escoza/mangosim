@@ -11,6 +11,7 @@ import (
 
 	"go.escoza.com/mangosim/compat"
 	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/internal/goflags"
 )
 
 // The module under test with an entry whose structural check passes is
@@ -77,7 +78,7 @@ func envMainOverlay(t *testing.T, dir string) (so, se, overlay string) {
 	if rc != 0 {
 		t.Fatalf("mangosim env: exit %d\n%s%s", rc, so, se)
 	}
-	overlay, _ = flagValue(envVars(t, so)["GOFLAGS"], "overlay")
+	overlay, _ = goflags.Value(envVars(t, so)["GOFLAGS"], "overlay")
 	return so, se, overlay
 }
 

@@ -1,9 +1,7 @@
 package main
 
 import (
-	"fmt"
 	"maps"
-	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,126 +13,22 @@ import (
 	"go.escoza.com/mangosim/stdoverlay"
 )
 
-// quotedSplit is cmd/internal/quoted.Split of go1.27, copied as the oracle
-// that goflagsFields plus flagField must agree with.
-func quotedSplit(s string) ([]string, error) {
-	isSpace := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
-	var f []string
-	for len(s) > 0 {
-		for len(s) > 0 && isSpace(s[0]) {
-			s = s[1:]
-		}
-		if len(s) == 0 {
-			break
-		}
-		if s[0] == '"' || s[0] == '\'' {
-			quote := s[0]
-			s = s[1:]
-			i := 0
-			for i < len(s) && s[i] != quote {
-				i++
-			}
-			if i >= len(s) {
-				return nil, fmt.Errorf("unterminated %c string", quote)
-			}
-			f = append(f, s[:i])
-			s = s[i+1:]
-			continue
-		}
-		i := 0
-		for i < len(s) && !isSpace(s[i]) {
-			i++
-		}
-		f = append(f, s[:i])
-		s = s[i:]
-	}
-	return f, nil
-}
-
-// checkSplit is the property of goflagsSplit on s: the error iff the go
-// command's, and otherwise its fields unquoted (flagField) are the go
-// command's, and joining them with a space gives the same fields again.
-func checkSplit(t *testing.T, s string) {
-	t.Helper()
-	got, err := goflagsSplit(s)
-	want, werr := quotedSplit(s)
-	if (err != nil) != (werr != nil) {
-		t.Errorf("goflagsSplit(%q) error %v, go command's %v", s, err, werr)
-		return
-	}
-	if err != nil {
-		return
-	}
-	var un []string
-	for _, f := range got {
-		un = append(un, flagField(f))
-	}
-	if !slices.Equal(un, want) {
-		t.Errorf("goflagsSplit(%q) unquoted = %q, go command's %q (raw %q)", s, un, want, got)
-	}
-	if again := goflagsFields(strings.Join(got, " ")); !slices.Equal(again, got) {
-		t.Errorf("goflagsSplit(%q) = %q, joined and split again %q", s, got, again)
-	}
-}
-
-// goflagsFields splits as the go command does, quotes included, and every
-// reader of a field reads it unquoted.
+// hasFlag, dropFlag and withTrimpath read quoted GOFLAGS fields through
+// internal/goflags without splitting inside quotes.
 func TestGoflagsFieldsQuoted(t *testing.T) {
 	for _, c := range []struct {
-		name, in string
-		fields   []string // raw fields
-		bad      bool     // the go command refuses it: unterminated
+		goflags, name string
+		ok            bool
 	}{
-		{"plain", " -a\t-b=c\r\n-d ", []string{"-a", "-b=c", "-d"}, false},
-		{"empty", "", nil, false},
-		{"only separators", " \t\r\n", nil, false},
-		{"single quoted, spaces kept", "'-gcflags=all=-l -trimpath=/x' -v", []string{"'-gcflags=all=-l -trimpath=/x'", "-v"}, false},
-		{"double quoted", `"-tags=a b"`, []string{`"-tags=a b"`}, false},
-		{"other quote inside", `'-tags="a b"' "-x='y'"`, []string{`'-tags="a b"'`, `"-x='y'"`}, false},
-		{"two quoted, no space between", "'-a''-b'", []string{"'-a'", "'-b'"}, false},
-		{"quoted, then a word", "'-a'-b", []string{"'-a'", "-b"}, false},
-		{"quote mid-field does not quote", "-tags='a b'", []string{"-tags='a", "b'"}, false},
-		{"empty quotes", "'' -x", []string{"''", "-x"}, false},
-		{"empty double quotes", `"" -x`, []string{`""`, "-x"}, false},
-		{"unterminated single", "-x '-tags=a b", []string{"-x", "'-tags=a b"}, true},
-		{"unterminated double", `"`, []string{`"`}, true},
-		{"lone quote after a field", "-x '", []string{"-x", "'"}, true},
-		{"no-break space stays inside", "-modfile=a b -v", []string{"-modfile=a b", "-v"}, false},
-		{"tab and newline inside quotes", "'-a=b\tc\nd'", []string{"'-a=b\tc\nd'"}, false},
+		{"'-modfile=alt.mod'", "modfile", true}, // the field the go command reads as -modfile=alt.mod
+		{`"--modfile=a b.mod"`, "modfile", true},
+		{"'-tags=a b' -tags=c", "tags", true},
+		{"-tags=c '-tags=a b'", "tags", true},
+		{"-tags='a b'", "tags", true}, // as the go command splits it
+		{"'' -x", "x", true},          // '' is not a flag
+		{"'-tags=a", "tags", false},   // unterminated: not a flag
+		{"'-trimpath'", "trimpath", true},
 	} {
-		got, err := goflagsSplit(c.in)
-		if !slices.Equal(got, c.fields) || (err != nil) != c.bad {
-			t.Errorf("%s: goflagsSplit(%q) = %q, %v; want %q, error %v", c.name, c.in, got, err, c.fields, c.bad)
-		}
-		if f := goflagsFields(c.in); !slices.Equal(f, c.fields) {
-			t.Errorf("%s: goflagsFields(%q) = %q, want %q", c.name, c.in, f, c.fields)
-		}
-		checkSplit(t, c.in)
-	}
-	for _, c := range []struct{ in, out string }{
-		{"'-a'", "-a"}, {`"-a"`, "-a"}, {"''", ""}, {"'", "'"}, {`"`, `"`}, {"'a", "'a"}, {`'a"`, `'a"`}, {"a'", "a'"}, {"-a", "-a"}, {"", ""},
-	} {
-		if got := flagField(c.in); got != c.out {
-			t.Errorf("flagField(%q) = %q, want %q", c.in, got, c.out)
-		}
-	}
-	for _, c := range []struct {
-		goflags, name, value string
-		ok                   bool
-	}{
-		{"'-modfile=alt.mod'", "modfile", "alt.mod", true}, // the field the go command reads as -modfile=alt.mod
-		{`"--modfile=a b.mod"`, "modfile", "a b.mod", true},
-		{"'-tags=a b' -tags=c", "tags", "c", true},
-		{"-tags=c '-tags=a b'", "tags", "a b", true},
-		{"-tags='a b'", "tags", "'a", true}, // as the go command splits it
-		{"'' -x", "x", "", true},            // '' is not a flag
-		{"'-tags=a", "tags", "", false},     // unterminated: not a flag
-		{"'-trimpath'", "trimpath", "", true},
-	} {
-		v, ok := flagValue(c.goflags, c.name)
-		if v != c.value || ok != c.ok {
-			t.Errorf("flagValue(%q, %s) = %q, %v; want %q, %v", c.goflags, c.name, v, ok, c.value, c.ok)
-		}
 		if h := hasFlag(c.goflags, c.name); h != c.ok {
 			t.Errorf("hasFlag(%q, %s) = %v, want %v", c.goflags, c.name, h, c.ok)
 		}
@@ -159,20 +53,6 @@ func TestGoflagsFieldsQuoted(t *testing.T) {
 		if got := withTrimpath(c.goflags); got != c.want {
 			t.Errorf("withTrimpath(%q) = %q, want %q", c.goflags, got, c.want)
 		}
-	}
-}
-
-// goflagsSplit agrees with the go command's split on random strings of
-// separators, quotes and flag bytes.
-func TestGoflagsSplitProperty(t *testing.T) {
-	r := rand.New(rand.NewPCG(1, 2))
-	alpha := []string{" ", "\t", "\n", "'", `"`, "-", "a", "=", " "}
-	for range 20000 {
-		var b strings.Builder
-		for range r.IntN(12) {
-			b.WriteString(alpha[r.IntN(len(alpha))])
-		}
-		checkSplit(t, b.String())
 	}
 }
 

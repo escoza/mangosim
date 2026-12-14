@@ -43,7 +43,7 @@ var (
 var execProfiles = map[string]execProfile{
 	"none": {Stable: true, Doc: "no faults (the default)"},
 	"disk": {Stable: true, Disk: execDiskRates, Doc: "per disk op after the test starts: EIO 1% (reads only of data not in the page cache), " +
-		"ENOSPC 0.5% (a write or fallocate that needs a new block, a mkdir, a create or a rename; a growing truncate never takes it; a failed write lands a seeded prefix), fsync latency 2ms mean; " +
+		"ENOSPC 0.5% (a write or fallocate that needs a new block, a mkdir, a create or a rename under the default filesystem; a growing truncate never takes it; a failed write lands a seeded prefix), fsync latency 2ms mean; " +
 		"never on the package files (they are cached). No power loss or torn writes: they need a crash and a restart, which one test process does not have"},
 	"net": {Stable: true, Net: execNetRates, Doc: "per segment on host sockets (go.escoza.com/mangosim/simnet) after the test starts: latency 1-10ms, " +
 		"5% +80ms, 5% dropped and held until the 200ms retransmit, 0.5% reset, 0.2% lost (reset after RTO); " +
@@ -62,13 +62,103 @@ var execProfiles = map[string]execProfile{
 // execDiskRatesLinux is execDiskRates under disk.FsyncErrLinux.
 var execDiskRatesLinux = func() disk.Mode { m := execDiskRates; m.FsyncErr = disk.FsyncErrLinux; return m }()
 
-// execModel is the disk model of a mangosim exec run under profile p, what its
-// trace header records (Header.Disk): the FS profile is the run's
-// host.Config.Disk.FS (posix: no profile sets one), and the failed-fsync
-// model is the one the profile's arm switches in (disk.(*FS).SetMode copies
-// FsyncErr, never FS).
-func execModel(p execProfile) disk.Model {
-	return disk.Model{FS: disk.FSPosix, FsyncErr: p.Disk.FsyncErr}
+// execModel is the disk model of a mangosim exec run under profile p and
+// filesystem fs (execOpts.fs, MANGOSIM_FS), what its trace header records
+// (Header.Disk): the FS profile is the run's host.Config.Disk.FS (no fault
+// profile sets one), and the failed-fsync model is the one the profile's arm
+// switches in (disk.(*FS).SetMode copies FsyncErr, never FS).
+func execModel(p execProfile, fs disk.FSProfile) disk.Model {
+	return disk.Model{FS: fs, FsyncErr: p.Disk.FsyncErr}
+}
+
+// execFSEnv is the experimental setting that picks the filesystem profile of
+// a mangosim exec run's disk (posix, ext4 or xfs: the names of
+// disk.ParseFSProfile; unset resolves in resolveFS to execCrashFSDefault for
+// a binary that can crash and disk.FSPosix otherwise). Every reader and writer
+// names it through host.PlanFSEnv, so a rename is one line (and the docs).
+const execFSEnv = host.PlanFSEnv
+
+// execCrashFSDefault is the default filesystem profile of a mangosim exec run
+// that can crash (a test binary importing mangosim.crash_arm, hasCrashHelper):
+// ext4's writeback timing. Every other exec run keeps disk.FSPosix so its
+// traces do not move (an ext4 fsync charges 1 ms of virtual time where posix
+// charges none). The posix profile has no in-flight window, so it tears every
+// unsynced append at any instant, a state no measured filesystem showed (0 of
+// 3,852 crash states across ext4, xfs, btrfs and f2fs); ext4 timing is what a
+// crash test sees on a real machine. MANGOSIM_FS=posix keeps the earlier
+// behaviour. A plan without a recorded profile (version 3) is not under this
+// default: it was recorded under posix, and replays on posix (setFS, planFS).
+const execCrashFSDefault = disk.FSExt4
+
+// setFS resolves MANGOSIM_FS (env) into o.fs, after setFaults: an unknown name
+// is an error, and an explicit value sets o.fsSet. When unset with no plan,
+// o.fs stays posix (zero) and o.fsSet is false until resolveFS applies the
+// run kind's default (ext4 for a crash binary, posix otherwise). A
+// MANGOSIM_PLAN runs under the filesystem it was recorded under (o.fsSet true),
+// and the environment may only repeat it: MANGOSIM_FS=<name> in its args
+// (planFS), or posix for a plan without the entry, which a release under the
+// posix default wrote.
+func (o *execOpts) setFS(env string) error {
+	var fs disk.FSProfile
+	if env != "" {
+		var err error
+		if fs, err = disk.ParseFSProfile(env); err != nil {
+			return fmt.Errorf("%s=%q: %v", execFSEnv, env, err)
+		}
+	}
+	if o.fullPlan == nil {
+		o.fs, o.fsSet = fs, env != ""
+		return nil
+	}
+	pfs, err := planFS(o.fullPlan)
+	if err != nil {
+		return fmt.Errorf("MANGOSIM_PLAN=%s: %s in its args: %v", o.planFile, execFSEnv, err)
+	}
+	if env != "" && fs != pfs {
+		return fmt.Errorf("%s=%s but the plan %s was recorded under %s; drop %s", execFSEnv, fs, o.planFile, pfs, execFSEnv)
+	}
+	o.fs, o.fsSet = pfs, true
+	return nil
+}
+
+// resolveFS sets o.fsDefault for this binary (execCrashFSDefault when it can
+// open a crash scope, hasCrashHelper; disk.FSPosix otherwise) and fills o.fs
+// from it when neither MANGOSIM_FS nor MANGOSIM_PLAN fixed the profile
+// (!o.fsSet). Call it once, in planGuest, before any reader of o.fs or
+// faultsLabel (the same pattern as resolveSched).
+func (o *execOpts) resolveFS(canCrash bool) {
+	if canCrash {
+		o.fsDefault = execCrashFSDefault
+	} else {
+		o.fsDefault = disk.FSPosix
+	}
+	if !o.fsSet {
+		o.fs = o.fsDefault
+	}
+}
+
+// planFS is the filesystem profile a plan was recorded under: the last
+// MANGOSIM_FS=<name> of its Args (as setSched reads MANGOSIM_SCHED), posix
+// when it has none, and an error for a name this mangosim does not know.
+func planFS(p *host.Plan) (disk.FSProfile, error) {
+	fs := disk.FSPosix
+	for _, a := range p.Args {
+		if v, ok := strings.CutPrefix(a, execFSEnv+"="); ok {
+			var err error
+			if fs, err = disk.ParseFSProfile(v); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return fs, nil
+}
+
+// fsArgs are the plan Args entry that records the run's MANGOSIM_FS, written
+// under every profile (the default and posix too): a replay of the plan then
+// runs the recorded disk whatever the environment's MANGOSIM_FS says or the
+// release's default is.
+func (o *execOpts) fsArgs() []string {
+	return []string{execFSEnv + "=" + o.fs.String()}
 }
 
 // execLegacyModel is the disk model of an exec trace whose header records
@@ -539,6 +629,9 @@ func (o *execOpts) faultsLabel() string {
 	if o.planFile != "" {
 		s += " (plan " + o.planFile + ")"
 	}
+	if o.fs != o.fsDefault {
+		s += " [" + execFSEnv + "=" + o.fs.String() + "]"
+	}
 	return s
 }
 
@@ -549,17 +642,28 @@ func (o *execOpts) faultsLabel() string {
 // 2 plan decides no SYN or FIN drop, the run dropped them as its seed drew
 // them, unrecorded, and a version 3 record of it would decide "no SYN or FIN
 // drop" (TestExecPlanV2KeepsSYNDrop). A version 1 plan's record is version
-// 2, the same run without the 0.1.x note on its replay. A run with no plan,
-// or a current one, writes host.PlanVersion. A run under MANGOSIM_KNOBS
-// pins the knob values it resolved in the args (knobsEnv), so a re-run of
-// the plan resolves them without drawing; a run that resolved none pins
-// "off", and a run without the variable carries no argument.
+// 2, the same run without the 0.1.x note on its replay. Every other record,
+// a run with no plan or one of host.PlanVersion or later, writes
+// host.FSPlanVersion with MANGOSIM_FS=<name> in Args (fsArgs), under the
+// default profile or MANGOSIM_FS=posix, ext4 or xfs alike: the plan names the
+// disk the run had, so a replay under another MANGOSIM_FS, or on a release
+// with another default, is refused as newer or as a contradiction instead of
+// running another disk. A record of a version 1 or 2 plan keeps
+// host.RecordVersion of the plan's version, below FSPlanVersion, and carries
+// no entry: that plan has none, so the run was posix, and versions 1 to 3
+// may not carry one. A run under MANGOSIM_KNOBS pins the knob values it
+// resolved in the args (knobsEnv), so a re-run of the plan resolves them
+// without drawing; a run that resolved none pins "off", and a run without the
+// variable carries no argument.
 func opPlan(o *execOpts, test string, seed uint64, r *host.Result) *host.Plan {
-	v := host.PlanVersion
+	v := host.FSPlanVersion // every plan that records its profile (fsArgs)
 	if o.fullPlan != nil && o.fullPlan.Version < host.PlanVersion {
 		v = host.RecordVersion(o.fullPlan.Version)
 	}
 	args := append(append([]string{"MANGOSIM_FAULTS=" + o.faults}, o.tune.args()...), o.schedArgs()...)
+	if v >= host.FSPlanVersion {
+		args = append(args, o.fsArgs()...)
+	}
 	// Under MANGOSIM_KNOBS the plan pins the values the run resolved, so a
 	// re-run does not depend on where the knob draw sits in the guest's
 	// random stream; a run that resolved no knob says so with "off". With the
