@@ -26,10 +26,10 @@
 #               nothing left, fails the job before any test runs. It writes coverage.out (the
 #               workflow uploads it to codecov), the only job that does.
 #   test-host   go test ./host/ alone: its test binary peaks near 7 GB, so nothing shares the job.
-#   test-cmd-1, test-cmd-2, test-cmd-3  go test ./cmd/mangosim/, the slowest package after host,
-#               in three round-robin shards of its sorted top-level tests (`go test -list .`,
+#   test-cmd-1 ... test-cmd-6  go test ./cmd/mangosim/, the slowest package after host,
+#               in six round-robin shards of its sorted top-level tests (`go test -list .`,
 #               one -run regexp each): on 4 cores the whole package takes about 25 minutes of
-#               test time, so each of three shards stays under half of go test's -timeout. The
+#               test time, so each of six shards stays under half of go test's -timeout. The
 #               listing fails closed: a failed list, a line that is neither a test name nor the
 #               package's `ok` line, or fewer names than shards fails the job before any test.
 #               TestPortableCorpus is not sharded: it is job_portable's (it needs the recorded
@@ -64,7 +64,9 @@
 #               or go.work is in a parent of either its logical or its physical path, if
 #               `go env GOMOD` there names a module, or if GOWORK names anything but off. The
 #               environment and manifest refusals run before the record, install, report and
-#               move, so a bad environment fails in seconds (R22).
+#               move, so a bad environment fails in seconds (R22). A git checkout with a dirty
+#               tree (an untracked artifact, a modified file) is refused before any build: the
+#               build would stamp <rev>+dirty, and replay would refuse the trace it recorded.
 #   portable-foreign  <dir> replays the out dir and report bundle a *different* run recorded, from
 #               an empty directory outside any module (the same checks as portable steps 3-4, so
 #               it reuses portable_check_env and the replay helpers). It records this machine's
@@ -77,15 +79,18 @@
 #               the artifact is copied into the job's work dir outside any module before any
 #               replay. A missing or empty artifact, a guest_sha256 mismatch, a trace count that
 #               is not the manifest's trace-bearing row count, or a replay that prints no
-#               identical-trace line with the manifest's exit code fails it.
+#               identical-trace line with the manifest's exit code fails it. A git checkout with
+#               a dirty tree (the downloaded artifact used to sit in the workspace) is refused
+#               before any build, because the build would stamp <rev>+dirty and replay would
+#               refuse every foreign trace.
 # Every go test names -timeout 25m and -count=1: a hung test ends in go test's own goroutine
 # dump, under the job's time limit in the workflow, and a result cached from an earlier run on
 # the same machine never stands in for the run.
 set -euo pipefail
 
 # The job table. scripts/ci_test.sh holds the workflow's matrix to it.
-jobs=(lint test test-host test-cmd-1 test-cmd-2 test-cmd-3 pin quickstart portable portable-foreign)
-cmd_shards=3 # test-cmd-<k> for k in 1..cmd_shards
+jobs=(lint test test-host test-cmd-1 test-cmd-2 test-cmd-3 test-cmd-4 test-cmd-5 test-cmd-6 pin quickstart portable portable-foreign)
+cmd_shards=6 # test-cmd-<k> for k in 1..cmd_shards
 foreign=     # portable-foreign's artifact dir, the one argument a job may take
 
 fail() { # <check>: <message>: a refusal of this script; the verdict line comes from the trap
@@ -180,6 +185,12 @@ job_test_cmd_2() { test_cmd_shard 2; }
 
 job_test_cmd_3() { test_cmd_shard 3; }
 
+job_test_cmd_4() { test_cmd_shard 4; }
+
+job_test_cmd_5() { test_cmd_shard 5; }
+
+job_test_cmd_6() { test_cmd_shard 6; }
+
 job_pin() {
 	local f=hashcheck-fastpath.sh seed hash
 	# Whole lines, so a comment, a blank or a second such line is not a read.
@@ -214,6 +225,22 @@ job_quickstart() {
 # job_portable's helpers. Every refusal that needs only the environment or the manifest runs
 # first (portable_check_env, portable_manifest), before the record, go install, report and move
 # (R22); the record, the row replays and the bundle replay are one function each.
+
+portable_check_tree() { # <job>: a build in a git checkout with a dirty tree stamps <rev>+dirty
+	# Go records vcs.modified=true when `git status --porcelain` shows anything, and replay refuses
+	# a trace whose recording host differs from the replaying host. So a checkout with an untracked
+	# file (the artifact used to be downloaded into the workspace) or a modified one would record
+	# one revision and replay it under another. Outside a git checkout (an export copy, a dispatch
+	# job dir) there is no revision to stamp, so nothing is checked. A `git status` that fails in a
+	# checkout fails the job: a build that cannot prove its tree is clean must not record.
+	local job=$1 inside out
+	inside=$(git -C "$PWD" rev-parse --is-inside-work-tree 2>/dev/null) || return 0
+	[ "$inside" = true ] || return 0
+	out=$(git -C "$PWD" status --porcelain 2>/dev/null) ||
+		fail "$job: 'git status --porcelain' failed in the checkout"
+	[ -z "$out" ] ||
+		fail "$job: the working tree is not clean ($(head -n 1 <<<"$out")); the build would stamp <rev>+dirty and replay would refuse the recorded trace"
+}
 
 portable_check_env() { # <work>: GOWORK is off, and <work>/empty is outside any Go module or
 	# workspace. Go resolves modules from the logical $PWD (os.Getwd returns $PWD when it names
@@ -357,6 +384,9 @@ job_portable() {
 	local gp bin brow bpkg btrace bwant bclass bundlesrc bundlemoved bundle
 	local repo commit errf artifact
 	root=$PWD
+	# Before the record (scripts/portable.sh builds) and the install below: both must stamp the
+	# same clean revision the replay will compare against.
+	portable_check_tree portable
 	# Set by the workflow's ubuntu-latest portable entry: keep the recorded out dir and the report
 	# bundle there for actions/upload-artifact. Unset (a hand run, every other job): a temp dir,
 	# removed at the end.
@@ -484,6 +514,9 @@ job_portable_foreign() {
 	local root work out own log manifest rows replayable errf bundle_dir brow bpkg bwant bclass
 	local gp bin ntraces artifact
 	root=$PWD
+	# Before the record (scripts/portable.sh builds) and the install below: a dirty checkout would
+	# build a host the recording did not, and replay would refuse every foreign trace.
+	portable_check_tree portable-foreign
 	manifest=$root/cmd/mangosim/testdata/portable/manifest.tsv
 	artifact=$foreign
 	[ -n "$artifact" ] ||
@@ -497,12 +530,12 @@ job_portable_foreign() {
 	log=$work/compare.log
 	errf=$work/replay.err
 	# R22: the environment, the manifest and the artifact are checked before the record and
-	# install. The artifact is downloaded inside the checkout's module tree (ci.yml puts it in
-	# portable-artifact/), and the replays run from an empty dir outside any module: copy it into
-	# $work first, so neither the replays nor the trace checks read from inside the module
-	# (job_portable moves its out dir for the same reason). The foreign out dir must hold exactly
-	# the manifest's trace-bearing rows, so a missing, empty or partial artifact fails before any
-	# run.
+	# install. The artifact is downloaded outside the checkout (ci.yml puts it under
+	# ${{ runner.temp }}/portable-artifact, so the tree stays clean and the build is not stamped
+	# +dirty), and the replays run from an empty dir outside any module: copy it into $work first,
+	# so neither the replays nor the trace checks read from inside the module (job_portable moves
+	# its out dir for the same reason). The foreign out dir must hold exactly the manifest's
+	# trace-bearing rows, so a missing, empty or partial artifact fails before any run.
 	portable_check_env "$work"
 	portable_manifest "$manifest"
 	mkdir -p "$work/artifact" || fail "portable-foreign: cannot make $work/artifact"

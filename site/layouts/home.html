@@ -56,7 +56,7 @@ mangosim test ./examples/httpretry -seeds 1:50 -j 2</code></pre>
         <li><strong>Flaky tests in an existing suite</strong>, run once per seed (<a href="{{ $d }}exec/">exec</a>).</li>
         <li><strong>Bugs that need a fault at the wrong moment.</strong> Network delays, drops, resets and partitions are drawn from the seed, and so are disk crash outcomes, injected errors and fsync latency (<a href="{{ $d }}concepts/#the-seed">concepts</a>).</li>
         <li><strong>Broken invariants.</strong> At-most-once effects, lease and lock exclusivity, eventual convergence and linearizability for a KV history (<a href="{{ $d }}writing-tests/#emitting-events-and-invariants">writing tests</a>).</li>
-        <li><strong>Goroutine-order bugs</strong>, with the opt-in <code>sched</code> set (<a href="{{ $d }}concepts/#schedule-exploration">scheduler</a>).</li>
+        <li><strong>Goroutine-order bugs</strong>, with the opt-in <code>sched</code> set, each on a seed that replays (<a href="{{ $d }}concepts/#schedule-exploration">scheduler</a>). Keep <code>go test -race</code> in your CI: mangosim does not replace it.</li>
         <li><strong>Seven small example services</strong>, each with one planted bug that mangosim finds from a named seed (<a href="{{ $d }}examples/">examples</a>).</li>
       </ul>
     </div>

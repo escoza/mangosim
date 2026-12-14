@@ -48,12 +48,14 @@ jobs:
           go-version: ${{ steps.gover.outputs.version }}
       - name: ci.sh portable
         env:
-          MANGOSIM_PORTABLE_ARTIFACT: ${{ github.workspace }}/portable-artifact
+          # Outside the checkout: a file inside it makes the build stamp <rev>+dirty, and replay
+          # refuses a trace recorded by another host revision.
+          MANGOSIM_PORTABLE_ARTIFACT: ${{ runner.temp }}/portable-artifact
         run: bash scripts/ci.sh portable
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: portable-artifact
-          path: portable-artifact
+          path: ${{ runner.temp }}/portable-artifact
           if-no-files-found: error
 
   macos:
@@ -86,13 +88,13 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: portable-artifact
-          path: portable-artifact
+          path: ${{ runner.temp }}/portable-artifact
       - name: ci.sh test
         run: bash scripts/ci.sh test
       - name: ci.sh quickstart
         run: bash scripts/ci.sh quickstart
       - name: ci.sh portable-foreign
-        run: bash scripts/ci.sh portable-foreign portable-artifact
+        run: bash scripts/ci.sh portable-foreign ${{ runner.temp }}/portable-artifact
 
   watchdog:
     # A runner that never picks the macOS job leaves the run queued all day. This job waits, then

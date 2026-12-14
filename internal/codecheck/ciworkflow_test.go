@@ -85,10 +85,13 @@ var ciArmJobs []string // nil: no ubuntu-24.04-arm matrix entry
 var ciMacJobs []string // nil: no macos-latest entry
 
 const (
-	ciWorkflowPath     = "../../.github/workflows/ci.yml"
-	ciMatrixJob        = "ci"               // the matrix job's id
-	ciForeignJob       = "portable-foreign" // the separate linux/arm64 job's id
-	ciArtifact         = "portable-artifact"
+	ciWorkflowPath = "../../.github/workflows/ci.yml"
+	ciMatrixJob    = "ci"                // the matrix job's id
+	ciForeignJob   = "portable-foreign"  // the separate linux/arm64 job's id
+	ciArtifact     = "portable-artifact" // the artifact's name
+	// ciArtifactPath is where the recording is written and downloaded: under runner.temp, outside
+	// the checkout, so an untracked file cannot make the build stamp <rev>+dirty.
+	ciArtifactPath     = "${{ runner.temp }}/" + ciArtifact
 	ciUploadArtifact   = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"   // v4.6.2
 	ciDownloadArtifact = "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093" // v4.3.0
 )
@@ -308,7 +311,7 @@ func checkCIJob(t *testing.T, id string, j ciWorkflowJob) (problems []string) {
 	}
 	gover, setup, runs, upload, artifacts := "", 0, 0, 0, 0
 	ciRun := "bash scripts/ci.sh ${{ matrix.job }}"
-	wantArtifactEnv := map[string]string{"MANGOSIM_PORTABLE_ARTIFACT": "${{ github.workspace }}/" + ciArtifact}
+	wantArtifactEnv := map[string]string{"MANGOSIM_PORTABLE_ARTIFACT": ciArtifactPath}
 	for i, s := range j.Steps {
 		codecov := strings.HasPrefix(s.Uses, "codecov/codecov-action@")
 		up := strings.HasPrefix(s.Uses, "actions/upload-artifact@")
@@ -346,7 +349,7 @@ func checkCIJob(t *testing.T, id string, j ciWorkflowJob) (problems []string) {
 				}
 				// if-no-files-found: error makes a dropped MANGOSIM_PORTABLE_ARTIFACT fail the
 				// run instead of shipping an empty artifact.
-				wantWith := map[string]string{"name": ciArtifact, "path": ciArtifact, "if-no-files-found": "error"}
+				wantWith := map[string]string{"name": ciArtifact, "path": ciArtifactPath, "if-no-files-found": "error"}
 				if s.If != ciUploadIf || s.ContinueOnError || !reflect.DeepEqual(s.With, wantWith) {
 					bad("step %d: portable upload has if %q, continue-on-error %v, with %v, want the ubuntu-latest portable entry only and exactly %v", i, s.If, s.ContinueOnError, s.With, wantWith)
 				}
@@ -415,8 +418,8 @@ func checkCIForeignJob(t *testing.T, id string, j ciWorkflowJob) (problems []str
 		bad("job %s: %d matrix entries, want none (it is one job)", id, len(j.Strategy.Matrix.Include))
 	}
 	download, runs, setup, gover := 0, 0, 0, ""
-	foreignRun := "bash scripts/ci.sh portable-foreign " + ciArtifact
-	wantDownloadWith := map[string]string{"name": ciArtifact, "path": ciArtifact}
+	foreignRun := "bash scripts/ci.sh portable-foreign " + ciArtifactPath
+	wantDownloadWith := map[string]string{"name": ciArtifact, "path": ciArtifactPath}
 	// The checkout leaves no token in .git/config (macos-daily's jobs do the same).
 	wantCheckoutWith := map[string]string{"persist-credentials": "false"}
 	for i, s := range j.Steps {
@@ -587,9 +590,21 @@ func TestCIWorkflowMatrixMutants(t *testing.T) {
 			s.Env = map[string]string{"MANGOSIM_PORTABLE_ARTIFACT": "elsewhere"}
 			j.Steps[ciRunStep(j)] = s
 		}},
+		// The artifact must stay outside the checkout: a file inside it makes the build stamp
+		// <rev>+dirty, and replay then refuses the trace.
+		{"portable artifact env back in the workspace", func(j *ciWorkflowJob) {
+			s := j.Steps[ciRunStep(j)]
+			s.Env = map[string]string{"MANGOSIM_PORTABLE_ARTIFACT": "${{ github.workspace }}/" + ciArtifact}
+			j.Steps[ciRunStep(j)] = s
+		}},
+		{"portable upload path back in the workspace", func(j *ciWorkflowJob) {
+			s := j.Steps[uploadArtifact(j)]
+			s.With["path"] = "${{ github.workspace }}/" + ciArtifact
+			j.Steps[uploadArtifact(j)] = s
+		}},
 		{"portable artifact env on another step", func(j *ciWorkflowJob) {
 			s := j.Steps[0]
-			s.Env = map[string]string{"MANGOSIM_PORTABLE_ARTIFACT": "${{ github.workspace }}/" + ciArtifact}
+			s.Env = map[string]string{"MANGOSIM_PORTABLE_ARTIFACT": ciArtifactPath}
 			j.Steps[0] = s
 		}},
 	}
@@ -665,8 +680,18 @@ func TestCIForeignJobMutants(t *testing.T) {
 		}},
 		{"download continue-on-error", func(j *ciWorkflowJob) { j.Steps[download(j)].ContinueOnError = true }},
 		{"download if skipped", func(j *ciWorkflowJob) { j.Steps[download(j)].If = "false" }},
+		// The downloaded artifact must stay outside the checkout, the same rule the recording side
+		// has: inside it, the foreign build stamps <rev>+dirty and every replay refuses.
+		{"download path back in the workspace", func(j *ciWorkflowJob) {
+			s := j.Steps[download(j)]
+			s.With["path"] = "${{ github.workspace }}/" + ciArtifact
+			j.Steps[download(j)] = s
+		}},
+		{"foreign run artifact back in the workspace", func(j *ciWorkflowJob) {
+			j.Steps[foreignRun(j)].Run = "bash scripts/ci.sh portable-foreign ${{ github.workspace }}/" + ciArtifact
+		}},
 		{"foreign run swallows the failure", func(j *ciWorkflowJob) {
-			j.Steps[foreignRun(j)].Run = "bash scripts/ci.sh portable-foreign " + ciArtifact + " || true"
+			j.Steps[foreignRun(j)].Run = "bash scripts/ci.sh portable-foreign " + ciArtifactPath + " || true"
 		}},
 		{"foreign run before the download", func(j *ciWorkflowJob) {
 			i, k := foreignRun(j), download(j)

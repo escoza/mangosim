@@ -63,7 +63,7 @@ New or changed tests must not depend on order or on load. Run them more than onc
 go test -shuffle on -count=3 -run '^TestYourNewTest$' ./<pkg>/
 ```
 
-Continuous integration runs `bash scripts/ci.sh <job>` for each job that `bash scripts/ci.sh --jobs` lists (`lint`, `test`, `test-host`, `test-cmd-1`, `test-cmd-2`, `test-cmd-3`, `pin`, `quickstart`); run a job by hand with the same command. Each job first checks that the Go on `PATH` is the version of the `toolchain` line in `go.mod`.
+Continuous integration runs `bash scripts/ci.sh <job>` for each job that `bash scripts/ci.sh --jobs` lists (`lint`, `test`, `test-host`, `test-cmd-1` ... `test-cmd-6`, `pin`, `quickstart`); run a job by hand with the same command. Each job first checks that the Go on `PATH` is the version of the `toolchain` line in `go.mod`.
 
 How to write a mangosim test for a service, with the `sim` API, faults and checks, is in [docs/writing-tests.md](docs/writing-tests.md). mangosim's own packages are tested with ordinary `go test`, and most of them test the simulator the same way a user would.
 

@@ -24,7 +24,7 @@ jobs:
         # linux/arm64 is the portable-foreign job, which records the corpus itself and replays the
         # files linux/amd64 recorded. The ubuntu-latest portable entry uploads that recording and
         # its report bundle as the `portable-artifact` artifact.
-        # Measured on 4 cores (n4-standard-4, 16 GB), cold caches: lint 62 s, test 477-681 s, test-host 646-678 s, pin 42 s, quickstart 71-78 s, cmd/mangosim whole 1535 s (hence three shards, each under half of go test's -timeout 25m). lint, pin and quickstart get about 3x; test, test-host and test-cmd-<k> get 30, over go test's -timeout 25m so that it fires first with its goroutine dump; portable gets 30 for its own go test -timeout 25m.
+        # Measured on 4 cores (n4-standard-4, 16 GB), cold caches: lint 62 s, test 477-681 s, test-host 646-678 s, pin 42 s, quickstart 71-78 s, cmd/mangosim whole 1535 s (hence six shards, each under half of go test's -timeout 25m). lint, pin and quickstart get about 3x; test, test-host and test-cmd-<k> get 30, over go test's -timeout 25m so that it fires first with its goroutine dump; portable gets 30 for its own go test -timeout 25m.
         include:
           - job: lint
             os: ubuntu-latest
@@ -42,6 +42,15 @@ jobs:
             os: ubuntu-latest
             minutes: 30
           - job: test-cmd-3
+            os: ubuntu-latest
+            minutes: 30
+          - job: test-cmd-4
+            os: ubuntu-latest
+            minutes: 30
+          - job: test-cmd-5
+            os: ubuntu-latest
+            minutes: 30
+          - job: test-cmd-6
             os: ubuntu-latest
             minutes: 30
           - job: pin
@@ -64,8 +73,10 @@ jobs:
       - name: ci.sh ${{ matrix.job }}
         env:
           # The portable entry records here so the upload step can ship it; every other entry
-          # ignores it (ci.sh only reads it in job_portable).
-          MANGOSIM_PORTABLE_ARTIFACT: ${{ github.workspace }}/portable-artifact
+          # ignores it (ci.sh only reads it in job_portable). Outside the checkout: a file inside
+          # it makes the build stamp <rev>+dirty, and replay refuses a trace recorded by another
+          # host revision.
+          MANGOSIM_PORTABLE_ARTIFACT: ${{ runner.temp }}/portable-artifact
         run: bash scripts/ci.sh ${{ matrix.job }}
       # Coverage of the test job only (ci.sh test writes coverage.out): no second run of the suite.
       # The empty token of a repository without the secret is a tokenless upload, which a public
@@ -82,12 +93,13 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
       # The ubuntu-latest portable entry's recording, for the portable-foreign job below. Only
       # that entry uploads; if-no-files-found: error makes a dropped MANGOSIM_PORTABLE_ARTIFACT
-      # (no out dir) fail the run instead of shipping an empty artifact.
+      # (no out dir) fail the run instead of shipping an empty artifact. The path is under
+      # runner.temp, outside the checkout, so the download in the foreign job leaves the tree clean.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: matrix.job == 'portable' && matrix.os == 'ubuntu-latest'
         with:
           name: portable-artifact
-          path: portable-artifact
+          path: ${{ runner.temp }}/portable-artifact
           if-no-files-found: error
   portable-foreign:
     # Runs after every ci entry, so the ubuntu-latest portable entry's artifact exists. It records
@@ -113,6 +125,6 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: portable-artifact
-          path: portable-artifact
+          path: ${{ runner.temp }}/portable-artifact
       - name: ci.sh portable-foreign
-        run: bash scripts/ci.sh portable-foreign portable-artifact
+        run: bash scripts/ci.sh portable-foreign ${{ runner.temp }}/portable-artifact

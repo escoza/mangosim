@@ -35,6 +35,10 @@
 #           (exit 1)" line and the exec/bundle identical line with the unverifiable-host note
 #           pass the portable and portable-foreign jobs; a near-miss (identical but no
 #           violation, DIFFERS, INCONCLUSIVE, a differs exec line with the note) is refused
+#   dirty   the portable and portable-foreign jobs in a git checkout: a clean tree runs, and an
+#           untracked or modified file is refused before the record or install naming +dirty (the
+#           build would stamp <rev>+dirty and replay would refuse the trace); outside a checkout
+#           nothing is checked
 #   toolchain  first in every job: a go that reports another version fails every job naming
 #           both versions, after `go env GOVERSION` and nothing else. The go.mod line (absent,
 #           doubled, a trailing blank or tab, CR, a comment, two words, a leading blank, a tab
@@ -172,7 +176,7 @@ defpkgs() { # <dir>: the default answers of the fake `go list`: ./... (six packa
 	echo 'go.escoza.com/mangosim/host' >"$dir/host.pkg"
 	echo 'go.escoza.com/mangosim/cmd/mangosim' >"$dir/cmd.pkg"
 	# `go test -list .` of cmd/mangosim: unsorted, with a benchmark, which no shard runs
-	printf '%s\n' TestB TestA BenchmarkZ ExampleC FuzzD TestE >"$dir/tests"
+	printf '%s\n' TestB TestA BenchmarkZ ExampleC FuzzD TestE TestF >"$dir/tests"
 }
 
 mkfake() { # <dir> <mangosim template>: this suite's fake toolchain. <dir>/go answers what ci.sh asks of `go` itself
@@ -573,9 +577,12 @@ t_run() { # each job: rc 0, `ci: <job> OK` last, and exactly the calls the job i
 		lint) want=$'go env GOVERSION' ;;
 		test) want=$'go env GOVERSION\ngo list ./...\ngo list ./host\ngo list ./cmd/mangosim\ngo test -short -timeout 25m -count=1 -coverprofile=coverage.out '"$p $p/internal/codecheck $p/kv $p/sim" ;;
 		test-host) want=$'go env GOVERSION\ngo test -timeout 25m -count=1 ./host/' ;;
-		test-cmd-1) want=$'go env GOVERSION\ngo test -list . ./cmd/mangosim/\ngo test -timeout 25m -count=1 -run ^(ExampleC|TestB)$ ./cmd/mangosim/' ;;
-		test-cmd-2) want=$'go env GOVERSION\ngo test -list . ./cmd/mangosim/\ngo test -timeout 25m -count=1 -run ^(FuzzD|TestE)$ ./cmd/mangosim/' ;;
+		test-cmd-1) want=$'go env GOVERSION\ngo test -list . ./cmd/mangosim/\ngo test -timeout 25m -count=1 -run ^(ExampleC)$ ./cmd/mangosim/' ;;
+		test-cmd-2) want=$'go env GOVERSION\ngo test -list . ./cmd/mangosim/\ngo test -timeout 25m -count=1 -run ^(FuzzD)$ ./cmd/mangosim/' ;;
 		test-cmd-3) want=$'go env GOVERSION\ngo test -list . ./cmd/mangosim/\ngo test -timeout 25m -count=1 -run ^(TestA)$ ./cmd/mangosim/' ;;
+		test-cmd-4) want=$'go env GOVERSION\ngo test -list . ./cmd/mangosim/\ngo test -timeout 25m -count=1 -run ^(TestB)$ ./cmd/mangosim/' ;;
+		test-cmd-5) want=$'go env GOVERSION\ngo test -list . ./cmd/mangosim/\ngo test -timeout 25m -count=1 -run ^(TestE)$ ./cmd/mangosim/' ;;
+		test-cmd-6) want=$'go env GOVERSION\ngo test -list . ./cmd/mangosim/\ngo test -timeout 25m -count=1 -run ^(TestF)$ ./cmd/mangosim/' ;;
 		pin) want=$'go env GOVERSION\ngo build -trimpath -buildvcs=false -modfile=targets/raft/modfiles/raft-4c8f61a.mod -o <w>/guest.wasm ./raftguest\ngo build -o <w>/mangosim ./cmd/mangosim' ;;
 		quickstart) want=$'go env GOVERSION\ngo install ./cmd/mangosim\ngo env GOPATH\ngo env GOBIN\ngo env GOPATH\nmangosim test ./examples/httpretry -seeds 1:50 -j 2\nmangosim env\ngo test -count=1 -timeout 0 -exec mangosim exec ./examples/flaky\ngo test: mangosim env in effect (1)' ;;
 		portable) want=$(printf '%s\n' \
@@ -652,8 +659,8 @@ t_run() { # each job: rc 0, `ci: <job> OK` last, and exactly the calls the job i
 	cd "$oldpwd" || { echo "  portable-foreign relative: cannot return to $oldpwd"; bad=1; }
 	{ [ "$relrc" -eq 0 ] && lastis 'ci: portable-foreign OK'; } ||
 		{ echo "  portable-foreign with a relative path from another directory: rc=$relrc, want 0 and 'ci: portable-foreign OK'; out: $OUT"; bad=1; }
-	# the workflow's exact form: the relative artifact sits inside the checkout, and ci.sh is run
-	# from the module root. The artifact is copied into the job's work dir before any replay, so
+	# a relative artifact path from the module root, where ci.sh cds: the old workflow form and
+	# still a hand run's. The artifact is copied into the job's work dir before any replay, so
 	# the replay does not read from inside the module (job_portable moves its out dir for the
 	# same reason).
 	fresh
@@ -710,6 +717,86 @@ t_hostchange() { # a replaying host that differs prints a different verdict line
 	return "$bad"
 }
 
+t_dirty() { # a git checkout with anything untracked or modified refuses the portable and
+	# portable-foreign jobs before the record or install (the build would stamp <rev>+dirty, and
+	# replay would refuse the trace); a clean checkout runs both, and outside a checkout (the
+	# fixture's usual state, an export copy or a dispatch job dir) nothing is checked
+	local bad=0 rc
+	fresh
+	git -C "$FX" init -q &&
+		git -C "$FX" add -A &&
+		git -C "$FX" -c user.email=ci@example.invalid -c user.name=ci -c commit.gpgsign=false commit -qm fixture ||
+		{ no "cannot make the fixture a git checkout"; return 1; }
+	: >"$CALLS"
+	rc=0
+	cir -- portable || rc=$?
+	{ [ "$rc" -eq 0 ] && lastis 'ci: portable OK'; } ||
+		{ echo "  portable in a clean git checkout: rc=$rc, want 0; out: $OUT"; bad=1; }
+	rm -f "$FX/portable.ran"
+	printf 'x\n' >"$FX/untracked"
+	: >"$CALLS"
+	rc=0
+	cir -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' &&
+		has '^ci: portable: the working tree is not clean' && has '+dirty' &&
+		! /usr/bin/grep -q '^go install' "$CALLS" && [ "$(/usr/bin/grep -c '^go test ' "$CALLS" || true)" -eq 0 ] &&
+		! has '^ci: portable OK$'; } ||
+		{ echo "  portable in a git checkout with an untracked file: rc=$rc, want 1 naming +dirty and no build; out: $OUT"; bad=1; }
+	rm -f "$FX/untracked"
+	printf '\n# dirty\n' >>"$FX/lint.sh"
+	: >"$CALLS"
+	rc=0
+	cir -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && has '^ci: portable: the working tree is not clean' && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable in a git checkout with a modified file: rc=$rc, want 1 naming the dirty tree; out: $OUT"; bad=1; }
+	git -C "$FX" checkout -- lint.sh
+	# a `git status` that fails in a checkout is a refusal too: a build that cannot prove its tree
+	# is clean must not record
+	cat >"$FBIN/git" <<'GIT'
+#!/usr/bin/env bash
+case $* in
+*rev-parse*) echo true; exit 0 ;;
+*status*) echo "fake git: status failed" >&2; exit 1 ;;
+esac
+exit 3
+GIT
+	chmod +x "$FBIN/git"
+	: >"$CALLS"
+	rc=0
+	cir -- portable || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable FAILED (rc 1)' &&
+		has "ci: portable: 'git status --porcelain' failed in the checkout" &&
+		[ "$(/usr/bin/grep -c '^go test ' "$CALLS" || true)" -eq 0 ] && ! has '^ci: portable OK$'; } ||
+		{ echo "  portable with a failing git status: rc=$rc, want 1 naming the failed status and no build; out: $OUT"; bad=1; }
+	rm -f "$FBIN/git"
+	# the foreign job refuses the same way, before its record: the artifact is outside the
+	# checkout (as ci.yml now downloads it), so only the untracked file dirties the tree
+	mkforeign "$TDIR/clean-foreign" || { echo "  dirty: cannot make the foreign artifact"; bad=1; }
+	rm -f "$FX/portable.ran"
+	: >"$CALLS"
+	rc=0
+	cir -- portable-foreign "$TDIR/clean-foreign" || rc=$?
+	{ [ "$rc" -eq 0 ] && lastis 'ci: portable-foreign OK'; } ||
+		{ echo "  portable-foreign in a clean git checkout: rc=$rc, want 0; out: $OUT"; bad=1; }
+	rm -f "$FX/portable.ran"
+	printf 'x\n' >"$FX/untracked"
+	: >"$CALLS"
+	rc=0
+	cir -- portable-foreign "$TDIR/clean-foreign" || rc=$?
+	{ [ "$rc" -eq 1 ] && lastis 'ci: portable-foreign FAILED (rc 1)' &&
+		has '^ci: portable-foreign: the working tree is not clean' && has '+dirty' &&
+		[ "$(/usr/bin/grep -c '^go test ' "$CALLS" || true)" -eq 0 ] && ! has '^ci: portable-foreign OK$'; } ||
+		{ echo "  portable-foreign in a git checkout with an untracked file: rc=$rc, want 1 naming +dirty and no record; out: $OUT"; bad=1; }
+	# outside a git checkout there is no revision to stamp, so a dirty-looking tree is not refused
+	rm -rf "$FX/.git"
+	: >"$CALLS"
+	rc=0
+	cir -- portable || rc=$?
+	{ [ "$rc" -eq 0 ] && lastis 'ci: portable OK'; } ||
+		{ echo "  portable outside a git checkout: rc=$rc, want 0; out: $OUT"; bad=1; }
+	return "$bad"
+}
+
 t_fails() { # a failing command ends its job: the verdict line, and nothing run after it
 	local rc bad=0 j zeros
 	zeros=$(printf '0%.0s' $(seq 64))
@@ -719,7 +806,7 @@ t_fails() { # a failing command ends its job: the verdict line, and nothing run 
 	{ [ "$rc" -eq 3 ] && lastis 'ci: lint FAILED (rc 3)' && [ "$(calls)" = 'go env GOVERSION' ]; } ||
 		{ echo "  lint with lint.sh rc 3: rc=$rc, want 3 and the FAILED line; out: $OUT"; bad=1; }
 	# go test exits 1 in each test job
-	for j in test test-host test-cmd-1 test-cmd-2 test-cmd-3; do
+	for j in test test-host test-cmd-1 test-cmd-2 test-cmd-3 test-cmd-4 test-cmd-5 test-cmd-6; do
 		fresh
 		rc=0
 		cir FAKE_TEST_RC=1 -- "$j" || rc=$?
@@ -1326,7 +1413,7 @@ t_shards() { # the shards cover the list once, and a listing that is not one fai
 	[ "$n" -ge 2 ] || { no "ci.sh --jobs names $n test-cmd-<k> jobs, want 2 or more"; return 1; }
 	# as many tests as shards (in reverse order), then more; TestBenchmarkX is a test, whatever
 	# its name holds
-	local -a lists=("$(printf 'Test%s\n' $(seq "$n" -1 1))" $'TestB\nTestA\nBenchmarkZ\nExampleC\nFuzzD\nTestE'
+	local -a lists=("$(printf 'Test%s\n' $(seq "$n" -1 1))" $'TestB\nTestA\nBenchmarkZ\nExampleC\nFuzzD\nTestE\nTestF'
 		$'Test7\nTest1\nBenchmarkA\nTest3\nTestBenchmarkX\nTest5\nTest2\nTest6\nTest4')
 	for list in "${lists[@]}"; do
 		got=
@@ -1518,7 +1605,7 @@ t_wf_lines() { # what the workflow may run or use: every run: is one of the thre
 bash scripts/ci.sh ${{ matrix.job }}
 echo "version=$(sed -n 's/^toolchain go//p' go.mod)" >> "$GITHUB_OUTPUT"
 echo "version=$(sed -n 's/^toolchain go//p' go.mod)" >> "$GITHUB_OUTPUT"
-bash scripts/ci.sh portable-foreign portable-artifact
+bash scripts/ci.sh portable-foreign ${{ runner.temp }}/portable-artifact
 WF
 	mapfile -t runs < <(wf_runs | LC_ALL=C sort)
 	[ "$(printf '%s\n' "${runs[@]-}")" = "$(printf '%s\n' "${allowed[@]}" | LC_ALL=C sort)" ] ||
@@ -1591,8 +1678,8 @@ t_wf_foreign() { # the separate portable-foreign job: after every ci entry (need
 		{ no "the portable-foreign job does not download the artifact with actions/download-artifact at a 40-hex SHA once"; bad=1; }
 	[ "$(/usr/bin/grep -cE '^ *- *uses: *actions/upload-artifact@[0-9a-f]{40}( #.*)?$' "$WF")" -eq 1 ] ||
 		{ no "the workflow does not upload the artifact with actions/upload-artifact at a 40-hex SHA once"; bad=1; }
-	[ "$(/usr/bin/grep -cxF '        run: bash scripts/ci.sh portable-foreign portable-artifact' "$WF")" -eq 1 ] ||
-		{ no "the workflow does not run bash scripts/ci.sh portable-foreign portable-artifact once"; bad=1; }
+	[ "$(/usr/bin/grep -cxF '        run: bash scripts/ci.sh portable-foreign ${{ runner.temp }}/portable-artifact' "$WF")" -eq 1 ] ||
+		{ no "the workflow does not run bash scripts/ci.sh portable-foreign \${{ runner.temp }}/portable-artifact once"; bad=1; }
 	runs=$(wf_runs | /usr/bin/grep -F '|| true' || true)
 	[ -z "$runs" ] || { echo "  a run: line ignores its failure with || true: $runs"; bad=1; }
 	return "$bad"
@@ -1650,7 +1737,7 @@ t_wf_reader() { # the rows above, run on a planted copy of the workflow: five sh
 }
 
 [ -f "$CI" ] || { echo "ci_test: no ci.sh at $CI" >&2; exit 2; }
-for row in table usage run hostchange fails toolchain-jobs toolchain-shapes pin-read pin-empty pin-file pin-shapes shards list \
+for row in table usage run hostchange dirty fails toolchain-jobs toolchain-shapes pin-read pin-empty pin-file pin-shapes shards list \
 	quickstart-docs quickstart-paths wf-matrix wf-lines wf-shape wf-foreign wf-reader wf-toolchain-step; do
 	t "$row" "t_${row//-/_}"
 done

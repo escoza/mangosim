@@ -52,21 +52,24 @@ const (
 	macosDailyLinuxJobSteps          = 5 // checkout, toolchain, setup-go, portable, upload
 	macosDailyWatchdogSteps          = 1
 	macosDailyCancelPath             = "/cancel"
-	macosDailyArtifact               = "portable-artifact"
-	macosDailyPortableRun            = "bash scripts/ci.sh portable"
-	macosDailyForeignRun             = "bash scripts/ci.sh portable-foreign " + macosDailyArtifact
+	macosDailyArtifact               = "portable-artifact" // the artifact's name
+	// macosDailyArtifactPath is where the recording is written and downloaded: under runner.temp,
+	// outside the checkout, so an untracked file cannot make the build stamp <rev>+dirty.
+	macosDailyArtifactPath = "${{ runner.temp }}/" + macosDailyArtifact
+	macosDailyPortableRun  = "bash scripts/ci.sh portable"
+	macosDailyForeignRun   = "bash scripts/ci.sh portable-foreign " + macosDailyArtifactPath
 )
 
 // macosDailyArtifactEnv is the linux job's portable step environment: it keeps the recording for
 // the upload step.
-var macosDailyArtifactEnv = map[string]string{"MANGOSIM_PORTABLE_ARTIFACT": "${{ github.workspace }}/" + macosDailyArtifact}
+var macosDailyArtifactEnv = map[string]string{"MANGOSIM_PORTABLE_ARTIFACT": macosDailyArtifactPath}
 
 // macosDailyUploadWith is the linux job's upload inputs; if-no-files-found: error makes a dropped
 // environment fail the run instead of shipping an empty artifact.
-var macosDailyUploadWith = map[string]string{"name": macosDailyArtifact, "path": macosDailyArtifact, "if-no-files-found": "error"}
+var macosDailyUploadWith = map[string]string{"name": macosDailyArtifact, "path": macosDailyArtifactPath, "if-no-files-found": "error"}
 
 // macosDailyDownloadWith is the macOS job's download inputs.
-var macosDailyDownloadWith = map[string]string{"name": macosDailyArtifact, "path": macosDailyArtifact}
+var macosDailyDownloadWith = map[string]string{"name": macosDailyArtifact, "path": macosDailyArtifactPath}
 
 // macosDailyCheckoutWith is the checkout's only input: the token is not persisted in .git/config.
 var macosDailyCheckoutWith = map[string]string{"persist-credentials": "false"}
@@ -534,9 +537,15 @@ func TestMacOSDailyMutants(t *testing.T) {
 		{"download unpinned", macosDailyDownloadArtifact, "actions/download-artifact@v4", ""},
 		{"upload unpinned", macosDailyUploadArtifact, "actions/upload-artifact@v4", ""},
 		{"upload tolerates no files", "          if-no-files-found: error\n", "          if-no-files-found: warn\n", ""},
-		{"portable artifact env dropped", "          MANGOSIM_PORTABLE_ARTIFACT: ${{ github.workspace }}/portable-artifact\n", "", ""},
+		{"portable artifact env dropped", "          MANGOSIM_PORTABLE_ARTIFACT: ${{ runner.temp }}/portable-artifact\n", "", ""},
+		// The artifact must stay outside the checkout: a file inside it makes the build stamp
+		// <rev>+dirty, and replay then refuses the trace.
+		{"portable artifact env back in the workspace", "          MANGOSIM_PORTABLE_ARTIFACT: ${{ runner.temp }}/portable-artifact\n", "          MANGOSIM_PORTABLE_ARTIFACT: ${{ github.workspace }}/portable-artifact\n", ""},
+		{"upload path back in the workspace", "          name: portable-artifact\n          path: ${{ runner.temp }}/portable-artifact\n          if-no-files-found: error\n", "          name: portable-artifact\n          path: ${{ github.workspace }}/portable-artifact\n          if-no-files-found: error\n", ""},
 		{"macOS runs portable instead of the foreign replay", macosDailyForeignRun, "bash scripts/ci.sh portable", ""},
-		{"download path changed", "          name: portable-artifact\n          path: portable-artifact\n      - name: ci.sh test\n", "          name: portable-artifact\n          path: elsewhere\n      - name: ci.sh test\n", ""},
+		{"foreign run artifact back in the workspace", macosDailyForeignRun, "bash scripts/ci.sh portable-foreign ${{ github.workspace }}/portable-artifact", ""},
+		{"download path changed", "          name: portable-artifact\n          path: ${{ runner.temp }}/portable-artifact\n      - name: ci.sh test\n", "          name: portable-artifact\n          path: elsewhere\n      - name: ci.sh test\n", ""},
+		{"download path back in the workspace", "          name: portable-artifact\n          path: ${{ runner.temp }}/portable-artifact\n      - name: ci.sh test\n", "          name: portable-artifact\n          path: ${{ github.workspace }}/portable-artifact\n      - name: ci.sh test\n", ""},
 		{"download ignores its failure", "      - uses: " + macosDailyDownloadArtifact + " # v4.3.0\n        with:\n", "      - uses: " + macosDailyDownloadArtifact + " # v4.3.0\n        continue-on-error: true\n        with:\n", ""},
 		{"concurrency no longer cancels", "  cancel-in-progress: true", "  cancel-in-progress: false", ""},
 		{"concurrency group unscoped", "group: macos-daily-${{ github.ref }}", "group: macos-daily", ""},
