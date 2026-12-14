@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
 ### Added
 
 - The crash kit has a guide chapter, [test a store with the crash kit](docs/guide/11-crash-kit.md): what `crashtest.RunKV`, `crashtest.RunLog` and `crashtest.RunQueue` run and check, the four rule ids a failure starts with (`opens-after-crash`, `prefix-consistency`, `acked-survives`, `no-resurrection`), how to pick a shape and when to use `crashtest.KVModel` instead, a run of `examples/crashkv` with its planted `nosync` bug, `mangosim init crash`, and what the kit does not test. The whole kit is experimental: every name in `mangosim/crashtest` and the command `mangosim init crash` may change in a 0.x release.
