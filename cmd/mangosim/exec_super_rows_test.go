@@ -638,6 +638,7 @@ func TestExecSupParent(t *testing.T) {
 	if sup == nil {
 		t.Fatal("newExecSup refused: the worker does not run here")
 	}
+	fmt.Println("supervisor pid", os.Getpid()) // a test that kills this process, or waits for it gone, reads its pid here
 	os.Exit(sup.run(func() int {
 		fmt.Println("checked pass ran")
 		if os.Getenv(supParentEnv) == "block" {
@@ -1197,4 +1198,167 @@ func TestExecSupervisorNoWorker(t *testing.T) {
 			}
 		})
 	}
+}
+
+// orphanWait bounds how long a killed parent's supervisor and its worker may
+// take to be gone: the watch polls every execSupParentPoll, so the pair is
+// gone in well under a second, and a bound this wide holds on a loaded box.
+const orphanWait = 10 * time.Second
+
+// supOrphaned is a supervisor process (TestExecSupParent) that a parent of
+// its own holds (an sh that forks it and waits), the way go test holds P:
+// taking that parent orphans P while its worker runs, which no test of this
+// package can do to a process it started itself.
+type supOrphaned struct {
+	supPID  int        // the supervisor's pid, from its first stdout line
+	parent  *exec.Cmd  // the sh holding it
+	stdin   *os.File   // the worker's commands
+	outPath string     // the supervisor's and the worker's output
+	done    chan error // sh's cmd.Wait, once
+}
+
+// output is what the supervisor and its worker printed so far.
+func (p *supOrphaned) output() string {
+	b, _ := os.ReadFile(p.outPath)
+	return string(b)
+}
+
+// startSupOrphaned starts the supervisor under its own parent and waits for
+// it to report its pid. The worker is not started yet: the test speaks for
+// it through stdin, as startSupParent's tests do.
+func startSupOrphaned(t *testing.T) *supOrphaned {
+	t.Helper()
+	if !execSupervised {
+		t.Skip("the worker runs on Linux only")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd, wr, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &supOrphaned{stdin: wr, outPath: filepath.Join(t.TempDir(), "out"), done: make(chan error, 1)}
+	out, err := os.Create(p.outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// sh forks the supervisor (a list, so no last-command exec) and waits for
+	// it: the supervisor's parent is the sh, and killing the sh re-parents
+	// the supervisor. Foreground, never `&`: a shell moves an asynchronous
+	// command's stdin to /dev/null, and the worker's commands come in on
+	// this pipe.
+	p.parent = exec.Command("sh", "-c", fmt.Sprintf("%q -test.run=^%s$ -test.count=1; exit $?", self, "TestExecSupParent"))
+	p.parent.Env = envWith(supParentEnv+"=1", execPreemptEnv+"=", "MANGOSIM_WATCHDOG=")
+	p.parent.Stdin, p.parent.Stdout, p.parent.Stderr = rd, out, out
+	p.parent.WaitDelay = supQuiet
+	if err := p.parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { p.done <- p.parent.Wait() }()
+	deadline := time.Now().Add(supWait)
+	for p.supPID == 0 && time.Now().Before(deadline) {
+		if f := strings.Fields(p.output()); len(f) > 2 && f[0] == "supervisor" && f[1] == "pid" {
+			if n, err := strconv.Atoi(f[2]); err == nil && n > 0 {
+				p.supPID = n
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p.supPID == 0 {
+		t.Fatalf("the supervisor did not report its pid in %v:\n%s", supWait, p.output())
+	}
+	t.Cleanup(func() {
+		killOwnWorker(p.supPID) // a leak the assertions caught still must not outlive the test
+		_ = p.parent.Process.Kill()
+		select {
+		case <-p.done:
+		case <-time.After(supWait):
+		}
+		wr.Close()
+		rd.Close()
+		out.Close()
+	})
+	return p
+}
+
+// TestExecSupervisorOrphanedByParent: the parent watch end to end, in real
+// processes (the loop-level rows are TestExecSupervisorParentGone's). The
+// supervisor runs under a parent of its own, its worker reports its pid and
+// spins:
+//   - SIGKILL to that parent (a killed go test): the supervisor and its
+//     worker are both gone within orphanWait, the parent line is on the
+//     supervisor's stderr, and no checked pass ran (nothing was left to run
+//     one for);
+//   - the parent alive, the worker told to exit: the exit code passes
+//     through, both processes are gone, and no parent line — a run whose
+//     parent lives never sees the watch fire.
+//
+// A mutant that removes the watch leaves both processes running, and fails
+// the first row here on its bounded wait.
+func TestExecSupervisorOrphanedByParent(t *testing.T) {
+	t.Run("the parent dies: the supervisor stops its worker and exits", func(t *testing.T) {
+		p := startSupOrphaned(t)
+		wpid := spinWorker(t, p.stdin, filepath.Join(t.TempDir(), "wpid"))
+		if err := p.parent.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-p.done:
+			p.done <- err // the cleanup takes it again
+		case <-time.After(orphanWait):
+			t.Fatalf("the parent sh still runs %v after its SIGKILL", orphanWait)
+		}
+		if !waitGone(p.supPID, orphanWait) {
+			t.Errorf("the supervisor %d still runs %v after its parent died:\n%s", p.supPID, orphanWait, p.output())
+		}
+		if !waitGone(wpid, orphanWait) {
+			t.Errorf("the worker %d still runs %v after its supervisor's parent died", wpid, orphanWait)
+		}
+		if o := p.output(); !strings.Contains(o, "the parent went away") {
+			t.Errorf("the supervisor did not say why it exited:\n%s", o)
+		}
+		if o := p.output(); strings.Contains(o, "checked pass ran") {
+			t.Errorf("the orphaned supervisor ran a checked pass:\n%s", o)
+		}
+	})
+	t.Run("the parent alive: a run that finishes normally behaves as before", func(t *testing.T) {
+		p := startSupOrphaned(t)
+		pidFile := filepath.Join(t.TempDir(), "wpid")
+		t.Cleanup(func() { killWorkerFrom(pidFile) })
+		var pid int
+		if _, err := fmt.Fprintf(p.stdin, "PID %s\n", pidFile); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(supWait)
+		for pid == 0 && time.Now().Before(deadline) {
+			if b, err := os.ReadFile(pidFile); err == nil {
+				pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if pid == 0 {
+			t.Fatalf("the worker did not report its pid in %v:\n%s", supWait, p.output())
+		}
+		if _, err := fmt.Fprintln(p.stdin, "EXIT 0"); err != nil { // no SPIN: the worker reads this line and ends
+			t.Fatal(err)
+		}
+		select {
+		case err := <-p.done:
+			p.done <- err // the cleanup takes it again
+			if err != nil {
+				t.Fatalf("the supervisor's parent ended with %v, want a clean wait after the exit code passed through:\n%s", err, p.output())
+			}
+		case <-time.After(orphanWait):
+			t.Fatalf("the supervisor did not pass its worker's exit through in %v:\n%s", orphanWait, p.output())
+		}
+		if o := p.output(); strings.Contains(o, "the parent went away") {
+			t.Errorf("the watch fired under a live parent:\n%s", o)
+		}
+		if !waitGone(p.supPID, orphanWait) || !waitGone(pid, orphanWait) {
+			t.Errorf("a normal run left the supervisor %d or its worker %d behind", p.supPID, pid)
+		}
+	})
 }

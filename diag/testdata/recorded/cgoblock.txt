@@ -1,0 +1,2 @@
+# runtime/cgo
+cgo: unknown ptrSize for $GOARCH "wasm"

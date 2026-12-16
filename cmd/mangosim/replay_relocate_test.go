@@ -9,6 +9,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -74,9 +75,24 @@ func TestReplayWrongGuestBeside(t *testing.T) {
 		t.Fatal(err)
 	}
 	rc, so, se := runReplay(trace)
+	// No candidate matches, so the rebuild runs (no -wasm given) and prints its
+	// one stderr line before the refusal. Its bytes differ from this fixture's
+	// recording (the fixture records outside a mangosim env, so the rebuild's
+	// overlay sets are not the recording's), and the refusal then names both
+	// the wrong beside binary and the rebuild it tried, says what a differing
+	// rebuilt hash means, and ends with the run-that-seed-again line.
 	want := "mangosim replay: refusing to replay " + trace + ": no test binary has the trace's guest_sha256 " + h.GuestSHA256 + "; tried:\n  " + copyPath + ": sha256 "
-	if rc != 2 || so != "" || !strings.HasPrefix(se, want) || !strings.Contains(se, "(pass -wasm <the test binary>)") {
-		t.Fatalf("wrong guest beside: rc=%d\nstdout=%q\nstderr=%q\nwant prefix=%q", rc, so, se, want)
+	if rc != 2 || so != "" || !strings.Contains(se, execRebuildStart(dir)) || !strings.Contains(se, want) || !strings.Contains(se, "(pass -wasm <the test binary>)") {
+		t.Fatalf("wrong guest beside: rc=%d\nstdout=%q\nstderr=%q\nwant in stderr=%q", rc, so, se, want)
+	}
+	if !strings.Contains(se, "rebuilt from "+dir+": sha256 ") {
+		t.Errorf("the refusal does not name the rebuild it tried:\n%s", se)
+	}
+	if !strings.Contains(se, "a rebuilt binary whose sha256 differs means") {
+		t.Errorf("the refusal does not say what a differing rebuilt hash means:\n%s", se)
+	}
+	if !strings.Contains(se, "to run this seed again with the code as it is now") {
+		t.Errorf("the refusal does not end with the run-that-seed-again line:\n%s", se)
 	}
 }
 
@@ -228,7 +244,7 @@ func TestExecWasmCandidates(t *testing.T) {
 	}
 
 	// No recorded path and no guest hash: nothing to try, and resolve refuses.
-	if _, _, _, err := resolveExecWasm("/no/trace.txt", host.Header{}, "", disk.Strict); err == nil || !strings.Contains(err.Error(), "no test binary") {
+	if _, _, _, err := resolveExecWasm("/no/trace.txt", host.Header{}, "", "", disk.Strict, false, io.Discard); err == nil || !strings.Contains(err.Error(), "no test binary") {
 		t.Errorf("resolveExecWasm with no candidate: err = %v, want a refusal", err)
 	}
 }

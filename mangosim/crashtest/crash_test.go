@@ -311,15 +311,16 @@ func TestArmErrENOTSUPNamesDiskPick(t *testing.T) {
 	}
 }
 
-// TestEventOnlyGuestImportsNoCrash builds three wasip1 guests and reads
+// TestEventOnlyGuestImportsNoCrash builds four wasip1 guests and reads
 // their host imports: a //go:wasmimport is in the module only when its
 // function is reachable, so a guest that uses mangosim.Event, or links
 // crashtest without calling CrashRecover or Ack, imports none of the crash
 // calls (and so starts under hosts older than the crash scope), while one
-// that calls both imports all three (the positive control).
+// that calls both imports the crash scope's three and one that runs RunKV
+// imports the kit's four, crash_faulted with them (the positive controls).
 func TestEventOnlyGuestImportsNoCrash(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds three wasip1 guests")
+		t.Skip("builds four wasip1 guests")
 	}
 	gobin, err := goenv.Tool()
 	if err != nil {
@@ -332,6 +333,7 @@ func TestEventOnlyGuestImportsNoCrash(t *testing.T) {
 		{"eventonly", nil},
 		{"linked", nil},
 		{"calls", []string{"crash_arm", "crash_end", "crash_mark"}},
+		{"runkv", []string{"crash_arm", "crash_end", "crash_faulted", "crash_mark"}},
 	} {
 		t.Run(tt.guest, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "g.wasm")

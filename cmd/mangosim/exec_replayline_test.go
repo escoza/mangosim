@@ -227,7 +227,10 @@ func TestExecReplayLineHeaderKeys(t *testing.T) {
 		"MANGOSIM_DEMO_BUG": "1", "MANGOSIM_KNOBS": "draw",
 		// The verdict setting: it reaches no guest, so it records no header
 		// key; set it so every exec knob of envSettings is covered.
-		"MANGOSIM_PAIRS_REQUIRE": "1"}
+		"MANGOSIM_PAIRS_REQUIRE": "1",
+		// The native sweep: it acts after the runs, on the report only, so
+		// it records no header key; set it so every exec knob is covered.
+		"MANGOSIM_NATIVE": "5"}
 	for _, e := range envSettings {
 		// MANGOSIM_EXEC_WORKER is internal (the supervisor's FIFO): set by
 		// hand it ends the run with exit 2 before any run, so no recording has it.

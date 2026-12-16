@@ -14,6 +14,14 @@ type refTriple struct {
 	size int    // the size draw
 }
 
+// genOpEqual compares two operations: the fields the reference builds, and
+// the batch's writes, which the reference builds none of.
+func genOpEqual(a, b kvGenOp) bool {
+	batch := func(x, y kvGenOp) bool { return x.kind == y.kind && x.key == y.key && x.size == y.size }
+	return a.kind == b.kind && a.key == b.key && a.size == b.size &&
+		len(a.batch) == len(b.batch) && slices.EqualFunc(a.batch, b.batch, batch)
+}
+
 // refStats counts the shapes a reference run takes, one per mutant of the
 // forced Put it guards: forced (K1), forcedDistinct (K2), laterPut (K3) and
 // midPut (K4).
@@ -122,7 +130,7 @@ func kvGenRefSums(t *testing.T, seedMax int) (sums refStats) {
 					sums.forcedDistinct += st.forcedDistinct
 					sums.laterPut += st.laterPut
 					sums.midPut += st.midPut
-					if !slices.Equal(got, want) {
+					if !slices.EqualFunc(got, want, genOpEqual) {
 						t.Errorf("sync=%v ops=%d keys=%d seed=%d: kvGenerate %v, reference %v", sync, ops, keys, seed, got, want)
 					}
 				}

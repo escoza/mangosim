@@ -65,6 +65,12 @@ func Fix(c Class, pkg string) string {
 	if strings.HasPrefix(pkg, "go.etcd.io/bbolt") || strings.HasPrefix(pkg, "github.com/hashicorp/raft-boltdb") {
 		return "bbolt needs mmap and flock, which wasip1 lacks; use a store without mmap (a file-based or in-memory log and stable store) in the simulated build"
 	}
+	if c == CGO {
+		// the fix names the module: the build can fail on a dependency the
+		// caller never wrote (DataDog/zstd under old badger), and "cgo cannot
+		// work on wasm" alone does not say which module is the one to replace
+		return pkg + " needs cgo, which wasip1 lacks; use a pure-Go library, or put the cgo files behind //go:build cgo with a pure-Go fallback"
+	}
 	return row(c).fix
 }
 

@@ -47,6 +47,13 @@ const execNoTrimpathWarning = `mangosim exec: warning: the test binary was not b
   to go test.
 `
 
+// execNoEnvWarning is what mangosim exec prints on stderr when the shell
+// shows no mangosim env at all (noMangosimEnv): the binary was built with the
+// stock go command, so none of the overlays apply, and the run still goes
+// ahead, so the step is named rather than refused. A listing run prints none
+// (planGuest): it runs no test, so no overlay is missed.
+const execNoEnvWarning = `mangosim exec: warning: this shell shows no mangosim env (no eval "$(mangosim env)"), so this binary was built without the standard-library overlays and any module compat overlay, and the run goes ahead without them: run eval "$(mangosim env)" in this shell, then re-run go test`
+
 // execNotFastWarning is printed (with the reason) when the test binary
 // cannot take the Fast path (host.FastErr), by execSteps once the module has
 // loaded: a module that does not load gets no results, slower or not.
@@ -228,7 +235,10 @@ func execOutDir(root, modRoot, dir, pkg string) (string, error) {
 	}
 	root = filepath.Clean(root)
 	if execInSnapshot(dir, root) {
-		return "", fmt.Errorf("MANGOSIM_OUT=%q is inside the package directory %s, which mangosim exec copies onto the simulated disk: its traces would change the next run's disk and their replays would be refused; use a directory outside it, or under a mangosim-out directory", root, dir)
+		// The default root is accepted from every package directory of the
+		// module: a mangosim-out directory is not copied onto the disk
+		// (snapshotSkips), and from a subpackage the path leaves dir.
+		return "", fmt.Errorf("MANGOSIM_OUT=%q is inside the package directory %s, which mangosim exec copies onto the simulated disk: its traces would change the next run's disk and their replays would be refused; use a directory outside it, or under a mangosim-out directory; MANGOSIM_OUT=%s, the default, would do", root, dir, filepath.Join(modRoot, "mangosim-out", "exec"))
 	}
 	return filepath.Join(root, filepath.FromSlash(pkg)), nil
 }

@@ -35,12 +35,14 @@ import (
 //
 // With -o it builds the one package to that wasm file with -trimpath, and by
 // default with the standard-library overlay sets of stdoverlay
-// (-std fastpath,net,exec,syscall; none for no overlay): fastpath runs
+// (-std fastpath,net,exec,syscall,cleanup; none for no overlay): fastpath runs
 // sha256 and crc32 natively in the host, with identical results, net routes
 // the stock net package's TCP (loopback) through the simulated network (T2),
 // exec lets os/exec run wasm children as processes of the same simulated
-// node (X5), and syscall adds the Unix names wasip1 leaves undefined
-// (syscall.Flock on the host's flock table, stubs the host sees; X8). A
+// node (X5), syscall adds the Unix names wasip1 leaves undefined
+// (syscall.Flock on the host's flock table, stubs the host sees; X8), and
+// cleanup holds the fault window closed while the testing package removes a
+// t.TempDir. A
 // build that fails is diagnosed as above. Without -o the check does not
 // apply the -std sets.
 //
@@ -57,13 +59,13 @@ func buildCmd(args []string, stdout, stderr io.Writer) int {
 	verbose := fs.Bool("v", false, "also print the raw output of the go command")
 	out := fs.String("o", "", "build the package to this wasm file")
 	fast := fs.Bool("fastpath", true, "experimental: with -o: route sha256 and crc32 to the host (same as dropping fastpath from -std)")
-	std := fs.String("std", defaultStd, "with -o: standard-library overlay sets (mangosim env -h; none for no overlay): fastpath routes sha256 and crc32 to the host, net routes net.Listen and net.Dial TCP (loopback) through the simulated network, exec runs os/exec children as child guests, syscall adds syscall.Flock and the Unix names wasip1 lacks, sched makes the goroutine run order a function of the seed (not in the default)")
+	std := fs.String("std", defaultStd, "with -o: standard-library overlay sets (mangosim env -h; none for no overlay): fastpath routes sha256 and crc32 to the host, net routes net.Listen and net.Dial TCP (loopback) through the simulated network, exec runs os/exec children as child guests, syscall adds syscall.Flock and the Unix names wasip1 lacks, cleanup holds the fault window closed while the testing package removes a t.TempDir, sched makes the goroutine run order a function of the seed (not in the default)")
 	modfile := fs.String("modfile", "", "experimental: the go.mod file of the guest build (passed to the go command as -modfile)")
 	tags := fs.String("tags", "", "the build tags of the guest build (passed to the go command as -tags)")
 	useCompat := fs.Bool("compat", true, "experimental: apply the dependency overlays of go.escoza.com/mangosim/compat to the build")
 	ovDir := fs.String("overlay", "", "experimental: write the fast-path overlay to this directory, print how to use it, and exit")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: mangosim build [-v] [-o out.wasm [-std fastpath,net,exec,syscall|none] [-fastpath=false]] [-modfile f] [-tags t] [-compat=false] [packages]  (default ./...)")
+		fmt.Fprintln(stderr, "usage: mangosim build [-v] [-o out.wasm [-std fastpath,net,exec,syscall,cleanup|none] [-fastpath=false]] [-modfile f] [-tags t] [-compat=false] [packages]  (default ./...)")
 		fmt.Fprintln(stderr, "       mangosim build -overlay DIR")
 		fs.PrintDefaults()
 	}

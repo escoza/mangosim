@@ -38,9 +38,12 @@ type reportDeps struct {
 }
 
 // reportCmd implements `mangosim report [-o DIR] [-repo URL] [-commit SHA]
-// [-analysis FILE] trace.txt`. It returns the process exit code: 0 wrote a
-// bundle, 2 refused (nothing written), 3 when the run passes now (the failure
-// did not reproduce; nothing written), else the bundle check's code (nothing
+// [-analysis FILE] trace.txt` and, with -by-class, `mangosim report
+// -by-class REPORT`: the run's failures by class and reason, written to
+// stdout, nothing else written. It returns the process exit code: 0 wrote a
+// bundle (or, for -by-class, read and printed the report), 2 refused
+// (nothing written), 3 when the run passes now (the failure did not
+// reproduce; nothing written), else the bundle check's code (nothing
 // written). Only 0 means a bundle exists.
 func reportCmd(args []string, stdout, stderr io.Writer) int {
 	return reportRun(args, reportDeps{git: reportGit, tool: reportTool, check: reproduceBundle}, stdout, stderr)
@@ -204,22 +207,49 @@ type reportPlan struct {
 	doc       viewer.Report // the document without class, reason, output, files and trace
 }
 
-// reportParse parses the arguments and validates them and the trace (R22):
-// any error here is exit 2 with nothing written.
-func reportParse(args []string, deps reportDeps, stderr io.Writer) (*reportPlan, error) {
+// reportArgs is what reportFlags parsed: the flag values of the command's
+// two modes and the one positional argument each takes.
+type reportArgs struct {
+	out      string          // -o: the bundle directory to create; "" = report beside the trace
+	repo     string          // -repo: the project's repository URL; "" = git remote get-url origin
+	commit   string          // -commit: the project's 40-hex commit; "" = git rev-parse HEAD
+	analysis string          // -analysis: the analysis file's path; "" = no analysis
+	byClass  bool            // -by-class: print the exec report's failures by class and reason; false = write a bundle
+	noBuild  bool            // -no-build: refuse a trace whose recorded test binary is gone, as before the rebuild
+	rest     []string        // the one positional argument: the trace (bundle), or the report JSON or exec out directory (-by-class)
+	given    map[string]bool // the flags named on the command line, by name (fs.Visit); a name absent = not given
+}
+
+// reportBundleFlags are the flags of the bundle mode alone; -by-class takes
+// none of them (reportByClass writes nothing).
+var reportBundleFlags = []string{"o", "repo", "commit", "analysis", "no-build"}
+
+// reportFlags defines report's flags on a new flag set and parses args with
+// report's loop, which takes flags after the argument too. The command's two
+// modes (the bundle, and -by-class's summary) share the one set, so -h shows
+// them together and neither mode takes the other's words: -by-class with a
+// bundle flag is refused here, before anything is read (R22).
+func reportFlags(args []string, stderr io.Writer) (*reportArgs, error) {
+	a := &reportArgs{given: map[string]bool{}}
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	out := fs.String("o", "", "bundle directory to create (default: report beside the trace); must not exist or be empty")
-	repo := fs.String("repo", "", "repository URL of the project (default: git remote get-url origin in the package directory)")
-	commit := fs.String("commit", "", "40-hex commit of the project (default: git rev-parse HEAD in the package directory)")
-	analysis := fs.String("analysis", "", fmt.Sprintf("file holding an AI-drafted analysis, shown as plain text in the report (at most %d KiB)", viewer.MaxAnalysisBytes>>10))
+	fs.StringVar(&a.out, "o", "", "bundle directory to create (default: report beside the trace); must not exist or be empty")
+	fs.StringVar(&a.repo, "repo", "", "repository URL of the project (default: git remote get-url origin in the package directory)")
+	fs.StringVar(&a.commit, "commit", "", "40-hex commit of the project (default: git rev-parse HEAD in the package directory)")
+	fs.StringVar(&a.analysis, "analysis", "", fmt.Sprintf("file holding an AI-drafted analysis, shown as plain text in the report (at most %d KiB)", viewer.MaxAnalysisBytes>>10))
+	fs.BoolVar(&a.byClass, "by-class", false, "print the recorded exec run's failures by class and reason, one block per class, largest first, and write nothing: the argument is report.json, or the exec out directory holding it")
+	fs.BoolVar(&a.noBuild, "no-build", false, "experimental: do not rebuild the test binary when the recorded one is gone (refuse as before the rebuild existed)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: mangosim report [-o DIR] [-repo URL] [-commit SHA] [-analysis FILE] TRACE")
+		fmt.Fprintln(stderr, "       mangosim report -by-class REPORT")
 		fmt.Fprintln(stderr, "experimental: replays the failing mangosim exec run recorded in TRACE and, when the")
 		fmt.Fprintln(stderr, "failure reproduces, writes a report bundle: the run's document, its trace with")
 		fmt.Fprintln(stderr, "host paths blanked and its test binary. The test binary must be built with")
 		fmt.Fprintln(stderr, "-trimpath (eval \"$(mangosim env)\"). Exit 0 wrote it, 2 refused, 3 passes now,")
 		fmt.Fprintln(stderr, "else replay's code; only exit 0 writes a bundle.")
+		fmt.Fprintln(stderr, "-by-class reads the exec run's report instead (report.json, or the exec out")
+		fmt.Fprintln(stderr, "directory holding it) and prints its failures by class and reason. It writes")
+		fmt.Fprintln(stderr, "nothing and exits 0 when the report was read, 2 otherwise.")
 		fs.PrintDefaults()
 	}
 	var rest []string
@@ -233,11 +263,32 @@ func reportParse(args []string, deps reportDeps, stderr io.Writer) (*reportPlan,
 		rest = append(rest, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
+	fs.Visit(func(f *flag.Flag) { a.given[f.Name] = true })
+	if a.byClass {
+		for _, f := range reportBundleFlags {
+			if a.given[f] {
+				fs.Usage()
+				return nil, fmt.Errorf("-by-class prints a summary and writes nothing; drop -%s", f)
+			}
+		}
+	}
 	if len(rest) != 1 {
 		fs.Usage()
+		if a.byClass {
+			return nil, errors.New("want one report.json or exec out directory")
+		}
 		return nil, errors.New("want one trace")
 	}
-	p := &reportPlan{tracePath: rest[0], out: *out}
+	a.rest = rest
+	return a, nil
+}
+
+// reportParse validates the parsed arguments and the trace (R22): any error
+// here is exit 2 with nothing written. The rebuild of a trace whose recorded
+// test binary is gone (execBuildWasm, unless -no-build) prints its one
+// matched line on stderr.
+func reportParse(a *reportArgs, deps reportDeps, stderr io.Writer) (*reportPlan, error) {
+	p := &reportPlan{tracePath: a.rest[0], out: a.out}
 	raw, err := os.ReadFile(p.tracePath)
 	if err != nil {
 		return nil, err
@@ -271,15 +322,13 @@ func reportParse(args []string, deps reportDeps, stderr io.Writer) (*reportPlan,
 	}
 	// An -analysis given with no file (an unset shell variable, say) is
 	// refused, not read as no analysis: the flag fails closed.
-	analysisSet := false
-	fs.Visit(func(f *flag.Flag) { analysisSet = analysisSet || f.Name == "analysis" })
 	var analysisText string
 	switch {
-	case analysisSet && *analysis == "":
+	case a.given["analysis"] && a.analysis == "":
 		return nil, errors.New("-analysis names no file; leave the flag out for a report with no analysis")
-	case analysisSet:
-		if analysisText, err = readAnalysis(*analysis); err != nil {
-			return nil, fmt.Errorf("-analysis %s: %w", *analysis, err)
+	case a.given["analysis"]:
+		if analysisText, err = readAnalysis(a.analysis); err != nil {
+			return nil, fmt.Errorf("-analysis %s: %w", a.analysis, err)
 		}
 	}
 	dir, zoneSrc, _, err := resolveExecMount(p.tracePath, p.h, os.Getenv)
@@ -290,11 +339,45 @@ func reportParse(args []string, deps reportDeps, stderr io.Writer) (*reportPlan,
 	// parent is what must stay out of the package's snapshot (execOutDir's
 	// rule for MANGOSIM_OUT): a bundle there would change the mount, so its
 	// own replay would be refused and every later recording would mount it.
+	// The refusal names the default (-o, beside the trace), which is always
+	// acceptable here: a path the snapshot holds has every ancestor held, so
+	// a directory holding the trace would hold the trace, and
+	// resolveExecMount refuses a trace whose package directory holds it.
 	if snapshotHolds(dir, filepath.Dir(p.out)) {
-		return nil, fmt.Errorf("-o %s is inside the package directory %s, which mangosim exec copies onto the simulated disk: the bundle's files would change the mount and its replay would be refused; give a directory outside it, or under a mangosim-out directory", p.out, dir)
+		return nil, fmt.Errorf("-o %s is inside the package directory %s, which mangosim exec copies onto the simulated disk: the bundle's files would change the mount and its replay would be refused; give a directory outside it, or under a mangosim-out directory; -o %s, the default, would do", p.out, dir, filepath.Join(filepath.Dir(p.tracePath), "report"))
+	}
+	// The recorded test binary, or a rebuild that takes its place: report
+	// publishes the binary, so the bytes must hash to the trace's
+	// guest_sha256, exactly as a replay's do (execAcceptWasm;
+	// execBuildWasm, the same rebuild resolveExecWasm takes). A trace that
+	// records no binary path (a report bundle's own trace.txt, hostPathKeys
+	// blanked) is refused as before, never rebuilt: the bundle already is the
+	// published form of that run.
+	model, err := execReplayModel(p.h)
+	if err != nil {
+		return nil, err
 	}
 	wasmPath := p.h.Exec["wasm"]
-	if p.wasm, err = os.ReadFile(wasmPath); err != nil {
+	p.wasm, err = os.ReadFile(wasmPath)
+	if err != nil && !a.noBuild && wasmPath != "" {
+		for _, dir := range execRebuildDirs(p.tracePath, p.h, "") {
+			fmt.Fprint(stderr, execRebuildStart(dir))
+			data, berr := execBuildWasm(dir, p.h)
+			if berr != nil {
+				err = fmt.Errorf("%w (the rebuild in %s did not take its place: %v)", err, dir, berr)
+				continue
+			}
+			if _, got := execAcceptWasm(data, p.h, model); got != p.h.GuestSHA256 {
+				err = fmt.Errorf("%w (the rebuilt binary from %s has sha256 %s, not the trace's)", err, dir, got)
+				continue
+			}
+			p.wasm = data
+			fmt.Fprint(stderr, execRebuildNote(dir))
+			err = nil
+			break
+		}
+	}
+	if err != nil {
 		return nil, fmt.Errorf("the recorded test binary: %w", err)
 	}
 	if bundleHas(roleZone, p.h) {
@@ -302,7 +385,7 @@ func reportParse(args []string, deps reportDeps, stderr io.Writer) (*reportPlan,
 			return nil, fmt.Errorf("the recorded time zone database: %w", err)
 		}
 	}
-	gitRepo, gitCommit, dirty, err := gitFacts(deps.git, dir, *repo, *commit)
+	gitRepo, gitCommit, dirty, err := gitFacts(deps.git, dir, a.repo, a.commit)
 	if err != nil {
 		return nil, err
 	}
@@ -362,10 +445,18 @@ func readAnalysisFrom(r io.Reader, size int64) (string, error) {
 
 // reportRun is reportCmd with its dependencies given.
 func reportRun(args []string, deps reportDeps, stdout, stderr io.Writer) int {
-	p, err := reportParse(args, deps, stderr)
+	a, err := reportFlags(args, stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		return 2
 	}
+	if err != nil {
+		fmt.Fprintf(stderr, "mangosim report: %v\n", err)
+		return 2
+	}
+	if a.byClass {
+		return reportByClass(a, stdout, stderr)
+	}
+	p, err := reportParse(a, deps, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim report: %v\n", err)
 		return 2

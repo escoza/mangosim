@@ -2,15 +2,23 @@ exit 2
 --- stdout
 --- stderr
 usage: mangosim report [-o DIR] [-repo URL] [-commit SHA] [-analysis FILE] TRACE
+       mangosim report -by-class REPORT
 experimental: replays the failing mangosim exec run recorded in TRACE and, when the
 failure reproduces, writes a report bundle: the run's document, its trace with
 host paths blanked and its test binary. The test binary must be built with
 -trimpath (eval "$(mangosim env)"). Exit 0 wrote it, 2 refused, 3 passes now,
 else replay's code; only exit 0 writes a bundle.
+-by-class reads the exec run's report instead (report.json, or the exec out
+directory holding it) and prints its failures by class and reason. It writes
+nothing and exits 0 when the report was read, 2 otherwise.
   -analysis string
     	file holding an AI-drafted analysis, shown as plain text in the report (at most 64 KiB)
+  -by-class
+    	print the recorded exec run's failures by class and reason, one block per class, largest first, and write nothing: the argument is report.json, or the exec out directory holding it
   -commit string
     	40-hex commit of the project (default: git rev-parse HEAD in the package directory)
+  -no-build
+    	experimental: do not rebuild the test binary when the recorded one is gone (refuse as before the rebuild existed)
   -o string
     	bundle directory to create (default: report beside the trace); must not exist or be empty
   -repo string

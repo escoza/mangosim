@@ -4,13 +4,16 @@ package main
 // more as a worker W (exec_worker.go: the same command line and environment,
 // plus MANGOSIM_EXEC_WORKER naming a FIFO; stdin, stdout and stderr
 // inherited, so the bytes go test sees are W's own, in W's order), reads W's
-// records, and ends one of three ways. W exits: P returns its exit code. W
+// records, and ends one of four ways. W exits: P returns its exit code. W
 // dies by a signal P did not send: P returns 2 and makes no second pass. A
 // run is still open at B + timeout + grace, which means the guest made no
 // host call for the whole grace (a pure spinner: nothing in-process stops
 // unchecked machine code, not even another goroutine once a GC starts): P kills W and runs the
 // package itself with the loop checks compiled, today's path, which stops and
-// classes the run. The second pass is never supervised and never unchecked:
+// classes the run. Or the process that started P goes away (a killed go
+// test, a timeout that ended it): nobody is left to read P's verdicts, so P
+// stops W and exits 2 (the parent watch, execSupParentWatch; orphaned). The
+// second pass is never supervised and never unchecked:
 // two states and one transition, and it ends. P never decides a verdict, and
 // every failure of its own ends in the checked pass or exit 2, never in a
 // pass. One select loop (loop) owns every piece of the state.
@@ -104,6 +107,7 @@ const (
 	supLooked                         // P looked at whether W had ended, before its SIGKILL
 	supKill                           // P killed W, right before killQuit's signal.Stop
 	supQuit                           // P forwarded SIGQUIT to W
+	supOrphan                         // the parent watch fired: P stopped W and exits
 )
 
 // execSupHook is a test-only hook: the supervisor loop calls it with each
@@ -124,6 +128,7 @@ type execSup struct {
 	quit           bool              // P forwarded SIGQUIT to W (go test ending the package run): W's exit is the answer
 	fifo           string            // the control pipe's path, MANGOSIM_EXEC_WORKER in W
 	w              *supWorker        // the worker, once started; nil before and on another OS
+	parent         chan struct{}     // the parent watch's signal, sent once P's parent is no longer the one that started it; nil (never ready) before the watch starts, so a loop the tests run by hand never takes the case
 }
 
 // supRun is a run W started and has not ended: its deadline is P's clock at
@@ -163,9 +168,12 @@ func newExecSup(e *execEdge, args []string, getenv func(string) string, stdout, 
 // run starts W and takes the process to its end: W's exit code, 2 on a worker
 // error, or the checked pass's code after P killed W (or 2 after a veto). The goroutine that
 // forks W is locked to its thread until W is gone: the parent-death signal
-// follows that thread, not the process (execSupAttr). A worker P could not
+// follows that thread, not the process (execSupAttr). Once W is up, the
+// parent watch runs (execSupParentWatch) until the loop ends: if the process
+// that started P dies, the loop stops W and P exits 2, before any checked
+// pass could run for nobody. A worker P could not
 // start costs one stderr line and the checked pass (fail closed, never a
-// hang).
+// hang); the watch holds no worker, so those paths need none.
 func (s *execSup) run(checked func() int) int {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -181,7 +189,10 @@ func (s *execSup) run(checked func() int) int {
 	}
 	s.w = w
 	execWorkers.Add(1)
+	parent, stopParent := execSupParentWatch()
+	s.parent = parent
 	rc, fallback := s.loop(w)
+	stopParent()
 	if !fallback {
 		return rc
 	}
@@ -259,12 +270,12 @@ func readSupLines(fifo string, lines chan<- supLine) {
 	}
 }
 
-// loop is the supervisor's one select: the pipe, W's exit, the deadline timer
-// and SIGQUIT. Every piece of its state is touched here and nowhere else. It
-// returns W's exit code (exited), or fallback true once it has killed W
-// (killQuit; a W that had ended by itself meanwhile gets exited's answer, see
-// kill for the rule) and go test has not asked the package to end: the caller
-// then runs the checked pass.
+// loop is the supervisor's one select: the pipe, W's exit, the deadline
+// timer, SIGQUIT and the parent watch. Every piece of its state is touched
+// here and nowhere else. It returns W's exit code (exited), or fallback true
+// once it has killed W (killQuit; a W that had ended by itself meanwhile gets
+// exited's answer, see kill for the rule) and go test has not asked the
+// package to end: the caller then runs the checked pass.
 func (s *execSup) loop(w *supWorker) (rc int, fallback bool) {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGQUIT)
@@ -300,8 +311,29 @@ func (s *execSup) loop(w *supWorker) (rc int, fallback bool) {
 			s.quit = true
 			_ = w.cmd.Process.Signal(sig) // W's runtime dumps its goroutines (the guest's) and exits 2
 			s.hook(supQuit)
+		case <-s.parent:
+			return s.orphaned(w)
 		}
 	}
+}
+
+// orphaned is the parent watch's way out of the loop: the process that
+// started P (go test, or the shell that ran mangosim exec by hand) is gone,
+// so nobody reads P's verdicts and no deadline is watched on P's behalf any
+// more. P stops its worker — SIGKILL, then the wait, so W is reaped before P
+// is, whatever its own status says — writes one stderr line, and exits 2:
+// no checked pass (nothing is left to report to), and no fallback (the
+// counter counts the kills go test still benefits from). The line is written
+// after the kill on purpose: stderr may be the dead parent's pipe, and a
+// write to it ends P where it stands (SIGPIPE), which is fine once W is
+// already reaped. supOrphan fires first in orphaned, so a test can end W
+// inside the watch-to-kill window.
+func (s *execSup) orphaned(w *supWorker) (rc int, fallback bool) {
+	s.hook(supOrphan)
+	_ = w.cmd.Process.Kill()
+	<-w.waited
+	fmt.Fprintf(s.stderr, "mangosim exec: the parent went away: the worker was stopped and the supervisor exits; no verdict\n")
+	return 2, false
 }
 
 // take processes one item of the pipe: the error that ended it (an open run

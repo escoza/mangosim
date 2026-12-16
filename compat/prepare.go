@@ -36,6 +36,11 @@ type Prep struct {
 	// is changed on disk. nil = none applied, because compat has no entry for
 	// the module or its structural check failed (Skipped says why).
 	MainOverlay *MainOverlay
+	// DirOverlays are the compat overlays applied in place, through -overlay
+	// only, to directories that replace directives swap dependencies for
+	// whose files are a version an entry covers (dirReplaced); nil = none.
+	// Sorted by Path.
+	DirOverlays []DirOverlay
 }
 
 // Env is the environment the go command needs with Flags: GOWORK=off when
@@ -279,11 +284,16 @@ func prepare(goCmd, dir, modfile string, at Place, l layout, sc Scope) Prep {
 		if m.main {
 			p.MainOverlay = mainOverlay(m)
 		}
+		if m.dir != nil {
+			p.DirOverlays = append(p.DirOverlays, dirOverlay(m))
+		}
 	}
 	if p.MainOverlay != nil { // the applied line; a refusal was said above, once
 		p.Warn = append(p.Warn, mainWarnings(p)...)
 	}
 	sort.Slice(p.Applied, func(i, j int) bool { return p.Applied[i].Path < p.Applied[j].Path })
+	slices.SortFunc(p.DirOverlays, func(a, b DirOverlay) int { return strings.Compare(a.Path, b.Path) })
+	p.Warn = append(p.Warn, dirOverlayWarnings(p)...)
 	if env != nil {
 		p.Note, p.Workspace = "", gowork
 		p.Warn = append(p.Warn, "compat: "+gowork+" set aside (GOWORK=off) to apply the overlays: this module's build list is the same without it")
@@ -601,7 +611,11 @@ func (p Prep) Explain(pkg string) string {
 			return fmt.Sprintf("compat: %s is the module being built, not a dependency; its overlay entries (%s) patch it only as a dependency of another module", s.Path, s.Supported)
 		}
 		if under(pkg, s.Path) && s.Target != "" {
-			return fmt.Sprintf("compat: %s is replaced by %s in go.mod; overlay not applied", s.Path, s.Target)
+			msg := fmt.Sprintf("compat: %s is replaced by %s in go.mod; overlay not applied", s.Path, s.Target)
+			if s.Note != "" {
+				msg += ": " + s.Note
+			}
+			return msg
 		}
 		if under(pkg, s.Path) && s.Note != "" {
 			return fmt.Sprintf("compat: the overlay for %s does not apply to the %s this build uses; overlay not applied: %s", s.Path, s.Version, s.Note)
@@ -800,19 +814,29 @@ func prepareVendor(goCmd, dir string, at Place, s Settings) Prep {
 				continue
 			}
 			var why string
-			if m, why, err = replacedBy(path, ver, rpath, rver); err != nil {
+			if rver == "" {
+				// A directory: the vendor tree holds its files under the
+				// module's own path (go mod vendor copied them from it), so
+				// the entry whose structural check passes on them applies
+				// there, as to any tree (treeMatch); f[1] and f[2] still
+				// name the module and the version its go.mod requires.
+				if m, why = treeMatch(path, filepath.Join(dir, "vendor", filepath.FromSlash(path)), s); m == nil {
+					p.Skipped = append(p.Skipped, Skipped{Path: path, Version: ver, Supported: supported(path), Target: rpath, Note: dirReplaceNote(path, ver, rpath, supported(path), why)})
+					continue
+				}
+			} else if m, why, err = replacedBy(path, ver, rpath, rver); err != nil {
 				p.Note = err.Error()
 				return p
-			}
-			if m == nil {
+			} else if m == nil {
 				target := rpath
 				if rver != "" {
 					target += "@" + rver
 				}
 				p.Skipped = append(p.Skipped, Skipped{Path: path, Version: ver, Supported: supported(path), Target: target, Note: why})
 				continue
+			} else {
+				f = []string{"#", path, rver}
 			}
-			f = []string{"#", path, rver}
 		} else if len(f) != 3 {
 			continue
 		} else if m, known, err = lookup(f[1], f[2]); err != nil {

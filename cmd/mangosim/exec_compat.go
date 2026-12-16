@@ -204,6 +204,19 @@ func shellCompat(getenv func(string) string) (src compatSource, dir string, ok b
 	return src, dir, true
 }
 
+// noMangosimEnv says whether the shell (getenv) shows no mangosim env at all:
+// neither of the variables an eval exports (envGoflagsVar, always non-empty:
+// envGoflags adds at least -trimpath, and envGomodVar exactly with its
+// -modfile) nor a -modfile or -overlay of one in GOFLAGS (shellCompatFile).
+// execEnvModule's nothing-to-check case (which does not read envGoflagsVar)
+// narrowed by it: a bare shell, not an eval that applied no overlay. GOFLAGS
+// copied from an eval without its MANGOSIM_ENV_* variables show the same;
+// what the binary was built with is then unknown, as the docs' GOFLAGS row
+// says.
+func noMangosimEnv(getenv func(string) string) bool {
+	return getenv(envGoflagsVar) == "" && getenv(envGomodVar) == "" && shellCompatFile(getenv) == ""
+}
+
 // execEnvModule: nil, or the refusal of a test binary whose package is under
 // another go.mod than the one this shell's mangosim env made its -modfile for.
 //
@@ -399,9 +412,10 @@ func mainOverlayBuilt(src compatSource, modRoot string) string {
 // staleChanges lists what differs in the module from what the shell's
 // mangosim env recorded in its source.json: the base modfile, its .sum, the
 // go.mod or go.sum of a directory its replace directives name
-// (compatSource.Replaced), and, when the module under test was overlaid, a
-// file of it the structural check pinned (compatSource.MainOverlay.Pins; the
-// paths are relative to the module root). An unreadable file counts as
+// (compatSource.Replaced), when the module under test was overlaid, a file of
+// it the structural check pinned (compatSource.MainOverlay.Pins; the paths are
+// relative to the module root), and the same for a replaced directory that was
+// overlaid in place (compatSource.DirOverlays). An unreadable file counts as
 // changed.
 func staleChanges(src compatSource) (changed []string) {
 	if mb, err := os.ReadFile(src.Modfile); err != nil || sha256Hex(mb) != src.ModfileSHA256 {
@@ -438,6 +452,13 @@ func staleChanges(src compatSource) (changed []string) {
 		for _, rel := range slices.Sorted(maps.Keys(src.MainOverlay.Pins)) {
 			if have, err := fileSHA256(filepath.Join(root, filepath.FromSlash(rel))); err != nil || have != src.MainOverlay.Pins[rel] {
 				changed = append(changed, rel)
+			}
+		}
+	}
+	for _, d := range src.DirOverlays {
+		for _, rel := range slices.Sorted(maps.Keys(d.Pins)) {
+			if have, err := fileSHA256(filepath.Join(d.Dir, filepath.FromSlash(rel))); err != nil || have != d.Pins[rel] {
+				changed = append(changed, path.Join(d.Path, rel))
 			}
 		}
 	}

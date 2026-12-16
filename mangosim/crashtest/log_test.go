@@ -24,40 +24,74 @@ var updateLogGolden = updateKVGolden
 // the disk while the store is whole; once a call failed (failed), or with
 // bug close-error, it does not. bug plants bugs by name.
 type fakeLog struct {
-	sync   bool            // the store has Sync
-	bug    string          // space-separated planted bugs; "" none
-	k      int64           // crash_end's answer: -1 no crash, 0 a plan with no point, >= 1 a crash after candidate k
-	failAt int             // the store call (1-based: Append, Sync) that returns errFake; 0 none
-	failed bool            // a store call returned errFake: the store is broken, so Close puts no buffered append on the disk
-	seed   uint64          // the fake seed source's answer; 0: defaultSeed's
-	disk   [][]byte        // the candidates, in order
-	buf    [][]byte        // with Sync: appends the next Sync puts on the disk
-	held   [][]byte        // a bug's appends, put on the disk at the start of the next call or at Close
-	marks  []int64         // with Sync: the candidate count after each Sync that flushed, in order
-	calls  int             // store calls made
-	opens  []string        // Open's dir, per call
-	armed  []string        // crash_arm's dir, per call
-	seeds  int             // seed source calls
-	trace  []string        // every store call, for the determinism test
-	ids    []valueID       // the header of every record appended
-	stores []*fakeLogStore // every store value Open returned, write's first
+	sync          bool            // the store has Sync
+	bug           string          // space-separated planted bugs; "" none
+	k             int64           // crash_end's answer: -1 no crash, 0 a plan with no point, >= 1 a crash after candidate k
+	failAt        int             // the store call (1-based: Append, Sync) that returns errFake; 0 none
+	failed        bool            // a store call returned errFake: the store is broken, so Close puts no buffered append on the disk
+	seed          uint64          // the fake seed source's answer; 0: defaultSeed's
+	ended         bool            // crash_end was called: the write phase is over, so a later Open is the recovery's
+	maintains     int             // Maintain calls made
+	firstMaintain bool            // Maintain is set on the first Open only, so a reopen's differs
+	disk          [][]byte        // the candidates, in order
+	buf           [][]byte        // with Sync: appends the next Sync puts on the disk
+	held          [][]byte        // a bug's appends, put on the disk at the start of the next call or at Close
+	marks         []int64         // with Sync: the candidate count after each Sync that flushed, in order
+	calls         int             // store calls made
+	events        []string        // the calls around the gaps' boundaries, in order: maintain, sync, close, open, records
+	opens         []string        // Open's dir, per call
+	armed         []string        // crash_arm's dir, per call
+	seeds         int             // seed source calls
+	trace         []string        // every store call, for the determinism test
+	ids           []valueID       // the header of every record appended
+	stores        []*fakeLogStore // every store value Open returned, write's first
 }
 
 // fakeLogStore is one open store value.
 type fakeLogStore struct {
 	closed bool     // Close was called
+	recErr bool     // Records returns an error: the first reopen's store, not the recovery's
 	img    [][]byte // a reopened store's records; nil on write's side
 }
 
 func (f *fakeLog) has(bug string) bool { return slices.Contains(strings.Fields(f.bug), bug) }
 
-// host is a kitHost over f.
+// wantsMaintain reports whether the fake's Open returns a store with
+// Maintain: any bug whose name begins with maintain plants one.
+func (f *fakeLog) wantsMaintain() bool {
+	return slices.ContainsFunc(strings.Fields(f.bug), func(b string) bool { return strings.HasPrefix(b, "maintain") })
+}
+
+// maintainCall is the fake's one maintenance pass. Bug maintain is the
+// correct twin (a pass that changes nothing the workload can see);
+// maintain-fails ends the workload; maintain-drops-last drops the newest
+// record from the disk, so a later check reads a log short of it.
+func (f *fakeLog) maintainCall() error {
+	f.maintains++
+	f.events = append(f.events, "maintain")
+	f.flushHeld()
+	switch {
+	case f.has("maintain-fails"):
+		return errFake
+	case f.has("maintain-drops-last") && len(f.disk) > 0:
+		f.disk = f.disk[:len(f.disk)-1]
+	}
+	return nil
+}
+
+// host is a kitHost over f. native says the run is a plain go test one,
+// where no host can inject a fault (crash_faulted answers no); an exec run
+// answers yes, so every verdict the tests pinned before the crash_faulted
+// import is unchanged.
 func (f *fakeLog) host(native bool) kitHost {
 	return kitHost{
-		arm:    func(dir string) uint32 { f.armed = append(f.armed, dir); return 0 },
-		mark:   func() int64 { return int64(len(f.disk)) },
-		end:    func() int64 { return f.k },
-		native: native,
+		arm:  func(dir string) uint32 { f.armed = append(f.armed, dir); return 0 },
+		mark: func() int64 { return int64(len(f.disk)) },
+		end: func() int64 {
+			f.ended = true // crashRecover calls it once, between write and recover
+			return f.k
+		},
+		faulted: func() bool { return !native },
 		seed: func() uint64 {
 			f.seeds++
 			if f.seed == 0 {
@@ -104,6 +138,7 @@ func (f *fakeLog) appendCall(rec []byte) error {
 func (f *fakeLog) syncCall() error {
 	f.calls++
 	f.trace = append(f.trace, "sync")
+	f.events = append(f.events, "sync")
 	f.flushHeld()
 	if f.calls == f.failAt || f.has("sync-fails") {
 		f.failed = true
@@ -132,6 +167,8 @@ func (f *fakeLog) image() [][]byte {
 		img = append(img[:1], img[2:]...) // drop record 2
 	case f.has("dup") && len(img) > 0:
 		img = append(img, img[len(img)-1]) // repeat the last record
+	case f.has("reopen-drops-last") && len(img) > 0:
+		img = img[:len(img)-1] // a reopen that ignores the last whole record
 	}
 	return img
 }
@@ -139,23 +176,37 @@ func (f *fakeLog) image() [][]byte {
 // open is LogWorkload.Open: the first call is write's, later ones reopen.
 func (f *fakeLog) open(dir string) (LogStore, error) {
 	f.opens = append(f.opens, dir)
+	f.events = append(f.events, "open")
 	fs := &fakeLogStore{}
+	if len(f.opens) > 1 {
+		fs.recErr = f.has("reopen-records-error") && len(f.opens) == 2 // the first reopen's store, not the recovery's
+	}
 	if len(f.opens) > 1 {
 		switch {
 		case f.has("open-error"):
 			return LogStore{}, fmt.Errorf("open %s/MANIFEST: corrupt", dir)
 		case f.has("open-panic"):
 			panic("bad page in " + dir)
+		case f.has("open-second-fails") && len(f.opens) == 2:
+			return LogStore{}, fmt.Errorf("open %s/LOCK: busy", dir)
 		}
 		fs.img = f.image()
 	}
 	f.stores = append(f.stores, fs)
 	s := LogStore{
-		Append: f.appendCall,
+		Append: func(rec []byte) error {
+			if fs.closed {
+				return errors.New("store: closed") // the run went on with a closed store
+			}
+			return f.appendCall(rec)
+		},
 		Records: func() ([][]byte, error) {
+			f.events = append(f.events, "records")
 			switch {
 			case fs.closed:
 				return nil, errors.New("store: closed")
+			case fs.recErr:
+				return nil, fmt.Errorf("read %s/log: bad block", dir)
 			case f.has("records-error"):
 				return nil, fmt.Errorf("read %s/log: bad block", dir)
 			}
@@ -163,6 +214,7 @@ func (f *fakeLog) open(dir string) (LogStore, error) {
 		},
 		Close: func() error {
 			fs.closed = true
+			f.events = append(f.events, "close")
 			f.flushHeld()
 			if !f.failed && !f.has("close-error") {
 				f.disk = append(f.disk, f.buf...)
@@ -176,6 +228,14 @@ func (f *fakeLog) open(dir string) (LogStore, error) {
 	}
 	if f.sync {
 		s.Sync = f.syncCall
+	}
+	if f.wantsMaintain() && !(f.firstMaintain && len(f.opens) > 1) {
+		s.Maintain = f.maintainCall
+	}
+	if len(f.opens) > 1 && f.has("reopen-no-records") {
+		// The reopen returns a store whose Records is nil: a missing
+		// required func, which the kit refuses.
+		s.Records = nil
 	}
 	return s, nil
 }
@@ -423,6 +483,34 @@ func TestRunLogStoreErrors(t *testing.T) {
 	}
 }
 
+// TestRunLogReadableAfterCrash: a Records that errors on the reopen fails
+// with readable-after-crash when a crash was injected, and with no crash
+// keeps the plain failure with no rule (the "records error" row of
+// TestRunLogStoreErrors pins it too). Records fails as a whole: one
+// violation, and the records are not judged. The message names no temporary
+// directory.
+func TestRunLogReadableAfterCrash(t *testing.T) {
+	for _, k := range []int64{-1, 5} {
+		f := &fakeLog{bug: "records-error", k: k, seed: 7}
+		r := f.run(t, smallLog(f), false)
+		want := "readable-after-crash: Records: read $DIR/log: bad block; crash after candidate 5 (seed=7)"
+		if k < 1 {
+			want = "crashtest: Records after recovery: read $DIR/log: bad block; no crash (seed=7)"
+		}
+		if len(r.fatal) != 1 || r.fatal[0] != want {
+			t.Errorf("k=%d: fatal %q, want %q", k, r.fatal, want)
+		}
+		if strings.Contains(r.fatal[0], r.dir) {
+			t.Errorf("k=%d: fatal %q names the run's temporary directory", k, r.fatal[0])
+		}
+		for _, l := range r.logs {
+			if strings.Contains(l, "log record ") {
+				t.Errorf("k=%d: the records were judged beside the read error: %q", k, l)
+			}
+		}
+	}
+}
+
 // TestRunLogNothingWritten: the host's answer for a scope that counted no
 // disk operation under CrashSeeded (crash_end's -2) fails the run as
 // vacuous, naming the cause; -1 (CrashOff) and 0 (a plan with no
@@ -606,8 +694,8 @@ func TestRunLogSeed(t *testing.T) {
 			}
 		}
 	}
-	if !native || defaultSeed() != 1 {
-		t.Errorf("native %v, defaultSeed %d; want true and 1 off wasip1", native, defaultSeed())
+	if crashFaulted() || defaultSeed() != 1 {
+		t.Errorf("crashFaulted %v, defaultSeed %d; want false and 1 off wasip1", crashFaulted(), defaultSeed())
 	}
 	f := &fakeLog{k: -1}
 	if r := f.run(t, smallLog(f), true); len(r.logs) == 0 || !strings.Contains(r.logs[0], " seed=1 ") {

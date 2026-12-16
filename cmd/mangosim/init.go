@@ -12,7 +12,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"slices"
 	"strings"
+
+	"go.escoza.com/mangosim/host"
 )
 
 // initData holds the crash-test templates and AGENTS.md section of mangosim init.
@@ -34,6 +38,16 @@ const (
 	initAgentsBegin = "<!-- mangosim:crash begin -->"
 	initAgentsEnd   = "<!-- mangosim:crash end -->"
 )
+
+// initModulePath is the module path of mangosim itself: what the written
+// test's imports need, and the module a target module must not be mistaken
+// for.
+const initModulePath = "go.escoza.com/mangosim"
+
+// initKitPkg is the one package of initModulePath the shape templates import
+// (crash_kv.go.tmpl, crash_log.go.tmpl); a vendor tree lists it when it can
+// build the test.
+const initKitPkg = initModulePath + "/mangosim/crashtest"
 
 // initShape is one row of initShapes: a kind of crash test `mangosim init
 // crash` can write.
@@ -71,6 +85,9 @@ type initRequest struct {
 	agentsOld   []byte      // AGENTS.md bytes read at plan time; nil when absent or no go.mod
 	agentsNew   []byte      // AGENTS.md bytes to write; nil when no go.mod was found
 	agentsMode  os.FileMode // permission bits for AGENTS.md: 0o644 when absent, else the file's own
+
+	modGet    string // the `go get go.escoza.com/mangosim@v` line printed first; "" when the module already has mangosim
+	modVendor string // the vendor command printed after modGet (go mod vendor, go work vendor); "" when no vendor tree is short of initKitPkg
 }
 
 // initCmd is `mangosim init crash [-shape kv|log] [-dir <package dir>]`: it
@@ -212,20 +229,19 @@ func initReadAgents(path string) ([]byte, os.FileInfo, bool, error) {
 	return b, info, true, nil
 }
 
-// initPlanAgents populates req's AGENTS.md fields from the nearest go.mod at
-// or above req.dir; missing go.mod leaves agentsPath empty.
+// initPlanAgents populates req's AGENTS.md fields and module step lines
+// (modGet, modVendor) from the nearest go.mod at or above req.dir; missing
+// go.mod leaves agentsPath empty and both steps empty.
 func initPlanAgents(req *initRequest) error {
-	root, err := filepath.Abs(req.dir)
+	abs, err := filepath.Abs(req.dir)
 	if err != nil {
 		return fmt.Errorf("%s: module root: %w", req.dir, err)
 	}
-	for info, err := os.Stat(filepath.Join(root, "go.mod")); err != nil || info.IsDir(); info, err = os.Stat(filepath.Join(root, "go.mod")) {
-		parent := filepath.Dir(root)
-		if parent == root {
-			return nil
-		}
-		root = parent
+	root := initModuleRoot(abs)
+	if root == "" {
+		return nil
 	}
+	initPlanModule(req, root)
 	body, err := initData.ReadFile(initAgentsFile)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", initAgentsFile, err)
@@ -251,6 +267,214 @@ func initPlanAgents(req *initRequest) error {
 	}
 	req.agentsPath, req.agentsExist, req.agentsOld, req.agentsNew, req.agentsMode = path, exist, old, next, mode
 	return nil
+}
+
+// initPlanModule fills req's module step lines from the go.mod at root, the
+// module directory dir belongs to. The steps are advice for the user (init
+// never runs them and never edits go.mod): `go get go.escoza.com/mangosim@v`
+// before the written test builds, when the module's go.mod does not yet
+// provide mangosim, and the vendor command after it, when a vendor tree does
+// not list the kit package yet. An unreadable go.mod (a module line goModPath
+// cannot read, or a line modTokens cannot lex) fills neither: init never
+// guesses about a file it cannot parse. A go.mod that cannot be read at all
+// fails nothing: the advice is dropped and init writes the test file as
+// before. The lines run as typed only when the process's working directory
+// is in the module root itself (initModuleRoot of os.Getwd); from anywhere
+// else they carry go -C <dir>, so a paste edits the go.mod the written test
+// lives in and not the working directory's.
+func initPlanModule(req *initRequest, root string) {
+	b, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return
+	}
+	here := ""
+	if wd, err := os.Getwd(); err == nil {
+		here = initModuleRoot(wd)
+	}
+	bi, biOK := debug.ReadBuildInfo()
+	req.modGet, req.modVendor = initModuleNeeds(string(b), root, req.dir, here, initSelfVersion(host.BuildRev, bi, biOK))
+}
+
+// initModuleRoot is the nearest directory at or above from that holds a
+// go.mod, "" when there is none. It is the same walk initPlanAgents makes for
+// the target's module root, over the working directory for here.
+func initModuleRoot(from string) string {
+	d, err := filepath.Abs(from)
+	if err != nil {
+		return ""
+	}
+	for info, err := os.Stat(filepath.Join(d, "go.mod")); err != nil || info.IsDir(); info, err = os.Stat(filepath.Join(d, "go.mod")) {
+		parent := filepath.Dir(d)
+		if parent == d {
+			return ""
+		}
+		d = parent
+	}
+	return d
+}
+
+// initModuleNeeds is what the module at root still needs for the written test
+// to build: the `go get` line when its go.mod has no requirement on
+// initModulePath, is not initModulePath itself, and has no replace that
+// provides it (a replace without a require is the user's own setup, and go
+// get there would fetch what the replace pins); and, after the go get, the
+// vendor command when a vendor tree is in use and does not list initKitPkg
+// yet (initVendorStep). Either may be ""; dir is where a go.work above it
+// makes the workspace's vendor tree the one in use. When here, the module
+// root of the working directory ("" when the working directory is in no
+// module), is not root, the lines carry go -C <dir>: a paste from the working
+// directory would otherwise edit the wrong go.mod, or none.
+func initModuleNeeds(mod, root, dir, here, version string) (get, vendor string) {
+	if p := goModPath(mod); p == "" || p == initModulePath {
+		return "", "" // no readable module line, or mangosim's own module
+	}
+	required, replaced, ok := initModNeedsScan(mod)
+	if !ok {
+		return "", ""
+	}
+	plain := here != "" && here == root
+	prefix := "go "
+	if !plain {
+		prefix = "go -C " + shellQuote(root) + " "
+	}
+	if !required && !replaced {
+		get = prefix + "get " + initModulePath + "@" + version
+	}
+	txt, vdir, vsub := initVendorStep(root, dir)
+	if b, err := os.ReadFile(txt); err == nil && !initVendorHasKit(string(b)) {
+		if plain {
+			vendor = "go " + vsub
+		} else {
+			vendor = "go -C " + shellQuote(vdir) + " " + vsub
+		}
+	}
+	return get, vendor
+}
+
+// initModNeedsScan reads mod's require and replace statements once: whether a
+// require names initModulePath and whether a replace names it. ok is false
+// when a line modTokens cannot lex, in a block or out of one (modBlock), ends
+// the scan: the file is not one init parses advice from. A block's body is
+// its tokens in order, and either statement names the module by its bare path.
+func initModNeedsScan(mod string) (required, replaced, ok bool) {
+	ok = true
+	lines := strings.Split(mod, "\n")
+	for i := 0; i < len(lines); i++ {
+		toks, lok := modTokens(lines[i])
+		switch {
+		case !lok:
+			return required, replaced, false
+		case len(toks) == 0:
+		case toks[0] == "require" && len(toks) == 2 && toks[1] == "(":
+			body, end := modBlock(lines, i+1)
+			if end < 0 {
+				return required, replaced, false
+			}
+			required = required || slices.Contains(body, initModulePath)
+			i = end
+		case toks[0] == "require" && len(toks) >= 3:
+			required = required || toks[1] == initModulePath
+		case toks[0] == "replace" && len(toks) == 2 && toks[1] == "(":
+			body, end := modBlock(lines, i+1)
+			if end < 0 {
+				return required, replaced, false
+			}
+			replaced = replaced || slices.Contains(body, initModulePath)
+			i = end
+		case toks[0] == "replace" && len(toks) >= 4: // the path, then its version if it names one
+			replaced = replaced || toks[1] == initModulePath
+		}
+	}
+	return required, replaced, true
+}
+
+// initVendorStep is the modules.txt of the vendor tree in use around dir, the
+// directory its fill command runs in, and the command's words after go: the
+// go.work directory's file, that directory and `work vendor` when a go.work
+// sits at or above dir (workspace mode vendors the workspace, and `go mod
+// vendor` does not apply), else the module root's file, the module root and
+// `mod vendor`. A file that does not exist is no vendor tree: the caller's
+// read fails and fills nothing. The directory is what go -C names when the
+// working directory is outside the module (initModuleNeeds); the words come
+// without the leading go so either form is one string: `go mod vendor`, or
+// `go -C <dir> mod vendor`.
+func initVendorStep(root, dir string) (modulesTxt, cmdDir, vendorSub string) {
+	wsDir, ws := initGoWork(dir)
+	if ws {
+		return filepath.Join(wsDir, "vendor", "modules.txt"), wsDir, "work vendor"
+	}
+	return filepath.Join(root, "vendor", "modules.txt"), root, "mod vendor"
+}
+
+// initGoWork is the directory of the nearest go.work at or above dir, and
+// whether there is one.
+func initGoWork(dir string) (found string, ok bool) {
+	d, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	for ; ; d = filepath.Dir(d) {
+		if info, err := os.Stat(filepath.Join(d, "go.work")); err == nil && !info.IsDir() {
+			return d, true
+		}
+		if parent := filepath.Dir(d); parent == d {
+			return "", false
+		}
+	}
+}
+
+// initVendorHasKit reports whether a vendor/modules.txt lists initKitPkg: a
+// line that is exactly the package path (package lines are bare paths;
+// module lines start with #).
+func initVendorHasKit(modulesTxt string) bool {
+	for _, l := range strings.Split(modulesTxt, "\n") {
+		if strings.TrimSuffix(l, "\r") == initKitPkg {
+			return true
+		}
+	}
+	return false
+}
+
+// initSelfVersion is the version the printed go get pins: this binary's own
+// release version when it has one, "latest" when it does not. A release
+// binary is built with -ldflags "-X go.escoza.com/mangosim/host.BuildRev=
+// <version>" (scripts/release_build.sh), so its version is in buildRev, which
+// the caller passes as versionLine passes host.BuildRev; a plain go build in
+// a checkout stamps a pseudo-version on the module (sometimes "+dirty"),
+// which go get cannot fetch. So: the first of buildRev and debug.BuildInfo's
+// main module version (bi and ok are ReadBuildInfo's results, parameters the
+// way versionLine's are) that initReleaseVersion reads as a plain release
+// version, "latest" when neither is one.
+func initSelfVersion(buildRev string, bi *debug.BuildInfo, ok bool) string {
+	if v := initReleaseVersion(buildRev); v != "" {
+		return v
+	}
+	if ok {
+		if v := initReleaseVersion(bi.Main.Version); v != "" {
+			return v
+		}
+	}
+	return "latest"
+}
+
+// initReleaseVersion is v as a plain release version v<digits>.<digits>.
+// <digits>: the leading v optional on input, always printed; any other shape
+// — a pseudo-version, a pre-release, a +dirty or +metadata suffix, a bare
+// revision — is "".
+func initReleaseVersion(v string) string {
+	v = strings.TrimPrefix(v, "v")
+	rest := v
+	for n := 0; n < 2; n++ {
+		i := strings.IndexByte(rest, '.')
+		if i <= 0 || strings.Trim(rest[:i], "0123456789") != "" {
+			return ""
+		}
+		rest = rest[i+1:]
+	}
+	if rest == "" || strings.Trim(rest, "0123456789") != "" {
+		return ""
+	}
+	return "v" + v
 }
 
 // initAgentsBytes replaces the marked mangosim:crash section in old or appends
@@ -501,6 +725,11 @@ func initReport(w io.Writer, p initRequest) {
 		fmt.Fprintf(w, "wrote %s (section mangosim:crash)\n", p.agentsPath)
 	}
 	fmt.Fprintf(w, "next: fill in %s in that file, then run\n", p.shape.blank)
+	for _, step := range []string{p.modGet, p.modVendor} {
+		if step != "" {
+			fmt.Fprintf(w, "  %s\n", step)
+		}
+	}
 	fmt.Fprintf(w, "  go test -race -count=1 -run '^%s$' %s\n", p.shape.testFunc, pkg)
 	fmt.Fprintln(w, `  eval "$(mangosim env)"`)
 	fmt.Fprintf(w, "  MANGOSIM_SEEDS=1:200 go test -count=1 -timeout 0 -exec \"mangosim exec\" -run '^%s$' %s\n", p.shape.testFunc, pkg)

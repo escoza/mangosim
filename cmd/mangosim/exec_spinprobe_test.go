@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -22,9 +23,12 @@ const (
 //     17f68552, where the refusal-time streak is 3218 with no read since the
 //     last successful grow.
 //   - stale_loop_then_alloc_reads (round-3 claim 1): the same 2000-read loop,
-//     then one clock read per allocation to the cap, so the freshness check
-//     passes on one read but the recorded streak still carries the finished
-//     loop's 2000: no hint. Fails on 656e89a6.
+//     then a silent 128-allocation stretch (at least one grow happens inside
+//     it, and it ends low enough under the test's cap that the next phase
+//     reaches the refusal), then one clock read per allocation to the cap, so
+//     the freshness check passes on one read but the recorded streak still
+//     carries fewer than 1024 reads from after the finished loop: no hint.
+//     Fails on 656e89a6.
 //   - setup_spin_timeout_no_hint also covers round-3 claim 2: TestMain now
 //     sleeps in its teardown, so the listing run's end streak is 0 while the
 //     test run is stopped before the teardown; the subtraction must use the
@@ -38,7 +42,11 @@ const (
 //     clock reads run between the memory grows, so the streak is still growing
 //     at the refusal: the hint fires.
 //   - healthy_busy_loop (claim 3): 1200 iterations that each read the clock,
-//     allocate 1 MiB and sleep 100us; every sleep fires, then the cap: no hint.
+//     allocate 128 KiB and sleep 100us; every sleep fires (virtual time
+//     advances 120ms), then the cap: no hint. The slabs are 128 KiB so all
+//     1200 rounds run under the capped test rows' 256 MiB cap (150 MiB
+//     retained) and the 1200 reads pass spinStallReads in total — only the
+//     sleeps keep the streak at the refusal short.
 //   - setup_spin_alloc_no_hint (claim 1, TestMain half): TestMain spins with no
 //     block after it, then the test only allocates to the cap: no hint. Fails
 //     on 17f68552.
@@ -57,7 +65,12 @@ const (
 // allocates 4 GiB takes long enough that an end-to-end row would have to hold
 // the parent's wall timeout past it, and the reap removes a waited child
 // anyway.
+//
+// The rows that end on the cap do so on the guest memory cap the test sets
+// (setExecTestMemCapPages, a small one: none of them reads the cap's size),
+// not exec's 4 GiB default.
 func TestExecSpinProbeRows(t *testing.T) {
+	setExecTestMemCapPages(t, execTestMemCapPages)
 	probes := buildTestWasm(t, filepath.Join(testWd, spinprobesDir))
 	setup := buildTestWasm(t, filepath.Join(testWd, spinprobesetupDir))
 	child := buildStdWasm(t, filepath.Join(testWd, spinchildDir), defaultStd)
@@ -123,6 +136,12 @@ func TestExecSpinProbeRows(t *testing.T) {
 		}
 		if tt.Seeds[0].VirtualNS <= int64(spinStallMax) {
 			t.Fatalf("healthy busy loop: virtual_ns=%v, want > %v (the 1200 sleeps fired)", tt.Seeds[0].VirtualNS, spinStallMax)
+		}
+		// All 1200 rounds must run: 1200 sleeps of 100us are at least 120ms of
+		// virtual time. A round the cap cut off would leave the 1200 reads
+		// under spinStallReads and the row would no longer test claim 3.
+		if tt.Seeds[0].VirtualNS < int64(120*time.Millisecond) {
+			t.Fatalf("healthy busy loop: virtual_ns=%v, want >= 120ms (all 1200 rounds must run; the 128 KiB slabs keep the loop under the test's cap)", time.Duration(tt.Seeds[0].VirtualNS))
 		}
 		if rep.Hint != "" {
 			t.Fatalf("healthy busy loop: hint = %q, want empty: every sleep fired between the clock reads\n%s", rep.Hint, out)

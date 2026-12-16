@@ -34,6 +34,7 @@ func (x *execPlan) report(tests []string, recs [][]execRecord, stdout io.Writer)
 	counts := map[string]int{}
 	for ti, test := range tests {
 		t := rollTest(test, recs[ti])
+		t.SetupNote = setupNote(&t, x.o.arm != nil)
 		counts[t.Rollup]++
 		rep.Tests = append(rep.Tests, t)
 		if x.verbose || t.Rollup != rollStablePass {
@@ -48,6 +49,11 @@ func (x *execPlan) report(tests []string, recs [][]execRecord, stdout io.Writer)
 			}
 		}
 	}
+	// The native command of every eligible stable-fail test, and — under
+	// MANGOSIM_NATIVE — its native runs. It fills only the fields the
+	// printed line, report.md and report.json show, so the exit code below
+	// and every trace are the run's own (nativeFill).
+	x.nativeFill()
 	keys := make([]string, 0, len(counts))
 	for k := range counts {
 		keys = append(keys, k)
@@ -270,6 +276,70 @@ func surfacedOnly(t *execTest) bool {
 		}
 	}
 	return true
+}
+
+// minSetupSeeds is the least seed count both crashtest.Setup summary lines
+// need: with fewer, half a test's seeds is one or two runs, too few to say
+// "most seeds".
+const minSetupSeeds = 5
+
+// setupNote is the one crashtest.Setup line the test earned, or "" (none).
+// Both lines need at least minSetupSeeds seeds and more than half of them on
+// their side, print once per test, and change no verdict, class or exit
+// code. Line one, for a test that calls Setup (any seed of it): most of its
+// seeds ended inside Setup — the run ended with a hold open (SetupEnd), or a
+// Setup's function left by panic or Goexit without the test passing
+// (SetupBreak) — so those seeds failed, skipped or timed out there, with no
+// faults on, and tested nothing after the setup. Line two, for a test that
+// never calls Setup under a fault profile: most of its seeds failed only on
+// an injected error the test's own check reported (the fault-surfaced tag),
+// or skipped after a fault was injected, which may be its setup dying under
+// faults that crashtest.Setup would have held off.
+func setupNote(t *execTest, profileOn bool) string {
+	m := len(t.Seeds)
+	if m < minSetupSeeds {
+		return ""
+	}
+	callsSetup := false
+	for _, r := range t.Seeds {
+		callsSetup = callsSetup || r.Setup
+	}
+	if callsSetup {
+		n := 0
+		for _, r := range t.Seeds {
+			if r.SetupEnd || (r.SetupBreak && r.Class != clsPass) {
+				n++
+			}
+		}
+		if 2*n > m {
+			return fmt.Sprintf("mangosim exec: %d of %d seeds of %s ended inside crashtest.Setup, with no faults on: fix the setup first; these seeds tested nothing after it", n, m, t.Name)
+		}
+		return ""
+	}
+	if !profileOn {
+		return ""
+	}
+	n := 0
+	for _, r := range t.Seeds {
+		if r.Tag == tagFaultSurfaced || (r.Skipped && r.FaultsInjected > 0) {
+			n++
+		}
+	}
+	if 2*n > m {
+		return fmt.Sprintf("mangosim exec: %d of %d seeds of %s stopped on an injected error the test itself reported; if that is while it sets up, wrap the setup in crashtest.Setup so faults start after it (docs/exec.md#faults-after-setup)", n, m, t.Name)
+	}
+	return ""
+}
+
+// printSetupNotes prints, after the result rows, the one crashtest.Setup line
+// each test earned (setupNote; at most one per test). The line changes no
+// verdict, class or exit code.
+func printSetupNotes(w io.Writer, rep *execReport) {
+	for _, t := range rep.Tests {
+		if t.SetupNote != "" {
+			fmt.Fprintln(w, t.SetupNote)
+		}
+	}
 }
 
 // seedExitClass is the class one seed adds to exitCounts beside its test's
@@ -642,8 +712,8 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 	if mo := rep.MainOverlay; mo != nil {
 		h.Exec["main_overlay"] = fmt.Sprintf("%s (%s): %s", mo.Path, mo.Matched, strings.Join(mo.Files, ", ")) // metadata; absent when none
 	}
-	if o.tune.Rate != "" {
-		h.Exec["fault_rate"] = o.tune.Rate
+	if t := o.seedTune(seed); t.Rate != "" {
+		h.Exec["fault_rate"] = t.Rate // the seed's drawn rate, or the explicit one
 	}
 	if o.tune.Min {
 		h.Exec["faults_min"] = "1"
@@ -809,12 +879,81 @@ func replayEnvPrefix(h host.Header, p *host.Plan) string {
 // line's cd cannot move it.
 // Both printers of a plan replay line
 // (writeExecTrace, shrinkExecCmd) take it from here; neither names the
-// database by a rule of its own.
+// database by a rule of its own. execSeedAgainLine does the same.
 func replayZoneinfo(zoneinfo string) string {
 	if zoneinfo == "" {
 		return ""
 	}
 	return " ZONEINFO=" + shellQuote(zoneinfo)
+}
+
+// execSeedAgainLine is the last line of resolveExecWasm's refusal, "" when
+// the header does not hold what it needs: the shell command that runs the
+// trace's one seed again under the code as it is now — a fresh go test build,
+// which is the point, since the recorded binary is gone or changed or the
+// replay would not be refused. The command starts with cd, so it runs from
+// any directory the reader pastes it in, and names the package directory as
+// ".", the way the report's plan replay line does. The settings are the
+// header's, assembled by the kind of run the trace holds. A trace of a run
+// under MANGOSIM_PLAN (headerCrashMode, CrashPlan) names the plan's copy
+// beside the trace and no fault tune of its own: the plan file's args carry
+// the profile, the rate, min, net close and the schedule, and setFaults
+// refuses a tune setting that differs from the plan it sits beside;
+// replayEnvPrefix takes the plan, so a knob the plan pins is not repeated.
+// That copy gone, the tune the header recorded is not the plan's args but
+// what that run's environment happened to hold, so the line is left out
+// rather than guess. Every other trace — a seeded run, the fault profile's
+// arm included — prints the
+// fault tune the header recorded and no plan: the seed draws the same faults
+// again. A header that records no rate beside a profile other than none or
+// empty records a rate of 1 (rateText writes no "1"), so the line says
+// MANGOSIM_FAULT_RATE=1 rather than let today's default draw the seed a
+// 0.3. Then replayEnvPrefix's knobs, filesystem and guest environment, the
+// recorded time zone database (replayZoneinfo), and MANGOSIM_SEEDS pinning
+// the one seed. A header that names no test (a whole-binary run) or no
+// package directory (a bundle's trace, hostPathKeys) gets no -run pattern
+// and no package argument to print, so the line is left out, never guessed.
+func execSeedAgainLine(file string, h host.Header) string {
+	test, dir := h.Exec["test"], h.Exec["dir"]
+	if test == "" || dir == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("cd " + shellQuote(dir) + " &&")
+	plan := (*host.Plan)(nil)
+	if crash, err := headerCrashMode(h); err == nil && crash == host.CrashPlan {
+		// Absolute: file is as the user typed it, and the line changes directory.
+		f, err := filepath.Abs(filepath.Join(filepath.Dir(file), "faults.json"))
+		if err != nil || !regularFile(f) {
+			return ""
+		}
+		plan = h.Plan
+		b.WriteString(" MANGOSIM_PLAN=" + shellQuote(f))
+	} else {
+		if v := h.Exec["faults"]; v != "" {
+			b.WriteString(" MANGOSIM_FAULTS=" + shellQuote(v))
+		}
+		if v := h.Exec["fault_rate"]; v != "" {
+			b.WriteString(" MANGOSIM_FAULT_RATE=" + shellQuote(v))
+		} else if v := h.Exec["faults"]; v != "" && v != "none" {
+			b.WriteString(" MANGOSIM_FAULT_RATE=1")
+		}
+		if h.Exec["faults_min"] == "1" {
+			b.WriteString(" MANGOSIM_FAULTS_MIN=1")
+		}
+		if v := h.Exec["net_close"]; v != "" {
+			b.WriteString(" MANGOSIM_NETCLOSE=" + shellQuote(v))
+		}
+		if v := h.Exec["sched"]; v != "" {
+			b.WriteString(" MANGOSIM_SCHED=" + shellQuote(v))
+		}
+	}
+	b.WriteString(replayEnvPrefix(h, plan))
+	b.WriteString(replayZoneinfo(h.Exec["zoneinfo_src"]))
+	seed := strconv.FormatUint(h.Seed, 10)
+	b.WriteString(" MANGOSIM_SEEDS=" + seed + ":" + seed)
+	b.WriteString(" go test -count=1 -exec 'mangosim exec' -run " + shellQuote("^"+test+"$") + " .")
+	return "\nto run this seed again with the code as it is now: " + b.String()
 }
 
 // goVersion is the Go version a header records (host.Header.Go is
@@ -829,10 +968,12 @@ func goVersion() string { return runtime.Version() }
 // differs, there is no trace to compare (the replay hit the wall timeout), or
 // an identical trace reproduces an unsupported or inconclusive run (not a
 // failure; see replayExecExit). dirPath is replay's -dir ("" = no flag): the
-// package directory to mount, alone when given.
-func replayExec(file string, h host.Header, body []byte, wasmPath, dirPath string, policy execHostPolicy, keep *diskkeep.Request, stdout, stderr io.Writer) int {
+// package directory to mount, alone when given. allowBuild lets the test
+// binary be rebuilt when no candidate has the trace's guest_sha256
+// (execBuildWasm); -no-build turns that off.
+func replayExec(file string, h host.Header, body []byte, wasmPath, dirPath string, policy execHostPolicy, keep *diskkeep.Request, stdout, stderr io.Writer, allowBuild bool) int {
 	return replayExecKept(h, body, keep, func(kr *keepRun) (runOnce, string, error) {
-		x, err := loadExecRun(file, h, wasmPath, dirPath, policy, stderr)
+		x, err := loadExecRun(file, h, wasmPath, dirPath, policy, allowBuild, stderr)
 		if err != nil {
 			return nil, "", err
 		}
@@ -960,8 +1101,14 @@ func writeExecReport(out string, rep *execReport) error {
 		}
 		fmt.Fprintf(&md, "| %s | %s | %s | %s | %s | %s |\n", t.Name, cls, seedList(t.Failing), mdCell(t.Reason), mdCell(t.Replay), mdCell(t.View))
 	}
+	writeNativeCommands(&md, rep)
 	if len(surfaced) > 0 {
 		fmt.Fprintf(&md, "\n%s: %s\n", surfacedHead(len(surfaced), surfacedKinds(surfaced)), surfacedNames(surfaced))
+	}
+	for _, t := range rep.Tests {
+		if t.SetupNote != "" {
+			fmt.Fprintf(&md, "\n%s\n", t.SetupNote)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(out, "report.md"), []byte(md.String()), 0o644); err != nil {
 		return fmt.Errorf("report: %w", err)
@@ -1023,7 +1170,24 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 		}
 		fmt.Fprintf(w, "mangosim exec: faults: %d of %d tests had no fault injected at any seed (their passes say nothing about faults)\n", none, len(rep.Tests))
 	}
+	if o.drawsRate() {
+		// Every seed drew its own rate (drawsRate): say how many runs (one per
+		// test and seed) had each,
+		// so a reader can tell which rate a passing or failing run had.
+		c := map[string]int{}
+		for _, t := range rep.Tests {
+			for _, r := range t.Seeds {
+				c[r.FaultRate]++ // "" is rate 1 (rateText)
+			}
+		}
+		var parts []string
+		for _, r := range execFaultRates {
+			parts = append(parts, fmt.Sprintf("%d at %v", c[rateText(r)], r))
+		}
+		fmt.Fprintf(w, "mangosim exec: faults: each seed drew its own fault rate, runs per rate: %s (MANGOSIM_FAULT_RATE sets one rate for all)\n", strings.Join(parts, ", "))
+	}
 	var surfaced []execTest
+	nativePrinted, nativeTotal := 0, 0
 	for _, t := range rep.Tests {
 		// A stable pass that read an emulated table gets a row too: only
 		// under a row can its note be printed. A test that failed only on
@@ -1060,6 +1224,10 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 		if len(t.knobs) > 0 {
 			fmt.Fprintf(w, "mangosim exec:     knobs: %s\n", knobList(t.knobs, ", "))
 		}
+		if t.Native != "" {
+			nativeTotal++
+			printNativeLines(w, &t, &nativePrinted)
+		}
 		if len(t.Pairs) > 0 || len(t.pairsWant) > 0 {
 			fmt.Fprintf(w, "mangosim exec:   pairs %s: %d seen, %d of %d declared", t.Name, len(t.Pairs), len(t.pairsWant)-len(t.PairsMissing), len(t.pairsWant))
 			if len(t.PairsMissing) > 0 {
@@ -1073,7 +1241,11 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 				if r.crash != "" {
 					kinds += "; " + host.FCrashPoint + ": " + r.crash
 				}
-				fmt.Fprintf(w, "mangosim exec:     seed %d fault plan %s (%s)\n", r.Seed, shellQuote(r.FaultPlan), kinds)
+				rate := ""
+				if r.FaultRate != "" {
+					rate = " rate " + r.FaultRate
+				}
+				fmt.Fprintf(w, "mangosim exec:     seed %d%s fault plan %s (%s)\n", r.Seed, rate, shellQuote(r.FaultPlan), kinds)
 				fmt.Fprintf(w, "mangosim exec:     plan replay: %s\n", r.PlanReplay)
 				if o.arm != nil || r.FaultsInjected > 1 {
 					// Without a profile the trace holds no plan (writeExecTrace);
@@ -1085,6 +1257,10 @@ func printExecSummary(w io.Writer, rep *execReport, o *execOpts) {
 			}
 		}
 	}
+	if more := nativeTotal - nativePrinted; more > 0 {
+		fmt.Fprintf(w, "mangosim exec: native: %d more stable-fail tests have a native command in the report\n", more)
+	}
+	printSetupNotes(w, rep)
 	printUnreached(w, rep)
 	printSurfaced(w, surfaced, filepath.Join(o.out, "report.md"))
 	printPairsRequired(w, rep, o)

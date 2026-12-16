@@ -121,23 +121,20 @@ func TestReplacedByEntryVersionApplies(t *testing.T) {
 // A replace directive to a version without an entry keeps the entry of the
 // version the build list selects from applying (the replacement's source
 // is not what it pins), and the Prep warns with the module and both
-// versions; so does a fork at the entry's version, and a directory, even
-// with an any-version entry, which would match any version.
+// versions; so does a fork at the entry's version, and a directory whose
+// files are not a version an entry covers (TestDirReplaceRefused has that
+// note whole; a directory at a covered version is overlaid in place,
+// TestDirReplaceApplies).
 func TestReplacedWithoutEntryWarns(t *testing.T) {
 	for _, c := range []struct {
 		name, require, replace, target, why string
-		anyVersion                          bool
 	}{
-		{"other version", pinEntry, pinPath + " => " + pinPath + " " + pinOther, pinPath + "@" + pinOther, "not for the replacement's " + pinOther, false},
-		{"fork", pinEntry, pinPath + " => " + forkPath + " " + pinEntry, forkPath + "@" + pinEntry, "another module (a fork)", false},
-		{"directory", pinEntry, pinPath + " => ./fork", "./fork", "a directory", false},
-		{"directory any-version", pinEntry, pinPath + " => ./fork", "./fork", "a directory", true},
+		{"other version", pinEntry, pinPath + " => " + pinPath + " " + pinOther, pinPath + "@" + pinOther, "not for the replacement's " + pinOther},
+		{"fork", pinEntry, pinPath + " => " + forkPath + " " + pinEntry, forkPath + "@" + pinEntry, "another module (a fork)"},
+		{"directory", pinEntry, pinPath + " => ./fork", "./fork", "a directory whose files are those of no covered version"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			pinProxy(t)
-			if c.anyVersion {
-				addAnyEntryFor(t, pinPath, func(string, compat.Settings) string { return "" })
-			}
 			dir := pinModule(t, c.require, c.replace)
 			writeFiles(t, dir, map[string]string{"fork/go.mod": "module " + pinPath + "\n\ngo 1.24\n", "fork/unix/unix_linux.go": pinLinux("fork")})
 			p := compat.Prepare(goCmd, dir, "", t.TempDir())

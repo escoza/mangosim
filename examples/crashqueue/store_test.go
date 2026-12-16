@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.escoza.com/mangosim/mangosim/crashtest"
@@ -25,19 +26,67 @@ func TestCrashQueue(t *testing.T) {
 	}})
 }
 
-// TestParseBug checks the five valid names and that invalid names list them all.
+// TestParseBug checks the seven valid names and that invalid names list them all.
 func TestParseBug(t *testing.T) {
-	for _, s := range []string{"", "nosync", "pop-nosync", "nocrc", "strict-open"} {
+	for _, s := range []string{"", "nosync", "pop-nosync", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last"} {
 		if b, err := ParseBug(s); err != nil || string(b) != s {
 			t.Fatalf("ParseBug(%q) = (%q, %v), want (%q, nil)", s, b, err, s)
 		}
 	}
-	const want = `crashqueue: unknown bug %q: want one of "", "nosync", "pop-nosync", "nocrc", "strict-open"`
+	const want = `crashqueue: unknown bug %q: want one of "", "nosync", "pop-nosync", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last"`
 	for _, s := range []string{"1", "NoSync", "nosync "} {
 		if _, err := ParseBug(s); err == nil || err.Error() != fmt.Sprintf(want, s) {
 			t.Errorf("ParseBug(%q) err = %v, want %q", s, err, fmt.Sprintf(want, s))
 		}
 	}
+}
+
+// TestCrashQueueMaintain runs the queue workload with DurablePop on and
+// Maintain wired, so the seeded maintenance passes reach the compaction, and
+// the workload's judged pops and the recovery drain read what it left. The
+// correct queue passes on every seed; with MANGOSIM_DEMO_BUG=maintain-no-sync
+// the rewritten data is renamed without its fsync, and a crash after the
+// rename can leave the queue short of messages an acked Sync covers
+// (acked-survives). MANGOSIM_FS=posix shows it; ext4, the default, writes the
+// data out at such a rename.
+//
+//	MANGOSIM_DEMO_BUG=maintain-no-sync MANGOSIM_FS=posix MANGOSIM_SEEDS=1:200 go test -count=1 -timeout 0 -exec 'mangosim exec' -run '^TestCrashQueueMaintain$' ./examples/crashqueue
+func TestCrashQueueMaintain(t *testing.T) {
+	bug, err := ParseBug(os.Getenv("MANGOSIM_DEMO_BUG"))
+	must(t, err)
+	crashtest.RunQueue(t, crashtest.QueueWorkload{DurablePop: true, MaxValue: 16 << 10, Open: func(dir string) (crashtest.QueueStore, error) {
+		s, err := Open(dir, bug)
+		if err != nil {
+			return crashtest.QueueStore{}, err
+		}
+		return crashtest.QueueStore{Push: s.Push, Pop: s.Pop, Close: s.Close, Sync: s.Sync, Maintain: s.Maintain}, nil
+	}})
+}
+
+// TestCrashQueueReopens runs the queue workload with DurablePop on, Maintain
+// wired, and four clean reopens (QueueWorkload.Reopens): at each, the store is
+// Synced, closed and opened again, and the pops that follow are judged against
+// the model with no crash. The correct queue passes on every seed; with
+// MANGOSIM_DEMO_BUG=reopen-drops-last the reopen ignores the last whole
+// record, and the rule the judged pops name depends on what the workload does
+// next: a pop that returns the message after the lost one names
+// prefix-consistency (a hole), and one that finds the queue empty short of it
+// names acked-survives. When the dropped record was already delivered, the
+// store's popped count can end up one too low, and a later pop then returns
+// a message an earlier pop took: no-resurrection. Every failing seed names
+// one of the three; a seed passes when no later pop or drain shows the drop.
+//
+//	MANGOSIM_DEMO_BUG=reopen-drops-last MANGOSIM_SEEDS=1:200 go test -count=1 -timeout 0 -exec 'mangosim exec' -run '^TestCrashQueueReopens$' ./examples/crashqueue
+func TestCrashQueueReopens(t *testing.T) {
+	bug, err := ParseBug(os.Getenv("MANGOSIM_DEMO_BUG"))
+	must(t, err)
+	crashtest.RunQueue(t, crashtest.QueueWorkload{DurablePop: true, MaxValue: 16 << 10, Reopens: 4, Open: func(dir string) (crashtest.QueueStore, error) {
+		s, err := Open(dir, bug)
+		if err != nil {
+			return crashtest.QueueStore{}, err
+		}
+		return crashtest.QueueStore{Push: s.Push, Pop: s.Pop, Close: s.Close, Sync: s.Sync, Maintain: s.Maintain}, nil
+	}})
 }
 
 // TestRoundTrip checks push, sync, reopen and FIFO pop order natively for every bug.
@@ -49,6 +98,43 @@ func TestRoundTrip(t *testing.T) {
 			writeMsgs(t, dir, b, msgs)
 			drainOpen(t, dir, b, msgs...)
 		})
+	}
+}
+
+// TestMaintainKeepsMessages compacts the data file: the unpopped messages are
+// what they were, in order, over a reopen, a later push lands in the renamed
+// file, and no temporary file is left behind. With reopen-drops-last, Open
+// ignores the last whole record.
+func TestMaintainKeepsMessages(t *testing.T) {
+	msgs := [][]byte{[]byte("first"), []byte("second"), []byte("third")}
+	dir := t.TempDir()
+	s := mustOpen(t, dir, BugNone)
+	for _, m := range msgs {
+		must(t, s.Push(m))
+	}
+	must(t, s.Sync())
+	must(t, s.Maintain())
+	must(t, s.Push([]byte("after-maintain")))
+	must(t, s.Sync())
+	must(t, s.Close())
+	drainOpen(t, dir, BugNone, append(msgs, []byte("after-maintain"))...)
+	ents, err := os.ReadDir(dir)
+	must(t, err)
+	for _, e := range ents {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Errorf("the compaction left %s behind", e.Name())
+		}
+	}
+	// The bug: a reopen holds one message less, the last whole one.
+	dir = t.TempDir()
+	writeMsgs(t, dir, BugReopenDropsLast, msgs)
+	s = mustOpen(t, dir, BugReopenDropsLast)
+	defer s.Close()
+	for _, w := range msgs[:len(msgs)-1] {
+		wantPop(t, s, w)
+	}
+	if got, ok, err := s.Pop(); err != nil || ok {
+		t.Fatalf("Pop() = (%q, %v, %v), want empty", got, ok, err)
 	}
 }
 

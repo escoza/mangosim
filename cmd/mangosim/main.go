@@ -13,7 +13,7 @@
 //	mangosim check [-v] [packages]                 build pre-flight of the test binaries: exit 0 builds, 1 compile error, 3 mangosim limit, 2 could not tell
 //	mangosim test [packages] [-seeds a:b] [-j N]  go test with sim.Run sweeps; writes mangosim-out/, prints replay commands
 //	GOOS=wasip1 GOARCH=wasm go test -exec 'mangosim exec' ./...   existing tests under the host, per (test, seed) classes, report
-//	mangosim env [-std fastpath,net,exec,syscall]  print the GOFLAGS/GOOS/GOARCH lines for building with the stdlib overlays (net: loopback through simnet; exec: os/exec runs child guests; syscall: Flock and the Unix names wasip1 lacks)
+//	mangosim env [-std fastpath,net,exec,syscall,cleanup]  print the GOFLAGS/GOOS/GOARCH lines for building with the stdlib overlays (net: loopback through simnet; exec: os/exec runs child guests; syscall: Flock and the Unix names wasip1 lacks; cleanup: a t.TempDir's RemoveAll holds the faults off)
 //	mangosim replay <trace>                      replay a raft or sim.Run trace; exit 0 clean, 1 violates, 2 refused, 3 differs
 //	mangosim nightly -config continuous/<target>.yaml [-j N]   one night of the continuous run (fetch, build, controls,
 //	                                          regression plans, seed budget, replay-confirmed hits, dashboard)
@@ -142,6 +142,9 @@ func main() {
 		}
 		if os.Args[1] == "-version" || os.Args[1] == "--version" { // the flag package's two spellings of one flag
 			os.Exit(versionCmd(os.Args[2:], os.Stdout, os.Stderr))
+		}
+		if os.Args[1] == execCopyName { // the rebuild's go test -exec capture tool (exec_rebuild.go): not in the commands table, so no -h
+			os.Exit(execCopyCmd(os.Args[2:], os.Stdout, os.Stderr))
 		}
 		if !strings.HasPrefix(os.Args[1], "-") {
 			fmt.Fprintf(os.Stderr, "mangosim: unknown command %q\n\n", os.Args[1])

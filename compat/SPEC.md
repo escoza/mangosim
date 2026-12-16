@@ -23,7 +23,9 @@ fail a build that works without it, and must say why a package still fails
 - `Modules []Module`: the table of supported modules. An entry has `Path`,
   `Version`, and any of `Add` (new files from `_overlay/<path>@<version>/`),
   `Retag` (append `&& !wasip1` to a constraint, `Retag.SHA256` pinning the
-  upstream file), `Replace` (a whole upstream file swapped, sha256-pinned),
+  upstream file; on a file with no constraint at all — an untagged assembly
+  file — `Retag.Line` is empty and the constraint `//go:build !wasip1` is
+  prepended instead), `Replace` (a whole upstream file swapped, sha256-pinned),
   `Pin` (upstream files an `Add` file copies), `Share` (reuse another
   version's `_overlay` directory), and for X7 `Kind`, `Census`, `Note`.
   `AnyVersion` + `Guard` make an entry that copies nothing from upstream and
@@ -82,6 +84,9 @@ fail a build that works without it, and must say why a package still fails
    `Prep.Note` and the build goes on without the overlay. Tests:
    `TestX7PinMismatchRefused`, `TestX7UnpinnedVersionRefused`,
    `TestRistrettoPinMismatchRefused` (each of an entry's two Replace pins),
+   `TestRistrettoSimdEntry` (each Retag of the v0.x simd entry refuses a wrong
+   upstream file, and each retag dropped fails the guest build, the two
+   `z/simd` ones the copies build too),
    `TestPebblePinMismatchRefused` (each Pin and Retag of the pebble and
    procfs entries), `TestReachFixBEntries` (each Pin and Retag of the bbolt
    v1.3.12/v1.4.0, pebble v1 and v2.1.4 and prometheus entries),
@@ -91,11 +96,15 @@ fail a build that works without it, and must say why a package still fails
    version, moby/sys/user at v0.4.1), `TestReachFixEEntries` and `TestAzblobPin` (azblob at its four
    pinned releases, naming `internal/shared/mmf_unix.go` and its sha
    independently of `Modules`), `TestReachFixFEntries` (the mlock, adrg/xdg
-   and client_golang entries: every pin refuses a wrong upstream file), and
+   and client_golang entries: every pin refuses a wrong upstream file),
    `TestReachFixGEntries` and `TestReachFixGPins` (the gosigar and
    theine-go entries: the theine-go replace refuses a wrong upstream file and
    names `internal/xruntime/xruntime.go` at its sha independently of
-   `Modules`; gosigar copies nothing and has no pin).
+   `Modules`; gosigar copies nothing and has no pin), and
+   `TestCompatVersionsEntries` (the 2026-12-15 version lines, etcd client/pkg
+   v3.7.3, go-systemd v22.7.0 and bbolt v1.5.1, v1.4.1, v1.4.2 and v1.4.3:
+   each applies in both layouts at the bytes its mirror entry pins, and every
+   pin, replace and retag refuses a wrong upstream file).
 2. **Strict `Resolve`, lenient `Prepare`.** An unsupported version of a known
    module is an error from `Resolve`/`Write`, and a `Skipped` entry (with
    `Supported`, `Target`, `Main`, `Note`) from `Prepare*`. A main module whose
@@ -111,14 +120,22 @@ fail a build that works without it, and must say why a package still fails
    pins checked against the replacement's bytes, and the overlay's own
    replace names the version the build list selects so that it outranks the
    directive; the same holds in a vendor tree (`vendor/modules.txt`). A
-   replace by another module (a fork) or a directory, or by a version
-   without an entry, are `Skipped`, and `Prep.Warn` names the module, the
-   selected version and the replacement (the entry of the selected version
-   is never put on the replacement's source; the module under test is
-   invariant 3b). Only a replace to a directory by absolute path gets a
-   virtual mapping in the guest layout. Tests: the three `TestX7Replaced*`/
-   `TestX7Fork*` above, `TestReplacedByEntryVersionApplies`,
-   `TestReplacedWithoutEntryWarns`, `TestVendorReplaced`,
+   `replace` by a local directory is overlaid in place through `-overlay`
+   (recorded in `Prep.DirOverlays`) when `dirReplaced` proves the directory's
+   `go.mod` declares the replaced module path and `treeMatch` matches a
+   covered version (or in a vendor tree, `treeMatch` on the vendored files);
+   otherwise it is `Skipped` with a reason naming the module, the replace
+   directive and the workaround. A replace by another module (a fork) or by
+   a version without an entry are `Skipped`, and `Prep.Warn` names the
+   module, the selected version and the replacement (the entry of the
+   selected version is never put on the replacement's source; the module
+   under test is invariant 3b). Only an unoverlaid replace to a directory by
+   absolute path gets a virtual mapping in the guest layout (an overlaid
+   directory replace is mapped under `mod/` in the virtual layout). Tests:
+   the three `TestX7Replaced*`/`TestX7Fork*` above,
+   `TestReplacedByEntryVersionApplies`, `TestReplacedWithoutEntryWarns`,
+   `TestVendorReplaced`, `TestDirReplaceApplies`, `TestDirReplaceRefused`,
+   `TestDirReplaceAnyVersion`, `TestVendorDirReplace`,
    `TestAbsoluteReplaceSameBytes`, `TestMainOverlayFork`.
 3a. **A go.work is set aside only when that builds the same program.** In
    workspace mode `-modfile` is refused, so `Prepare` builds with
@@ -175,7 +192,8 @@ fail a build that works without it, and must say why a package still fails
    its path, and fails closed: an `AnyVersion` entry needs a `Guard` that
    holds, a pinned one at least one of `Pin`, `Replace`, `Retag`; every
    `Pin`, `Replace` and `Retag` file must be there as a regular file with the
-   entry's sha256, and a `Retag` file must still carry its constraint line and
+   entry's sha256, and a `Retag` file must still carry its constraint line
+   (for an untagged one, `Line` empty: none at all) and
    build for wasip1 (`go/build`); every `Add` file must be absent while its
    package directory is there, declares the overlay file's package, and has no
    file that builds for wasip1 (other than one the entry itself retags or
@@ -284,11 +302,15 @@ fail a build that works without it, and must say why a package still fails
    build without the overlay too, and a guest test shows the failure without
    it and the fix with it: `TestRistrettoEntry`, `TestRistrettoMmapErrnos`,
    `TestRistrettoBadgerUnderHost`, `TestRistrettoBadgerCrash`,
-   `TestReachFixCMmapGo`, `TestReachFixCMmapGoFlush` (the route's Flush
+   `TestReachMmapGo`, `TestReachMmapGoFlush` (the route's Flush
    makes a store through the mapping durable across a power loss, as
-   `TestRistrettoBadgerCrash` shows for badger), `TestReachFixCMmapGoFlushErr`
-   (a failed write-back's error is returned) and `TestReachFixCMmapGoCycle`
-   (Unmap releases the mapping and its slice over 200 cycles). The pebble
+   `TestRistrettoBadgerCrash` shows for badger), `TestReachMmapGoFlushErr`
+   (a failed write-back's error is returned) and `TestReachMmapGoCycle`
+   (Unmap releases the mapping and its slice over 200 cycles),
+   each on every mmap-go overlay file, with `TestReachMmapGoRefused` (a
+   private or anonymous mapping is an error) and `TestMmapGoEntries` (every
+   entry of both modules but blevesearch's v1.2.0, which is in
+   `TestReachFixCEntries`). The pebble
    entry's guest test runs the built guest under the host (`-fs ext4`
    disk mode): `TestPebbleEntries`, `TestPebbleUnderHost`,
    `TestPebbleCrash`. The azblob entries' guest test,
@@ -400,7 +422,15 @@ upstream file each entry mirrors and the diffs live in:
   the census rows it unblocks. The pebble/v2 v2.1.7 and procfs v0.10.1
   rows (C5 entries A and B) also link
   `adapters/README-pebble-fidelity.md`: what pebble gets from the
-  host against Linux, row by row, with its grounding.
+  host against Linux, row by row, with its grounding. X8 blocker 3's
+  terminal libraries continued (2026-12-16): `atotto/clipboard`
+  v0.1.2-v0.1.4, `muesli/termenv` v0.11.0/v0.15.2/v0.16.0 and
+  `charmbracelet/bubbletea` v1.0.0/v1.1.0/v1.3.11 take stub entries
+  (clipboard's carry no census row: no census repo requires that module,
+  the entries come from the ten-session debugging study, and
+  `TestX7EntriesBuild` names them); `charmbracelet/x/term`,
+  `mattn/go-isatty` and `containerd/console` need no entry — all three
+  build for wasip1 as upstream ships them.
 - `X4.md`: sqlite (`ncruces/go-sqlite3`), which needs no overlay; it is listed
   here only because it is the stock-driver counterpart of these entries.
 - The X2 entries (bbolt, boltdb/bolt, etcd client/pkg, coreos/etcd and pkg)
@@ -413,7 +443,7 @@ files and pins, the matching section in `X7.md`, and run
 ## Covers
 
 - `Modules`, `Module`, `Retag`, `Guard`, `Skipped`, `Build`, `Prep`, `Place`, `Scope`,
-  `Settings`, `MainOverlay`, `OverlayFile`
+  `Settings`, `MainOverlay`, `OverlayFile`, `DirOverlay`
 - `Resolve`, `Write`, `WriteGuest`, `Prepare`, `PrepareAt`, `PrepareGuest`,
   `Scope.Prepare`, `Scope.PrepareGuest`, `Scope.PrepareAt`, `Scope.CheckWorkspace`
 - `Prep.Flags`, `Prep.Env`, `Prep.Explain`, `MergeOverlays`
@@ -421,7 +451,8 @@ files and pins, the matching section in `X7.md`, and run
   `Known`, `MainFingerprint`, `FormatOverlayFiles`
 - `lookup`, `dirEnv`, `resolve`, `writeFound`, `writeEdits`, `retag`, `anyDir`, `replacedBy`,
   `workOff`, `workspaceRefusal`, `sourceDir`, `sameSource`, `source`,
-  `replaceWarnings`, `vendorReplace`, `mainMatch`,
+  `replaceWarnings`, `vendorReplace`, `mainMatch`, `replacedBy`, `dirReplaced`, `treeMatch`,
+  `dirReplaceNote`, `inPlacePath`, `modModulePath`,
   `mainCheck`, `checkAddPackage`, `addPackageNames`, `checkAcrossTestness`,
   `collisions`, `parseDecls`, `overlayIdentity`,
   `mainOverlayFiles`, `mainOverlay`, `mainWarnings`, `mainVendor`,

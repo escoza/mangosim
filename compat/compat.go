@@ -33,9 +33,8 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -46,10 +45,14 @@ var files embed.FS
 // test layers its own entries' files over (export_test.go).
 var overlayFiles fs.FS = files
 
-// Retag appends "&& !wasip1" to an upstream file's build constraint.
+// Retag appends "&& !wasip1" to an upstream file's build constraint. On a
+// file with no constraint at all (an untagged one, an assembly file the go
+// command feeds to the assembler for every GOARCH), Line is "" and the
+// constraint "//go:build !wasip1" is prepended instead: the bytes are
+// otherwise upstream's.
 type Retag struct {
 	SHA256 string // of the upstream file
-	Line   string // the constraint line as upstream has it
+	Line   string // the constraint line as upstream has it; "" for a file with none
 	Test   bool   // a _test.go file: only needed for `go test`
 }
 
@@ -106,6 +109,14 @@ type Module struct {
 	// is, its _test.go retags included, and writes no replace directive for
 	// it. false = a dependency's entry.
 	main bool
+
+	// dir is set on the copy of an entry that treeMatch applied to the
+	// directory a replace directive swaps a dependency for (dirReplaced), and
+	// never with main. In the copies layouts writeFound overlays its files
+	// where the directory is, with no copy and no replace directive of its
+	// own; in the virtual layout it is mapped under VirtualRoot like any
+	// other dependency.
+	dir *dirReplace
 }
 
 // req is the version of the build list that the overlay's replace directive
@@ -115,30 +126,6 @@ func (m *Module) req() string {
 		return m.required
 	}
 	return m.Version
-}
-
-// replacedBy is the entry that applies to module path, which the build list
-// selects at version and a replace directive swaps for rpath at rversion
-// ("" for a directory), or nil and why none does. Only a replacement by the
-// same module at another version is upstream code that an entry can pin (the
-// go.sum checks it as any other version), so only that one is looked up, at
-// the replacement's version; a fork or a directory is never overlaid.
-func replacedBy(path, version, rpath, rversion string) (*Module, string, error) {
-	switch {
-	case rversion == "":
-		return nil, "the replacement is a directory, not the upstream module; overlays apply to upstream only", nil
-	case rpath != path:
-		return nil, "the replacement is another module (a fork), not the upstream one; overlays apply to upstream only", nil
-	}
-	m, _, err := lookup(path, rversion)
-	if err != nil || m == nil {
-		return nil, "compat has an overlay for " + supported(path) + " only, not for the replacement's " + rversion, err
-	}
-	c := *m
-	if c.Version != version {
-		c.required = version
-	}
-	return &c, "", nil
 }
 
 // anyDir is the version part of the _overlay directory of an AnyVersion entry.
@@ -211,6 +198,70 @@ var Modules = []Module{
 			"unix_test.go":  {SHA256: "b1d6f1d141c9e8c73776076637cdb08615cefa9aa151d0c354ae95ce55e5a0b9", Line: "//go:build !windows", Test: true},
 		},
 	},
+	// bbolt v1.5.1 (etcd at upstream HEAD f889d44fa pins it): the three
+	// retagged files are byte-identical to v1.5.0's; the other changes (log
+	// format strings in db.go and tx.go, a DeleteBucket cursor fix in
+	// bucket.go, a bolt_sparc64.go in internal/common) touch no file the
+	// entry reads, so it shares that entry's overlay directory and pins.
+	{
+		Path: "go.etcd.io/bbolt", Version: "v1.5.1", Share: "v1.5.0",
+		Add: []string{"bolt_wasip1.go", "internal/common/bolt_wasm.go"},
+		Retag: map[string]Retag{
+			"bolt_unix.go":  {SHA256: "80b2f1b8c1798a11457d5d21dff4c25130fe60e1c80d6af1db645834b6056647", Line: "//go:build !windows && !plan9 && !solaris && !aix && !android"},
+			"mlock_unix.go": {SHA256: "1b9fb9fd28f13a3a4ff9be1aa5160cd8f9ddc11b80b53509ac4c976b360b81d9", Line: "//go:build !windows"},
+			"unix_test.go":  {SHA256: "b1d6f1d141c9e8c73776076637cdb08615cefa9aa151d0c354ae95ce55e5a0b9", Line: "//go:build !windows", Test: true},
+		},
+		Kind:   "add",
+		Note:   "the v1.5.0 entry's files (upstream's three retagged files are byte-identical): bolt_wasip1.go and internal/common/bolt_wasm.go (MaxMapSize, MaxAllocSize); bolt_unix.go and mlock_unix.go retagged",
+		Census: []string{"etcd-io/etcd"},
+	},
+	// bbolt v1.4.1, v1.4.2 and v1.4.3 (openGemini pins v1.4.2, liftbridge
+	// v1.4.3; no census repo pins v1.4.1, which completes the line between
+	// bleve's v1.4.0 and openGemini's v1.4.2): the three retagged files are
+	// byte-identical to v1.5.0's, and internal/common holds the per-arch
+	// sizes as v1.5.0's does (their go.mod says go 1.23 and x/sys v0.29.0,
+	// against go 1.25.0 and v0.45.0 in v1.5.0). The other changes upstream
+	// touch no file the entry reads: v1.4.2 rewrote bolt_aix.go,
+	// bolt_android.go and bolt_solaris.go for common.MaxMapSize and gave
+	// tx.go's writeMeta a metalock around the meta-page write; v1.4.3 changed
+	// tx.go's WriteTo, which reuses the transaction's opened file and checks
+	// device and inode when WriteFlag makes it reopen.
+	{
+		Path: "go.etcd.io/bbolt", Version: "v1.4.1", Share: "v1.5.0",
+		Add: []string{"bolt_wasip1.go", "internal/common/bolt_wasm.go"},
+		Retag: map[string]Retag{
+			"bolt_unix.go":  {SHA256: "80b2f1b8c1798a11457d5d21dff4c25130fe60e1c80d6af1db645834b6056647", Line: "//go:build !windows && !plan9 && !solaris && !aix && !android"},
+			"mlock_unix.go": {SHA256: "1b9fb9fd28f13a3a4ff9be1aa5160cd8f9ddc11b80b53509ac4c976b360b81d9", Line: "//go:build !windows"},
+			"unix_test.go":  {SHA256: "b1d6f1d141c9e8c73776076637cdb08615cefa9aa151d0c354ae95ce55e5a0b9", Line: "//go:build !windows", Test: true},
+		},
+		Kind:   "add",
+		Note:   "the v1.5.0 entry's files (upstream's three retagged files are byte-identical): bolt_wasip1.go and internal/common/bolt_wasm.go (MaxMapSize, MaxAllocSize); bolt_unix.go and mlock_unix.go retagged",
+		Census: []string{"openGemini/openGemini", "liftbridge-io/liftbridge"},
+	},
+	{
+		Path: "go.etcd.io/bbolt", Version: "v1.4.2", Share: "v1.5.0",
+		Add: []string{"bolt_wasip1.go", "internal/common/bolt_wasm.go"},
+		Retag: map[string]Retag{
+			"bolt_unix.go":  {SHA256: "80b2f1b8c1798a11457d5d21dff4c25130fe60e1c80d6af1db645834b6056647", Line: "//go:build !windows && !plan9 && !solaris && !aix && !android"},
+			"mlock_unix.go": {SHA256: "1b9fb9fd28f13a3a4ff9be1aa5160cd8f9ddc11b80b53509ac4c976b360b81d9", Line: "//go:build !windows"},
+			"unix_test.go":  {SHA256: "b1d6f1d141c9e8c73776076637cdb08615cefa9aa151d0c354ae95ce55e5a0b9", Line: "//go:build !windows", Test: true},
+		},
+		Kind:   "add",
+		Note:   "the v1.5.0 entry's files (upstream's three retagged files are byte-identical): bolt_wasip1.go and internal/common/bolt_wasm.go (MaxMapSize, MaxAllocSize); bolt_unix.go and mlock_unix.go retagged",
+		Census: []string{"openGemini/openGemini"},
+	},
+	{
+		Path: "go.etcd.io/bbolt", Version: "v1.4.3", Share: "v1.5.0",
+		Add: []string{"bolt_wasip1.go", "internal/common/bolt_wasm.go"},
+		Retag: map[string]Retag{
+			"bolt_unix.go":  {SHA256: "80b2f1b8c1798a11457d5d21dff4c25130fe60e1c80d6af1db645834b6056647", Line: "//go:build !windows && !plan9 && !solaris && !aix && !android"},
+			"mlock_unix.go": {SHA256: "1b9fb9fd28f13a3a4ff9be1aa5160cd8f9ddc11b80b53509ac4c976b360b81d9", Line: "//go:build !windows"},
+			"unix_test.go":  {SHA256: "b1d6f1d141c9e8c73776076637cdb08615cefa9aa151d0c354ae95ce55e5a0b9", Line: "//go:build !windows", Test: true},
+		},
+		Kind:   "add",
+		Note:   "the v1.5.0 entry's files (upstream's three retagged files are byte-identical): bolt_wasip1.go and internal/common/bolt_wasm.go (MaxMapSize, MaxAllocSize); bolt_unix.go and mlock_unix.go retagged",
+		Census: []string{"liftbridge-io/liftbridge"},
+	},
 	// bbolt v1.4.0 and v1.3.12 (bleve and easegress pin them): the v1.5.0
 	// entry's OS layer, where the sizes are the package's own consts (v1.5.0
 	// moved them to internal/common) and upstream's bolt_<arch>.go files are
@@ -258,11 +309,21 @@ var Modules = []Module{
 	// syscall std set alone also builds it (syscall.Flock on the same flock
 	// table); this entry is for builds without that set.
 	{
-		Path: "go.etcd.io/etcd/client/pkg/v3", Version: "v3.6.12",
+		Path: "go.etcd.io/etcd/client/pkg/v3", Version: "v3.6.12", Share: "v3.6.4",
 		Replace: map[string]string{"fileutil/lock_flock.go": "9e8689903a374cab4fe2f42e6547acaf8abe107c4b748986b8c3795336415e69"},
 		Kind:    "route",
 		Note:    "fileutil/lock_flock.go with syscall.Flock replaced by the host's mangosim.flock (same file as the v3.6.4 entry)",
 		Census:  []string{"alien43/conch", "alien43/pagurus"},
+	},
+	// etcd client/pkg/v3 v3.7.3 (raft-wal at upstream HEAD 8f01f25 pins it):
+	// upstream lock_flock.go is byte-identical to v3.6.4's, so is ours;
+	// transport ships its own sockopt_wasm.go, as v3.6 does.
+	{
+		Path: "go.etcd.io/etcd/client/pkg/v3", Version: "v3.7.3", Share: "v3.6.4",
+		Replace: map[string]string{"fileutil/lock_flock.go": "9e8689903a374cab4fe2f42e6547acaf8abe107c4b748986b8c3795336415e69"},
+		Kind:    "route",
+		Note:    "fileutil/lock_flock.go with syscall.Flock replaced by the host's mangosim.flock (same file as the v3.6.4 entry)",
+		Census:  []string{"hashicorp/raft-wal"},
 	},
 	{
 		Path: "github.com/coreos/go-systemd/v22", Version: "v22.5.0",
@@ -274,6 +335,21 @@ var Modules = []Module{
 			"journal/journal_unix.go": {SHA256: "dce5b87167f98bcc23d994af820ab04c2b8cc8ddabb3b52eed8f1ea4ca0a2ac5", Line: "//go:build !windows"},
 		},
 		Census: []string{"alien43/conch", "alien43/pagurus"},
+	},
+	// go-systemd v22.7.0 (etcd at upstream HEAD f889d44fa pins it): upstream
+	// journal_windows.go is byte-identical to v22.5.0's, so the overlay file
+	// is the same; journal_unix.go changed below its constraint (ioutil ->
+	// os.CreateTemp, Errorf's %v -> %w), so its retag pins those bytes.
+	{
+		Path: "github.com/coreos/go-systemd/v22", Version: "v22.7.0", Share: "v22.5.0",
+		Add:  []string{"journal/journal_wasip1.go"},
+		Kind: "stub",
+		Note: "no journald socket: journal_windows.go for wasip1 (Enabled false, Send fails); journal_unix.go retagged (the v22.5.0 entry's file; upstream's journal_windows.go is byte-identical)",
+		Pin:  map[string]string{"journal/journal_windows.go": "abe7a1abd5aa35e02c10ad1e6ee4f5d8d03855ff0d838b4a406507fac2435b93"},
+		Retag: map[string]Retag{
+			"journal/journal_unix.go": {SHA256: "dfa7cfe912169126d561ec546fe52d8e3d13bbc9f6ff8c6a369743df32e9b2f2", Line: "//go:build !windows"},
+		},
+		Census: []string{"etcd-io/etcd"},
 	},
 	// raft-wal v0.4.0 (targets/raft/modfiles/raft-wal040.mod, the pre-fix pin of the raft-wal
 	// campaign, the research notes) imports the old etcd tree's
@@ -363,6 +439,93 @@ var Modules = []Module{
 		Note:   "no terminal: term/terminal_stub.go for wasip1",
 		Pin:    map[string]string{"term/terminal_stub.go": "dffccee8b5611016a87515293e0a89be633825867b293a7c44d7ae3a32500ff1"},
 		Census: []string{"cosmos/cosmos-sdk"},
+	},
+
+	// The rest of the terminal libraries (X8 blocker 3 continued: the
+	// ten-session debugging study; the census rows below are the ones whose
+	// build lists carry these modules). x/term, mattn/go-isatty and
+	// containerd/console need no entry: their fallback files already build
+	// for wasip1.
+	{
+		Path: "github.com/atotto/clipboard", Version: "v0.1.4",
+		Add:  []string{"clipboard_wasip1.go"},
+		Kind: "stub",
+		Note: "no clipboard: readAll and writeAll return missingCommands, clipboard_unix.go's error for a machine with no clipboard tool; from the ten-session debugging study (no census row carries this module)",
+		Pin:  map[string]string{"clipboard_unix.go": "c3c123edf5697462020b0c4fb8613657f36824d3bbb7f49d307de20b12f99f4a"},
+	},
+	clipboard("v0.1.3", "0a68f34fa3287385c7a2a4cdd72aec45a46e3d4d0f28c983f39dcd75d648c268"),
+	clipboard("v0.1.2", "0a68f34fa3287385c7a2a4cdd72aec45a46e3d4d0f28c983f39dcd75d648c268"),
+
+	// termenv: a simulated node is a Linux machine, so ColorProfile is
+	// upstream's termenv_unix.go (isTTY first: Ascii when the output is not
+	// a terminal, then GOOGLE_CLOUD_SHELL, COLORTERM and TERM as Linux reads
+	// them). The unix file differs between v0.16.0 and v0.15.2 (its TERM
+	// switch), so each release has its own overlay directory; the three
+	// functions after it are termenv_other.go's (byte-identical at the two
+	// releases), the defaults of a platform with no terminal to ask.
+	// v0.11.0's API is package-level functions and upstream's own
+	// ColorProfile checks isTTY there before it calls the overlay's
+	// colorProfile, so its answer is termenv_js.go's as it is.
+	{
+		Path: "github.com/muesli/termenv", Version: "v0.16.0",
+		Add:    []string{"termenv_wasip1.go"},
+		Kind:   "stub",
+		Note:   "no terminal: termenv_unix.go's ColorProfile for wasip1 (its body, byte for byte below the constraint: isTTY first, Ascii when the output is not a terminal, then GOOGLE_CLOUD_SHELL, COLORTERM and TERM as Linux reads them), termenv_other.go's foreground gray, background black and EnableVirtualTerminalProcessing a no-op",
+		Pin:    map[string]string{"termenv_other.go": "588465e5e4d62a40d7ff6f9911149bb95f17d07a5079fd6935647508493e4146", "termenv_unix.go": "839457e5779118df7a919a7c5067e91f98e81f9f08b7fd482e31aabbb8f3a3a9"},
+		Census: []string{"minio/minio"},
+	},
+	termenv("v0.15.2", "588465e5e4d62a40d7ff6f9911149bb95f17d07a5079fd6935647508493e4146", "4697812c96f426c8c41ef8a51f8b088b364368707e3c2e4f40cab50f0ae77189"),
+	{
+		Path: "github.com/muesli/termenv", Version: "v0.11.0",
+		Add:    []string{"termenv_wasip1.go"},
+		Kind:   "stub",
+		Note:   "no terminal: termenv_js.go for wasip1 (byte for byte below the constraint; at this release the profile functions are package-level)",
+		Pin:    map[string]string{"termenv_js.go": "af57f729ad1ee9ce79a0a4e852cfaeb3766e87f8fa33d8564cf17d210a91befb"},
+		Census: []string{"minio/minio"},
+	},
+
+	// bubbletea v1: tty_unix.go and signals_unix.go (initInput, openInputTTY,
+	// suspendSupported, suspendProcess, listenForResize) are byte-identical
+	// at the three releases, so one overlay directory serves them.
+	{
+		Path: "github.com/charmbracelet/bubbletea", Version: "v1.3.11",
+		Add:    []string{"tty_wasip1.go", "signals_wasip1.go"},
+		Kind:   "stub",
+		Note:   "no terminal: tty_unix.go's initInput and openInputTTY for wasip1 (nothing is a terminal, so no raw mode; /dev/tty fails with the open error), tty_windows.go's suspend answer (suspendSupported false, suspendProcess a no-op), signals_windows.go's listenForResize (closes done: no signals)",
+		Pin:    map[string]string{"tty_unix.go": "1206fdac0fc2d6940ec957f4c530638df2b6611de4a123cfdb99375bd7545f3f", "signals_unix.go": "3954426922ae0a399a29769ed8e85ace7c451f33bb835b7009336ed086e65bf3"},
+		Census: []string{"minio/minio", "cockroachdb/cockroach"},
+	},
+	bubbletea("v1.1.0"),
+	bubbletea("v1.0.0"),
+
+	// ristretto v0.x z/simd at the one version whose assembly has no build
+	// constraint: v0.0.4-0.20201205013540-bafef7527542, which badger v3.2011.0
+	// pins. Its z/simd/search.s carries no constraint, so wasm feeds it to the
+	// assembler, which rejects every amd64 instruction ("unrecognized
+	// instruction CMPQ"); and z/simd/stub_search.go declares Search without a
+	// body for every GOARCH. The retags (untagged files: the constraint is
+	// prepended) keep them off wasip1, and z/simd/search_wasip1.go adds the
+	// pure-Go Search upstream itself wrote for the next pseudo-version, where
+	// the file was renamed search_amd64.s and its stub stub_search_amd64.go.
+	// z/rtutil.s — empty, there only so rtutil.go's linknamed functions may
+	// have no body — is retagged like the v2.2.0 entry's replace says: a
+	// package whose assembly builds for wasip1 makes the guest layout run asm
+	// in a package directory that is not on disk. That rename is why the entry
+	// covers only this one version: from
+	// v0.0.4-0.20210122082011-bb5d392ed82d (badger v3.2011.1) on, no ristretto
+	// ships an untagged .s file, and the v0.0.3 of badger v2 has no z/simd at
+	// all. compat pins versions, not ranges.
+	{
+		Path: "github.com/dgraph-io/ristretto", Version: "v0.0.4-0.20201205013540-bafef7527542",
+		Add: []string{"z/simd/search_wasip1.go"},
+		Retag: map[string]Retag{
+			"z/rtutil.s":            {SHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+			"z/simd/search.s":       {SHA256: "25cd9d15dbb9565a4d95ccee517cd0880975cada7bf784e771fcdabc7d89d4be"},
+			"z/simd/stub_search.go": {SHA256: "58faaf9a733e13daa3feceacffefd2b9b3c9ea9556027b2981f06cc65084fd1c"},
+		},
+		Kind:   "retag",
+		Note:   "z/simd/search.s and z/simd/stub_search.go retagged (untagged upstream files: //go:build !wasip1 prepended, so the amd64 assembly is off wasip1) and z/rtutil.s (empty, rtutil.go's linknamed functions need no body) like the v2.2.0 entry says; z/simd/search_wasip1.go added, upstream's own pure-Go Search as the next pseudo-version's z/simd/search.go has it",
+		Census: []string{"dgraph-io/badger"},
 	},
 
 	// ristretto/v2 z: builds for wasip1 as upstream ships it, but its
@@ -562,6 +725,81 @@ var Modules = []Module{
 		Note:    "mmap_wasm.go replaced: mmap_unix.go for wasip1, on the x/sys overlay's Mmap, Msync, Mlock, Munlock and Munmap (the host's mapping registry, host/MMAP.md) instead of ENOTSUP",
 		Census:  []string{"blevesearch/bleve"},
 	},
+	// blevesearch/mmap-go v1.0.2 (blast), v1.0.4 (zincsearch) and v1.0.3
+	// between them: mmap_unix.go names the unixes and there is no file for
+	// wasip1. The file is byte-identical in the three.
+	{
+		Path: "github.com/blevesearch/mmap-go", Version: "v1.0.4",
+		Add:    []string{"mmap_wasip1.go"},
+		Kind:   "route",
+		Note:   "mmap_wasip1.go: mmap_unix.go for wasip1, on the x/sys overlay's Mmap, Msync, Mlock, Munlock and Munmap (the host's mapping registry, host/MMAP.md)",
+		Pin:    map[string]string{"mmap_unix.go": "0318525e43872f42dfdd0b55e9bb7f4a8625192ef40a01f14e6c52f3da8d395b"},
+		Census: []string{"zincsearch/zincsearch"},
+	},
+	{
+		Path: "github.com/blevesearch/mmap-go", Version: "v1.0.3", Share: "v1.0.4",
+		Add:    []string{"mmap_wasip1.go"},
+		Kind:   "route",
+		Note:   "mmap_wasip1.go: mmap_unix.go for wasip1, on the x/sys overlay's Mmap, Msync, Mlock, Munlock and Munmap (the host's mapping registry, host/MMAP.md)",
+		Pin:    map[string]string{"mmap_unix.go": "0318525e43872f42dfdd0b55e9bb7f4a8625192ef40a01f14e6c52f3da8d395b"},
+		Census: []string{"mosuka/blast"},
+	},
+	{
+		Path: "github.com/blevesearch/mmap-go", Version: "v1.0.2", Share: "v1.0.4",
+		Add:    []string{"mmap_wasip1.go"},
+		Kind:   "route",
+		Note:   "mmap_wasip1.go: mmap_unix.go for wasip1, on the x/sys overlay's Mmap, Msync, Mlock, Munlock and Munmap (the host's mapping registry, host/MMAP.md)",
+		Pin:    map[string]string{"mmap_unix.go": "0318525e43872f42dfdd0b55e9bb7f4a8625192ef40a01f14e6c52f3da8d395b"},
+		Census: []string{"mosuka/blast"},
+	},
+	// edsrzf/mmap-go v1.0.0 (cockroach) and v1.1.0 (cubefs, lindb): the same
+	// mmap_unix.go as blevesearch's v1.0.x, and no file for wasip1.
+	{
+		Path: "github.com/edsrzf/mmap-go", Version: "v1.0.0",
+		Add:    []string{"mmap_wasip1.go"},
+		Kind:   "route",
+		Note:   "mmap_wasip1.go: mmap_unix.go for wasip1, on the x/sys overlay's Mmap, Msync, Mlock, Munlock and Munmap (the host's mapping registry, host/MMAP.md)",
+		Pin:    map[string]string{"mmap_unix.go": "0318525e43872f42dfdd0b55e9bb7f4a8625192ef40a01f14e6c52f3da8d395b"},
+		Census: []string{"cockroachdb/cockroach"},
+	},
+	{
+		Path: "github.com/edsrzf/mmap-go", Version: "v1.1.0", Share: "v1.0.0",
+		Add:    []string{"mmap_wasip1.go"},
+		Kind:   "route",
+		Note:   "mmap_wasip1.go: mmap_unix.go for wasip1, on the x/sys overlay's Mmap, Msync, Mlock, Munlock and Munmap (the host's mapping registry, host/MMAP.md)",
+		Pin:    map[string]string{"mmap_unix.go": "0318525e43872f42dfdd0b55e9bb7f4a8625192ef40a01f14e6c52f3da8d395b"},
+		Census: []string{"cubefs/cubefs"},
+	},
+	// edsrzf/mmap-go at the 2017 commit ledisdb pins: no file for wasip1, and
+	// the functions take an address and a length and call syscall.Syscall.
+	{
+		Path: "github.com/edsrzf/mmap-go", Version: "v0.0.0-20170320065105-0bce6a688712",
+		Add:    []string{"mmap_wasip1.go"},
+		Kind:   "route",
+		Note:   "mmap_wasip1.go: mmap_unix.go's five functions on the host's mapping registry itself (host/MMAP.md), since this release calls syscall and not x/sys",
+		Pin:    map[string]string{"mmap_unix.go": "ba6d5a2944340cc050049ba934be23501c4ae3aa9f179947a2cd7e2fb809dd24", "msync_unix.go": "04f362cf13d7511cc48a3b71ed26623199e1e6582205a91640a2cbc43dca9521"},
+		Census: []string{"ledisdb/ledisdb"},
+	},
+	// edsrzf/mmap-go v1.2.0 and the commit after it that prometheus, loki and
+	// openGemini pin (its mmap_unix.go also names aix): they build for wasip1
+	// as upstream ships them, and mmap_wasm.go (chosen by GOARCH) answers
+	// ENOTSUP, as blevesearch's v1.2.0 does.
+	{
+		Path: "github.com/edsrzf/mmap-go", Version: "v1.2.0",
+		Replace: map[string]string{"mmap_wasm.go": "092d8a755c0b133019f53b7753bc920bd93b8c6df4a3902a7a1dd6af1c0f6f4e"},
+		Pin:     map[string]string{"mmap_unix.go": "0318525e43872f42dfdd0b55e9bb7f4a8625192ef40a01f14e6c52f3da8d395b"},
+		Kind:    "route",
+		Note:    "mmap_wasm.go replaced: mmap_unix.go for wasip1, on the x/sys overlay's Mmap, Msync, Mlock, Munlock and Munmap (the host's mapping registry, host/MMAP.md) instead of ENOTSUP",
+		Census:  []string{"openGemini/openGemini"},
+	},
+	{
+		Path: "github.com/edsrzf/mmap-go", Version: "v1.2.1-0.20241212181136-fad1cd13edbd", Share: "v1.2.0",
+		Replace: map[string]string{"mmap_wasm.go": "092d8a755c0b133019f53b7753bc920bd93b8c6df4a3902a7a1dd6af1c0f6f4e"},
+		Pin:     map[string]string{"mmap_unix.go": "bd11e950f0462389bba9dabebfd79039a45a5edd96ce6d8b2946a9c28d3e603f"},
+		Kind:    "route",
+		Note:    "mmap_wasm.go replaced: mmap_unix.go for wasip1, on the x/sys overlay's Mmap, Msync, Mlock, Munlock and Munmap (the host's mapping registry, host/MMAP.md) instead of ENOTSUP",
+		Census:  []string{"openGemini/openGemini"},
+	},
 	// goleveldb v1.0.1-0.20220721030215-126854af5e6d (crossplane pins it):
 	// file_storage_unix.go is the v1.0.0 file with a "//go:build" line
 	// added, so it shares that overlay directory and takes the same edit.
@@ -699,6 +937,19 @@ var Modules = []Module{
 			"dgraph-io/badger", "dgraph-io/ristretto", "lxc/incus",
 		},
 	},
+	// gofrs/flock v0.8.1 (rosedb's lock): upstream's flock_unix.go has no
+	// wasip1 file and calls syscall.Flock, LOCK_EX, LOCK_SH, LOCK_NB and
+	// LOCK_UN, which stock wasip1 Go lacks. The locks are real: each one is
+	// the host's flock table (host/MMAP.md), so a second Flock on the file
+	// is refused while the first holds it.
+	{
+		Path:    "github.com/gofrs/flock",
+		Version: "v0.8.1",
+		Replace: map[string]string{"flock_unix.go": "bc464288a5bc3368a3b7639500a0f5e495b5443d30c63078b8da4c7a9d0b9f13"},
+		Kind:    "route",
+		Census:  []string{"rosedblabs/rosedb"},
+		Note:    "flock_unix.go with syscall.Flock replaced by the host's mangosim.flock (SH, EX, NB and UN on the flock table; Lock and RLock retry every virtual millisecond)",
+	},
 }
 
 // logrus is the entry for a release from v1.8.3 to v1.9.3, whose
@@ -743,6 +994,50 @@ func azblob(version string, census ...string) Module {
 	}
 }
 
+// clipboard is the entry for a release whose clipboard_unix.go is the sha
+// given (v0.1.2 and v0.1.3 are byte-identical; v0.1.4's adds the powershell
+// and trimDos bits). All take the same overlay file. No census.csv row
+// carries this module; the entries come from the ten-session debugging
+// study, which x7_test.go's studyEntries names.
+func clipboard(version, unixSha string) Module {
+	return Module{
+		Path: "github.com/atotto/clipboard", Version: version, Share: "v0.1.4",
+		Add:  []string{"clipboard_wasip1.go"},
+		Kind: "stub",
+		Note: "no clipboard: readAll and writeAll return missingCommands, clipboard_unix.go's error for a machine with no clipboard tool; from the ten-session debugging study (no census row carries this module)",
+		Pin:  map[string]string{"clipboard_unix.go": unixSha},
+	}
+}
+
+// termenv is the entry for a release whose termenv_other.go and
+// termenv_unix.go are the shas given. The two releases share
+// termenv_other.go's bytes, but their unix ColorProfile bodies differ (the
+// TERM switch), so each has its own overlay directory.
+func termenv(version, otherSha, unixSha string) Module {
+	return Module{
+		Path: "github.com/muesli/termenv", Version: version,
+		Add:    []string{"termenv_wasip1.go"},
+		Kind:   "stub",
+		Note:   "no terminal: termenv_unix.go's ColorProfile for wasip1 (its body, byte for byte below the constraint: isTTY first, Ascii when the output is not a terminal, then GOOGLE_CLOUD_SHELL, COLORTERM and TERM as Linux reads them), termenv_other.go's foreground gray, background black and EnableVirtualTerminalProcessing a no-op",
+		Pin:    map[string]string{"termenv_other.go": otherSha, "termenv_unix.go": unixSha},
+		Census: []string{"minio/minio"},
+	}
+}
+
+// bubbletea is the entry for a v1 release; tty_unix.go and signals_unix.go
+// are byte-identical from v1.0.0 to v1.3.11, so all three share one overlay
+// directory and one pin set.
+func bubbletea(version string) Module {
+	return Module{
+		Path: "github.com/charmbracelet/bubbletea", Version: version, Share: "v1.3.11",
+		Add:    []string{"tty_wasip1.go", "signals_wasip1.go"},
+		Kind:   "stub",
+		Note:   "the v1.3.11 entry's files (upstream's two pinned files are byte-identical): tty_unix.go's initInput and openInputTTY, tty_windows.go's suspend answer, signals_windows.go's listenForResize",
+		Pin:    map[string]string{"tty_unix.go": "1206fdac0fc2d6940ec957f4c530638df2b6611de4a123cfdb99375bd7545f3f", "signals_unix.go": "3954426922ae0a399a29769ed8e85ace7c451f33bb835b7009336ed086e65bf3"},
+		Census: []string{"minio/minio", "cockroachdb/cockroach"},
+	}
+}
+
 func sum(b []byte) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
@@ -751,6 +1046,12 @@ func sum(b []byte) string {
 // retag rewrites the constraint line. A "// +build" line becomes a
 // "//go:build" line (the go command then ignores the old form).
 func retag(src []byte, rt Retag) ([]byte, error) {
+	if rt.Line == "" {
+		// An untagged upstream file: the retag is the constraint itself,
+		// prepended where the go command reads one, so the file stops
+		// building for wasip1. The bytes below are upstream's, unchanged.
+		return append([]byte("//go:build !wasip1\n\n"), src...), nil
+	}
 	lines := strings.SplitAfter(string(src), "\n")
 	for i, l := range lines {
 		if strings.TrimRight(l, "\r\n") != rt.Line {
@@ -898,9 +1199,22 @@ func resolve(goCmd, dir, modfile string, strict bool, s Settings, env ...string)
 			// A fork, a local path or another version of the module is built
 			// instead of the one the build list selects. The same module at
 			// a version with an entry is overlaid as that version (replacedBy);
-			// anything else never is, and upstream is never fetched for it:
-			// the overlay's own replace (to a copy of upstream) would
-			// outrank the fork's.
+			// a directory is overlaid in place when it is the module, at a
+			// version an entry covers (dirReplaced); anything else never is,
+			// and upstream is never fetched for it: the overlay's own
+			// replace (to a copy of upstream) would outrank the fork's.
+			if r.Version == "" {
+				dm, rDir, why := dirReplaced(goCmd, dir, &m, s)
+				if dm == nil {
+					if strict && !x7Only(m.Path) {
+						return nil, nil, nil, fmt.Errorf("compat: %s is replaced by %s in go.mod; overlay not applied: %s", m.Path, r.Path, why)
+					}
+					skipped = append(skipped, Skipped{Path: m.Path, Version: m.Version, Supported: supported(m.Path), Target: r.Path, Note: why})
+					continue
+				}
+				found[dm] = rDir
+				continue
+			}
 			rm, why, err := replacedBy(m.Path, m.Version, r.Path, r.Version)
 			if err != nil {
 				return nil, nil, nil, err
@@ -984,6 +1298,7 @@ func resolve(goCmd, dir, modfile string, strict bool, s Settings, env ...string)
 	if err := withoutUnmet(found, &skipped, strict, why); err != nil {
 		return nil, nil, nil, err
 	}
+	dirs = slices.DeleteFunc(dirs, func(d dirRepl) bool { return inPlacePath(found, d.Path) })
 	return found, skipped, dirs, nil
 }
 
@@ -1003,61 +1318,10 @@ func supported(p string) string {
 	return strings.Join(vs, ", ")
 }
 
-// Build is what Write produced: pass both to the go command,
-//
-//	go build -modfile=<Modfile> -overlay=<Overlay> ...
-type Build struct {
-	Overlay string // overlay JSON
-	Modfile string // the build's modfile plus replace directives to the modules the overlay patches (its .sum next to it)
-}
-
-// layout is where a build finds the modules that the overlay patches. The go
-// command ignores overlays of files in the module cache (it reads them
-// through its module index), so the build replaces each such module with a
-// directory outside the cache.
-type layout int
-
-const (
-	// copies: real copies under out (Write, Prepare). Every go command
-	// works with them, go test and go vet included, but the go command
-	// records a directory replacement's path in the binary's build info
-	// (-trimpath leaves it), so the binary depends on out.
-	copies layout = iota
-	// virtual: directories under VirtualRoot that exist only in the
-	// overlay (WriteGuest, PrepareGuest), for a guest's go build.
-	virtual
-	// vendored: the module directories are the ones the build uses (a
-	// vendor tree, which the go command lets an overlay edit).
-	vendored
-)
-
-// VirtualRoot is the directory, which must not exist on disk, under which
-// WriteGuest and PrepareGuest place the modules the build uses through
-// replace directives:
-//
-//   - VirtualRoot/mod/<module>@<version>/: each supported module, its
-//     every file mapped by the overlay to the upstream file in the module
-//     cache, or to our edited version of it.
-//   - VirtualRoot/replace/<module>@<version>/: each module that the build
-//     list replaces with a directory given by an absolute path, its files
-//     mapped to that directory's.
-//
-// The go command records a directory replacement's path in the binary's
-// build info, and -trimpath leaves it there. A fixed virtual path instead of
-// one under out (or wherever the replaced tree lives) keeps a guest the same
-// for any out directory, checkout path and module cache location, and so
-// the data addresses that a panic stack in its trace prints.
-//
-// Only go build and go list can use such a build: go test and go vet run vet
-// in the directory of every package they build, which for these packages
-// does not exist on disk (chdir: no such file or directory). Use Write or
-// Prepare for those.
-const VirtualRoot = "/mangosim-compat-virtual"
-
 // KeyFormat is part of every cache key over what this package writes (mangosim
 // env's compat directory): bump it when the code that writes an overlay
 // changes in a way SourcesHash does not see.
-const KeyFormat = "compat-6" // 2: a module replaced by itself at a version with an entry is overlaid; 3: the module under test is overlaid in place when its entry's structural check passes; 4: vendor mode is decided as the go command does (never in workspace mode, --mod= and quoted GOFLAGS read), an overlay whose import needs another entry is applied only with it, and the structural check reads the build's -tags; 5: the mangosim env key covers the build's -tags and -mod (one Settings value), so a dependency's guard verdict is not reused across tags; 6: go subprocesses in resolve and workOff carry PWD=dir, so a module reached through a symlink gets overlay keys matching the go command's path spelling
+const KeyFormat = "compat-7" // 2: a module replaced by itself at a version with an entry is overlaid; 3: the module under test is overlaid in place when its entry's structural check passes; 4: vendor mode is decided as the go command does (never in workspace mode, --mod= and quoted GOFLAGS read), an overlay whose import needs another entry is applied only with it, and the structural check reads the build's -tags; 5: the mangosim env key covers the build's -tags and -mod (one Settings value), so a dependency's guard verdict is not reused across tags; 6: go subprocesses in resolve and workOff carry PWD=dir, so a module reached through a symlink gets overlay keys matching the go command's path spelling; 7: a local-path directory replace whose tree matches an entry (mainMatch) is overlaid in place
 
 // SourcesHash is the sha256 of what the overlays are made of: every file of
 // the _overlay tree (as writeFound reads it) and every entry of Modules with
@@ -1086,307 +1350,4 @@ func SourcesHash() string {
 		fmt.Fprintf(h, "entry %q %q %q %v %v %v %q %v %q %v\n", m.Path, m.Version, m.Add, m.Replace, m.Retag, m.Pin, m.Share, m.AnyVersion, m.Kind, m.Guard != nil)
 	}
 	return hex.EncodeToString(h.Sum(nil))
-}
-
-// Write resolves the build list (see Resolve) and writes, under out:
-//
-//   - mod/<module>@<version>/: a pristine copy of each supported module.
-//     The build uses these copies through replace directives; the upstream
-//     bytes are not changed, the edits come only through the overlay.
-//   - files/...: our versions of the edited files, and overlay.json mapping
-//     the copies' paths to them.
-//   - mangosim.mod and mangosim.sum: modfile (go.mod if empty) plus the replaces.
-//
-// tests includes the edits only `go test` of the modules themselves needs.
-// The build info of a binary built this way names the copies, so the binary
-// depends on out. WriteGuest is the variant for a guest's go build whose
-// bytes do not.
-func Write(goCmd, dir, modfile, out string, tests bool) (Build, error) {
-	return write(goCmd, dir, modfile, out, tests, copies)
-}
-
-// WriteGuest is Write for a guest's `go build -trimpath`, whose bytes then do
-// not depend on out, on the checkout path or on the module cache location:
-// it copies nothing, and replaces the supported modules, and every module
-// that the build list replaces with a directory by absolute path, with
-// directories under VirtualRoot that exist only in the overlay. go test and
-// go vet cannot use the result (see VirtualRoot).
-//
-// The overlay lists the files of the replaced modules as they are when
-// WriteGuest runs: a file added to or removed from a directory that the build
-// list replaces with an absolute path needs a new WriteGuest (edits to its
-// files do not).
-func WriteGuest(goCmd, dir, modfile, out string, tests bool) (Build, error) {
-	return write(goCmd, dir, modfile, out, tests, virtual)
-}
-
-func write(goCmd, dir, modfile, out string, tests bool, l layout) (Build, error) {
-	found, _, dirs, err := resolve(goCmd, dir, modfile, true, Settings{})
-	if err != nil {
-		return Build{}, err
-	}
-	return writeFound(goCmd, dir, modfile, Place{Out: out}, tests, found, dirs, l)
-}
-
-// Place is where PrepareAt writes, and the paths its results name, for a
-// caller that renames each directory it writes to its final name once
-// PrepareAt returns, so that the final directories appear whole or not at
-// all.
-type Place struct {
-	// Out is where the modfile (mangosim.mod, mangosim.sum), our files (files/)
-	// and overlay.json are written; Final is where the results say they
-	// are ("" for Out).
-	Out, Final string
-	// ModOut is where the module copies (mod/<module>@<version>/) are
-	// written, ModFinal where the replace directives and the overlay say
-	// they are ("" for Out and Final). When ModFinal (or Final) is under the
-	// module directory, the replace directives are relative to it.
-	ModOut, ModFinal string
-}
-
-// resolved is p with every path absolute and every default filled in, and
-// whether the replaces are relative to dir (absolute).
-func (p Place) resolved(dir string) (Place, bool, error) {
-	var err error
-	if p.Final == "" {
-		p.Final = p.Out
-	}
-	if p.ModOut == "" {
-		p.ModOut, p.ModFinal = p.Out, p.Final
-	} else if p.ModFinal == "" {
-		p.ModFinal = p.ModOut
-	}
-	for _, f := range []*string{&p.Out, &p.Final, &p.ModOut, &p.ModFinal} {
-		if *f, err = filepath.Abs(*f); err != nil {
-			return p, false, err
-		}
-	}
-	return p, within(dir, p.ModFinal), nil
-}
-
-// within reports whether p is dir or under it (both absolute and clean).
-func within(dir, p string) bool {
-	r, err := filepath.Rel(dir, p)
-	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r)
-}
-
-// writeFound writes the overlay for found in layout l. With l virtual it maps
-// dirs under VirtualRoot too; the other layouts leave dirs alone. A vendored
-// build edits the module directories in place and has no modfile, and so does
-// the module under test (Module.main) in every layout: its files are overlaid
-// where they are, and it gets no copy, no virtual mapping and no replace
-// directive.
-//
-// at says where (see Place): the results name the final paths of what is
-// written, and the copies layout's replace directives are relative to dir
-// when the copies are under it (a vendor tree has no replaces).
-func writeFound(goCmd, dir, modfile string, at Place, tests bool, found map[*Module]string, dirs []dirRepl, l layout) (Build, error) {
-	var bd Build
-	var err error
-	if dir, err = filepath.Abs(dir); err != nil {
-		return bd, err
-	}
-	at, rel, err := at.resolved(dir)
-	if err != nil {
-		return bd, err
-	}
-	rel = rel && l == copies && at.ModOut != at.Out // only PrepareAt's own copies
-	out := at.Out
-	// named is the path the result gives for p, a path written under from.
-	named := func(from, to, p string) string {
-		r, _ := filepath.Rel(from, p)
-		return filepath.Join(to, r)
-	}
-	vendoredTree := l == vendored
-	vroot := filepath.FromSlash(VirtualRoot)
-	if l == virtual {
-		if _, err := os.Lstat(vroot); err == nil {
-			return bd, fmt.Errorf("compat: %s exists on disk; the overlay's modules would be merged with its files", vroot)
-		}
-	} else {
-		dirs = nil
-	}
-	for _, sub := range []string{filepath.Join(at.ModOut, "mod"), filepath.Join(out, "files")} {
-		if err := os.RemoveAll(sub); err != nil {
-			return bd, err
-		}
-	}
-	if modfile == "" {
-		modfile = "go.mod"
-	}
-	if !filepath.IsAbs(modfile) {
-		modfile = filepath.Join(dir, modfile)
-	}
-	// A modfile is written for what the build does not find where it is: a
-	// module copied or mapped elsewhere, or (in the guest layout) a directory
-	// replace. Only the module under test overlaid needs none of them.
-	writeMod := !vendoredTree && len(dirs) > 0
-	for m := range found {
-		writeMod = writeMod || !vendoredTree && !m.main
-	}
-	modOut := "" // the modfile, as written
-	if writeMod {
-		modOut = filepath.Join(out, "mangosim.mod")
-		bd.Modfile = named(out, at.Final, modOut)
-		if err := copyFile(modfile, modOut); err != nil {
-			return bd, err
-		}
-		if err := copyFile(strings.TrimSuffix(modfile, ".mod")+".sum", filepath.Join(out, "mangosim.sum")); err != nil && !os.IsNotExist(err) {
-			return bd, err
-		}
-	}
-	repl := map[string]string{}
-	// put writes our version of rel in the copy cp and maps it in the overlay.
-	put := func(cp, base, rel string, b []byte) error {
-		dst := filepath.Join(out, "files", filepath.FromSlash(base), filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(dst, b, 0o644); err != nil {
-			return err
-		}
-		repl[filepath.Join(cp, filepath.FromSlash(rel))] = named(out, at.Final, dst)
-		return nil
-	}
-	mods := make([]*Module, 0, len(found))
-	for m := range found {
-		mods = append(mods, m)
-	}
-	sort.Slice(mods, func(i, j int) bool { return mods[i].Path < mods[j].Path })
-	edit := []string{"mod", "edit", "-modfile=" + modOut}
-	for _, m := range mods {
-		modDir := found[m]
-		base := m.Path + "@" + m.Version
-		cp := modDir // where the build sees the module (a named path)
-		w := modDir  // where its files are written
-		if here := vendoredTree || m.main; !here {
-			if l == virtual {
-				cp = filepath.Join(vroot, "mod", filepath.FromSlash(base))
-				if err := mapTree(modDir, cp, repl); err != nil {
-					return bd, err
-				}
-			} else {
-				w = filepath.Join(at.ModOut, "mod", filepath.FromSlash(base))
-				cp = named(at.ModOut, at.ModFinal, w)
-				if err := copyTree(modDir, w); err != nil {
-					return bd, err
-				}
-			}
-			if _, err := os.Stat(filepath.Join(modDir, "go.mod")); err != nil {
-				// a pre-modules release (boltdb/bolt v1.3.1): a directory
-				// replacement needs a go.mod, as the module cache synthesises one
-				gomod := []byte("module " + m.Path + "\n")
-				if l == virtual {
-					err = put(cp, base, "go.mod", gomod)
-				} else {
-					err = os.WriteFile(filepath.Join(w, "go.mod"), gomod, 0o644)
-				}
-				if err != nil {
-					return bd, err
-				}
-			}
-			target := cp
-			if rel {
-				r, _ := filepath.Rel(dir, cp)
-				target = "./" + filepath.ToSlash(r)
-			}
-			edit = append(edit, "-replace="+m.Path+"@"+m.req()+"="+target)
-		}
-		if err := writeEdits(m, modDir, cp, base, tests, put); err != nil {
-			return bd, err
-		}
-	}
-	if writeMod {
-		for _, r := range dirs {
-			v := filepath.Join(vroot, "replace", filepath.FromSlash(r.Path+"@"+r.Version))
-			if err := mapTree(r.Dir, v, repl); err != nil {
-				return bd, err
-			}
-			// version-specific, so it outranks the build list's own replace
-			// of the module whether that one names a version or not
-			edit = append(edit, "-replace="+r.Path+"@"+r.Version+"="+v)
-		}
-		if len(edit) > 3 { // nothing to replace (no module to patch): go mod edit wants a flag
-			cmd := exec.Command(goCmd, edit...)
-			cmd.Dir = dir
-			if b, err := cmd.CombinedOutput(); err != nil {
-				return bd, fmt.Errorf("go mod edit: %v\n%s", err, b)
-			}
-		}
-	}
-	js, err := json.MarshalIndent(struct {
-		Replace map[string]string // go build -overlay JSON: original file path -> replacement file path
-	}{repl}, "", "  ")
-	if err != nil {
-		return bd, err
-	}
-	bd.Overlay = named(out, at.Final, filepath.Join(out, "overlay.json"))
-	return bd, os.WriteFile(filepath.Join(out, "overlay.json"), js, 0o644)
-}
-
-// writeEdits writes, through put, the overlay's version of every file entry
-// m edits in the module whose upstream bytes are in modDir, as the build sees
-// the module at cp (base names them): the Add files, the Replace files and
-// the retagged Retag files, after checking every Pin, Replace and Retag
-// against the upstream bytes. A _test.go Retag is written when tests is set
-// (go test compiles them) or m is the module under test, whose tests are the
-// ones run.
-func writeEdits(m *Module, modDir, cp, base string, tests bool, put func(cp, base, rel string, b []byte) error) error {
-	for _, rel := range m.Add {
-		if _, err := os.Stat(filepath.Join(modDir, filepath.FromSlash(rel))); err == nil {
-			return fmt.Errorf("%s/%s: upstream has this file now; the overlay would replace it", base, rel)
-		}
-		b, err := fs.ReadFile(overlayFiles, path.Join("_overlay", m.src(), rel))
-		if err != nil {
-			return err
-		}
-		if err := put(cp, base, rel, b); err != nil {
-			return err
-		}
-	}
-	for rel, want := range m.Pin {
-		up, err := os.ReadFile(filepath.Join(modDir, filepath.FromSlash(rel)))
-		if err != nil {
-			return err
-		}
-		if sum(up) != want {
-			return fmt.Errorf("%s/%s: upstream sha256 %s, want %s", base, rel, sum(up), want)
-		}
-	}
-	for rel, want := range m.Replace {
-		up, err := os.ReadFile(filepath.Join(modDir, filepath.FromSlash(rel)))
-		if err != nil {
-			return err
-		}
-		if sum(up) != want {
-			return fmt.Errorf("%s/%s: upstream sha256 %s, want %s", base, rel, sum(up), want)
-		}
-		b, err := fs.ReadFile(overlayFiles, path.Join("_overlay", m.src(), rel))
-		if err != nil {
-			return err
-		}
-		if err := put(cp, base, rel, b); err != nil {
-			return err
-		}
-	}
-	for rel, rt := range m.Retag {
-		if rt.Test && !tests && !m.main {
-			continue
-		}
-		up, err := os.ReadFile(filepath.Join(modDir, filepath.FromSlash(rel)))
-		if err != nil {
-			return err
-		}
-		if sum(up) != rt.SHA256 {
-			return fmt.Errorf("%s/%s: upstream sha256 %s, want %s", base, rel, sum(up), rt.SHA256)
-		}
-		b, err := retag(up, rt)
-		if err != nil {
-			return fmt.Errorf("%s/%s: %v", base, rel, err)
-		}
-		if err := put(cp, base, rel, b); err != nil {
-			return err
-		}
-	}
-	return nil
 }

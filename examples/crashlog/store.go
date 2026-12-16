@@ -25,11 +25,23 @@
 // a torn last record, which breaks opens-after-crash. The log has no remove
 // operation, so no-resurrection cannot be broken and no bug plants it.
 //
-// TestCrashLog's workload appends records up to 16 KiB, so most cross a
-// 4 KiB page; the simulator's crash image tears an unsynced append only at a
-// page boundary. With MANGOSIM_SEEDS=1:50 under mangosim exec, each planted
-// bug fails on its own rule (see the measurement in the pull request), and
-// the correct log passes.
+// Maintain compacts the current segment: it rewrites its records into a
+// temporary file, fsyncs it, and renames it over the segment, so the rewrite
+// is durable before the name changes. Two bugs aim at the workload's gap
+// features: maintain-no-sync skips the rewrite's fsync, so a crash after the
+// rename can leave the segment short of the records the log acked, which
+// breaks acked-survives. It shows with MANGOSIM_FS=posix: ext4, the default,
+// writes a file's data out when a rename puts it over an existing name, so
+// there the missing fsync loses nothing. reopen-drops-last makes Open ignore
+// the last whole record, which a clean reopen's check (LogWorkload.Reopens)
+// and the recovery check both catch, as acked-survives.
+//
+// nocrc and strict-open need MANGOSIM_FS=posix too, which tears an unsynced
+// append at any instant: ext4 writes nothing back in so short a run, so there
+// a lost append is gone whole. The gap bugs run on TestCrashLogMaintain and
+// TestCrashLogReopens, whose workloads wire Maintain and set Reopens.
+// docs/detection.md counts how often mangosim exec caught each bug on seeds 1
+// to 200; the correct log passes every one.
 package crashlog
 
 import (
@@ -63,21 +75,23 @@ const (
 type Bug string
 
 const (
-	BugNone       Bug = ""            // the correct store
-	BugNoSync     Bug = "nosync"      // Sync returns nil without the fsync
-	BugRollEarly  Bug = "roll-early"  // a roll does not fsync the old segment
-	BugNoCRC      Bug = "nocrc"       // Open accepts a record that is short or whose checksum is wrong
-	BugStrictOpen Bug = "strict-open" // Open returns an error on a torn last record
+	BugNone            Bug = ""                  // the correct store
+	BugNoSync          Bug = "nosync"            // Sync returns nil without the fsync
+	BugRollEarly       Bug = "roll-early"        // a roll does not fsync the old segment
+	BugNoCRC           Bug = "nocrc"             // Open accepts a record that is short or whose checksum is wrong
+	BugStrictOpen      Bug = "strict-open"       // Open returns an error on a torn last record
+	BugMaintainNoSync  Bug = "maintain-no-sync"  // Maintain renames the rewritten segment without the fsync
+	BugReopenDropsLast Bug = "reopen-drops-last" // Open ignores the last whole record
 )
 
-// ParseBug parses s: the empty string is BugNone, and the four bug names are
+// ParseBug parses s: the empty string is BugNone, and the six bug names are
 // the other accepted values.
 func ParseBug(s string) (Bug, error) {
 	switch Bug(s) {
-	case BugNone, BugNoSync, BugRollEarly, BugNoCRC, BugStrictOpen:
+	case BugNone, BugNoSync, BugRollEarly, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast:
 		return Bug(s), nil
 	}
-	return "", fmt.Errorf("crashlog: unknown bug %q: want one of %q, %q, %q, %q, %q", s, BugNone, BugNoSync, BugRollEarly, BugNoCRC, BugStrictOpen)
+	return "", fmt.Errorf("crashlog: unknown bug %q: want one of %q, %q, %q, %q, %q, %q, %q", s, BugNone, BugNoSync, BugRollEarly, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast)
 }
 
 // Store is an append-only log whose records live in segment files in dir.
@@ -88,6 +102,7 @@ type Store struct {
 	f        *os.File             // the current segment, open for appending
 	seg      int                  // the current segment's index
 	n        int64                // the current segment's size in bytes
+	segRecs  int                  // the records of the current segment; a compaction rewrites these
 	recs     [][]byte             // every record the log holds, in append order
 	syncFile func(*os.File) error // the fsync the store calls; a test replaces it to count calls
 	mu       sync.Mutex           // guards every field above
@@ -136,6 +151,13 @@ func Open(dir string, bug Bug, segSize int) (*Store, error) {
 		s.recs = append(s.recs, recs...)
 		if !last {
 			continue
+		}
+		s.segRecs = len(recs)
+		if bug == BugReopenDropsLast && len(recs) > 0 {
+			// The bug: the last whole record is ignored, as if it was never
+			// written; its bytes stay, so a later append follows them.
+			s.recs = s.recs[:len(s.recs)-1]
+			s.segRecs--
 		}
 		f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0o644)
 		if err != nil {
@@ -230,7 +252,64 @@ func (s *Store) Append(rec []byte) error {
 		return fmt.Errorf("crashlog: append: %w", err)
 	}
 	s.n += n
+	s.segRecs++
 	s.recs = append(s.recs, slices.Clone(rec))
+	return nil
+}
+
+// Maintain compacts the current segment: it rewrites its records into a
+// temporary file, fsyncs the temporary file, renames it over the segment,
+// and fsyncs the directory, so the rewrite is durable before the name
+// changes. A segment with no record is left alone. Records the reader sees
+// do not change: the rewrite holds exactly what the segment held.
+func (s *Store) Maintain() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n == 0 {
+		return nil // nothing to do
+	}
+	path := filepath.Join(s.dir, segName(s.seg))
+	tmp, err := os.OpenFile(path+".tmp", os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("crashlog: maintain: %w", err)
+	}
+	buf := make([]byte, 0, s.n)
+	for _, rec := range s.recs[len(s.recs)-s.segRecs:] {
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(rec)))
+		buf = append(buf, rec...)
+		buf = binary.LittleEndian.AppendUint32(buf, crc32.ChecksumIEEE(rec))
+	}
+	if _, err := tmp.Write(buf); err != nil {
+		tmp.Close()
+		return fmt.Errorf("crashlog: maintain: %w", err)
+	}
+	if s.bug != BugMaintainNoSync {
+		// The rewrite must be durable before the rename: a crash after the
+		// rename would otherwise find the segment's name over bytes it never
+		// kept.
+		if err := tmp.Sync(); err != nil {
+			tmp.Close()
+			return fmt.Errorf("crashlog: maintain: sync: %w", err)
+		}
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("crashlog: maintain: %w", err)
+	}
+	if err := s.f.Close(); err != nil {
+		return fmt.Errorf("crashlog: maintain: close: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("crashlog: maintain: rename: %w", err)
+	}
+	if err := syncDir(s.dir); err != nil {
+		return fmt.Errorf("crashlog: maintain: sync dir: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0o644)
+	if err != nil {
+		return fmt.Errorf("crashlog: maintain: reopen: %w", err)
+	}
+	s.f = f
+	s.n = int64(len(buf))
 	return nil
 }
 
@@ -302,7 +381,7 @@ func (s *Store) createSegment(i int) error {
 	if err != nil {
 		return fmt.Errorf("create segment %d: %w", i, err)
 	}
-	s.f, s.seg, s.n = f, i, 0
+	s.f, s.seg, s.n, s.segRecs = f, i, 0, 0
 	return nil
 }
 

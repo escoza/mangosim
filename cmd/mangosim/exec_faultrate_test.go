@@ -20,8 +20,11 @@ func faultCount(tt *execTest) (n int) {
 }
 
 // replayIdentical replays a record from its trace (mangosim replay) and from
-// its plan (MANGOSIM_PLAN) and checks both reproduce its trace hash.
-func replayIdentical(t *testing.T, wasm string, rec *execRecord, test string) {
+// its plan (MANGOSIM_PLAN) and checks both reproduce its trace hash. dir is
+// the fixture package the record was recorded in: the plan replay runs in the
+// same exec context (the trace hash covers the package it names, so a replay
+// of a diskeio record through the faults fixture cannot reproduce it).
+func replayIdentical(t *testing.T, dir, wasm string, rec *execRecord, test string) {
 	t.Helper()
 	if rec.Trace == "" || rec.FaultPlan == "" {
 		t.Fatalf("seed %d class %s: no trace/plan to replay: %+v", rec.Seed, rec.Class, rec)
@@ -30,14 +33,15 @@ func replayIdentical(t *testing.T, wasm string, rec *execRecord, test string) {
 	if rc, _ := replayFile(rec.Trace, "", "", &so, &se); rc == 3 || !strings.Contains(so.String(), "identical trace "+rec.TraceSHA256) {
 		t.Errorf("mangosim replay %s: rc %d\n%s%s", rec.Trace, rc, so.String(), se.String())
 	}
-	if _, pr := replayPlan(t, wasm, rec.FaultPlan, test); pr.Seed != rec.Seed || pr.TraceSHA256 != rec.TraceSHA256 || pr.Class != rec.Class {
+	if _, pr := replayPlan(t, dir, wasm, rec.FaultPlan, test); pr.Seed != rec.Seed || pr.TraceSHA256 != rec.TraceSHA256 || pr.Class != rec.Class {
 		t.Errorf("MANGOSIM_PLAN replay of seed %d: %+v; want trace %s class %s", rec.Seed, pr, rec.TraceSHA256, rec.Class)
 	}
 }
 
 // TestExecFaultRate: MANGOSIM_FAULT_RATE multiplies the profile's rates, so a
 // test sees more faults; the rate is in the plan and the trace header, and
-// both replays are identical.
+// both replays are identical. The baseline run is an explicit 1, not the
+// unset default: unset now draws a rate per seed (TestExecFaultRateDraw*).
 func TestExecFaultRate(t *testing.T) {
 	wasm := faultsFixture(t)
 	const run = "-test.run=^TestWriteFsyncRead$"
@@ -45,6 +49,8 @@ func TestExecFaultRate(t *testing.T) {
 		e := map[string]string{"MANGOSIM_FAULTS": "disk", "MANGOSIM_SEEDS": "1:12", "MANGOSIM_J": "4"}
 		if rate != "" {
 			e["MANGOSIM_FAULT_RATE"] = rate
+		} else {
+			e["MANGOSIM_FAULT_RATE"] = "1"
 		}
 		return e
 	}
@@ -85,7 +91,7 @@ func TestExecFaultRate(t *testing.T) {
 	if !strings.Contains(string(tb), "fault_rate") || !strings.Contains(string(tb), `"10"`) {
 		t.Errorf("trace header lacks fault_rate 10:\n%s", tb[:min(len(tb), 1500)])
 	}
-	replayIdentical(t, wasm, rec, "TestWriteFsyncRead")
+	replayIdentical(t, faultsDir, wasm, rec, "TestWriteFsyncRead")
 	// Same rate, separate run: identical records.
 	_, _, again := runExec(t, faultsDir, wasm, env("10"), run)
 	for i, s := range h.Seeds {
@@ -98,10 +104,12 @@ func TestExecFaultRate(t *testing.T) {
 // TestExecFaultsMin: MANGOSIM_FAULTS_MIN=1 injects at least one fault at every
 // seed of every disk fixture test that does disk ops in its window (and
 // none in the one that does not), recorded in the plan, and replays
-// identically.
+// identically. At the explicit rate 1: the test also pins that a run with
+// the rate unset records no MANGOSIM_FAULT_RATE in its plan, and unset now
+// draws a rate per seed (a seed that drew another rate records it).
 func TestExecFaultsMin(t *testing.T) {
 	wasm := faultsFixture(t)
-	env := map[string]string{"MANGOSIM_FAULTS": "disk", "MANGOSIM_FAULTS_MIN": "1", "MANGOSIM_SEEDS": "1:12", "MANGOSIM_J": "4"}
+	env := map[string]string{"MANGOSIM_FAULTS": "disk", "MANGOSIM_FAULTS_MIN": "1", "MANGOSIM_FAULT_RATE": "1", "MANGOSIM_SEEDS": "1:12", "MANGOSIM_J": "4"}
 	rc, out, rep := runExec(t, faultsDir, wasm, env, "-test.run=^Test(WriteFsyncRead|IgnoresWriteErrors|NoIO)$")
 	if rc != 1 {
 		t.Fatalf("exit %d, want 1\n%s", rc, out)
@@ -137,13 +145,13 @@ func TestExecFaultsMin(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan, _, err := host.ParsePlan(pb)
-	if got := planTune(plan); !got.Min || got.Rate != "" {
-		t.Errorf("plan args %v: tune %+v", plan.Args, got)
+	if got := planTune(plan); !got.Min || got.Rate != "1" {
+		t.Errorf("plan args %v: tune %+v, want min with the run's explicit rate 1", plan.Args, got)
 	}
 	if tb, _ := os.ReadFile(rec.Trace); !strings.Contains(string(tb), "faults_min") {
 		t.Errorf("trace header lacks faults_min")
 	}
-	replayIdentical(t, wasm, rec, "TestWriteFsyncRead")
+	replayIdentical(t, faultsDir, wasm, rec, "TestWriteFsyncRead")
 	// Deterministic: a second run is record-for-record identical.
 	_, _, again := runExec(t, faultsDir, wasm, env, "-test.run=^Test(WriteFsyncRead|IgnoresWriteErrors|NoIO)$")
 	for _, tt := range rep.Tests {
@@ -177,7 +185,7 @@ func TestExecFaultsMinNet(t *testing.T) {
 			t.Errorf("seed %d: %+v", s.Seed, s)
 		}
 		if s.Class != clsPass {
-			replayIdentical(t, wasm, &s, "TestTCPEcho")
+			replayIdentical(t, faultsDir, wasm, &s, "TestTCPEcho")
 		}
 	}
 }

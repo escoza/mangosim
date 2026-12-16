@@ -46,17 +46,17 @@ Environment variables: every option is one, since `go test` passes no arguments 
 Prints the shell lines that make the stock `go` command build with mangosim's standard-library overlays. Use it as `eval "$(mangosim env)" && go test -timeout 0 -exec 'mangosim exec' ./...`. In a `go.work` workspace, when the module builds the same without the workspace, `mangosim env` sets the `go.work` aside by exporting `GOWORK=off` (and notes this on stderr) so compat overlays apply; otherwise it applies no compat overlay and says why on stderr.
 
 ```text
-usage: mangosim env [-std fastpath,net,exec,syscall] [-dir D] [-compat all|none] [-modfile F]   (then: eval "$(mangosim env)" && go test -timeout 0 -exec 'mangosim exec' ./...)
+usage: mangosim env [-std fastpath,net,exec,syscall,cleanup] [-dir D] [-compat all|none] [-modfile F]   (then: eval "$(mangosim env)" && go test -timeout 0 -exec 'mangosim exec' ./...)
 ```
 
-The sets are `fastpath` (sha256 and crc32 on the host), `net` (net.Listen and net.Dial TCP through the simulated network), `exec` (os/exec runs child guests), `syscall` (syscall.Flock and the Unix names wasip1 lacks) and `sched` (seeded goroutine run order; not in the default). `none` means no overlay.
+The sets are `fastpath` (sha256 and crc32 on the host), `net` (net.Listen and net.Dial TCP through the simulated network), `exec` (os/exec runs child guests), `syscall` (syscall.Flock and the Unix names wasip1 lacks), `cleanup` (the testing package's t.TempDir RemoveAll holds the faults off) and `sched` (seeded goroutine run order; not in the default). `none` means no overlay.
 
 Flags:
 
 - `-compat string`: experimental: module compat overlay: all (every patched module of the build list) or none (default "all")
 - `-dir string`: write the overlay here (default: `<user cache dir>`/mangosim/std-`<key>`, the key covering the toolchain and the sets)
 - `-modfile string`: experimental: base modfile of the compat overlay (default: GOFLAGS' -modfile, else go.mod)
-- `-std string`: standard-library overlay sets (comma-separated; none for no overlay) (default "fastpath,net,exec,syscall")
+- `-std string`: standard-library overlay sets (comma-separated; none for no overlay) (default "fastpath,net,exec,syscall,cleanup")
 
 ## mangosim replay
 
@@ -66,8 +66,10 @@ Given a report bundle directory (written by `mangosim report`), it replays the b
 
 An exec trace or bundle finds its package directory in the recorded location, then at the recorded module-relative path in the module around the working directory and the one around the trace file; `-dir DIR` names it instead, alone, and it is accepted only when its mount hashes to the trace's. With `-dir`, a replay works from any working directory.
 
+When no test binary has an exec trace's `guest_sha256` — the out directory's copy and the recorded path are both gone — the replay, `mangosim shrink -exec` and `mangosim report` build the binary again instead of refusing: they run `go test -count=1 -vet=off -exec '<mangosim> exec-copy' .` in each package directory above that exists, under the environment `mangosim env` leaves in force there (or, with none, what `mangosim env` computes by default (with the `sched` set, or without the compat overlays, when the trace records that)), and take the bytes only when their sha256 is the trace's `guest_sha256`. A match prints one line on stderr (`rebuilt the test binary from <dir>: its sha256 matches the trace`) and the command then goes on exactly as with the saved binary; every build that does not match, or fails, is one entry of the refusal's tried list (exit 2, [troubleshooting](troubleshooting.md#a-replay-is-refused)), and a rebuilt binary whose sha256 differs names what to check: the trace's commit, the Go version, the `-std` list of `mangosim env`, a recording made from a `go test -c` binary, and the build flags — a recording made with `-tags` or other flags rebuilds to the same bytes only with those flags in `GOFLAGS`, as `eval "$(mangosim env)"` keeps them. `-no-build` turns the rebuild off and refuses as before it existed.
+
 ```text
-usage: mangosim replay [-wasm raft.wasm] [-dir DIR] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>
+usage: mangosim replay [-wasm raft.wasm] [-dir DIR] [-no-build] [-cache DIR] [-no-relax-check] [-strict-host] [-keep-disk DIR [-keep-disk-max-mb N]] <trace>
        mangosim replay [-wasm raft.wasm] -from <trace> -at D [-sched] [-stop D]
        mangosim replay [-wasm raft.wasm] -from <trace> -at D -branch A:B -out DIR [-rate]
        mangosim replay [-strict-host] [-dir DIR] [-keep-disk DIR [-keep-disk-max-mb N]] <bundle-dir>   (experimental: a report bundle; without -dir, from a checkout of its commit)
@@ -78,6 +80,7 @@ Flags:
 - `-wasm FILE`: the guest module (default: `raft.wasm` near the trace, in the working directory, or `/raft.wasm`).
 - `-dir DIR`: experimental: the package directory to mount, for a `mangosim exec` trace or a report bundle (default: the recorded directory, then the module around the working directory or the trace). Given, it is the only candidate, and a directory whose mount sha256 differs from the trace's is refused (exit 2).
 - `-cache DIR`: persistent wazero compilation cache directory.
+- `-no-build`: experimental: do not rebuild the test binary of an exec trace when no candidate has the trace's `guest_sha256` (refuse as before the rebuild existed).
 - `-no-relax-check`: experimental: do not replay a violating raft trace with the realistic torn rule (`-tornprofile ordered` in place of `posix`) to tag it survives, strict-only or n/a.
 - `-strict-host`: refuse a trace or report bundle written by a different or unverifiable host build or Go toolchain (exit 2), instead of replaying with a warning. For `mangosim exec` traces and report bundles, a different release or Go toolchain is always refused; `-strict-host` also refuses an unverifiable host (`exe:...` binary digest or `unknown`).
 - `-keep-disk DIR`: experimental: write the replayed seed's surviving files to `DIR` (it must not exist, or be empty): one directory per power loss and one at the end of the run, and `MANIFEST.json` last. It takes a raft trace, a `mangosim exec` trace, a report bundle or a `sim.Run` trace. A `sim.Run` trace replays in its `go test` run, which writes the tree (its `sim` package reads `MANGOSIM_KEEP_DISK`); when that run reports an identical replay but wrote no `MANIFEST.json` of this trace, as a module whose `sim` package predates the setting does, the replay exits 2. It refuses a fork trace, `-from` and `-branch` (a resumed or forked run is not the seed's own). Exit 2 when the tree could not be written, whatever the replay's code was.
@@ -109,7 +112,7 @@ If a `faults.json` sits beside the trace (a sweep writes one for each failing se
 Builds a package (default `./...`) for `GOOS=wasip1 GOARCH=wasm`, the guest target. When the build fails it lists every failing package with its class and a fix. Exit codes 0 to 2 are in [troubleshooting.md](troubleshooting.md#the-guest-does-not-build-for-wasip1).
 
 ```text
-usage: mangosim build [-v] [-o out.wasm [-std fastpath,net,exec,syscall|none] [-fastpath=false]] [-modfile f] [-tags t] [-compat=false] [packages]  (default ./...)
+usage: mangosim build [-v] [-o out.wasm [-std fastpath,net,exec,syscall,cleanup|none] [-fastpath=false]] [-modfile f] [-tags t] [-compat=false] [packages]  (default ./...)
        mangosim build -overlay DIR
 ```
 
@@ -141,10 +144,13 @@ Flags:
 
 ## mangosim report (experimental)
 
-Replays one failing `mangosim exec` trace and, when the failure reproduces, writes a report bundle: a directory with the run's document (`run.json`), the trace with its host paths blanked, the test binary and, when the run mounted one, its time zone database. The test binary must be built with `-trimpath` (under `eval "$(mangosim env)"`). The repository URL and commit come from git in the package directory. Exit 0 wrote the bundle, 2 refused, 3 the run passes now (the failure did not reproduce), else the replay's code; only exit 0 writes a bundle. A trailing slash on `-o` is ignored. An `-o` inside the package directory (outside its `mangosim-out` directories, symlinks resolved) is refused with exit 2 before anything is written: `mangosim exec` copies that directory onto the simulated disk, so the bundle would change the mount and its replay would be refused.
+Replays one failing `mangosim exec` trace and, when the failure reproduces, writes a report bundle: a directory with the run's document (`run.json`), the trace with its host paths blanked, the test binary and, when the run mounted one, its time zone database. The test binary must be built with `-trimpath` (under `eval "$(mangosim env)"`). When the recorded test binary is gone, the report takes a rebuilt one instead (the replay's rebuild, whose sha256 must be the trace's `guest_sha256`); `-no-build` refuses as before the rebuild existed. The repository URL and commit come from git in the package directory. Exit 0 wrote the bundle, 2 refused, 3 the run passes now (the failure did not reproduce), else the replay's code; only exit 0 writes a bundle. A trailing slash on `-o` is ignored. An `-o` inside the package directory (outside its `mangosim-out` directories, symlinks resolved) is refused with exit 2 before anything is written: `mangosim exec` copies that directory onto the simulated disk, so the bundle would change the mount and its replay would be refused.
+
+With `-by-class` there is no replay and nothing is written: the command reads the report a `mangosim exec` run wrote instead — `report.json`, or the exec out directory holding it — and prints that run's failures by class and reason ([the summary](exec.md#report--by-class)): one block per seed class of every test that is not `stable-pass`, the class with the most seeds first, each with its first 10 seeds and a replay command. Exit 0 read and printed the report, 2 otherwise; it takes no `-o`, `-repo`, `-commit` or `-analysis`.
 
 ```text
 usage: mangosim report [-o DIR] [-repo URL] [-commit SHA] [-analysis FILE] TRACE
+       mangosim report -by-class REPORT
 ```
 
 Flags:
@@ -152,7 +158,9 @@ Flags:
 - `-o string`: bundle directory to create (default: `report` beside the trace); must not exist or be empty
 - `-repo string`: repository URL of the project (default: `git remote get-url origin` in the package directory)
 - `-commit string`: 40-hex commit of the project (default: `git rev-parse HEAD` in the package directory)
+- `-no-build`: experimental: do not rebuild the test binary when the recorded one is gone (refuse as before the rebuild existed)
 - `-analysis string`: file holding an AI-drafted analysis, shown as plain text in the report (at most 64 KiB); it becomes the page's last section, under a fixed label. The file must hold a visible character and be valid UTF-8; the flag given with no file is refused. At most 64 KiB and one byte of the file are read, so a file over the limit (or one with no end, such as `/dev/zero`) is refused without being read whole
+- `-by-class`: print the recorded exec run's failures by class and reason, one block per class, largest first, and write nothing; the argument is `report.json`, or the exec out directory holding it
 
 ## mangosim serve (experimental)
 
@@ -175,7 +183,7 @@ Shrinks a failing raft seed, or a fault plan given with `-plan`, to a minimal fa
 ```text
 usage: mangosim shrink [-seed N] [-class C] [-budget N] [-o shrunk.json] [raft options]
        mangosim shrink -plan faults.json [-class C] [-budget N] [-o shrunk.json] [raft options]
-       mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-dir DIR] [-q] [-merge]
+       mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-dir DIR] [-no-build] [-q] [-merge]
        mangosim shrink -sim <trace.txt> [-class C] [-budget N] [-o shrunk.json] [-q] [-merge]
 ```
 
@@ -239,7 +247,7 @@ Flags:
 With `-exec` the command shrinks the fault plan of a failing `mangosim exec` trace instead of a raft seed: it reruns the trace's test binary with smaller plans and keeps the faults the failure needs ([guide](guide/06-shrink.md#shrink-an-exec-run-that-failed-under-faults)).
 
 ```text
-usage: mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-dir DIR] [-q] [-merge]
+usage: mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-dir DIR] [-no-build] [-q] [-merge]
 ```
 
 With `-sim` the command shrinks the fault plan of a failing `mangosim test` (`sim.Run`) trace the same way, through the test command in the trace header (`mangosim test` prints it as the `shrink:` line):
@@ -253,6 +261,7 @@ Flags:
 - `-budget int`: max runs, the original and the final replay check included (default 50)
 - `-dir string`: experimental: with `-exec`, the package directory to mount (default: the recorded directory, then the module around the working directory or the trace); given, it is the only candidate, accepted only when its mount sha256 is the trace's
 - `-merge`: when no single fault can go, try merging two same-kind timed faults (op faults never merge; a merge marks the plan derived) (default true)
+- `-no-build`: experimental: with `-exec`, do not rebuild the test binary when no candidate has the trace's `guest_sha256` (refuse as before the rebuild existed)
 - `-o string`: write the minimal plan here (default shrunk.json next to the trace)
 - `-q`: do not log every run
 - `-wasm string`: the test binary (default: the header's copy)

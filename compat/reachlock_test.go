@@ -186,22 +186,64 @@ func TestReachFixCGoleveldbStorageTests(t *testing.T) {
 	goleveldbStorageTests(t, "v1.0.1-0.20220721030215-126854af5e6d")
 }
 
-// mmap-go v1.2.0's own tests under the host, with mmap_wasm.go replaced by
-// mmap_unix.go for wasip1: a read-only mapping unmaps; a shared read-write
+// mmap-go's own tests under the host, with the entry's file for wasip1: a read-only mapping unmaps; a shared read-write
 // mapping shows the file's bytes and, after Flush, the file shows the
 // mapping's store; a read-write mapping of a read-only descriptor is refused;
 // a mapping at a page-size offset works and an unaligned offset is an error.
-// Without the entry the package builds too (upstreamBuilds) and the same
-// TestUnmap fails with upstream's ENOTSUP. Not run: TestFlags (MAP_PRIVATE)
+// Where the package builds without the entry too (upstreamBuilds), the same
+// TestUnmap fails there with upstream's ENOTSUP. Not run: TestFlags (MAP_PRIVATE)
 // and TestAnonymousMapping (MAP_ANON), which the host's mapping registry
-// refuses with EINVAL.
-func TestReachFixCMmapGo(t *testing.T) {
-	const path, ver = "github.com/blevesearch/mmap-go", "v1.2.0"
-	dir, p := reachProbe(t, path, ver, path)
-	passed(t, runTests(t, reachTestBinary(t, dir, p, path), `^(TestUnmap|TestReadWrite|TestProtFlagsAndErr|TestNonZeroOffset)$`), "TestUnmap", "TestReadWrite", "TestProtFlagsAndErr", "TestNonZeroOffset")
-	if tr := runGuest(t, reachTestBinary(t, dir, compat.Prep{}, path), `^TestUnmap$`); !bytes.Contains(tr, []byte("--- FAIL: TestUnmap")) || !bytes.Contains(tr, []byte("Not supported")) {
-		t.Fatalf("without the entry: want TestUnmap to fail with ENOTSUP:\n%s", tail(tr, 30))
+// refuses with EINVAL (TestReachMmapGoRefused).
+func TestReachMmapGo(t *testing.T) {
+	eachMmapGo(t, func(t *testing.T, m mmapGo) {
+		dir, p := reachProbe(t, m.path, m.ver, m.path)
+		passed(t, runTests(t, reachTestBinary(t, dir, p, m.path), `^(TestUnmap|TestReadWrite|TestProtFlagsAndErr|TestNonZeroOffset)$`), "TestUnmap", "TestReadWrite", "TestProtFlagsAndErr", "TestNonZeroOffset")
+		if !upstreamBuilds[m.path+"@"+m.ver] {
+			return
+		}
+		if tr := runGuest(t, reachTestBinary(t, dir, compat.Prep{}, m.path), `^TestUnmap$`); !bytes.Contains(tr, []byte("--- FAIL: TestUnmap")) || !bytes.Contains(tr, []byte("Not supported")) {
+			t.Fatalf("without the entry: want TestUnmap to fail with ENOTSUP:\n%s", tail(tr, 30))
+		}
+	})
+}
+
+// mmapGo is an mmap-go module under test: one for each overlay file, and
+// edsrzf's commit after v1.2.0, whose mmap_unix.go is not the one of the entry
+// it shares the file with. The other versions that share one pin equal files.
+type mmapGo struct{ path, ver string }
+
+// eachMmapGo runs f in a subtest for each of them.
+func eachMmapGo(t *testing.T, f func(*testing.T, mmapGo)) {
+	for _, m := range []mmapGo{
+		{"github.com/blevesearch/mmap-go", "v1.2.0"},
+		{"github.com/blevesearch/mmap-go", "v1.0.4"},
+		{"github.com/edsrzf/mmap-go", "v0.0.0-20170320065105-0bce6a688712"},
+		{"github.com/edsrzf/mmap-go", "v1.0.0"},
+		{"github.com/edsrzf/mmap-go", "v1.2.0"},
+		{"github.com/edsrzf/mmap-go", "v1.2.1-0.20241212181136-fad1cd13edbd"},
+	} {
+		t.Run(m.path+"@"+m.ver, func(t *testing.T) { f(t, m) })
 	}
+}
+
+// guest is the test binary of testdata/reachlock's mmap guest tests, which
+// import blevesearch's module, over m.
+func (m mmapGo) guest(t *testing.T) []byte {
+	t.Helper()
+	const file, imp = "reachlock_mmap_test.go", `"github.com/blevesearch/mmap-go"`
+	dir, p := reachProbe(t, m.path, m.ver, m.path)
+	b, err := os.ReadFile(filepath.Join("testdata", "reachlock", file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := bytes.Count(b, []byte(imp)); n != 1 {
+		t.Fatalf("%s imports %s %d times, want 1", file, imp, n)
+	}
+	b = bytes.Replace(b, []byte(imp), []byte(`"`+m.path+`"`), 1)
+	if err := os.WriteFile(filepath.Join(dir, file), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return reachTestBinary(t, dir, p, ".")
 }
 
 // The reach fix C stubs under the host: guest tests of testdata/reachlock
@@ -273,7 +315,7 @@ func reachMmapLines(r *host.Result) []string {
 	return got
 }
 
-// mmap-go v1.2.0's Flush under a power loss: the guest tests of
+// mmap-go's Flush under a power loss: the guest tests of
 // testdata/reachlock, in a node each. The first incarnation maps a file it has
 // synced, stores through the mapping and, in the flushed test, calls Flush,
 // then waits; the node loses power at 500 ms and restarts at 600 ms, and the
@@ -283,64 +325,126 @@ func reachMmapLines(r *host.Result) []string {
 // store is lost and the flushed one is there; a kill without power loss keeps
 // the page cache, so there the unflushed store is too. Without the Msync in
 // flush() the flushed case reads as the unflushed one.
-func TestReachFixCMmapGoFlush(t *testing.T) {
-	const path, ver = "github.com/blevesearch/mmap-go", "v1.2.0"
-	dir, p := reachProbe(t, path, ver, path)
-	wasm := reachTestBinary(t, dir, p, ".", "reachlock_mmap_test.go")
-	for _, tc := range []struct {
-		name, test, want string
-		power            bool
-	}{
-		{"flushed-power-loss", "TestReachMmapFlushed", "REACH READY\nREACH GOT 131072 bytes store=true", true},
-		{"unflushed-power-loss", "TestReachMmapUnflushed", "REACH READY\nREACH GOT 131072 bytes store=false", true},
-		{"unflushed-kill", "TestReachMmapUnflushed", "REACH READY\nREACH GOT 131072 bytes store=true", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := reachMmapRun(t, wasm, tc.test, nil, host.Kill{Node: 0, At: 500 * time.Millisecond, RestartAt: 600 * time.Millisecond, PowerLoss: tc.power})
-			if m := r.Disks[0].Mode(); m != (disk.Mode{SectorSize: 512}) {
-				t.Fatalf("disk mode %v, want drop mode (zero, with disk.New's 512-byte sector default)", m)
-			}
-			if s := strings.Join(reachMmapLines(r), "\n"); s != tc.want {
-				t.Fatalf("guest lines:\n%s\nwant:\n%s\ntrace:\n%s", s, tc.want, tail(r.Trace, 40))
-			}
-		})
-	}
+func TestReachMmapGoFlush(t *testing.T) {
+	eachMmapGo(t, func(t *testing.T, m mmapGo) {
+		wasm := m.guest(t)
+		for _, tc := range []struct {
+			name, test, want string
+			power            bool
+		}{
+			{"flushed-power-loss", "TestReachMmapFlushed", "REACH READY\nREACH GOT 131072 bytes store=true", true},
+			{"unflushed-power-loss", "TestReachMmapUnflushed", "REACH READY\nREACH GOT 131072 bytes store=false", true},
+			{"unflushed-kill", "TestReachMmapUnflushed", "REACH READY\nREACH GOT 131072 bytes store=true", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				r := reachMmapRun(t, wasm, tc.test, nil, host.Kill{Node: 0, At: 500 * time.Millisecond, RestartAt: 600 * time.Millisecond, PowerLoss: tc.power})
+				if m := r.Disks[0].Mode(); m != (disk.Mode{SectorSize: 512}) {
+					t.Fatalf("disk mode %v, want drop mode (zero, with disk.New's 512-byte sector default)", m)
+				}
+				if s := strings.Join(reachMmapLines(r), "\n"); s != tc.want {
+					t.Fatalf("guest lines:\n%s\nwant:\n%s\ntrace:\n%s", s, tc.want, tail(r.Trace, 40))
+				}
+			})
+		}
+	})
 }
 
-// mmap-go v1.2.0's Flush when the write-back fails (host/SPEC-mmap.md,
+// mmap-go's Flush when the write-back fails (host/SPEC-mmap.md,
 // invariant 3: an injected EIO applies to msync as to fd_sync): the guest
-// test maps a synced file, stores through the mapping and calls Flush, and a
+// test maps a synced file, stores from byte 4096 on and flushes that part, and a
 // DiskPick fails the fsync of that msync with EIO, the node's 4th
 // fault-eligible op (create, write, fd_sync, msync). flush() must return the
 // error; Result.DiskFaults names the fault, so a shift in that op order fails here.
-func TestReachFixCMmapGoFlushErr(t *testing.T) {
-	const path, ver = "github.com/blevesearch/mmap-go", "v1.2.0"
-	dir, p := reachProbe(t, path, ver, path)
-	wasm := reachTestBinary(t, dir, p, ".", "reachlock_mmap_test.go")
-	r := reachMmapRun(t, wasm, "TestReachMmapFlushErr", []host.DiskPick{{Node: 0, Op: 3, Errno: disk.EIO}})
-	if got := strings.Join(reachMmapLines(r), "\n"); got != "REACH FLUSH nil=false errno=29" { // 29: WASI EIO
-		t.Fatalf("guest lines:\n%s\nwant Flush to return the EIO\ntrace:\n%s", got, tail(r.Trace, 40))
-	}
-	if len(r.DiskFaults) != 1 || r.DiskFaults[0].Errno != disk.EIO || !strings.HasPrefix(r.DiskFaults[0].What, "fsync ino=") {
-		t.Fatalf("DiskFaults %v: want the pick to fail one fsync with EIO", r.DiskFaults)
-	}
+func TestReachMmapGoFlushErr(t *testing.T) {
+	eachMmapGo(t, func(t *testing.T, m mmapGo) {
+		wasm := m.guest(t)
+		r := reachMmapRun(t, wasm, "TestReachMmapFlushErr", []host.DiskPick{{Node: 0, Op: 3, Errno: disk.EIO}})
+		if got := strings.Join(reachMmapLines(r), "\n"); got != "REACH FLUSH nil=false errno=29" { // 29: WASI EIO
+			t.Fatalf("guest lines:\n%s\nwant Flush to return the EIO\ntrace:\n%s", got, tail(r.Trace, 40))
+		}
+		if len(r.DiskFaults) != 1 || r.DiskFaults[0].Errno != disk.EIO || !strings.HasPrefix(r.DiskFaults[0].What, "fsync ino=") {
+			t.Fatalf("DiskFaults %v: want the pick to fail one fsync with EIO", r.DiskFaults)
+		}
+	})
 }
 
-// mmap-go v1.2.0's Unmap over map/unmap cycles of one file (the guest test:
+// mmap-go's Unmap over map/unmap cycles of one file (the guest test:
 // 200 cycles of 1 MiB): each Unmap releases the mapping, so the host's
 // registry drops it (a store through the unmapped slice does not reach the
 // file, which keeps the last cycle's byte) and the x/sys overlay's table lets
 // go of the slice, so guest memory stays bounded (PeakMemPages).
-func TestReachFixCMmapGoCycle(t *testing.T) {
-	const path, ver = "github.com/blevesearch/mmap-go", "v1.2.0"
+func TestReachMmapGoCycle(t *testing.T) {
+	eachMmapGo(t, func(t *testing.T, m mmapGo) {
+		wasm := m.guest(t)
+		r := reachMmapRun(t, wasm, "TestReachMmapCycle", nil)
+		if got := strings.Join(reachMmapLines(r), "\n"); got != "REACH CYCLE first=199" {
+			t.Errorf("guest lines:\n%s\nwant the store through the unmapped slice not to reach the file\ntrace:\n%s", got, tail(r.Trace, 40))
+		}
+		if r.PeakMemPages >= 1600 { // 100 MiB: the head reaches 200 pages, the kept slices 3200 at least
+			t.Errorf("peak %d pages: the unmapped slices are not released", r.PeakMemPages)
+		}
+		t.Logf("peak %d pages of guest memory", r.PeakMemPages)
+	})
+}
+
+// What mmap-go refuses under the host, and what a Flush of part of a mapping
+// does (the guest test): a private copy and an anonymous mapping are errors,
+// never a shared mapping in their place; Flush takes a range that starts on a
+// page of the mapping, and is an error off a page or after Unmap.
+func TestReachMmapGoRefused(t *testing.T) {
+	eachMmapGo(t, func(t *testing.T, m mmapGo) {
+		passed(t, runTests(t, m.guest(t), `^TestReachMmapRefused$`), "TestReachMmapRefused")
+	})
+}
+
+// gofrs/flock v0.8.1: the guest test of testdata/reachlock (upstream's own
+// Test in flock_internal_test.go is the same check, but shares its name with
+// the gocheck suite of flock_test.go, which needs a module a probe cannot
+// keep; see the file's comment). The locks are the host's flock table: a
+// second Flock on the file is refused while the first holds it, a blocking
+// Lock waits for the holder, and Unlock releases.
+func TestReachGofrsFlock(t *testing.T) {
+	const path, ver = "github.com/gofrs/flock", "v0.8.1"
 	dir, p := reachProbe(t, path, ver, path)
-	wasm := reachTestBinary(t, dir, p, ".", "reachlock_mmap_test.go")
-	r := reachMmapRun(t, wasm, "TestReachMmapCycle", nil)
-	if got := strings.Join(reachMmapLines(r), "\n"); got != "REACH CYCLE first=199" {
-		t.Errorf("guest lines:\n%s\nwant the store through the unmapped slice not to reach the file\ntrace:\n%s", got, tail(r.Trace, 40))
+	wasm := reachTestBinary(t, dir, p, ".", "reachlock_gofrsflock_test.go")
+	passed(t, runTests(t, wasm, `^TestReachGofrsFlock$`), "TestReachGofrsFlock")
+}
+
+// The tier-2 version lines of 2026-12-15, whose overlays are their mirror
+// entries' files: the lock ones run the same checks as their mirrors' tests,
+// at the new versions.
+
+// etcd client/pkg v3.7.3's own fileutil lock test under the host, as
+// TestReachFixCEtcdLock runs v3.5.27's (the entry's lock_flock.go is the
+// v3.6.4 file, byte-identical in v3.7.3): the overlay's newLock takes a lock
+// a second opener of the file cannot take, releases it on Close, and lets a
+// blocked LockFile through once the holder is gone.
+func TestCompatVersionsEtcdLock(t *testing.T) {
+	const path, ver = "go.etcd.io/etcd/client/pkg/v3", "v3.7.3"
+	pkg := path + "/fileutil"
+	dir, p := reachProbe(t, path, ver, pkg)
+	passed(t, runTests(t, reachTestBinary(t, dir, p, pkg), `^TestLockAndUnlock$`), "TestLockAndUnlock")
+}
+
+// bbolt v1.5.1 and v1.4.3: the guest tests of testdata/reachlock, as
+// TestReachFixBBoltLock and its two read-only tests run v1.4.0's (the
+// entries' overlay is the v1.5.0 one, whose lock and mmap code is the same at
+// both): a second read-write open of an open database is refused with
+// ErrTimeout while the first holds the lock and allowed after it closes, two
+// read-only opens hold the lock at once, and a read-only open conflicts with
+// the writer's exclusive one. One guest per runTests call, as the reach fix B
+// tests run theirs. v1.4.1 and v1.4.2 take the build and pin tests only
+// (TestX7EntriesBuild, TestCompatVersionsEntries).
+func TestCompatVersionsBboltLock(t *testing.T) {
+	const path = "go.etcd.io/bbolt"
+	for _, ver := range []string{"v1.5.1", "v1.4.3"} {
+		t.Run(ver, func(t *testing.T) {
+			dir, p := reachProbe(t, path, ver, path)
+			wasm := reachTestBinary(t, dir, p, ".", "reachlock_bbolt_test.go")
+			passed(t, runTests(t, wasm, `^TestReachBboltLock$`), "TestReachBboltLock")
+			passed(t, runTests(t, wasm, `^TestReachBboltReadOnlyLock$`), "TestReachBboltReadOnlyLock")
+			passed(t, runTests(t, wasm, `^TestReachBboltReadOnlyVersusWriter$`), "TestReachBboltReadOnlyVersusWriter")
+			debug.FreeOSMemory() // the guests are done; give their memory back
+		})
 	}
-	if r.PeakMemPages >= 1600 { // 100 MiB: the head reaches 200 pages, the kept slices 3200 at least
-		t.Errorf("peak %d pages: the unmapped slices are not released", r.PeakMemPages)
-	}
-	t.Logf("peak %d pages of guest memory", r.PeakMemPages)
 }

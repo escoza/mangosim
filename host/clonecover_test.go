@@ -58,12 +58,15 @@ var simCloneShared = map[string]string{
 	"pcg":             "rebuilt by cloner (k.rng registers every copied PCG)",
 	"br.capture":      "nilled in clone: only TakeSnapshot's own run arms it",
 	"wch.wd":          "nilled in clone: a fork arms its own (Config.Watchdog)",
+	"wch.sw":          "re-copied in clone, each sample's node re-pointed (k.node): a fork reporting the inherited window names its own nodes",
 	"rt":              "nilled in clone: run re-arms it from the runtime pool",
 	"mod":             "nilled in clone: run re-arms it from the runtime pool",
 	"procs.childMods": "nilled in clone: each run compiles its own children",
 	"sup.supervised":  "re-copied in clone: a fork's restarts count only in it",
 	"sup.supBegin":    "re-copied in clone: a fork's supervisor window opens only in it",
 	"mem.memCapHit":   "re-copied in clone",
+	"setupHolds":      "re-copied in clone: a release edits the open holds in place",
+	"cleanupHolds":    "re-copied in clone: a release edits the open holds in place",
 
 	// Fields clone leaves shared on purpose, or that cannot be set at a
 	// branch point. Keep the reason true or fix clone instead.
@@ -485,7 +488,7 @@ func TestSimCloneDeepCopiesClaimedFields(t *testing.T) {
 			c.Env = []string{"PATH=/bin"}
 			c.Files = []File{{Path: "bin", Dir: true}, {Path: "bin/tool.wasm", Data: wasm}}
 			c.Args = func(int) []string { return []string{"diskwasm"} }
-		}, nil},
+		}, openHoldAtBranch},
 		// tcpunread: netrealism's closeunread on two nodes (the config
 		// TestCloseLinuxDeterministic forks at 350ms). n0 writes "A", then "B"
 		// 100ms later; n1 reads one byte and sleeps 300ms. At the 350ms
@@ -576,6 +579,23 @@ func tcpUnreadAtBranch(t *testing.T, s *Sim) {
 	}
 	if _, errno := s.write(s.nodes[1], 1, [][]byte{[]byte("partial line, no newline yet")}); errno != 0 || len(s.nodes[1].outBuf) == 0 {
 		t.Errorf("tcpunread leg: the partial stdout write left outBuf empty (errno %d)", errno)
+	}
+}
+
+// openHoldAtBranch is the exec leg's branch-point hook: it opens a
+// crashtest.Setup hold and a TempDir-cleanup hold through the guests' own
+// host calls (Sim.setupHold, Sim.cleanupHold), so the source holds a
+// non-empty setupHolds and cleanupHolds and the clone must re-copy both. No
+// in-repo guest of these legs calls Setup or t.TempDir.
+func openHoldAtBranch(t *testing.T, s *Sim) {
+	t.Helper()
+	s.setupHold(context.Background(), nil, []uint64{0})
+	if len(s.setupHolds) != 1 {
+		t.Errorf("exec leg: precondition: %d open setup holds at the branch point, want 1", len(s.setupHolds))
+	}
+	s.cleanupHold(context.Background(), nil, []uint64{0})
+	if len(s.cleanupHolds) != 1 {
+		t.Errorf("exec leg: precondition: %d open cleanup holds at the branch point, want 1", len(s.cleanupHolds))
 	}
 }
 
@@ -1732,6 +1752,7 @@ var deepUnseen = map[string]string{
 	"nodes[*].fs.inodes[*].wbSnap": "the file's data at an early writeback timer's flusher wakeup, held only from that wakeup to the commit after it on a file whose data ran past its durable page (wbMap, writeback.go); no leg's guest has a mapped writeback pending at its branch point",
 	// node state a branch point cannot hold:
 	"nodes[*].locks":          "the flock table, populated only by flock calls; no leg's guest calls flock",
+	"nodes[*].recLocks":       "the fcntl locks, populated only by fcntl_lock; no leg's guest calls it, and TestCloneRecLocks checks the copy",
 	"nodes[*].maps":           "the node's memory mappings (mmap.go); no leg's guest mmaps before its branch point",
 	"nodes[*].kids":           "only unreaped children; the exec leg's child is reaped before its branch point, and procSnapshotErr refuses a snapshot with a live child",
 	"nodes[*].fds[*].p":       "a pipe end or the null device; procSnapshotErr refuses a snapshot with children or pipes, and no leg's guest opens the null device",

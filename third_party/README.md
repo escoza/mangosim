@@ -67,21 +67,27 @@ differ, so each has its own directory.
 | `compat/_overlay/github.com/cockroachdb/pebble/v2@v2.1.7/vfs/errors_wasip1.go` | github.com/cockroachdb/pebble/v2 v2.1.7 | BSD-3-Clause | `pebble` |
 | `compat/_overlay/github.com/cockroachdb/pebble/v2@v2.1.7/vfs/file_lock_wasip1.go` | github.com/cockroachdb/pebble/v2 v2.1.7 | BSD-3-Clause | `pebble` |
 | `compat/_overlay/github.com/coreos/etcd@v3.3.27+incompatible/pkg/fileutil/lock_flock.go` | github.com/coreos/etcd v3.3.27+incompatible | Apache-2.0 | `etcd-v3.3.27` |
-| `compat/_overlay/go.etcd.io/etcd/client/pkg/v3@v3.6.4/fileutil/lock_flock.go` | go.etcd.io/etcd/client/pkg/v3 v3.6.4 and v3.6.12 | Apache-2.0 | `etcd-client-pkg` |
-| `compat/_overlay/go.etcd.io/etcd/client/pkg/v3@v3.6.12/fileutil/lock_flock.go` | go.etcd.io/etcd/client/pkg/v3 v3.6.4 and v3.6.12 | Apache-2.0 | `etcd-client-pkg` |
+| `compat/_overlay/go.etcd.io/etcd/client/pkg/v3@v3.6.4/fileutil/lock_flock.go` | go.etcd.io/etcd/client/pkg/v3 v3.6.4 and v3.6.12 (one overlay directory for both) | Apache-2.0 | `etcd-client-pkg` |
 | `compat/_overlay/github.com/coreos/go-systemd/v22@v22.5.0/journal/journal_wasip1.go` | github.com/coreos/go-systemd/v22 v22.5.0 | Apache-2.0 | `go-systemd` |
 | `compat/_overlay/github.com/coreos/pkg@v0.0.0-20220810130054-c7d1c02cb6cf/capnslog/init_wasip1.go` | github.com/coreos/pkg v0.0.0-20220810130054-c7d1c02cb6cf | Apache-2.0 | `coreos-pkg` |
 | `compat/_overlay/github.com/dgraph-io/ristretto/v2@v2.2.0/z/mmap_wasip1.go` | github.com/dgraph-io/ristretto/v2 v2.2.0 | Apache-2.0 | `ristretto` |
+| `compat/_overlay/github.com/dgraph-io/ristretto@v0.0.4-0.20201205013540-bafef7527542/z/simd/search_wasip1.go` | github.com/dgraph-io/ristretto v0.0.4-0.20201205013540-bafef7527542 (the body is upstream's own pure-Go Search, as the next pseudo-version's z/simd/search.go has it, below the comment) | Apache-2.0 | `ristretto` |
 | `compat/_overlay/github.com/prometheus/prometheus@v0.309.1/tsdb/fileutil/flock_wasip1.go` | github.com/prometheus/prometheus v0.309.1 | Apache-2.0 | `prometheus` |
 | `compat/_overlay/github.com/prometheus/procfs@v0.10.1/fs_statfs_wasip1.go` | github.com/prometheus/procfs v0.10.1 | Apache-2.0 | `procfs` |
 | `compat/_overlay/github.com/syndtr/goleveldb@v1.0.0/leveldb/storage/file_storage_wasip1.go` | github.com/syndtr/goleveldb v1.0.0 | BSD-2-Clause | `goleveldb` |
 | `compat/_overlay/go.etcd.io/etcd/client/pkg/v3@v3.5.27/transport/sockopt_wasm.go` | go.etcd.io/etcd/client/pkg/v3 v3.5.27, v3.5.17 and v3.5.33 (one overlay directory for all three; the file is v3.6.4's transport/sockopt_wasm.go) | Apache-2.0 | `etcd-client-pkg` |
 | `compat/_overlay/go.etcd.io/etcd/client/pkg/v3@v3.5.27/fileutil/lock_flock.go` | go.etcd.io/etcd/client/pkg/v3 v3.5.27, v3.5.17 and v3.5.33 (one overlay directory for all three) | Apache-2.0 | `etcd-client-pkg` |
 | `compat/_overlay/github.com/blevesearch/mmap-go@v1.2.0/mmap_wasm.go` | github.com/blevesearch/mmap-go v1.2.0 | BSD-3-Clause | `mmap-go` |
+| `compat/_overlay/github.com/blevesearch/mmap-go@v1.0.4/mmap_wasip1.go` | github.com/blevesearch/mmap-go v1.0.4, v1.0.3 and v1.0.2 (one overlay directory for all three) | BSD-3-Clause | `mmap-go` |
+| `compat/_overlay/github.com/edsrzf/mmap-go@v0.0.0-20170320065105-0bce6a688712/mmap_wasip1.go` | github.com/edsrzf/mmap-go v0.0.0-20170320065105-0bce6a688712 (the signatures and the license header are upstream's, the rest is new) | BSD-3-Clause | `mmap-go` |
+| `compat/_overlay/github.com/edsrzf/mmap-go@v1.0.0/mmap_wasip1.go` | github.com/edsrzf/mmap-go v1.0.0 and v1.1.0 (one overlay directory for both) | BSD-3-Clause | `mmap-go` |
+| `compat/_overlay/github.com/edsrzf/mmap-go@v1.2.0/mmap_wasm.go` | github.com/edsrzf/mmap-go v1.2.0 and v1.2.1-0.20241212181136-fad1cd13edbd (one overlay directory for both) | BSD-3-Clause | `mmap-go` |
 | `compat/_overlay/github.com/Azure/azure-sdk-for-go/sdk/storage/azblob@v1.8.3/internal/shared/mmf_wasip1.go` | github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.6.4, v1.7.0, v1.8.2 and v1.8.3 (one overlay directory for all four; the declarations are `internal/shared/mmf_unix.go`'s and the body `mmf_js.go`'s) | MIT | `azblob` |
 | `compat/_overlay/github.com/hashicorp/go-secure-stdlib/mlock@v0.1.3/mlock_unavail_wasip1.go` | github.com/hashicorp/go-secure-stdlib/mlock v0.1.3 (the file is upstream's `mlock_unavail.go`, byte for byte below the header and build-constraint lines — upstream's `// +build darwin nacl netbsd plan9 windows`, the platforms without Mlockall, is replaced by `//go:build wasip1`) | MPL-2.0 | `mlock` |
 | `compat/_overlay/github.com/Yiling-J/theine-go@v0.6.2/internal/xruntime/xruntime.go` | github.com/Yiling-J/theine-go v0.6.2 (the file is upstream's `internal/xruntime/xruntime.go`, byte for byte below the header and build constraint — `//go:build !wasip1` is added; the file's own header is Apache-2.0 and names Yiling-J (2024) and Alexey Mayshev (2023), though the module's `LICENSE` is MIT) | Apache-2.0 | `apache-2.0` |
 | `compat/_overlay/github.com/Yiling-J/theine-go@v0.6.2/internal/xruntime/xruntime_wasip1.go` | github.com/Yiling-J/theine-go v0.6.2 (mangosim's file, carrying upstream's xruntime.go header unchanged — Yiling-J (2024) and Alexey Mayshev (2023), Apache-2.0 — above the overlay comment: `CacheLineSize` 64 for wasip1 is mangosim's answer and `Parallelism` is upstream's, byte for byte (`TestReachFixGPins` compares it)) | Apache-2.0 | `apache-2.0` |
+| `compat/_overlay/github.com/gofrs/flock@v0.8.1/flock_unix.go` | github.com/gofrs/flock v0.8.1 | BSD-3-Clause | `gofrs-flock` |
+| `compat/_overlay/github.com/atotto/clipboard@v0.1.4/clipboard_wasip1.go` | github.com/atotto/clipboard v0.1.4 (the licence header, the `missingCommands` error and the function signatures are `clipboard_unix.go`'s, the rest is new) | BSD-3-Clause | `clipboard` |
 
 ### Derived files without a copyright line
 
@@ -99,6 +105,11 @@ differ, so each has its own directory.
 | `compat/_overlay/github.com/moby/sys/user@v0.4.0/lookup_wasip1.go` | github.com/moby/sys/user v0.4.0 and v0.4.1 (its LICENSE is the Apache-2.0 text, byte for byte `apache-2.0/LICENSE`) | Apache-2.0 | `apache-2.0` |
 | `compat/_overlay/github.com/sirupsen/logrus@v1.4.0/terminal_check_wasip1.go` | github.com/sirupsen/logrus v1.4.0 and v1.9.3 | MIT | `logrus` |
 | `compat/_overlay/github.com/sirupsen/logrus@v1.9.3/terminal_check_wasip1.go` | github.com/sirupsen/logrus v1.4.0 and v1.9.3 | MIT | `logrus` |
+| `compat/_overlay/github.com/charmbracelet/bubbletea@v1.3.11/signals_wasip1.go` | github.com/charmbracelet/bubbletea v1.3.11 (the shape is `signals_windows.go`'s) | MIT | `bubbletea` |
+| `compat/_overlay/github.com/charmbracelet/bubbletea@v1.3.11/tty_wasip1.go` | github.com/charmbracelet/bubbletea v1.3.11 (`initInput` and `openInputTTY` are `tty_unix.go`'s, the suspend pair `tty_windows.go`'s) | MIT | `bubbletea` |
+| `compat/_overlay/github.com/muesli/termenv@v0.11.0/termenv_wasip1.go` | github.com/muesli/termenv v0.11.0 (`termenv_js.go`, byte for byte below the constraint) | MIT | `termenv` |
+| `compat/_overlay/github.com/muesli/termenv@v0.15.2/termenv_wasip1.go` | github.com/muesli/termenv v0.15.2 (`ColorProfile` is `termenv_unix.go`'s, the rest `termenv_other.go`'s) | MIT | `termenv` |
+| `compat/_overlay/github.com/muesli/termenv@v0.16.0/termenv_wasip1.go` | github.com/muesli/termenv v0.16.0 (`ColorProfile` is `termenv_unix.go`'s, the rest `termenv_other.go`'s) | MIT | `termenv` |
 | `compat/_overlay/golang.org/x/sys@any/unix/mangosim_wasip1.go` | golang.org/x/sys v0.50.0 (mangosim's own file, written for that module path) | BSD-3-Clause | `x-sys` |
 | `stdoverlay/_overlay/syscall/syscall/fs_wasip1.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.0, go1.27.3 (fragment: upstream's type Stat_t from syscall/fs_wasip1.go plus Rdev; not a file) | BSD-3-Clause | `go-stdlib` |
 | `compat/_overlay/github.com/adrg/xdg@v0.4.0/paths_wasip1.go` | github.com/adrg/xdg v0.4.0 (the file is upstream's `paths_unix.go`, byte for byte below the header and build-constraint lines; upstream's constraint is replaced by `//go:build wasip1`) | MIT | `xdg` |
@@ -116,6 +127,9 @@ differ, so each has its own directory.
 | `compat/_overlay/go.etcd.io/bbolt@v1.4.0/bolt_wasm.go` | not an upstream file: bbolt's per-arch sizes for wasm, at the package root as v1.4.0 has them |
 | `compat/_overlay/go.etcd.io/bbolt@v1.3.12/bolt_wasm.go` | not an upstream file: bolt's per-arch sizes for wasm, at the package root as v1.3.12 has them |
 | `compat/_overlay/github.com/cloudfoundry/gosigar@v1.3.6/sigar_wasip1.go` | mangosim's own code: the seven methods the untagged files call return gosigar's `ErrNotImplemented`, as `sigar_windows.go` does for a platform with no sigar backend (upstream ships no such stub) |
+| `stdoverlay/_overlay/cleanup/testing/mangosim_cleanup_other.go` | added to package testing by the cleanup set |
+| `stdoverlay/_overlay/cleanup/testing/mangosim_cleanup_wasip1.go` | added to package testing by the cleanup set |
+| `stdoverlay/_overlay/cleanup/testing/testing.go` | fragment the cleanup set puts over the TempDir cleanup closure of testing/testing.go; not a file |
 | `stdoverlay/_overlay/leak/runtime/mangosim_leak_other.go` | added to package runtime by the leak set |
 | `stdoverlay/_overlay/leak/runtime/mangosim_leak_wasip1.go` | added to package runtime by the leak set |
 | `stdoverlay/_overlay/sched/runtime/mangosim_sched_other.go` | added to package runtime by the sched set |
@@ -137,8 +151,8 @@ differ, so each has its own directory.
 Directory contents (all upstream files, unchanged): `go-stdlib` and `x-sys`
 hold `LICENSE` and `PATENTS`; `speakeasy` holds `LICENSE` and
 `LICENSE_WINDOWS`; `etcd-v3.3.27`, `go-systemd`, `coreos-pkg`, `procfs`, `prometheus`
-and `client-golang` hold `LICENSE` and `NOTICE`; the others (`pb`, `mmap-go`, `mlock`
-and `xdg` among them) hold `LICENSE`
+and `client-golang` hold `LICENSE` and `NOTICE`; the others (`pb`, `mmap-go`, `mlock`,
+`xdg`, `clipboard`, `bubbletea` and `termenv` among them) hold `LICENSE`
 only. moby/sys/user's LICENSE is the Apache-2.0 text itself, so its row names
 `apache-2.0`; azblob's `LICENSE` is the module's `LICENSE.txt` (the module ships no
 file named LICENSE). prometheus/prometheus's

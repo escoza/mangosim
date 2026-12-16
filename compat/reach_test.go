@@ -138,6 +138,40 @@ var reachFixG = []reachEntry{
 	{"github.com/Yiling-J/theine-go", "v0.6.2", false},
 }
 
+// compatVersions is the tier-2 round of 2026-12-15: upstream versions the
+// census repos moved to or sit between, each mirroring its nearest entry's
+// overlay because upstream's pinned files did not change. etcd client/pkg
+// v3.7.3 is what hashicorp/raft-wal at upstream HEAD (8f01f25) resolves to
+// (lock_flock.go byte-identical to v3.6.4's); go-systemd v22.7.0 and bbolt
+// v1.5.1 are what etcd at upstream HEAD (f889d44fa) resolves to
+// (journal_windows.go byte-identical to v22.5.0's; bbolt's three retagged
+// files byte-identical to v1.5.0's); bbolt v1.4.1, v1.4.2 and v1.4.3 are the
+// line between bleve's v1.4.0 and etcd's v1.5.0 (openGemini's build list
+// resolves v1.4.2 and liftbridge's v1.4.3; no census repo pins v1.4.1), the
+// same three retagged files byte-identical from v1.4.1 on.
+var compatVersions = []reachEntry{
+	{"go.etcd.io/etcd/client/pkg/v3", "v3.7.3", false},
+	{"github.com/coreos/go-systemd/v22", "v22.7.0", false},
+	{"go.etcd.io/bbolt", "v1.5.1", false},
+	{"go.etcd.io/bbolt", "v1.4.1", false},
+	{"go.etcd.io/bbolt", "v1.4.2", false},
+	{"go.etcd.io/bbolt", "v1.4.3", false},
+}
+
+// mmapGoEntries is both mmap-go modules (edsrzf's and blevesearch's fork of
+// it) at the releases public projects pin, besides blevesearch v1.2.0
+// (reachFixC).
+var mmapGoEntries = []reachEntry{
+	{"github.com/blevesearch/mmap-go", "v1.0.4", false},
+	{"github.com/blevesearch/mmap-go", "v1.0.3", false},
+	{"github.com/blevesearch/mmap-go", "v1.0.2", false},
+	{"github.com/edsrzf/mmap-go", "v0.0.0-20170320065105-0bce6a688712", false},
+	{"github.com/edsrzf/mmap-go", "v1.0.0", false},
+	{"github.com/edsrzf/mmap-go", "v1.1.0", false},
+	{"github.com/edsrzf/mmap-go", "v1.2.0", false},
+	{"github.com/edsrzf/mmap-go", "v1.2.1-0.20241212181136-fad1cd13edbd", false},
+}
+
 // Each entry applies to a module requiring it, in both layouts, mapping every
 // file it adds or retags to ours exactly once; a wrong sha on any pin, replace
 // or retag (each in turn) refuses the whole entry and the note names the file;
@@ -155,6 +189,10 @@ func TestReachFixEEntries(t *testing.T) { reachEntries(t, reachFixE) }
 func TestReachFixFEntries(t *testing.T) { reachEntries(t, reachFixF) }
 
 func TestReachFixGEntries(t *testing.T) { reachEntries(t, reachFixG) }
+
+func TestCompatVersionsEntries(t *testing.T) { reachEntries(t, compatVersions) }
+
+func TestMmapGoEntries(t *testing.T) { reachEntries(t, mmapGoEntries) }
 
 func reachEntries(t *testing.T, entries []reachEntry) {
 	for _, tc := range entries {

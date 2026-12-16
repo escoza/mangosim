@@ -303,7 +303,11 @@ func sysProcAttr(name string) (*syscall.SysProcAttr, error) {
 	}
 	a := &syscall.SysProcAttr{}
 	for _, part := range strings.Split(name, "+") {
-		field := map[string]string{"setsid": "Setsid", "setpgid": "Setpgid", "pgid": "Pgid"}[part]
+		field := map[string]string{
+			"setsid": "Setsid", "setpgid": "Setpgid", "pgid": "Pgid",
+			"foreground": "Foreground", "setctty": "Setctty", "ctty": "Ctty",
+			"noctty": "Noctty", "pdeathsig": "Pdeathsig", "credential": "Credential",
+		}[part]
 		if field == "" {
 			return nil, fmt.Errorf("unknown name %q", part)
 		}
@@ -313,6 +317,18 @@ func sysProcAttr(name string) (*syscall.SysProcAttr, error) {
 			return nil, fmt.Errorf("SysProcAttr has no field %s", field)
 		case f.Kind() == reflect.Bool:
 			f.SetBool(true)
+		case f.Kind() == reflect.Ptr:
+			// Credential, as &Credential{Uid: 2, Gid: 2}: built through
+			// reflect, because a build without the exec set has no
+			// syscall.Credential to name.
+			p := reflect.New(f.Type().Elem())
+			p.Elem().FieldByName("Uid").SetUint(2)
+			p.Elem().FieldByName("Gid").SetUint(2)
+			f.Set(p)
+		case f.Kind() >= reflect.Uint && f.Kind() <= reflect.Uintptr:
+			// Pdeathsig is a Signal, which wasip1's syscall declares as
+			// uint8, not Linux's int.
+			f.SetUint(7)
 		default:
 			f.SetInt(7)
 		}

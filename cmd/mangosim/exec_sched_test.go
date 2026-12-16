@@ -452,8 +452,10 @@ func TestExecSchedPlanArgs(t *testing.T) {
 		}
 	}
 	// The plan's last argument is the recorded profile (opPlan): a hand-built
-	// execOpts has the zero fs, posix.
-	p := opPlan(o, "TestX", 3, &host.Result{})
+	// execOpts has the zero fs, posix. Seed 1 draws rate 1
+	// (TestExecFaultRateDrawTable), so the plan carries no MANGOSIM_FAULT_RATE
+	// argument and the pinned layout is the rateless one a drew-1 seed writes.
+	p := opPlan(o, "TestX", 1, &host.Result{})
 	if got := strings.Join(p.Args, " "); got != "MANGOSIM_FAULTS=disk MANGOSIM_SCHED=pct:4 "+execFSEnv+"=posix" {
 		t.Errorf("plan args %q", got)
 	}

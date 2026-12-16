@@ -1,4 +1,5 @@
 (*Sim).applyBranch	0	"sim"	"branch seed=%d"	seed
+(*Sim).armHoldOff	0	"sim"	"faults disarmed"	-
 (*Sim).armOff	0	"sim"	"faults disarmed"	-
 (*Sim).armOn	0	"sim"	"faults armed"	-
 (*Sim).closeLinux	0	"net"	"conn=%d close by %s: RST (unread %dB)"	ep.conn, ep.owner.name, len(ep.rbuf)

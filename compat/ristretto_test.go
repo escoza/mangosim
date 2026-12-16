@@ -2,6 +2,7 @@ package compat_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -474,5 +475,193 @@ func TestRistrettoMsyncSubrange(t *testing.T) {
 				t.Fatalf("guest lines:\n%s\nwant READY and %s\ntrace:\n%s", got, tc.want, tail(r.Trace, 40))
 			}
 		})
+	}
+}
+
+const (
+	// The v0.x pseudo-version whose z/simd assembly is untagged: badger
+	// v3.2011.0 pins it (go.mod: ristretto v0.0.4-0.20201205013540-bafef7527542
+	// and DataDog/zstd v1.4.1). From the next pseudo-version on the assembly is
+	// search_amd64.s, which wasm never takes, so this entry covers exactly one
+	// version.
+	simdPath = "github.com/dgraph-io/ristretto"
+	simdVer  = "v0.0.4-0.20201205013540-bafef7527542"
+)
+
+// simdEntry is the index of the v0.x simd entry in compat.Modules.
+func simdEntry(t *testing.T) int {
+	t.Helper()
+	for i := range compat.Modules {
+		if compat.Modules[i].Path == simdPath && compat.Modules[i].Version == simdVer {
+			return i
+		}
+	}
+	t.Fatal("no ristretto v0.x simd entry")
+	return -1
+}
+
+// simdGuest asks z/simd's Search for the answers the amd64 assembly gives and
+// the entry's pure-Go Search must give too: the first index i with
+// xs[i] >= k, halved; len/2 when there is none; Naive's under 8.
+const simdGuest = `package main
+
+import (
+	"fmt"
+
+	"github.com/dgraph-io/ristretto/z/simd"
+)
+
+func main() {
+	xs := []uint64{0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30}
+	fmt.Println("first16", simd.Search(xs, 16))
+	fmt.Println("none16", simd.Search(xs, 31))
+	fmt.Println("zero16", simd.Search(xs, 0))
+	fmt.Println("small", simd.Search([]uint64{0, 2, 4, 6}, 100))
+	fmt.Println("DONE")
+}
+`
+
+// The v0.x simd entry: one retag entry whose three retags (the untagged
+// assembly, its bodyless stub, and z's empty rtutil.s, whose retag keeps asm
+// out of the guest layout's package directory) and one add (the pure-Go
+// Search) make the overlay build z/simd — and with it z — for wasip1; the
+// build itself is TestX7EntriesBuild's. This test pins the entry's shape,
+// sees the retags' constraint land in the overlay, and plants each retag
+// dropped (the guest build fails again, the copies one too where the file
+// would break it) and each pin wrong (the entry refuses).
+func TestRistrettoSimdEntry(t *testing.T) {
+	m := compat.Modules[simdEntry(t)]
+	if m.Kind != "retag" || m.AnyVersion || len(m.Add) != 1 || m.Add[0] != "z/simd/search_wasip1.go" || m.Replace != nil || m.Pin != nil || !slices.Contains(m.Census, "dgraph-io/badger") {
+		t.Errorf("entry %+v", m)
+	}
+	keys := slices.Sorted(maps.Keys(m.Retag))
+	if strings.Join(keys, " ") != "z/rtutil.s z/simd/search.s z/simd/stub_search.go" {
+		t.Fatalf("Retag %v", keys)
+	}
+	for _, k := range keys {
+		if m.Retag[k].Line != "" {
+			t.Errorf("retag %s names a constraint line %q; upstream's file has none", k, m.Retag[k].Line)
+		}
+		if _, err := os.Stat(filepath.Join("_overlay", simdPath+"@"+simdVer, filepath.FromSlash(m.Add[0]))); err != nil {
+			t.Errorf("overlay file: %v", err)
+		}
+	}
+	// The rest of what an entry must do — upstream z fails with the assembler's
+	// "unrecognized instruction", Prepare applies exactly this entry and only
+	// it, z builds with the overlay in the copies and the VirtualRoot layouts,
+	// and go.mod/go.sum are untouched — is TestX7EntriesBuild's, which builds
+	// this entry (Kind "retag") like every other.
+	dir := x7Module(t, simdPath, simdVer, simdPath+"/z")
+	p := compat.Prepare(goCmd, dir, "", t.TempDir())
+	if ap := pinned(p.Applied); p.Note != "" || len(ap) != 1 || ap[0] != &compat.Modules[simdEntry(t)] {
+		t.Fatalf("Prepare: %+v", p)
+	}
+	// The retags landed: the overlay's copy of each retagged file carries the
+	// prepended constraint.
+	b, err := os.ReadFile(p.Build.Overlay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ov struct{ Replace map[string]string }
+	if err := json.Unmarshal(b, &ov); err != nil {
+		t.Fatal(err)
+	}
+	retagged := 0
+	for from, to := range ov.Replace {
+		for _, k := range keys {
+			if !strings.HasSuffix(filepath.ToSlash(from), simdPath+"@"+simdVer+"/"+k) {
+				continue
+			}
+			retagged++
+			got, _ := os.ReadFile(to)
+			if !strings.HasPrefix(string(got), "//go:build !wasip1\n") {
+				t.Errorf("%s is mapped to %s, which does not start with the prepended constraint:\n%.80s", k, to, got)
+			}
+		}
+	}
+	if retagged != 3 {
+		t.Errorf("%d of the three retagged files in the overlay:\n%s", retagged, b)
+	}
+	// Each retag dropped (the mutant of its own kind: the pin is fine, the
+	// edit is not there) fails the build again, in the layout its file
+	// breaks, and the entry refuses a wrong upstream file for each. The two
+	// z/simd files break every layout (the assembler rejects search.s's amd64
+	// instructions; the stub redeclares the added Search), so the copies
+	// build fails too. z/rtutil.s is empty and assembles for wasm: the copies
+	// build still succeeds without its retag, and the guest build fails,
+	// where the go command runs asm in a package directory that is not on
+	// disk (SPEC, Non-goals) — the layout `mangosim build -o` hands to go.
+	saved := compat.Modules[simdEntry(t)]
+	t.Cleanup(func() { compat.Modules[simdEntry(t)] = saved })
+	for _, k := range keys {
+		for _, mc := range []string{"dropped", "wrong sha"} {
+			t.Run(k+" "+mc, func(t *testing.T) {
+				bad := saved
+				bad.Retag = map[string]compat.Retag{}
+				for k2, v := range saved.Retag {
+					bad.Retag[k2] = v
+				}
+				switch mc {
+				case "dropped":
+					delete(bad.Retag, k)
+				case "wrong sha":
+					v := bad.Retag[k]
+					v.SHA256 = strings.Repeat("0", 64)
+					bad.Retag[k] = v
+				}
+				compat.Modules[simdEntry(t)] = bad
+				defer func() { compat.Modules[simdEntry(t)] = saved }()
+				p := compat.Prepare(goCmd, dir, "", t.TempDir())
+				if mc == "wrong sha" {
+					if len(pinned(p.Applied)) != 0 || !strings.Contains(p.Note, "upstream sha256") || !strings.Contains(p.Note, k) {
+						t.Fatalf("Prepare: applied %d, note %q", len(pinned(p.Applied)), p.Note)
+					}
+					return
+				}
+				if p.Note != "" || len(pinned(p.Applied)) != 1 {
+					t.Fatalf("Prepare with %s dropped: %+v", k, p)
+				}
+				_, copiesErr := wasip1(dir, p.Flags(), simdPath+"/z")
+				if k != "z/rtutil.s" && copiesErr == nil {
+					t.Errorf("z builds with the %s retag dropped", k)
+				}
+				if k == "z/rtutil.s" && copiesErr != nil {
+					t.Errorf("the copies build fails with the %s retag dropped: %v", k, copiesErr)
+				}
+				g := compat.PrepareGuest(goCmd, dir, "", t.TempDir())
+				if g.Note != "" {
+					t.Fatalf("PrepareGuest with %s dropped: %+v", k, g)
+				}
+				if _, err := wasip1(dir, g.Flags(), simdPath+"/z"); err == nil {
+					t.Errorf("z builds with the %s retag dropped in the guest layout", k)
+				}
+			})
+		}
+	}
+}
+
+// z/simd's Search under the host: the entry's pure-Go Search answers as the
+// amd64 assembly it stands in for, on the entry's own probe module, in a
+// guest built through PrepareGuest.
+func TestRistrettoSimdUnderHost(t *testing.T) {
+	skipShort(t)
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"go.mod":  "module probe\n\ngo 1.24\n\nrequire " + simdPath + " " + simdVer + "\n",
+		"main.go": simdGuest,
+	})
+	goRun(t, dir, "mod", "tidy")
+	p := compat.PrepareGuest(goCmd, dir, "", filepath.Join(t.TempDir(), "out"))
+	if ap := pinned(p.Applied); p.Note != "" || len(ap) != 1 || ap[0] != &compat.Modules[simdEntry(t)] {
+		t.Fatalf("PrepareGuest: %+v", p)
+	}
+	wasm := trimBuild(t, dir, p.Flags(), ".")
+	r, err := host.Run(wasm, host.Config{RunSpec: host.RunSpec{Seed: 1, Nodes: 1, StopAt: 3 * time.Second, Net: host.DefaultNet()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "first16 4\nnone16 8\nzero16 0\nsmall 2\nDONE"
+	if got := strings.Join(xsysLines(r.Trace), "\n"); got != want {
+		t.Fatalf("guest lines:\n%s\nwant:\n%s\ntrace:\n%s", got, want, tail(r.Trace, 40))
 	}
 }

@@ -23,6 +23,11 @@ import (
 // rows below is the map they hand exec). It is the warning heldWarn holds.
 const noCacheLine = "mangosim: warning: no compile cache (neither $XDG_CACHE_HOME nor $HOME are defined); compiling in memory (set MANGOSIM_CACHE=off to silence)\n"
 
+// noEnvLine is planGuest's warning for a shell with no mangosim env at all
+// (noMangosimEnv), which every row below runs in (their whole environment is
+// the map they hand exec, and none of it is an eval's).
+var noEnvLine = execNoEnvWarning + "\n"
+
 // TestExecWarnOrder (#1736 r4, F2): every error exit of execPrepare past the
 // binary's refusals prints the warnings earned so far and then the error: the
 // held cache warning first, and nothing else, since these rows earn no other
@@ -49,18 +54,21 @@ func TestExecWarnOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		name string
-		dir  string            // the package directory mangosim exec runs in (absolute, or relative to testWd)
-		env  map[string]string // its whole environment; MANGOSIM_CACHE is set per leg
-		args []string          // the test flags after the binary
+		name  string
+		dir   string            // the package directory mangosim exec runs in (absolute, or relative to testWd)
+		env   map[string]string // its whole environment; MANGOSIM_CACHE is set per leg
+		args  []string          // the test flags after the binary
+		warns string            // warnings earned before the refusal; "" = the error alone
 	}{
-		{"usage error", classifyDir, map[string]string{"MANGOSIM_SEEDS": "1:x", "MANGOSIM_OUT": t.TempDir()}, nil},
-		{"relative MANGOSIM_OUT", classifyDir, map[string]string{"MANGOSIM_OUT": "relative"}, nil},
-		{"ZONEINFO not a zip", classifyDir, map[string]string{"MANGOSIM_OUT": t.TempDir(), "ZONEINFO": wasm}, nil},
-		{"package directory over the snapshot limit", pkg, map[string]string{"MANGOSIM_OUT": t.TempDir()}, nil},
-		{"-test.run with | and /", classifyDir, map[string]string{"MANGOSIM_OUT": t.TempDir()}, []string{"-test.run=TestA|TestB/x"}},
-		{"-test.bench in the per-test mode", classifyDir, map[string]string{"MANGOSIM_OUT": t.TempDir()}, []string{"-test.bench=."}},
-		{"MANGOSIM_SCHED without the set", classifyDir, map[string]string{"MANGOSIM_OUT": t.TempDir(), "MANGOSIM_SCHED": "fifo"}, nil},
+		{"usage error", classifyDir, map[string]string{"MANGOSIM_SEEDS": "1:x", "MANGOSIM_OUT": t.TempDir()}, nil, ""},
+		{"relative MANGOSIM_OUT", classifyDir, map[string]string{"MANGOSIM_OUT": "relative"}, nil, ""},
+		{"ZONEINFO not a zip", classifyDir, map[string]string{"MANGOSIM_OUT": t.TempDir(), "ZONEINFO": wasm}, nil, ""},
+		{"package directory over the snapshot limit", pkg, map[string]string{"MANGOSIM_OUT": t.TempDir()}, nil, ""},
+		{"-test.run with | and /", classifyDir, map[string]string{"MANGOSIM_OUT": t.TempDir()}, []string{"-test.run=TestA|TestB/x"}, ""},
+		{"-test.bench in the per-test mode", classifyDir, map[string]string{"MANGOSIM_OUT": t.TempDir()}, []string{"-test.bench=."}, ""},
+		// The sched refusal is planGuest's, after its no-env warning (the
+		// run-pattern and bench refusals above come before it).
+		{"MANGOSIM_SCHED without the set", classifyDir, map[string]string{"MANGOSIM_OUT": t.TempDir(), "MANGOSIM_SCHED": "fifo"}, nil, noEnvLine},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			run := func(cache string) (int, string) {
@@ -79,8 +87,9 @@ func TestExecWarnOrder(t *testing.T) {
 				return rc, se.String()
 			}
 			rc, off := run("off")
-			if rc != 2 || strings.Count(off, "\n") != 1 || !strings.HasPrefix(off, "mangosim exec: ") {
-				t.Fatalf("cache off: exit %d, stderr %q; want exit 2 and the error alone", rc, off)
+			wantLines := 1 + strings.Count(c.warns, "\n")
+			if rc != 2 || !strings.HasPrefix(off, c.warns+"mangosim exec: ") || strings.Count(off, "\n") != wantLines {
+				t.Fatalf("cache off: exit %d, stderr %q; want exit 2 and %d line(s), the warnings of the run first", rc, off, wantLines)
 			}
 			rc, held := run("")
 			if rc != 2 || held != noCacheLine+off {
@@ -115,9 +124,9 @@ func TestExecNotFastSaidOnceLoaded(t *testing.T) {
 				t.Fatal(err)
 			}
 			rc, _, se := runExecStderr(t, classifyDir, p, map[string]string{"MANGOSIM_SEEDS": "1:1", "MANGOSIM_CACHE": "off"})
-			rest, ok := strings.CutPrefix(se, execNoTrimpathWarning)
+			rest, ok := strings.CutPrefix(se, noEnvLine+execNoTrimpathWarning)
 			if rc != 2 || !ok || strings.Count(rest, "\n") != 1 || !strings.HasPrefix(rest, "mangosim exec: ") {
-				t.Fatalf("exit %d, stderr %q; want exit 2, the -trimpath warning, then the error alone", rc, se)
+				t.Fatalf("exit %d, stderr %q; want exit 2, the no-env and -trimpath warnings, then the error alone", rc, se)
 			}
 			if strings.Contains(se, "slower") || strings.Contains(se, "cannot take the fast path") {
 				t.Errorf("a module that does not load is promised results:\n%s", se)
@@ -126,7 +135,8 @@ func TestExecNotFastSaidOnceLoaded(t *testing.T) {
 	}
 	// Control: a binary that loads and takes the fast path (built with
 	// -trimpath, the cache off: nothing else to print) goes through the point
-	// where the warning is said, after its listing, and prints nothing: the
+	// where the warning is said, after its listing, and prints the no-env
+	// warning alone (the shell of runExecStderr has none): the not-fast
 	// warning is said of a module that earned it and of no other.
 	t.Run("fast-binary-silent", func(t *testing.T) {
 		if testing.Short() {
@@ -134,8 +144,8 @@ func TestExecNotFastSaidOnceLoaded(t *testing.T) {
 		}
 		wasm := buildTestWasm(t, classifyDir, "-trimpath")
 		rc, _, se := runExecStderr(t, classifyDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:1", "MANGOSIM_CACHE": "off"}, "-test.run=^TestPass$")
-		if rc != 0 || se != "" {
-			t.Fatalf("exit %d, stderr %q; want exit 0 and a silent run", rc, se)
+		if rc != 0 || se != noEnvLine {
+			t.Fatalf("exit %d, stderr %q; want exit 0 and the no-env warning alone", rc, se)
 		}
 	})
 }
@@ -145,15 +155,17 @@ func TestExecNotFastSaidOnceLoaded(t *testing.T) {
 // through held (heldWarn.Write), so with the compile-cache warning held each
 // of them prints after it, in the order it is earned. One row per warning
 // execPrepare prints (the plan note, the ZONEINFO fallback, a symlink the
-// snapshot skips, the -trimpath warning and the stale-env warning of
-// planGuest), with that warning the first one earned: an earlier warning
-// brings the held one out ahead of it whoever writes the later ones, so a row
-// where it is not first cannot tell a write past held from one through it.
-// One more row earns every warning before planGuest at once, in its order.
-// Every row runs one test and pins the whole stderr: the no-cache line, then
-// the warnings, and nothing else (the in-memory Compiler of a held warning
-// has no first-compile fallback line; the not-fast warning of a loaded module
-// is said after all of these, TestExecNotFastSaidOnceLoaded).
+// snapshot skips, the -trimpath warning) and per warning planGuest prints
+// before the run (the no-env warning of a shell with no mangosim env at all,
+// noMangosimEnv, and the stale-env warning), with that warning the first one
+// earned: an earlier warning brings the held one out ahead of it whoever
+// writes the later ones, so a row where it is not first cannot tell a write
+// past held from one through it. One more row earns every warning before
+// planGuest at once, in its order. Every row runs one test and pins the whole
+// stderr: the no-cache line, then the warnings, and nothing else (the
+// in-memory Compiler of a held warning has no first-compile fallback line;
+// the not-fast warning of a loaded module is said after all of these,
+// TestExecNotFastSaidOnceLoaded).
 func TestExecWarnOrderAccepted(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds test binaries")
@@ -194,11 +206,12 @@ func TestExecWarnOrderAccepted(t *testing.T) {
 		env  map[string]string // its environment besides MANGOSIM_SEEDS and MANGOSIM_OUT; no HOME, so the cache warning is held
 		want string            // the whole stderr after the no-cache line
 	}{
-		{"plan note", classifyDir, trimmed, map[string]string{"MANGOSIM_PLAN": plan}, noteLine},
-		{"ZONEINFO not readable", classifyDir, trimmed, map[string]string{"GOROOT": goroot, "ZONEINFO": "missing.zip"}, zoneLine},
-		{"skipped symlink", link, trimmed, nil, skipLine},
-		{"not built with -trimpath", classifyDir, plain, nil, execNoTrimpathWarning},
-		{"every warning before planGuest", link, plain, map[string]string{"GOROOT": goroot, "ZONEINFO": "missing.zip", "MANGOSIM_PLAN": plan}, noteLine + zoneLine + skipLine + execNoTrimpathWarning},
+		{"plan note", classifyDir, trimmed, map[string]string{"MANGOSIM_PLAN": plan}, noteLine + noEnvLine},
+		{"ZONEINFO not readable", classifyDir, trimmed, map[string]string{"GOROOT": goroot, "ZONEINFO": "missing.zip"}, zoneLine + noEnvLine},
+		{"skipped symlink", link, trimmed, nil, skipLine + noEnvLine},
+		{"no mangosim env", classifyDir, trimmed, nil, noEnvLine},
+		{"not built with -trimpath", classifyDir, plain, nil, noEnvLine + execNoTrimpathWarning},
+		{"every warning before planGuest", link, plain, map[string]string{"GOROOT": goroot, "ZONEINFO": "missing.zip", "MANGOSIM_PLAN": plan}, noteLine + zoneLine + skipLine + noEnvLine + execNoTrimpathWarning},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			env := map[string]string{"MANGOSIM_SEEDS": "1:1", "MANGOSIM_OUT": t.TempDir()}
@@ -220,8 +233,11 @@ func TestExecWarnOrderAccepted(t *testing.T) {
 	// The stale mangosim env (execStaleWarning, planGuest) needs a binary
 	// built under eval "$(mangosim env)" in a module whose go.mod changed
 	// since: the compat fixture of TestExecCompatFromBinary, run in-process
-	// with the shell's GOFLAGS and MANGOSIM_ENV_GOMOD. mangosim env builds
-	// with -trimpath, so the -trimpath warning does not come before it.
+	// with the shell's GOFLAGS and MANGOSIM_ENV_GOMOD. That env is also why
+	// the no-env warning does not come before it (noMangosimEnv is false):
+	// the negative control for the rows above, which run with none. mangosim
+	// env builds with -trimpath, so the -trimpath warning does not come
+	// before it either.
 	t.Run("stale mangosim env", func(t *testing.T) {
 		offlineEnv(t)
 		ver := xsysEnvVersion(t)

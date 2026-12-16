@@ -15,3 +15,4 @@ mangosim exec: unsupported: 1 (TestSymlink)
 mangosim exec: report $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/report.md
 mangosim exec: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict: NO VERDICT (exit 3): 0 failed, 1 unsupported (TestSymlink: fs: path_symlink is not implemented (the host ended the guest)), 1 skipped; see https://github.com/escoza/mangosim/blob/main/docs/troubleshooting.md#unsupported-call
 --- stderr
+mangosim exec: warning: this shell shows no mangosim env (no eval "$(mangosim env)"), so this binary was built without the standard-library overlays and any module compat overlay, and the run goes ahead without them: run eval "$(mangosim env)" in this shell, then re-run go test

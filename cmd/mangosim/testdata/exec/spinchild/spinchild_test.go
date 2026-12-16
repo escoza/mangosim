@@ -1,6 +1,6 @@
 // Package spinchild is the round-3 probe for the spin-stall hint's cap
 // evidence from an un-waited dead child (review pr77-gemini-r3 claim 3): the
-// child spins to its own 4 GiB cap and exits, the parent reads EOF, lets a
+// child spins to its own memory cap and exits, the parent reads EOF, lets a
 // sleep fire, then allocates cleanly to its own cap. The child's refusal-time
 // streak is not the parent's, so the hint must stay silent. Built for wasip1
 // only.
@@ -21,8 +21,9 @@ var (
 	sink time.Duration
 )
 
-// memcapJump allocates 1 MiB blocks until linear memory outgrows wasm32's 4 GiB
-// limit; capMem.Reallocate sees the refusal at the exact 65536-page request.
+// memcapJump allocates 1 MiB blocks until the guest memory cap refuses a
+// grow; capMem.Reallocate sees the refusal there (wasm32's 4 GiB limit when
+// the run sets no cap).
 func memcapJump() {
 	for {
 		b := make([]byte, 1<<20)
@@ -33,7 +34,7 @@ func memcapJump() {
 
 // TestChildSpinToCap is the child: it spins on monotonic clock reads with no
 // blocking call between them, interleaved with the allocations that reach its
-// own 4 GiB cap, then dies out of memory.
+// own memory cap, then dies out of memory.
 func TestChildSpinToCap(t *testing.T) {
 	if os.Getenv("SPINCHILD_CHILD") != "1" {
 		return

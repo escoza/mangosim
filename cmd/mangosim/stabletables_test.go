@@ -577,8 +577,8 @@ const settingsFixturePage = (stableSection + "\n\n### Commands\n\n| `mangosim q`
 // catch, and the malformed shapes of the table parser.
 func TestStableSettingsTableFixtures(t *testing.T) {
 	table := []envSetting{
-		{"MANGOSIM_A", envStable, "x"}, {"MANGOSIM_B", envStable, "x"}, {"MANGOSIM_C", envStable, "x"},
-		{"MANGOSIM_D", envExperimental, "x"}, {"MANGOSIM_E", envExperimental, "x"}, {"MANGOSIM_F", envInternal, "x"},
+		{"MANGOSIM_A", envStable, "x", execReads, ""}, {"MANGOSIM_B", envStable, "x", execReads, ""}, {"MANGOSIM_C", envStable, "x", execReads, ""},
+		{"MANGOSIM_D", envExperimental, "x", execReads, ""}, {"MANGOSIM_E", envExperimental, "x", execReads, ""}, {"MANGOSIM_F", envInternal, "x", execReads, ""},
 	}
 	rep := func(old, new string) string { return strings.Replace(settingsFixturePage, old, new, 1) }
 	rows := []struct {
@@ -609,8 +609,8 @@ func TestStableSettingsTableFixtures(t *testing.T) {
 		{"internal name in the table", rep("| `MANGOSIM_A` | x |\n", "| `MANGOSIM_A` | x |\n| `MANGOSIM_F` | z |\n"), nil, "lists MANGOSIM_F as stable, but envSettings says internal", false},
 		{"name envSettings lacks", rep("| `MANGOSIM_A` | x |\n", "| `MANGOSIM_A` | x |\n| `MANGOSIM_G` | z |\n"), nil, "lists MANGOSIM_G as stable, but envSettings does not have it", false},
 		{"name an extension of a valid one", rep("| `MANGOSIM_A` |", "| `MANGOSIM_AX` |"), nil, "lists MANGOSIM_AX as stable, but envSettings does not have it", false},
-		{"envSettings gained a stable name", settingsFixturePage, append(slices.Clone(table), envSetting{"MANGOSIM_H", envStable, "x"}), "stable setting MANGOSIM_H is not listed as stable", false},
-		{"envSettings gained an experimental name", settingsFixturePage, append(slices.Clone(table), envSetting{"MANGOSIM_H", envExperimental, "x"}), "experimental setting MANGOSIM_H is not listed as experimental", false},
+		{"envSettings gained a stable name", settingsFixturePage, append(slices.Clone(table), envSetting{"MANGOSIM_H", envStable, "x", execReads, ""}), "stable setting MANGOSIM_H is not listed as stable", false},
+		{"envSettings gained an experimental name", settingsFixturePage, append(slices.Clone(table), envSetting{"MANGOSIM_H", envExperimental, "x", execReads, ""}), "experimental setting MANGOSIM_H is not listed as experimental", false},
 		{"name twice in the table", rep("| `MANGOSIM_A` | x |\n", "| `MANGOSIM_A` | x |\n| `MANGOSIM_A` | x |\n"), nil, "MANGOSIM_A is listed twice", true},
 		{"name twice in a cell", rep("`MANGOSIM_B`, `MANGOSIM_C`", "`MANGOSIM_B`, `MANGOSIM_B`"), nil, "lists MANGOSIM_B twice", true},
 		{"name twice in the experimental line", rep("`MANGOSIM_D`, `MANGOSIM_E`", "`MANGOSIM_D`, `MANGOSIM_D`"), nil, "lists MANGOSIM_D twice", true},

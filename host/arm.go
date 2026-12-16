@@ -2,9 +2,12 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"time"
+
+	"github.com/tetratelabs/wazero/api"
 
 	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/trace"
@@ -205,7 +208,11 @@ func (s *Sim) armInit() error {
 // after an optional ^V frame), as Arm.OffMatch decides when it is set. Stderr
 // (fd 2) and a child process's inherited stdout (n.proc != nil) never move the
 // window. While closed, the knobs are the Config's own again and nothing is
-// counted; op numbers continue when the window reopens.
+// counted; op numbers continue when the window reopens. A window a
+// crashtest.Setup hold or a TempDir-cleanup hold closed (Sim.setupHolds,
+// Sim.cleanupHolds) opens for no On line, not even a new run's, until the
+// last hold's release reopens it (setupHold, setupRelease, cleanupHold,
+// cleanupRelease).
 //
 // Under -test.v=test2json the testing package writes each of its lines as one
 // write that begins with the frame ^V, and escapes the marker bytes of the
@@ -242,7 +249,12 @@ func (s *Sim) armCheck(n *node, fd int32, tail int, line []byte) {
 		if st.armed && a.OffMatch == nil {
 			return
 		}
-		if !st.armed {
+		// A run that opened while a hold of either kind is open (a
+		// crashtest.Setup's, or the testing package's TempDir cleanup;
+		// Sim.setupHolds, Sim.cleanupHolds) opens no window: the hold keeps it
+		// closed until the last release (setupRelease, cleanupRelease), which
+		// reopens it for the still-open runs.
+		if !st.armed && !s.holdsOpen() {
 			s.armOn()
 		}
 		if a.OffMatch != nil {
@@ -303,13 +315,207 @@ func (s *Sim) armOff() {
 	st := s.arm
 	st.armed = false
 	st.runs, st.runText = nil, st.runText[:0]
+	s.dropRunHolds() // the verdict ends the holds its test left open
 	s.tracef("sim", trace.FmtFaultsDisarmed)
+	s.armRestore()
+}
+
+// armHoldOff is a hold's close of the window (setupHold, cleanupHold): the
+// same restore as armOff, but the open runs stay — their verdict lines are
+// still to come, and the last hold's release (setupRelease, cleanupRelease)
+// reopens the window for them.
+func (s *Sim) armHoldOff() {
+	s.arm.armed = false
+	s.tracef("sim", trace.FmtFaultsDisarmed)
+	s.armRestore()
+}
+
+// armRestore puts the window's knobs back to the Config's own: each disk its
+// mode with no hook, the net its base knobs, the silent probers closed. The
+// window moves call it, never a per-op path (H2).
+func (s *Sim) armRestore() {
+	st := s.arm
 	for i, d := range s.disks {
 		d.SetMode(st.baseDisk[i])
 		d.Hook = nil
 	}
 	s.cfg.Net = st.baseNet
 	s.closeProbers()
+}
+
+// setupHold is mangosim.setup_hold: a crashtest.Setup opened (crashtest
+// Setup). It records the hold under a fresh id (the i32 result, metadata:
+// no trace line, no draw), noting whether a run was open, and, while the
+// window is open, closes it (armHoldOff, the "faults disarmed" line), so the
+// setup runs with the Config's own knobs and nothing is drawn or counted
+// while it runs: the disks' hooks are off, the op counters stand, and a
+// segment already in flight keeps the fate it drew when it was sent. A child
+// process shares the run's holds, so a child's Setup holds the node's faults
+// too — the window and the disks are the run's, whatever process holds them.
+// A power loss is not a window fault: a crash scope the setup opens
+// (CrashRecover) is the helper's own request and runs as asked. Under no
+// Config.Arm (MANGOSIM_FAULTS=none) it counts the hold and traces nothing.
+func (s *Sim) setupHold(_ context.Context, _ api.Module, st []uint64) {
+	s.setupCalls++
+	s.setupNext++
+	id := s.setupNext
+	h := setupHoldEntry{id: id}
+	if a := s.arm; a != nil && len(a.runs) > 0 {
+		h.runOpen = true
+	}
+	s.setupHolds = append(s.setupHolds, h)
+	if a := s.arm; a != nil && a.armed {
+		s.armHoldOff()
+	}
+	if len(st) > 0 {
+		st[0] = uint64(id) // the i32 result: the id setup_release names
+	}
+}
+
+// setupRelease is mangosim.setup_release(id, abnormal): a crashtest.Setup's
+// function left, abnormal when it left by panic or runtime.Goexit (t.Fatal,
+// t.Skip). A release of an id the run no longer holds — dropped at its run's
+// verdict (dropRunHolds), unknown, or already released — does nothing, so a
+// leaked setup's late release cannot end another test's hold. Releasing the
+// last open hold of either kind (this one or a TempDir cleanup's,
+// cleanupRelease) reopens the window while a run is still open (an On line
+// opened it and no verdict has closed it); op numbering continues where the
+// hold stopped it (armOn does not reset the counters), so a forced minimum
+// fault (MinDisk, MinNet) falls on the first eligible op after the hold,
+// never inside it. Nothing is drawn on the way.
+func (s *Sim) setupRelease(_ context.Context, _ api.Module, st []uint64) {
+	if len(st) < 2 {
+		return
+	}
+	// Both params are i32: masked to their 32 bits, as leakSettle reads its
+	// code (the stack slot holds garbage above them).
+	id, abnormal := uint32(st[0]), uint32(st[1]) != 0
+	for i := range s.setupHolds {
+		if s.setupHolds[i].id != id {
+			continue
+		}
+		if abnormal {
+			s.setupBreak = true
+		}
+		s.setupHolds = append(s.setupHolds[:i], s.setupHolds[i+1:]...)
+		if !s.holdsOpen() {
+			if a := s.arm; a != nil && !a.armed && len(a.runs) > 0 {
+				s.armOn()
+			}
+		}
+		return
+	}
+}
+
+// cleanupHold is mangosim.cleanup_hold: the testing package's TempDir
+// cleanup opened (the stdoverlay cleanup set, around its one
+// removeAll(c.tempDir)). It holds the window like setupHold does — an open
+// window closes (armHoldOff, the "faults disarmed" line), so the removal
+// runs with the Config's own knobs, draws and counts nothing, and a segment
+// in flight keeps the fate it drew — and it carries an id its release names,
+// noting whether a run was open, so a leaked hold is dropped at the verdict
+// (dropRunHolds) like a leaked setup's. It counts no Setup call: SetupCalls,
+// SetupHeld and SetupBreak, the report's setup* fields and both summary
+// lines are as for a test that never calls Setup. Under no Config.Arm
+// (MANGOSIM_FAULTS=none) it traces nothing.
+func (s *Sim) cleanupHold(_ context.Context, _ api.Module, st []uint64) {
+	s.cleanupNext++
+	id := s.cleanupNext
+	h := setupHoldEntry{id: id}
+	if a := s.arm; a != nil && len(a.runs) > 0 {
+		h.runOpen = true
+	}
+	s.cleanupHolds = append(s.cleanupHolds, h)
+	if a := s.arm; a != nil && a.armed {
+		s.armHoldOff()
+	}
+	if len(st) > 0 {
+		st[0] = uint64(id) // the i32 result: the id cleanup_release names
+	}
+}
+
+// cleanupRelease is mangosim.cleanup_release(id): the TempDir cleanup's
+// function left, on every path out of it (the guest defers the release, a
+// panic included). A release of an id the run no longer holds — dropped at
+// its run's verdict (dropRunHolds), unknown, or already released — does
+// nothing, like setupRelease's. Releasing the last open hold of either kind
+// reopens the window while a run is still open, with the op numbering where
+// the hold stopped it (setupRelease has the whole story).
+func (s *Sim) cleanupRelease(_ context.Context, _ api.Module, st []uint64) {
+	if len(st) < 1 {
+		return
+	}
+	// The param is i32: masked to its 32 bits, as setupRelease reads its id.
+	id := uint32(st[0])
+	for i := range s.cleanupHolds {
+		if s.cleanupHolds[i].id != id {
+			continue
+		}
+		s.cleanupHolds = append(s.cleanupHolds[:i], s.cleanupHolds[i+1:]...)
+		if !s.holdsOpen() {
+			if a := s.arm; a != nil && !a.armed && len(a.runs) > 0 {
+				s.armOn()
+			}
+		}
+		return
+	}
+}
+
+// holdsOpen reports whether a hold of either kind is open: a crashtest
+// Setup's (Sim.setupHolds) or a TempDir cleanup's (Sim.cleanupHolds). The
+// window stays closed while one is, whatever a stdout line says (armCheck),
+// and a release reopens it only after the last one (setupRelease,
+// cleanupRelease).
+func (s *Sim) holdsOpen() bool { return len(s.setupHolds)+len(s.cleanupHolds) > 0 }
+
+// cleanupSet is mangosim.cleanup_set: a no-op that marks a wasm as built with
+// the cleanup set (stdoverlay/cleanup.go), which the set's added testing file
+// calls always. No trace, no draw, no time (spinyield.go keeps it out of the
+// count for the same reason).
+func (s *Sim) cleanupSet(_ context.Context, _ api.Module, st []uint64) {
+	if len(st) > 0 {
+		st[0] = 0
+	}
+}
+
+// setupHoldEntry is one open hold of either kind: a crashtest.Setup's
+// (Sim.setupHolds) or the testing package's TempDir cleanup's
+// (Sim.cleanupHolds).
+type setupHoldEntry struct {
+	id uint32 // the id setup_hold/cleanup_hold returned and its release names
+	// runOpen: a run was open when the hold began, so the hold is its test's:
+	// the run's verdict drops it (dropRunHolds) and marks the run held
+	// (Sim.setupHeld). false = it began with no run open (a TestMain around
+	// m.Run): it survives every verdict and ends at its release or the exit.
+	runOpen bool
+}
+
+// dropRunHolds drops the holds that began while a run was open, when the
+// last open run closes: the test's verdict ends the holds its test left
+// open, so a leaked setup does not hold the next test's faults off. Holds
+// that began with no run open (a TestMain around m.Run) stay. Each dropped
+// setup hold marks the run held (Sim.setupHeld), so the record counts the
+// seed as one that ended inside Setup; a dropped TempDir cleanup hold marks
+// nothing — it is no Setup call, and the report's setup* fields stay as for
+// a test that never calls Setup.
+func (s *Sim) dropRunHolds() {
+	kept := s.setupHolds[:0]
+	for _, h := range s.setupHolds {
+		if h.runOpen {
+			s.setupHeld = true
+			continue
+		}
+		kept = append(kept, h)
+	}
+	s.setupHolds = kept
+	ckept := s.cleanupHolds[:0]
+	for _, h := range s.cleanupHolds {
+		if h.runOpen {
+			continue
+		}
+		ckept = append(ckept, h)
+	}
+	s.cleanupHolds = ckept
 }
 
 // armOffMatch closes every open run whose On line line is the verdict of
@@ -327,7 +533,11 @@ func (s *Sim) armOffMatch(line []byte) {
 	}
 	st.runs = keep
 	if len(st.runs) == 0 {
-		s.armOff()
+		st.runText = st.runText[:0]
+		s.dropRunHolds() // the test's verdict ends the holds its test left open
+		if st.armed {    // a hold can have the window already closed (setupHold)
+			s.armOff()
+		}
 	}
 }
 

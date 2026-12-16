@@ -1,0 +1,8 @@
+log maintain seed=1 ops=200: 72 84 87 94 99 100 165 177
+log maintain seed=7 ops=80: 37 57 78
+log reopen seed=1 ops=200 n=3: 30 31 117
+log reopen seed=7 ops=80 n=2: 28 75
+queue maintain seed=1 ops=200: 16 29 65 70 84 88 135 164
+queue maintain seed=7 ops=80: 5 26 38
+queue reopen seed=1 ops=200 n=3: 25 44 151
+queue reopen seed=7 ops=80 n=2: 49 78

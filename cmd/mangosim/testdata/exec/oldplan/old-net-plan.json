@@ -1,0 +1,18 @@
+{
+  "format": "mangosim-fault-plan",
+  "version": 3,
+  "target": "exec:TestTCPEcho",
+  "seed": 2,
+  "args": [
+    "MANGOSIM_FAULTS=net"
+  ],
+  "faults": [
+    {
+      "id": 0,
+      "at": 0,
+      "kind": "net-reset",
+      "nodes": [0],
+      "op": 3
+    }
+  ]
+}

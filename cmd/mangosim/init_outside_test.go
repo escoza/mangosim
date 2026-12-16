@@ -340,7 +340,7 @@ func TestInitCrashOutsideModule(t *testing.T) {
 				if tt == nil || tt.Rollup != rollFaultFail {
 					t.Fatalf("nosync run: rollup %+v, want %s\n%s", tt, rollFaultFail, out)
 				}
-				if p := killRuleProblems(tt, crashtest.RuleAckedSurvives); len(p) > 0 {
+				if p := killRuleProblems(tt, []string{crashtest.RuleAckedSurvives}, false); len(p) > 0 {
 					t.Fatalf("nosync run: not every failing seed's trace names only %q:\n%s\nmangosim exec printed:\n%s", crashtest.RuleAckedSurvives, strings.Join(p, "\n"), out)
 				}
 			}

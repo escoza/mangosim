@@ -350,6 +350,13 @@ func (s *Sim) clone() *Sim {
 	c.pcg = map[*rand.Rand]*rand.PCG{}
 	c.br.capture = nil
 	c.wch.wd = nil // the source run's sampler; a fork arms its own (Config.Watchdog)
+	// The spin report's ring (spinwatch.go) keeps the source's samples: a fork
+	// reporting from them inherited a true prefix of its own schedule. Each
+	// sample's node is re-pointed through the memo, so the window names the
+	// fork's own nodes (the same names) and shares none of the source's.
+	for i := range c.wch.sw.samp {
+		c.wch.sw.samp[i].node = k.node(s, c.wch.sw.samp[i].node)
+	}
 	c.prof.pacc, c.prof.pcalls = [nCat]time.Duration{}, 0
 	c.rt, c.mod = nil, nil
 	// child modules belong to the source's runtime, which closes them at its
@@ -368,6 +375,8 @@ func (s *Sim) clone() *Sim {
 	c.dfw.slowIOEnd = append([]int64(nil), s.dfw.slowIOEnd...)
 	c.cfg.DiskFaults = append([]DiskFault(nil), s.cfg.DiskFaults...)
 	c.diskFaults = append([]InjectedFault(nil), s.diskFaults...)
+	c.setupHolds = append([]setupHoldEntry(nil), s.setupHolds...)     // a release edits the list in place
+	c.cleanupHolds = append([]setupHoldEntry(nil), s.cleanupHolds...) // a release edits the list in place
 	c.mem.memCapHit = append([]string(nil), s.mem.memCapHit...)
 	c.dfw.dfOpen = append([]bool(nil), s.dfw.dfOpen...)
 	c.dfw.dfIno = append([]uint64(nil), s.dfw.dfIno...)

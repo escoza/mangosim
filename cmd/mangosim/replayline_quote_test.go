@@ -136,7 +136,7 @@ func TestExecReplayLineQuoted(t *testing.T) {
 func TestExecShrinkHintQuoted(t *testing.T) {
 	wasm := faultsFixture(t)
 	out := filepath.Join(t.TempDir(), strings.Join(hostileNames, " "))
-	env := map[string]string{"MANGOSIM_FAULTS": "disk", "MANGOSIM_SEEDS": "1:12", "MANGOSIM_J": "4", "MANGOSIM_OUT": out}
+	env := map[string]string{"MANGOSIM_FAULTS": "disk", "MANGOSIM_FAULT_RATE": "1", "MANGOSIM_SEEDS": "1:12", "MANGOSIM_J": "4", "MANGOSIM_OUT": out}
 	rc, so, rep := runExec(t, faultsDir, wasm, env, "-test.run=^Test(WriteFsyncRead|IgnoresWriteErrors)$")
 	tt := testByName(rep, "TestIgnoresWriteErrors")
 	if tt == nil || tt.Tag != "" || firstSeed(tt, clsFaultFail) == nil {

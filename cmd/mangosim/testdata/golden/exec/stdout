@@ -4,6 +4,7 @@ exit 1
 --- FAIL: TestTCPEcho (1.98s)
 mangosim exec: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults: 2 tests x seeds 1:6 (faults net): 1 fault-fail, 1 stable-pass
 mangosim exec: faults: 1 of 2 tests had no fault injected at any seed (their passes say nothing about faults)
+mangosim exec: 5 of 6 seeds of TestTCPEcho stopped on an injected error the test itself reported; if that is while it sets up, wrap the setup in crashtest.Setup so faults start after it (docs/exec.md#faults-after-setup)
 mangosim exec:   fault-surfaced: 1 tests failed only on an injected error their own check reported (net-drop, net-loss, net-reset); list: $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/report.md
 mangosim exec: unsupported: 0
 mangosim exec: report $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/report.md

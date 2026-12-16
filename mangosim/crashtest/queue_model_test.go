@@ -480,6 +480,34 @@ func TestQueueAllPopped(t *testing.T) {
 	}
 }
 
+// TestQueueAckedAtCrashWithoutDisk: a push or a pop that made no disk
+// operation and returned at k began and is acked. The message such a push
+// made may be there, and must be; the message such a pop took may be gone,
+// because the workload had it before the power went, but no other may.
+func TestQueueAckedAtCrashWithoutDisk(t *testing.T) {
+	crash := cut{crashed: true, k: 2}
+	s := newQueueScript(false).push(2, nil).push(0, nil) // pushes 0-2, 2-2
+	if rule, detail := s.verdict(t, crash, false, s.msgs); rule != "" {
+		t.Errorf("push, m1 m2: got %q %q, want a pass", rule, detail)
+	}
+	if rule, _ := s.verdict(t, crash, false, s.msgs[:1]); rule != RuleAckedSurvives {
+		t.Errorf("push, m1: verdict %q, want %q", rule, RuleAckedSurvives)
+	}
+	p := newQueueScript(false).push(2, nil).pop(0, 1, nil) // push 0-2, pop 2-2
+	for _, durablePop := range []bool{false, true} {
+		if rule, detail := p.verdict(t, crash, durablePop, nil); rule != "" {
+			t.Errorf("pop, none (durablePop=%v): got %q %q, want a pass", durablePop, rule, detail)
+		}
+	}
+	if rule, _ := p.verdict(t, crash, true, p.msgs); rule != RuleNoResurrection {
+		t.Errorf("pop, m1 with durablePop: verdict %q, want %q", rule, RuleNoResurrection)
+	}
+	q := newQueueScript(false).push(1, nil).push(1, nil).pop(0, 1, nil) // pushes 0-1, 1-2, pop 2-2
+	if rule, _ := q.verdict(t, crash, false, nil); rule != RuleAckedSurvives {
+		t.Errorf("pop of m1, none: verdict %q, want %q: no pop took m2", rule, RuleAckedSurvives)
+	}
+}
+
 // TestQueueEmptyPopTakesNothing: a pop that returned "empty" removed no
 // message, so it does not widen what the image may hold.
 func TestQueueEmptyPopTakesNothing(t *testing.T) {

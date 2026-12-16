@@ -653,8 +653,8 @@ func TestEveryImportIsWrapped(t *testing.T) {
 	if builders != len(sites) {
 		t.Errorf("%d NewFunctionBuilder uses but %d Export calls on them: a builder that does not export, or an export of no builder", builders, len(sites))
 	}
-	if len(sites) != 17 {
-		t.Errorf("%d builder exports found, want the 17 installHost makes (wasi, 5 socket-module, mmap, fastpath, proc, sched_seed, sched_span, yield, 3 crash scope, 2 leak): the scan went blind", len(sites))
+	if len(sites) != 23 {
+		t.Errorf("%d builder exports found, want the 23 installHost makes (wasi, 5 socket-module, mmap, fastpath, proc, sched_seed, sched_span, yield, 4 crash scope, 2 setup hold, 2 cleanup hold, 1 cleanup marker, 2 leak): the scan went blind", len(sites))
 	}
 	if t.Failed() {
 		return

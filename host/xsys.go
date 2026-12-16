@@ -101,6 +101,13 @@ func (s *Sim) installXsys(def func(string, []api.ValueType, fn)) {
 	def("xsys_statfs", nil, s.nosys("xsys: ", "statfs"))
 	def("xsys_kill", nil, s.nosys("xsys: ", "kill"))
 	def("xsys_setsid", nil, s.nosys("xsys: ", "setsid"))
+	def("xsys_mkfifo", nil, s.nosys("xsys: ", "mkfifo"))
+	// xsys_linkat is the refusal of unix.Linkat with one AT_FDCWD and one
+	// real dirfd (the x/sys overlay's mixed-dirfd shape): WASI path_link has
+	// no working directory to name for the AT_FDCWD side, and handing it
+	// AT_FDCWD's -100 would answer EBADF, Linux's answer for a descriptor
+	// that is not open, which AT_FDCWD is not.
+	def("xsys_linkat", nil, s.nosys("xsys: ", "linkat"))
 }
 
 // rlimit returns the node's current limits of resource r (r < rlimNlimits).

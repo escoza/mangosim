@@ -163,7 +163,7 @@ func preflipExecRun(t *testing.T, name, dir string) *execRun {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := loadExecRun(filepath.Join("testdata", "preflip", name), execHeaderForReplay(t, want, wasm, filepath.Join(testWd, dir)), wasmPath, "", execHostWarn, io.Discard)
+	x, err := loadExecRun(filepath.Join("testdata", "preflip", name), execHeaderForReplay(t, want, wasm, filepath.Join(testWd, dir)), wasmPath, "", execHostWarn, false, io.Discard)
 	if err != nil {
 		t.Fatalf("loadExecRun of the fixture (the header path replayExec and shrink -exec share): %v", err)
 	}
@@ -271,7 +271,7 @@ func TestPreflipReplayRaft(t *testing.T) {
 	}
 	var so, se bytes.Buffer
 	file := filepath.Join("testdata", "preflip", name)
-	rc, _ := replayFileRelax(file, wasmPath, "", nightlyCache(), false, false, nil, &so, &se)
+	rc, _ := replayFileRelax(file, wasmPath, "", nightlyCache(), false, false, nil, &so, &se, false)
 	wantNoAckedOpReplay(t, "mangosim replay of the fixture", rc, &so, &se, "trace identical to "+file)
 	if !strings.Contains(so.String(), "trace identical to "+file) || strings.Contains(so.String(), "DIFFERS") {
 		t.Fatalf("the replay did not reproduce the fixture:\n%s\n%s", so.String(), se.String())
@@ -312,7 +312,7 @@ func TestPreflipReplayFork(t *testing.T) {
 	wasmPath, _ := buildRaft(t)
 	var so, se bytes.Buffer
 	file := filepath.Join("testdata", "preflip", name)
-	rc, _ := replayFileRelax(file, wasmPath, "", nightlyCache(), false, false, nil, &so, &se)
+	rc, _ := replayFileRelax(file, wasmPath, "", nightlyCache(), false, false, nil, &so, &se, false)
 	wantNoAckedOpReplay(t, "mangosim replay of the fork fixture", rc, &so, &se, "trace identical to "+file)
 	if !strings.Contains(so.String(), "trace identical to "+file) || strings.Contains(so.String(), "DIFFERS") {
 		t.Fatalf("the replay did not reproduce the fork fixture:\n%s\n%s", so.String(), se.String())

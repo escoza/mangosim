@@ -31,8 +31,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// memcapJump allocates 1 MiB blocks until linear memory outgrows wasm32's 4 GiB
-// limit; capMem.Reallocate sees the refusal at the exact 65536-page request.
+// memcapJump allocates 1 MiB blocks until the guest memory cap refuses a
+// grow; capMem.Reallocate sees the refusal there (wasm32's 4 GiB limit when
+// the run sets no cap).
 func memcapJump() {
 	for {
 		b := make([]byte, 1<<20)

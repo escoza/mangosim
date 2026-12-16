@@ -206,7 +206,11 @@ func runCheck(ctx context.Context, p checkPlan, stderr io.Writer) checkResult {
 		r.err = fmt.Errorf("go test -c for wasip1: %v", err)
 		return r
 	}
-	o := diag.Options{Go: p.env.goCmd, Env: p.env.kvs, Ctx: ctx, Tests: true, NativeEnv: []string{"GOFLAGS=" + p.native}}
+	// nativeUndoEnv undoes the shell's shadow GOROOT and GOWORK=off, so the
+	// native half builds with the user's own toolchain, not the shell's
+	// patched standard library; diag.NativeEnv clears the wasip1 env and
+	// adds the user's GOFLAGS after the undo.
+	o := diag.Options{Go: p.env.goCmd, Env: p.env.kvs, Ctx: ctx, Tests: true, NativeEnv: append(nativeUndoEnv(os.Getenv), "GOFLAGS="+p.native)}
 	if p.trace { // what Compare is given, not the plan
 		var kvs []string
 		for _, kv := range o.NativeEnv {

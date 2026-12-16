@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -20,12 +21,12 @@ import (
 // natively and fails under mangosim exec on the seeds that exercise the
 // broken rule.
 //
-// The workload's MaxValue is 16 KiB, well above a 4 KiB page: the simulator's
-// crash image tears an unsynced append only at a page boundary, so with the
-// default 512-byte records most appends cannot tear and nocrc and strict-open
-// are almost never caught. The 64 KiB segments make a roll, and so the
-// roll-early bug, common. With these settings and MANGOSIM_SEEDS=1:50, every
-// planted bug fails on its own rule and the correct log passes:
+// nocrc and strict-open need MANGOSIM_FS=posix, which tears an unsynced
+// append at any instant: a run this short ends before ext4, the default,
+// writes anything back, so there a lost append is gone whole. The workload's
+// MaxValue is 16 KiB, so that most appends are long enough to tear. The 64 KiB
+// segments make a roll, and so the roll-early bug, common. docs/detection.md
+// counts how often each bug is caught:
 //
 //	MANGOSIM_DEMO_BUG=nosync MANGOSIM_SEEDS=1:50 go test -count=1 -timeout 0 -exec 'mangosim exec' ./examples/crashlog
 //	go test -count=1 ./examples/crashlog
@@ -43,10 +44,56 @@ func TestCrashLog(t *testing.T) {
 	}})
 }
 
-// TestParseBug checks the five accepted names and that anything else is
-// refused with the whole expected message, which names all four bugs.
+// TestCrashLogMaintain runs the append-log workload with Maintain wired, so
+// the seeded maintenance passes reach the compaction, and the recovery check
+// reads what it left. The correct log passes on every seed; with
+// MANGOSIM_DEMO_BUG=maintain-no-sync the rewritten segment is renamed
+// without its fsync, and a crash after the rename can leave the log short of
+// records an acked Sync covers (acked-survives). MANGOSIM_FS=posix shows it;
+// ext4, the default, writes the data out at such a rename.
+//
+//	MANGOSIM_DEMO_BUG=maintain-no-sync MANGOSIM_FS=posix MANGOSIM_SEEDS=1:200 go test -count=1 -timeout 0 -exec 'mangosim exec' -run '^TestCrashLogMaintain$' ./examples/crashlog
+func TestCrashLogMaintain(t *testing.T) {
+	bug, err := ParseBug(os.Getenv("MANGOSIM_DEMO_BUG"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashtest.RunLog(t, crashtest.LogWorkload{MaxValue: 16 << 10, Open: func(dir string) (crashtest.LogStore, error) {
+		s, err := Open(dir, bug, 64<<10)
+		if err != nil {
+			return crashtest.LogStore{}, err
+		}
+		return crashtest.LogStore{Append: s.Append, Records: s.Records, Close: s.Close, Sync: s.Sync, Maintain: s.Maintain}, nil
+	}})
+}
+
+// TestCrashLogReopens runs the append-log workload with Maintain wired and
+// four clean reopens (LogWorkload.Reopens), so the store is Synced, closed
+// and opened again at seeded points, and every reopen's Records is checked
+// exactly. The correct log passes on every seed; with
+// MANGOSIM_DEMO_BUG=reopen-drops-last the reopen ignores the last whole
+// record, which the reopen's own check catches as acked-survives with
+// "after clean reopen 1" in the message.
+//
+//	MANGOSIM_DEMO_BUG=reopen-drops-last MANGOSIM_SEEDS=1:200 go test -count=1 -timeout 0 -exec 'mangosim exec' -run '^TestCrashLogReopens$' ./examples/crashlog
+func TestCrashLogReopens(t *testing.T) {
+	bug, err := ParseBug(os.Getenv("MANGOSIM_DEMO_BUG"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashtest.RunLog(t, crashtest.LogWorkload{MaxValue: 16 << 10, Reopens: 4, Open: func(dir string) (crashtest.LogStore, error) {
+		s, err := Open(dir, bug, 64<<10)
+		if err != nil {
+			return crashtest.LogStore{}, err
+		}
+		return crashtest.LogStore{Append: s.Append, Records: s.Records, Close: s.Close, Sync: s.Sync, Maintain: s.Maintain}, nil
+	}})
+}
+
+// TestParseBug checks the seven accepted names and that anything else is
+// refused with the whole expected message, which names all six bugs.
 func TestParseBug(t *testing.T) {
-	for _, s := range []string{"", "nosync", "roll-early", "nocrc", "strict-open"} {
+	for _, s := range []string{"", "nosync", "roll-early", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last"} {
 		b, err := ParseBug(s)
 		if err != nil {
 			t.Fatalf("ParseBug(%q): %v", s, err)
@@ -55,7 +102,7 @@ func TestParseBug(t *testing.T) {
 			t.Fatalf("ParseBug(%q) = %q", s, b)
 		}
 	}
-	const want = `crashlog: unknown bug %q: want one of "", "nosync", "roll-early", "nocrc", "strict-open"`
+	const want = `crashlog: unknown bug %q: want one of "", "nosync", "roll-early", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last"`
 	for _, s := range []string{"1", "NoSync", "nosync "} {
 		_, err := ParseBug(s)
 		if err == nil {
@@ -616,6 +663,45 @@ func TestStoreConcurrent(t *testing.T) {
 		}
 		next[g]++
 	}
+}
+
+// TestMaintainKeepsRecords compacts the current segment: Records is what it
+// was, the rewrite is durable over a reopen, and a later append lands in the
+// renamed file. With reopen-drops-last, Open ignores the last whole record.
+func TestMaintainKeepsRecords(t *testing.T) {
+	recs := [][]byte{bytes.Repeat([]byte("a"), 40), bytes.Repeat([]byte("b"), 40), bytes.Repeat([]byte("c"), 40)}
+	dir := t.TempDir()
+	s, err := Open(dir, BugNone, 1<<20)
+	must(t, err)
+	for _, rec := range recs {
+		must(t, s.Append(rec))
+	}
+	must(t, s.Sync())
+	must(t, s.Maintain())
+	wantRecords(t, s, recs)
+	must(t, s.Append([]byte("after-maintain")))
+	must(t, s.Sync())
+	must(t, s.Close())
+	s, err = Open(dir, BugNone, 1<<20)
+	must(t, err)
+	defer s.Close()
+	wantRecords(t, s, append(recs, []byte("after-maintain")))
+	if ents, err := os.ReadDir(dir); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, e := range ents {
+			if strings.HasSuffix(e.Name(), ".tmp") {
+				t.Errorf("the compaction left %s behind", e.Name())
+			}
+		}
+	}
+	// The bug: a reopen holds one record less, the last whole one.
+	dir = t.TempDir()
+	writeAll(t, dir, 1<<20, BugReopenDropsLast, recs)
+	s, err = Open(dir, BugReopenDropsLast, 1<<20)
+	must(t, err)
+	defer s.Close()
+	wantRecords(t, s, recs[:len(recs)-1])
 }
 
 // threeRecords returns three 10-byte records.

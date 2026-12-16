@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 var updateKVGolden = flag.Bool("update", false, "rewrite testdata/kv-gen1.golden")
@@ -44,35 +45,65 @@ type fakeWrite struct {
 // mu guards the fields the workload's calls and the mark source touch, so a
 // run with several clients may call them from several goroutines.
 type fakeKV struct {
-	mu     sync.Mutex   // guards calls, disk, buf, held, trace, puts and failed
-	sync   bool         // the store has Sync
-	bug    string       // space-separated planted bugs; "" none
-	k      int64        // crash_end's answer: -1 no crash, 0 a plan with no point, >= 1 a crash after candidate k
-	failAt int          // the store call (1-based: Put, Delete, Sync) that returns errFake; 0 none
-	failed bool         // a store call returned errFake: the store is broken, so Close puts no buffered write on the disk
-	seed   uint64       // the fake seed source's answer; 0: defaultSeed's
-	disk   []fakeWrite  // the candidates, in order
-	buf    []fakeWrite  // with Sync: writes the next Sync puts on the disk
-	held   []fakeWrite  // a bug's writes, put on the disk at the start of the next call or at Close
-	calls  int          // store calls made
-	opens  []string     // Open's dir, per call
-	armed  []string     // crash_arm's dir, per call
-	seeds  int          // seed source calls
-	trace  []string     // every store call, for the determinism test
-	puts   []valueID    // the header of every value put
-	stores []*fakeStore // every store value Open returned, write's first
+	mu        sync.Mutex   // guards calls, disk, buf, held, trace, puts and failed
+	sync      bool         // the store has Sync
+	bug       string       // space-separated planted bugs; "" none
+	k         int64        // crash_end's answer: -1 no crash, 0 a plan with no point, >= 1 a crash after candidate k
+	failAt    int          // the store call (1-based: Put, Delete, Sync) that returns errFake; 0 none
+	failed    bool         // a store call returned errFake: the store is broken, so Close puts no buffered write on the disk
+	seed      uint64       // the fake seed source's answer; 0: defaultSeed's
+	disk      []fakeWrite  // the candidates, in order
+	buf       []fakeWrite  // with Sync: writes the next Sync puts on the disk
+	held      []fakeWrite  // a bug's writes, put on the disk at the start of the next call or at Close
+	calls     int          // store calls made
+	opens     []string     // Open's dir, per call
+	armed     []string     // crash_arm's dir, per call
+	seeds     int          // seed source calls
+	trace     []string     // every store call, for the determinism test
+	puts      []valueID    // the header of every value put
+	stores    []*fakeStore // every store value Open returned, write's first
+	closing   atomic.Bool  // a Close is running: what a Get that lands in it may hit
+	overlaps  atomic.Int64 // Get calls that ran while a Close did: the readers overlap Close
+	maintains int          // maintain passes made
+	brokePuts bool         // maintain-breaks-puts: every later call returns errFake
+	crashed   bool         // the run's crash_end has run: the next open is the recovery's (guarded by mu)
+
+	// firstMaintain: the first Open returns a store with Maintain, later
+	// ones without, for the mismatch refusal's test.
+	firstMaintain bool
 }
 
 // fakeStore is one open store value.
 type fakeStore struct {
-	closed bool              // Close was called
-	img    map[string][]byte // a reopened store's contents; nil on write's side
+	closed     atomic.Bool       // Close was called: read by a reader's Get while Close runs
+	reopen     bool              // the value is a reopen's, not write's: close-error-reopen fails its Close
+	getErr     bool              // bug reopen-get-error: every Get of this store value errors
+	img        map[string][]byte // a reopened store's contents; nil on write's side
+	afterClose atomic.Int64      // Put, Delete or Sync calls this value took after its Close
+	atClose    atomic.Int64      // Gets this value had served when its Close began (a reader's first Get included only with the kit's handshake)
 }
 
 func (f *fakeKV) has(bug string) bool { return slices.Contains(strings.Fields(f.bug), bug) }
 
-// host is a kitHost over f.
+// host is a kitHost over f. native says the run is a plain go test one,
+// where no host can inject a fault (crash_faulted answers no): an exec run
+// answers yes, as a run with a fault profile does, so every verdict the
+// tests pinned before the crash_faulted import is unchanged. A test that
+// wants an exec run with no fault at all calls hostFault(false).
 func (f *fakeKV) host(native bool) kitHost {
+	return f.hostFault(!native)
+}
+
+// didCrash reports whether the run's crash_end has run: only the recovery
+// open that follows it serves the crash cut's image.
+func (f *fakeKV) didCrash() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.crashed
+}
+
+// hostFault is host with crash_faulted's answer set to faulted.
+func (f *fakeKV) hostFault(faulted bool) kitHost {
 	return kitHost{
 		arm: func(dir string) uint32 { f.armed = append(f.armed, dir); return 0 },
 		mark: func() int64 {
@@ -80,8 +111,13 @@ func (f *fakeKV) host(native bool) kitHost {
 			defer f.mu.Unlock()
 			return int64(len(f.disk))
 		},
-		end:    func() int64 { return f.k },
-		native: native,
+		end: func() int64 {
+			f.mu.Lock()
+			f.crashed = true
+			f.mu.Unlock()
+			return f.k
+		},
+		faulted: func() bool { return faulted },
 		seed: func() uint64 {
 			f.seeds++
 			if f.seed == 0 {
@@ -104,7 +140,7 @@ func (f *fakeKV) call(w fakeWrite, late bool) error {
 	defer f.mu.Unlock()
 	f.calls++
 	f.flushHeld()
-	if f.calls == f.failAt {
+	if f.brokePuts || f.calls == f.failAt {
 		f.failed = true
 		return errFake
 	}
@@ -146,6 +182,151 @@ func (f *fakeKV) image() map[string][]byte {
 	if f.k >= 1 && !f.has("ignore-cut") {
 		d = d[:min(int(f.k), len(d))]
 	}
+	return f.imageOf(d)
+}
+
+// open is KVWorkload.Open: the first call is write's, later ones reopen.
+func (f *fakeKV) open(dir string) (KVStore, error) {
+	f.opens = append(f.opens, dir)
+	fs := &fakeStore{reopen: len(f.opens) > 1}
+	if len(f.opens) > 1 {
+		switch {
+		case f.has("open-error"):
+			return KVStore{}, fmt.Errorf("open %s/MANIFEST: corrupt", dir)
+		case f.has("open-panic"):
+			panic("bad page in " + dir)
+		case f.has("open-second-fails") && len(f.opens) == 2:
+			return KVStore{}, fmt.Errorf("open %s/LOCK: busy", dir)
+		}
+		if f.didCrash() {
+			// The recovery open: what survived the crash cut. A reopen of
+			// the write phase serves the store's current contents instead
+			// (view), as a real store's Get serves the writes it took since
+			// it opened: a reader at a later Close must see them.
+			fs.img = f.image()
+		}
+		fs.getErr = f.has("reopen-get-error") && len(f.opens) == 2 // the first reopen's store, not the recovery's
+	}
+	f.stores = append(f.stores, fs)
+	s := KVStore{
+		Put: func(k, v []byte) error {
+			if fs.closed.Load() {
+				fs.afterClose.Add(1) // the run went on with a closed store
+			}
+			f.mu.Lock()
+			f.trace = append(f.trace, fmt.Sprintf("put %s %d", k, len(v)))
+			if id, err := decodeValue(v); err == nil {
+				f.puts = append(f.puts, id)
+			}
+			f.mu.Unlock()
+			return f.call(fakeWrite{string(k), slices.Clone(v)}, f.has("late-put"))
+		},
+		Delete: func(k []byte) error {
+			if fs.closed.Load() {
+				fs.afterClose.Add(1) // the run went on with a closed store
+			}
+			f.mu.Lock()
+			f.trace = append(f.trace, "delete "+string(k))
+			f.mu.Unlock()
+			return f.call(fakeWrite{key: string(k)}, f.has("late-delete"))
+		},
+		Get: func(k []byte) ([]byte, bool, error) {
+			closing := f.closing.Load()
+			if closing {
+				f.overlaps.Add(1)
+			} else {
+				fs.atClose.Add(1) // a Get this value served before its Close began
+			}
+			switch {
+			case closing && f.has("close-frees"):
+				// Close freed the page a running Get reads (use after close).
+				panic("store: get on a freed page")
+			case closing && f.has("close-unmaps"):
+				return nil, false, nil // not found for a key that is there
+			case closing && f.has("close-read-error"):
+				return nil, false, errors.New("store: closing")
+			case fs.closed.Load():
+				return nil, false, errors.New("store: closed")
+			case fs.getErr:
+				return nil, false, fmt.Errorf("read %s/data: bad block", dir)
+			case f.has("get-error"):
+				return nil, false, fmt.Errorf("read %s/data: bad block", dir)
+			}
+			v, ok := fs.img[string(k)]
+			if fs.img == nil { // write's side: the store serves what it holds now
+				v, ok = f.view(string(k))
+			}
+			if ok && f.has("torn") {
+				v = slices.Clone(v)
+				v[len(v)/2] ^= 1
+			}
+			return v, ok, nil
+		},
+		Close: func() error {
+			fs.closed.Store(true)
+			f.closing.Store(true)
+			defer f.closing.Store(false)
+			if f.has("close-slow") {
+				// Wait for a reader's Get: it cannot stop calling while Close
+				// runs (its loop only ends a few calls after Close returned),
+				// so this wait ends, and the reads really overlap Close.
+				t0 := time.Now()
+				for f.overlaps.Load() == 0 && time.Since(t0) < 200*time.Millisecond {
+					time.Sleep(100 * time.Microsecond)
+				}
+			}
+			f.mu.Lock()
+			f.flushHeld()
+			if !f.failed && !f.has("close-error") {
+				f.disk = append(f.disk, f.buf...)
+			}
+			f.buf = nil
+			if f.has("close-loses-last") && len(f.disk) > 0 {
+				f.disk = f.disk[:len(f.disk)-1] // a clean Close that loses the last write it buffered
+			}
+			f.mu.Unlock()
+			if f.has("close-error") || (f.has("close-error-reopen") && fs.reopen) {
+				return errFake
+			}
+			return nil
+		},
+	}
+	if f.sync {
+		sy := f.syncCall
+		s.Sync = func() error {
+			if fs.closed.Load() {
+				fs.afterClose.Add(1) // the run went on with a closed store
+			}
+			return sy()
+		}
+	}
+	if f.wantsMaintain() && !(f.firstMaintain && len(f.opens) > 1) {
+		s.Maintain = f.maintainCall
+	}
+	if len(f.opens) > 1 && f.has("reopen-no-get") {
+		// The reopen returns a store whose Get is nil: a missing required
+		// func, which the kit refuses.
+		s.Get = nil
+	}
+	return s, nil
+}
+
+// view is what write's side holds for key: the writes on the disk and the
+// ones buffered for the next Sync, in order, with a bug's held writes left
+// out (they are late). It is what a reader of a closing store must see.
+func (f *fakeKV) view(key string) ([]byte, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	held := f.held
+	f.held = nil
+	defer func() { f.held = held }()
+	img := f.imageOf(append(slices.Clone(f.disk), f.buf...))
+	v, ok := img[key]
+	return v, ok
+}
+
+// imageOf is image over a write list, without the crash cut.
+func (f *fakeKV) imageOf(d []fakeWrite) map[string][]byte {
 	img := map[string][]byte{}
 	for _, w := range d {
 		switch {
@@ -158,69 +339,77 @@ func (f *fakeKV) image() map[string][]byte {
 	return img
 }
 
-// open is KVWorkload.Open: the first call is write's, later ones reopen.
-func (f *fakeKV) open(dir string) (KVStore, error) {
-	f.opens = append(f.opens, dir)
-	fs := &fakeStore{}
-	if len(f.opens) > 1 {
-		switch {
-		case f.has("open-error"):
-			return KVStore{}, fmt.Errorf("open %s/MANIFEST: corrupt", dir)
-		case f.has("open-panic"):
-			panic("bad page in " + dir)
+// wantsMaintain reports whether the fake's Open returns a store with
+// Maintain: any bug whose name begins with maintain plants one.
+func (f *fakeKV) wantsMaintain() bool {
+	return slices.ContainsFunc(strings.Fields(f.bug), func(b string) bool { return strings.HasPrefix(b, "maintain") })
+}
+
+// maintainCall is the fake's one maintenance pass. bug maintain is the
+// correct twin (a pass that changes nothing the workload can see); the
+// others plant the bugs the tests name.
+func (f *fakeKV) maintainCall() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.maintains++
+	f.flushHeld()
+	switch {
+	case f.has("maintain-fails"):
+		return errFake
+	case f.has("maintain-breaks-puts"):
+		f.brokePuts = true // the pass leaves the store refusing writes
+	case f.has("maintain-drop-newest"):
+		// The compaction drops the newest write of every key it covers.
+		last := map[string]int{}
+		for i, w := range f.disk {
+			last[w.key] = i
 		}
-		fs.img = f.image()
+		drop := make([]int, 0, len(last))
+		for _, i := range last {
+			drop = append(drop, i)
+		}
+		slices.Sort(drop)
+		out, di := f.disk[:0], 0
+		for i, w := range f.disk {
+			if di < len(drop) && drop[di] == i {
+				di++
+				continue
+			}
+			out = append(out, w)
+		}
+		f.disk = out
+	case f.has("maintain-resurrect"):
+		// The merge brings back what every key's newest delete removed.
+		del := map[string]int{}
+		for i, w := range f.disk {
+			if w.val == nil {
+				del[w.key] = i
+			}
+		}
+		idx := make([]int, 0, len(del))
+		for _, i := range del {
+			idx = append(idx, i)
+		}
+		slices.Sort(idx)
+		for _, i := range idx {
+			for j := i - 1; j >= 0; j-- {
+				if f.disk[j].key == f.disk[i].key && f.disk[j].val != nil {
+					f.disk = append(f.disk, fakeWrite{f.disk[i].key, f.disk[j].val})
+					break
+				}
+			}
+		}
+	case f.has("maintain-late"):
+		// A rename whose fsync did not happen: the write's data leaves the
+		// durable set and lands at the next call or at Close. The candidate
+		// it was stays (a tombstone no key reads), so the marks do not move
+		// and a crash before the next call loses an acked write.
+		if len(f.disk) > 0 {
+			f.held = append(f.held, f.disk[len(f.disk)-1])
+			f.disk[len(f.disk)-1] = fakeWrite{key: "\x00tombstone"}
+		}
 	}
-	f.stores = append(f.stores, fs)
-	s := KVStore{
-		Put: func(k, v []byte) error {
-			f.mu.Lock()
-			f.trace = append(f.trace, fmt.Sprintf("put %s %d", k, len(v)))
-			if id, err := decodeValue(v); err == nil {
-				f.puts = append(f.puts, id)
-			}
-			f.mu.Unlock()
-			return f.call(fakeWrite{string(k), slices.Clone(v)}, f.has("late-put"))
-		},
-		Delete: func(k []byte) error {
-			f.mu.Lock()
-			f.trace = append(f.trace, "delete "+string(k))
-			f.mu.Unlock()
-			return f.call(fakeWrite{key: string(k)}, f.has("late-delete"))
-		},
-		Get: func(k []byte) ([]byte, bool, error) {
-			switch {
-			case fs.closed:
-				return nil, false, errors.New("store: closed")
-			case f.has("get-error"):
-				return nil, false, fmt.Errorf("read %s/data: bad block", dir)
-			}
-			v, ok := fs.img[string(k)]
-			if ok && f.has("torn") {
-				v = slices.Clone(v)
-				v[len(v)/2] ^= 1
-			}
-			return v, ok, nil
-		},
-		Close: func() error {
-			fs.closed = true
-			f.mu.Lock()
-			f.flushHeld()
-			if !f.failed && !f.has("close-error") {
-				f.disk = append(f.disk, f.buf...)
-			}
-			f.buf = nil
-			f.mu.Unlock()
-			if f.has("close-error") {
-				return errFake
-			}
-			return nil
-		},
-	}
-	if f.sync {
-		s.Sync = f.syncCall
-	}
-	return s, nil
+	return nil
 }
 
 // smallKV is the workload the fake tests run: few keys, so keys repeat.
@@ -654,17 +843,84 @@ func TestRunKVVacuous(t *testing.T) {
 // reopen fails with opens-after-crash, whose message names no temporary
 // directory (it reads $DIR), so a failure keys alike across seeds.
 func TestRunKVOpensAfterCrash(t *testing.T) {
-	for _, bug := range []string{"open-error", "open-panic", "get-error"} {
+	for _, bug := range []string{"open-error", "open-panic"} {
 		f := &fakeKV{bug: bug, k: 5, seed: 7}
 		r := f.run(t, smallKV(f), false)
 		want := map[string]string{
 			"open-error": "opens-after-crash: Open: open $DIR/MANIFEST: corrupt; crash after candidate 5 (seed=7)",
 			"open-panic": "opens-after-crash: Open: panic: bad page in $DIR; crash after candidate 5 (seed=7)",
-			"get-error":  "crashtest: Get(" + string(kvKeyName(minKey())) + ") after recovery: read $DIR/data: bad block; crash after candidate 5 (seed=7)",
 		}[bug]
 		if len(r.fatal) != 1 || r.fatal[0] != want {
 			t.Errorf("%s: fatal %q, want %q", bug, r.fatal, want)
 		}
+	}
+}
+
+// TestRunKVReadableAfterCrash: a Get that errors on the reopen fails with
+// readable-after-crash when a crash was injected (the store opened, so what
+// it holds is there but cannot be read), naming the key, and with no crash
+// keeps the plain failure with no rule: there the error is the glue or the
+// store's ordinary behaviour, not a crash defect. Neither message names a
+// temporary directory.
+func TestRunKVReadableAfterCrash(t *testing.T) {
+	key := string(kvKeyName(minKey()))
+	for _, k := range []int64{-1, 5} {
+		f := &fakeKV{bug: "get-error", k: k, seed: 7}
+		r := f.run(t, smallKV(f), false)
+		want := fmt.Sprintf("readable-after-crash: key %s: read $DIR/data: bad block; crash after candidate %d (seed=7)", key, k)
+		if k < 1 {
+			want = fmt.Sprintf("crashtest: Get(%s) after recovery: read $DIR/data: bad block; no crash (seed=7)", key)
+		}
+		if len(r.fatal) != 1 || r.fatal[0] != want {
+			t.Errorf("k=%d: fatal %q, want %q", k, r.fatal, want)
+		}
+		if strings.Contains(r.fatal[0], r.dir) {
+			t.Errorf("k=%d: fatal %q names the run's temporary directory", k, r.fatal[0])
+		}
+	}
+}
+
+// TestRunKVReadableAndLost: in one crashed run, one unreadable key and one
+// lost key report both (the report lists the violations of every rule
+// before it fails), and the run fails on readable-after-crash, the earlier
+// rule, not on the lost key's acked-survives.
+func TestRunKVReadableAndLost(t *testing.T) {
+	unreadable := kvKeyName(minKey())
+	f := &fakeKV{bug: "lose-puts", k: 5, seed: 7}
+	w := smallKV(f)
+	w.Open = func(openDir string) (KVStore, error) {
+		s, err := f.open(openDir)
+		if len(f.opens) > 1 {
+			inner := s.Get
+			s.Get = func(key []byte) ([]byte, bool, error) {
+				if string(key) == string(unreadable) {
+					return nil, false, fmt.Errorf("read %s/data: bad block", openDir)
+				}
+				return inner(key)
+			}
+		}
+		return s, err
+	}
+	r := f.run(t, w, false)
+	want := fmt.Sprintf("readable-after-crash: key %s: read $DIR/data: bad block; crash after candidate 5 (seed=7)", unreadable)
+	if len(r.fatal) != 1 || r.fatal[0] != want {
+		t.Fatalf("fatal %q, want %q", r.fatal, want)
+	}
+	readable := 0
+	lost := false
+	for _, l := range r.logs {
+		switch {
+		case strings.HasPrefix(l, "crashtest: readable-after-crash: key "):
+			readable++
+		case strings.HasPrefix(l, "crashtest: acked-survives: key ") && !strings.HasPrefix(l, "crashtest: acked-survives: key "+string(unreadable)):
+			lost = true
+		}
+	}
+	if readable != 1 {
+		t.Errorf("%d readable-after-crash violations logged, want the one unreadable key: %q", readable, r.logs)
+	}
+	if !lost {
+		t.Errorf("no lost key reported beside the unreadable one: %q", r.logs)
 	}
 }
 
@@ -692,8 +948,8 @@ func TestRunKVSeed(t *testing.T) {
 			}
 		}
 	}
-	if !native || defaultSeed() != 1 {
-		t.Errorf("native %v, defaultSeed %d; want true and 1 off wasip1", native, defaultSeed())
+	if crashFaulted() || defaultSeed() != 1 {
+		t.Errorf("crashFaulted %v, defaultSeed %d; want false and 1 off wasip1", crashFaulted(), defaultSeed())
 	}
 	f := &fakeKV{k: -1}
 	if r := f.run(t, smallKV(f), true); len(r.logs) == 0 || !strings.Contains(r.logs[0], " seed=1 ") {
@@ -748,7 +1004,7 @@ func TestRunKVDeterministic(t *testing.T) {
 }
 
 // TestReportViolationUnknownRule: a violation of a rule that is not one of
-// the four still fails the test (the switch fails closed).
+// the five still fails the test (the switch fails closed).
 func TestReportViolationUnknownRule(t *testing.T) {
 	r := &recorder{}
 	done := make(chan struct{})
@@ -765,16 +1021,32 @@ func TestReportViolationUnknownRule(t *testing.T) {
 // TestKVReportSiteChild is the child of TestKVReportSites: it fails with
 // the rule CRASHTEST_KV_SITE names through a real *testing.T.
 func TestKVReportSiteChild(t *testing.T) {
+	site := os.Getenv("CRASHTEST_KV_SITE")
 	bug := map[string]string{
-		RuleOpensAfterCrash:   "open-error",
-		RulePrefixConsistency: "torn",
-		RuleAckedSurvives:     "lose-puts",
-		RuleNoResurrection:    "lose-deletes",
-	}[os.Getenv("CRASHTEST_KV_SITE")]
+		RuleOpensAfterCrash:    "open-error",
+		RuleReadableAfterCrash: "get-error",
+		RulePrefixConsistency:  "torn",
+		RuleAckedSurvives:      "lose-puts",
+		RuleNoResurrection:     "lose-deletes",
+	}[site]
+	if site == RuleAtomicBatch {
+		// The batch rule needs a crash cut inside a batch's writes: sweep the
+		// cuts of a store that applies a batch key by key until one splits it.
+		// A split store's cuts fail with this rule and no other
+		// (TestKVBatchSplit).
+		for k := int64(1); k < 300; k++ {
+			f := &batchFake{seed: 7, k: k, split: true}
+			runKV(t, batchWorkload(f, 1, 7), f.host(false))
+		}
+		t.Fatalf("no cut of a split-batch store failed with %s", RuleAtomicBatch)
+	}
 	if bug == "" {
 		t.Skip("run by TestKVReportSites")
 	}
 	f := &fakeKV{bug: bug, k: -1, seed: 7}
+	if bug == "get-error" {
+		f.k = 5 // the rule needs a crash: with none the read error stays the plain failure
+	}
 	runKV(t, smallKV(f), f.host(false))
 }
 
@@ -1000,7 +1272,7 @@ func TestKVGeneratorForcedPut(t *testing.T) {
 		if kind != opPut {
 			forced++
 		}
-		if len(g) != 2 || g[0] != want || g[1] != (kvGenOp{kind: opSync}) {
+		if len(g) != 2 || g[0].kind != want.kind || g[0].key != want.key || g[0].size != want.size || g[0].batch != nil || g[1].kind != opSync || g[1].batch != nil {
 			t.Errorf("seed %d: list %v, want [%v sync] (the draws gave kind %v, key %d, size %d)", seed, g, want, kind, key, size)
 		}
 	}
@@ -1401,8 +1673,10 @@ func TestRunKVClientsErrorEnds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ended := kvRunClients(newKVModel(c.seed, func() int64 { return 0 }, false), s, c, t.TempDir())
-		if ended == "" {
+		r := &kvRun{c: &c, dir: t.TempDir(), m: newKVModel(c.seed, func() int64 { return 0 }, false), s: s}
+		r.init()
+		ce := kvRunClients(r)
+		if ce == nil {
 			t.Fatal("the workload ran to its end, want it ended by the failing Put")
 		}
 		if e.stop == nil {
@@ -1426,9 +1700,11 @@ func TestRunKVClientsErrorEnds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ended := kvRunClients(newKVModel(c.seed, func() int64 { return 0 }, false), s, c, t.TempDir())
-		if ended != "" {
-			t.Fatalf("the workload ended %q, want it ran to its end", ended)
+		r := &kvRun{c: &c, dir: t.TempDir(), m: newKVModel(c.seed, func() int64 { return 0 }, false), s: s}
+		r.init()
+		ce := kvRunClients(r)
+		if ce != nil {
+			t.Fatalf("the workload ended %q, want it ran to its end", ce.msg)
 		}
 		if e.stop == nil {
 			t.Fatal("the stop hook did not run")

@@ -152,12 +152,32 @@ func exists(p string) bool {
 
 // mainMatch is the entry of Modules that applies to the module under test at
 // path in dir: a copy of it with main set, the MainOverlay it applies, and
-// "". Every entry for path is checked by mainCheck, which fails closed; when
-// none passes the reason names the entry that came closest (the most checks
-// passed, the first of equals) and its first failing check, and when more
-// than one passes with different overlays it is ambiguous. nil, nil and the
-// reason otherwise.
+// "". treeMatch finds the entry (every entry for path is checked by
+// mainCheck, which fails closed; when none passes the reason names the entry
+// that came closest and its first failing check). nil, nil and the reason
+// otherwise.
 func mainMatch(path, dir string, s Settings) (*Module, *MainOverlay, string) {
+	m, why := treeMatch(path, dir, s)
+	if m == nil {
+		return nil, nil, why
+	}
+	c := *m
+	c.main = true
+	if c.AnyVersion {
+		c.Version = anyVersionLabel
+	}
+	return &c, mainOverlay(&c), ""
+}
+
+// treeMatch is the entry of Modules whose overlay was written for the module at
+// path in dir: that entry itself, or nil and the reason. Every entry for path
+// is checked by mainCheck, which fails closed; when none passes the reason
+// names the entry that came closest (the most checks passed, the first of
+// equals) and its first failing check, and when more than one passes with
+// different overlays it is ambiguous. The module under test (mainMatch) and a
+// directory a replace directive swaps a dependency for (dirReplaced) are both
+// trees no go.sum vouches for, so both are matched this way.
+func treeMatch(path, dir string, s Settings) (*Module, string) {
 	var match, closest *Module
 	var best mainChecks
 	for i := range Modules {
@@ -171,7 +191,7 @@ func mainMatch(path, dir string, s Settings) (*Module, *MainOverlay, string) {
 			case match == nil:
 				match = e
 			case overlayIdentity(match) != overlayIdentity(e):
-				return nil, nil, fmt.Sprintf("ambiguous: entries %s and %s both match", entryLabel(match), entryLabel(e))
+				return nil, fmt.Sprintf("ambiguous: entries %s and %s both match", entryLabel(match), entryLabel(e))
 			}
 			continue
 		}
@@ -181,16 +201,11 @@ func mainMatch(path, dir string, s Settings) (*Module, *MainOverlay, string) {
 	}
 	if match == nil {
 		if closest == nil {
-			return nil, nil, "compat has no entry for this module"
+			return nil, "compat has no entry for this module"
 		}
-		return nil, nil, entryLabel(closest) + ": " + best.why
+		return nil, entryLabel(closest) + ": " + best.why
 	}
-	c := *match
-	c.main = true
-	if c.AnyVersion {
-		c.Version = anyVersionLabel
-	}
-	return &c, mainOverlay(&c), ""
+	return match, ""
 }
 
 // anyVersionLabel is the Version of a copy of an AnyVersion entry applied to
@@ -286,9 +301,10 @@ func checkPinnedFile(dir, rel, want string) string {
 
 // checkRetagFile is why entry's Retag rt does not apply to the upstream file
 // rel of the module in dir: checkPinnedFile's reason, a constraint line that
-// is not in the file verbatim, a file go/build cannot read, or one that no
-// longer builds for wasip1 (retagging it would be wrong: the go command
-// already leaves it out), or "".
+// is not in the file verbatim (for an untagged file, Line "": one that grew a
+// constraint), a file go/build cannot read, or one that no longer builds for
+// wasip1 (retagging it would be wrong: the go command already leaves it out),
+// or "".
 func checkRetagFile(dir, rel string, rt Retag, s Settings) string {
 	if why := checkPinnedFile(dir, rel, rt.SHA256); why != "" {
 		return why
@@ -298,7 +314,14 @@ func checkRetagFile(dir, rel string, rt Retag, s Settings) string {
 	if err != nil {
 		return fmt.Sprintf("%s: %v", rel, err)
 	}
-	if !slices.Contains(strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n"), rt.Line) {
+	lines := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	if rt.Line == "" {
+		for _, l := range lines {
+			if strings.HasPrefix(l, "//go:build ") || strings.HasPrefix(l, "// +build ") {
+				return fmt.Sprintf("%s carries the build constraint %q now; the entry pins an untagged file", rel, l)
+			}
+		}
+	} else if !slices.Contains(lines, rt.Line) {
 		return fmt.Sprintf("%s no longer has the constraint line %q", rel, rt.Line)
 	}
 	ok, err := wasip1Build(s).MatchFile(filepath.Dir(p), filepath.Base(p))
@@ -624,17 +647,45 @@ func mainOverlayFiles(e *Module) []OverlayFile {
 // module under test: its files, and the sha256 of every Pin, Replace and
 // Retag file as checked (the entry's own, which the files matched).
 func mainOverlay(e *Module) *MainOverlay {
-	mo := &MainOverlay{Path: e.Path, Matched: e.Version, Files: mainOverlayFiles(e), Pins: map[string]string{}}
+	return &MainOverlay{Path: e.Path, Matched: e.Version, Files: mainOverlayFiles(e), Pins: overlayPins(e)}
+}
+
+// DirOverlay is one compat overlay applied in place, through -overlay only, to
+// the directory that a replace directive swaps the dependency Path for: a
+// plain record, as MainOverlay is for the module under test.
+type DirOverlay struct {
+	Path    string            `json:"path"`           // module path the replace directive swaps
+	Target  string            `json:"target"`         // the replacement as the go command names it: relative to the module root, or absolute
+	Dir     string            `json:"dir"`            // absolute directory it is replaced with
+	Matched string            `json:"matched"`        // version of the entry that matched, "any" for an AnyVersion entry
+	Files   []OverlayFile     `json:"files"`          // every file built differently, sorted by action then path
+	Pins    map[string]string `json:"pins,omitempty"` // slash path of each Pin, Replace and Retag file checked -> sha256 of its bytes as checked; nil = none checked
+}
+
+// dirOverlay is the DirOverlay of entry e, which dirReplaced applied to the
+// directory e.dir names.
+func dirOverlay(e *Module) DirOverlay {
+	matched := e.Version
+	if e.AnyVersion {
+		matched = anyVersionLabel
+	}
+	return DirOverlay{Path: e.Path, Target: e.dir.target, Dir: e.dir.dir, Matched: matched, Files: mainOverlayFiles(e), Pins: overlayPins(e)}
+}
+
+// overlayPins is, for every Pin, Replace and Retag file of entry e, the
+// entry's sha256 (the bytes its structural check matched), by slash path.
+func overlayPins(e *Module) map[string]string {
+	pins := make(map[string]string, len(e.Pin)+len(e.Replace)+len(e.Retag))
 	for rel, want := range e.Pin {
-		mo.Pins[rel] = want
+		pins[rel] = want
 	}
 	for rel, want := range e.Replace {
-		mo.Pins[rel] = want
+		pins[rel] = want
 	}
 	for rel, rt := range e.Retag {
-		mo.Pins[rel] = rt.SHA256
+		pins[rel] = rt.SHA256
 	}
-	return mo
+	return pins
 }
 
 // FormatOverlayFiles lists the files as "<action> <path>", comma-space
@@ -652,6 +703,17 @@ func FormatOverlayFiles(files []OverlayFile) string {
 		parts[i] = f.Action + " " + f.Path
 	}
 	return strings.Join(parts, ", ")
+}
+
+// dirOverlayWarnings are the Warn lines of p on the replaced directories it
+// overlaid in place (Prep.DirOverlays): what is built differently, and that
+// nothing on disk changed; nil = none.
+func dirOverlayWarnings(p Prep) []string {
+	var w []string
+	for _, d := range p.DirOverlays {
+		w = append(w, fmt.Sprintf("compat: overlay on %s, replaced by %s (matched %s; disk unchanged): %s", d.Path, d.Target, d.Matched, FormatOverlayFiles(d.Files)))
+	}
+	return w
 }
 
 // mainWarnings are the Warn lines of p on the module under test: the overlay

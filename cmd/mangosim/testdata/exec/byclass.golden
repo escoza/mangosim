@@ -1,0 +1,19 @@
+mangosim report: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/classify: 6 of 7 tests not stable-pass, exit 1
+mangosim report:   timeout TestBusy: 12 of 12 seeds: wall timeout 3s (MANGOSIM_TIMEOUT): the guest did not finish
+mangosim report:     seeds: 1 2 3 4 5 6 7 8 9 10 ... (12)
+mangosim report:     replay: none (the class's runs wrote no trace)
+mangosim report:   fail TestExec: 12 of 12 seeds
+mangosim report:     seeds: 1 2 3 4 5 6 7 8 9 10 ... (12)
+mangosim report:     replay: mangosim replay $OUT/TestExec/1/trace.txt
+mangosim report:   fail TestFail: 12 of 12 seeds
+mangosim report:     seeds: 1 2 3 4 5 6 7 8 9 10 ... (12)
+mangosim report:     replay: mangosim replay $OUT/TestFail/1/trace.txt
+mangosim report:   fail TestNetwork: 12 of 12 seeds
+mangosim report:     seeds: 1 2 3 4 5 6 7 8 9 10 ... (12)
+mangosim report:     replay: mangosim replay $OUT/TestNetwork/1/trace.txt
+mangosim report:   fail TestPanic: 12 of 12 seeds
+mangosim report:     seeds: 1 2 3 4 5 6 7 8 9 10 ... (12)
+mangosim report:     replay: mangosim replay $OUT/TestPanic/1/trace.txt
+mangosim report:   inconclusive TestSkip: 12 of 12 seeds: t.Skip: classify_test.go:30: deliberately skipped
+mangosim report:     seeds: 1 2 3 4 5 6 7 8 9 10 ... (12)
+mangosim report:     replay: mangosim replay $OUT/TestSkip/1/trace.txt

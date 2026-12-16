@@ -35,6 +35,7 @@ Eleven chapters, read in order:
 - [compatibility.md](compatibility.md): what runs under mangosim, what does not, and what stays stable in 0.x.
 - [troubleshooting.md](troubleshooting.md): each message you may see and its fix.
 - [grounding.md](grounding.md): each fault the simulator injects, set against what Linux does, with the evidence.
+- [detection.md](detection.md): how often the crash kit caught the bugs planted in its examples, and how often the examples' correct stores passed, counted over seeds 1 to 200.
 
 ## Contributing
 
@@ -63,6 +64,7 @@ Fenced shell examples in the five user pages (`README.md`, `quickstart.md`, `exe
 | [cli.md](cli.md) | user | one section per `mangosim` command: its usage and every flag | exported |
 | [report-format.md](report-format.md) | user | the run report bundle's `run.json` format, field by field | exported |
 | [grounding.md](grounding.md) | user, contributor | reference: each fault model the sim injects against what Linux does, with the evidence | exported |
+| [detection.md](detection.md) | user, contributor | counts of the crash kit's catches on the examples' planted bugs and of the correct stores' passes, over seeds 1 to 200, with the commands that reproduce a line | exported |
 | [codemap.md](codemap.md) | contributor | map of every Go package directory to its purpose and spec, and of every module root | exported |
 | [style.md](style.md) | contributor | the style guide: determinism, shape and size, naming, comments, errors, tests, dependencies | exported |
 | [adding-a-target.md](adding-a-target.md) | contributor | add a target to the registry step by step: guest, checker, registry entry, fault kinds, first run, tests; and the checklist every new or changed guest or checker satisfies before its first sweep | exported |

@@ -18,7 +18,7 @@ const (
 // spin-stall report hint end-to-end against real wasip1 fixtures:
 //   - badger_shape_spin_memcap: a guest that spins on monotonic clock reads
 //     with no blocking call between them, between the allocations that reach
-//     the 4 GiB guest memory cap, gets the hint in report.json, report.md and
+//     the guest memory cap, gets the hint in report.json, report.md and
 //     stdout, with exit 3 and class inconclusive unchanged (the fresh streak
 //     at the refusal is the evidence; the runtime parks after it, as it did
 //     for badger TestCloseDBWhileReading).
@@ -43,7 +43,13 @@ const (
 //     sleep) then an allocate-only test gets no hint: a whole-binary run has
 //     no per-test start that would tell TestMain's reads from the test's
 //     (review 5222 B2). Both fail on c63ad21a.
+//
+// The rows end on the guest memory cap the test sets (setExecTestMemCapPages,
+// a small one: none of them reads the cap's size), not exec's 4 GiB default —
+// the real 4 GiB limit is TestExecGrowToLimitIsMemoryCap's and
+// TestExecMemCapCreep's (MANGOSIM_MEMCAP_BIG=1).
 func TestExecSpinMemCapFixture(t *testing.T) {
+	setExecTestMemCapPages(t, execTestMemCapPages)
 	wasm := buildTestWasm(t, filepath.Join(testWd, spinstallDir))
 	setupWasm := buildTestWasm(t, filepath.Join(testWd, spinmonosetupDir))
 	wholeWasm := buildTestWasm(t, filepath.Join(testWd, spinwholemainDir))

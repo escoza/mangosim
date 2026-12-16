@@ -273,9 +273,12 @@ func goldenOutputs(t *testing.T, fx goldenFixtures) map[string]string {
 	scratch := t.TempDir()
 	got := map[string]string{}
 
-	// mangosim exec, as go test -exec runs it.
+	// mangosim exec, as go test -exec runs it. MANGOSIM_FAULT_RATE=1 pins
+	// the recorded scenario (which seeds fault, what the run prints): the
+	// exec goldens pin output shape, not the per-seed draw, and unset now
+	// draws a rate per seed (TestExecFaultRateDrawTable).
 	execOut := filepath.Join(scratch, "exec")
-	env := map[string]string{"MANGOSIM_OUT": execOut, "MANGOSIM_FAULTS": "net", "MANGOSIM_SEEDS": "1:6", "MANGOSIM_J": "2"}
+	env := map[string]string{"MANGOSIM_OUT": execOut, "MANGOSIM_FAULTS": "net", "MANGOSIM_FAULT_RATE": "1", "MANGOSIM_SEEDS": "1:6", "MANGOSIM_J": "2"}
 	var so, se bytes.Buffer
 	t.Chdir(filepath.Join(testWd, goldenFixtureDir))
 	rc := execMain([]string{execWasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.run=^(TestTCPEcho|TestNoIO)$"}, func(k string) string { return env[k] }, &so, &se)

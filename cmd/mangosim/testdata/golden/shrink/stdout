@@ -1,5 +1,5 @@
 exit 0
-fault plan: seed 1, 1 fault(s), options MANGOSIM_FAULTS=net MANGOSIM_FS=posix
+fault plan: seed 1, 1 fault(s), options MANGOSIM_FAULTS=net MANGOSIM_FAULT_RATE=1 MANGOSIM_FS=posix
   note: shrunk from $SCRATCH/exec/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/TestTCPEcho/1/trace.txt: 1 of 8 faults, 5 runs
   1.977677347s   net-reset      n0 segment #69
 mangosim shrink: exec:TestTCPEcho: 8 -> 1 faults in 6 runs, keeps "fail (net_test.go:48)" (trace 9a508e7aca78)

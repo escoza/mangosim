@@ -113,7 +113,7 @@ A fault drawn from the seed can fire before your workload starts or after it end
 ## Other entry points
 
 - **`mangosim test` (`sim.Run`).** Everything on this page.
-- **`mangosim exec`.** It runs an ordinary `go test` suite. Faults come from `MANGOSIM_FAULTS`; see [the settings you will use](../exec.md#the-settings-you-will-use).
+- **`mangosim exec`.** It runs an ordinary `go test` suite. Faults come from `MANGOSIM_FAULTS`; see [the settings you will use](../exec.md#the-settings-you-will-use). A test whose setup would take the faults itself — a cluster forming, a server writing its first files — holds them off with `crashtest.Setup`: the faults start when the setup returns. See [faults after setup](../exec.md#faults-after-setup).
 - **The raft target.** `mangosim sweep` plans its own faults from the seed. `Tune` and the scenario fields do not apply.
 
 Next: [read the results of a sweep](04-reading-results.md).

@@ -3,9 +3,13 @@ name: macos-daily
 # A daily, non-gating macOS run. It is the one stated exception to the rule
 # that no workflow runs on a schedule: it is free for the public
 # repository, tests the published main, and gates nothing (no pull_request or push trigger).
-# A missed day is fine; a red run is a finding, not a CI fix. The macOS job's time limit and the
-# watchdog's wait are pinned by internal/codecheck/macosdaily_test.go, which also reads this file
-# through a YAML parser, so a trigger or permission a line-wise check cannot see fails the test.
+# A missed day is fine. A red macOS JOB is a finding, not a CI fix: the job carries
+# continue-on-error: true, so its failure should leave the run green and send no failure email
+# about a hosted macOS machine that was never there. Read the macOS job's own conclusion, not the
+# run's. The steps carry no continue-on-error of their own: a failed download or a failed ci.sh
+# step still fails the JOB. The macOS job's time limit and the watchdog's wait are pinned by
+# internal/codecheck/macosdaily_test.go, which also reads this file through a YAML parser, so a
+# trigger or permission a line-wise check cannot see fails the test.
 on:
   schedule:
     - cron: '17 6 * * *' # once a day, 06:17 UTC; GitHub's schedule is always UTC
@@ -68,6 +72,13 @@ jobs:
     # jobs, and macOS runners are slower, so 120 is about twice that. A run that hits it is a
     # finding, not a limit to raise silently.
     timeout-minutes: 120
+    # Job level, so that a failed macOS job does not end the run as failed: GitHub emails the owner
+    # when a run ends as failed, and twice in December 2026 a missing hosted macOS machine failed
+    # the run while nothing in the repository could have fixed it. GitHub's documentation says this
+    # key covers a job that fails; it does not say whether that includes a job no runner ever
+    # acquired. The job's own conclusion stays the finding. The steps keep no continue-on-error of
+    # their own: a failed download or ci.sh step still fails this job.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:

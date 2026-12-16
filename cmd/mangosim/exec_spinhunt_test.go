@@ -72,6 +72,10 @@ func TestExecSpinHunt(t *testing.T) {
 	})
 
 	t.Run("H2_child_memcap_pass_no_hint", func(t *testing.T) {
+		// The child really fills its guest to the memory cap; the test's small
+		// cap (setExecTestMemCapPages) keeps that cheap: the row reads the
+		// refusal, never the cap's size.
+		setExecTestMemCapPages(t, execTestMemCapPages)
 		env := map[string]string{
 			"MANGOSIM_SEEDS":           "1:1",
 			"MANGOSIM_TIMEOUT":         "30s",
@@ -173,9 +177,12 @@ func TestExecSpinHunt(t *testing.T) {
 	})
 
 	t.Run("H7_excused_first_stall_named", func(t *testing.T) {
+		// As H2: the child really fills its guest to the memory cap, at the
+		// test's small cap.
+		setExecTestMemCapPages(t, execTestMemCapPages)
 		env := map[string]string{
 			"MANGOSIM_SEEDS":           "1:1",
-			"MANGOSIM_TIMEOUT":         "10s", // the child's memory cap takes about 2s of wall; TestSpinStall runs all 10s
+			"MANGOSIM_TIMEOUT":         "10s", // TestSpinStall runs all 10s; the child's cap ends well inside that
 			"MANGOSIM_INCONCLUSIVE_OK": "1",
 			"MANGOSIM_TIMEOUT_PREEMPT": "1",
 		}

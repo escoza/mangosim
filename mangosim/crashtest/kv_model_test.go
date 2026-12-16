@@ -216,7 +216,7 @@ func TestKVStateMatrix(t *testing.T) {
 // their boundary: a call acked at exactly k is acked (its disk operations
 // are all at or below k), one acked at k+1 is not; a call that began at
 // exactly k has not started (its first disk operation would be k+1), one
-// that began at k-1 has.
+// that began at k-1 has. TestKVAckedAtCrashWithoutDisk has the one exception.
 func TestKVMarkBoundaries(t *testing.T) {
 	// put v1 0-2, put v2 2-4.
 	s := newScript(false).put(2, nil).put(2, nil)
@@ -236,6 +236,43 @@ func TestKVMarkBoundaries(t *testing.T) {
 		if got := s.verdict(t, cut{crashed: true, k: tt.k}, tt.r); got != tt.want {
 			t.Errorf("k=%d, store holds %s: verdict %q, want %q", tt.k, tt.r.name, got, tt.want)
 		}
+	}
+}
+
+// TestKVAckedAtCrashWithoutDisk: a call that made no disk operation and
+// returned at k returned before the power went, so it began and is acked:
+// its own state passes, and losing it is a violation. A call that began at k
+// and returned later, or is not acked, had not started.
+func TestKVAckedAtCrashWithoutDisk(t *testing.T) {
+	crash := cut{crashed: true, k: 2}
+	// put v1 0-2, put v2 2-2.
+	s := newScript(false).put(2, nil).put(0, nil)
+	for _, tt := range []struct {
+		r    read
+		want string
+	}{
+		{s.value(2, "v2"), ""},
+		{s.value(1, "v1"), RuleAckedSurvives},
+		{absent(), RuleAckedSurvives},
+	} {
+		if got := s.verdict(t, crash, tt.r); got != tt.want {
+			t.Errorf("acked at k, store holds %s: verdict %q, want %q", tt.r.name, got, tt.want)
+		}
+	}
+	// Durability at Sync: put v1 0-2, put v2 2-2, Sync 2-3: v2 is acked at 3.
+	y := newScript(true).put(2, nil).put(0, nil).sync(1, nil)
+	if got := y.verdict(t, crash, y.value(2, "v2")); got != RulePrefixConsistency {
+		t.Errorf("returned at k, acked at k+1, store holds v2: verdict %q, want %q", got, RulePrefixConsistency)
+	}
+	// The Sync makes no disk operation either, so v2 is acked at k.
+	z := newScript(true).put(2, nil).put(0, nil).sync(0, nil)
+	if got := z.verdict(t, crash, z.value(2, "v2")); got != "" {
+		t.Errorf("acked at k by a Sync, store holds v2: verdict %q, want pass", got)
+	}
+	// A put that returned an error at k is never acked.
+	e := newScript(false).put(2, nil).put(0, errStore)
+	if got := e.verdict(t, crash, e.value(2, "v2")); got != RulePrefixConsistency {
+		t.Errorf("failed at k, store holds v2: verdict %q, want %q", got, RulePrefixConsistency)
 	}
 }
 
@@ -541,6 +578,41 @@ func TestKVCheckGetError(t *testing.T) {
 	_, err := s.m.check(cut{}, func([]byte) ([]byte, bool, error) { return nil, false, errStore })
 	if !errors.Is(err, errStore) || !strings.Contains(err.Error(), "Get(k000001) after recovery") {
 		t.Errorf("check error = %v, want one wrapping the store's and naming the key", err)
+	}
+}
+
+// TestKVCheckGetErrorCrashed: at a crashed cut a get error is one
+// readable-after-crash violation of its key, the check reads on to the next
+// key, and no error comes back. The detail carries the error and the cut.
+func TestKVCheckGetErrorCrashed(t *testing.T) {
+	var mark int64
+	m := newKVModel(7, func() int64 { return mark }, false)
+	o1, _ := m.put(0, 3, 40)
+	mark++
+	o1.done(nil)
+	o2, _ := m.put(0, 5, 40)
+	mark++
+	o2.done(nil)
+	var got []string
+	vs, err := m.check(cut{crashed: true, k: 2}, func(key []byte) ([]byte, bool, error) {
+		got = append(got, string(key))
+		return nil, false, errStore
+	})
+	if err != nil {
+		t.Fatalf("check error = %v, want none: the error is a violation at a crashed cut", err)
+	}
+	if want := []string{"k000003", "k000005"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("keys read = %q, want %q: the check goes on past the error", got, want)
+	}
+	if len(vs) != 2 {
+		t.Fatalf("violations = %v, want one per key", vs)
+	}
+	for i, v := range vs {
+		want := []string{"k000003", "k000005"}[i]
+		if v.rule != RuleReadableAfterCrash || v.subject != "key "+want ||
+			!strings.Contains(v.detail, errStore.Error()) || !strings.Contains(v.detail, "crash after candidate 2") {
+			t.Errorf("violation %d = %+v, want readable-after-crash of key %s naming the error and the cut", i, v, want)
+		}
 	}
 }
 

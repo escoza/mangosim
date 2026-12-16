@@ -42,7 +42,9 @@ var (
 // execProfiles are the MANGOSIM_FAULTS rate sets. "none" arms nothing.
 var execProfiles = map[string]execProfile{
 	"none": {Stable: true, Doc: "no faults (the default)"},
-	"disk": {Stable: true, Disk: execDiskRates, Doc: "per disk op after the test starts: EIO 1% (reads only of data not in the page cache), " +
+	"disk": {Stable: true, Disk: execDiskRates, Doc: "per disk op after the test starts: EIO 1% (a read of data not in the page cache, " +
+		"any write whether or not it needs a new block, a fallocate, a truncate, an fsync, an msync or a name op; " +
+		"a failed write lands no bytes, unlike an ENOSPC one, and a failed fsync's data is the failed-fsync model's), " +
 		"ENOSPC 0.5% (a write or fallocate that needs a new block, a mkdir, a create or a rename under the default filesystem; a growing truncate never takes it; a failed write lands a seeded prefix), fsync latency 2ms mean; " +
 		"never on the package files (they are cached). No power loss or torn writes: they need a crash and a restart, which one test process does not have"},
 	"net": {Stable: true, Net: execNetRates, Doc: "per segment on host sockets (go.escoza.com/mangosim/simnet) after the test starts: latency 1-10ms, " +
@@ -289,6 +291,91 @@ type faultTune struct {
 	Rate  string         // "" means 1 (unset)
 	Min   bool           // false: MANGOSIM_FAULTS_MIN unset or 0; true: at-least-one-fault mode
 	Close host.CloseMode // MANGOSIM_NETCLOSE; zero (ClosePosixSim) = posix
+}
+
+// execFaultRates are the rates a seed draws among when the run draws
+// (drawsRate): rate 1, then 0.3, then 0.1, one third each.
+// The order is pinned: TestExecFaultRateDrawTable pins the draw of
+// seeds 1:12, so a change of the set or the order is a visible change for
+// users, never a silent one.
+var execFaultRates = [3]float64{1, 0.3, 0.1}
+
+// execFaultRateDraw is what an unset MANGOSIM_FAULT_RATE means under a fault
+// profile other than none and without MANGOSIM_PLAN: each seed runs at its
+// own rate, drawn from execFaultRates one third each (drawnFaultRate).
+// Absent means 1, for ever, independently of this default, exactly as
+// execSchedDefault's comment says for the scheduler: every plan and trace
+// header written before the draw, and every seed whose draw gave 1 (which
+// records nothing), carries no MANGOSIM_FAULT_RATE in its args or header,
+// and the readers take an absent rate as 1 (planTune, loadExecRunZone's
+// headerTune) — an old plan or trace replays at rate 1 whatever its seed
+// would draw. A change here changes only what a fresh unset run resolves to;
+// MANGOSIM_FAULT_RATE=1 pins the old run.
+
+// drawnFaultRate is the rate seed runs at when the run draws: one of
+// execFaultRates, a pure function of the seed (mixSeed). It draws from no
+// seeded stream the run uses — the guest's draws, the clock, the scheduler
+// never see it — so a seed that drew 1 gets the exact host.Config it got
+// before the draw existed, and its trace is byte for byte the trace of
+// origin/main (TestExecFaultsRate1Unchanged, hashcheck).
+func drawnFaultRate(seed uint64) float64 {
+	return execFaultRates[mixSeed(seed)%uint64(len(execFaultRates))]
+}
+
+// mixSeed mixes one seed for the rate draw: splitmix64's finalizer over the
+// seed xored with a constant of its own. Host-side arithmetic on the seed
+// alone; it consumes and reseeds nothing.
+func mixSeed(seed uint64) uint64 {
+	z := (seed ^ 0x9E3779B97F4A7C15) * 0xBF58476D1CE4E5B9
+	z = (z ^ (z >> 31)) * 0x94D049BB133111EB
+	return z ^ (z >> 30)
+}
+
+// rateText is the one spelling a rate takes in a plan's args, a header's
+// fault_rate and a record's fault_rate: parseRate's 'g' form of the float,
+// and "" for 1 (a seed that drew 1 records nothing, so an absent rate reads
+// as 1 for ever).
+func rateText(v float64) string {
+	if v == 1 {
+		return ""
+	}
+	return strconv.FormatFloat(v, 'g', -1, 64)
+}
+
+// drawsRate reports whether this run's seeds draw their own fault rate: a
+// MANGOSIM_FAULTS profile other than none, no plan (a plan replay runs the
+// rate it was recorded under), and MANGOSIM_FAULT_RATE unset (an explicit
+// rate, 1 included, applies to every seed as before). "" is the zero
+// execOpts's no-profile, what setFaults writes as "none"; a hand-built opts
+// must not count as drawing.
+func (o *execOpts) drawsRate() bool {
+	return o.fullPlan == nil && o.faults != "" && o.faults != "none" && o.tune.Rate == ""
+}
+
+// seedTune is the fault tune of seed's run: o.tune, with the seed's drawn
+// rate in it when the run draws (drawsRate). The drawn rate is recorded
+// where an explicit one is (opPlan's args, the header's fault_rate), and a
+// seed that drew 1 records nothing (rateText), so its files do not change.
+func (o *execOpts) seedTune(seed uint64) faultTune {
+	if !o.drawsRate() {
+		return o.tune
+	}
+	t := o.tune
+	t.Rate = rateText(drawnFaultRate(seed))
+	return t
+}
+
+// seedArm is the host.Arm of seed's run: o.arm when the seed drew 1 (the
+// unset run's own arm, unchanged), and o.arm rebuilt at the seed's drawn rate
+// otherwise. host.Arm is a read-only config, so equal fields draw identically.
+func (o *execOpts) seedArm(seed uint64) *host.Arm {
+	if !o.drawsRate() {
+		return o.arm
+	}
+	if t := o.seedTune(seed); t.Rate != "" {
+		return mustArm(o.profile, t, nil)
+	}
+	return o.arm
 }
 
 // parseRate parses a MANGOSIM_FAULT_RATE value: a finite number >= 0.
@@ -654,13 +741,15 @@ func (o *execOpts) faultsLabel() string {
 // may not carry one. A run under MANGOSIM_KNOBS pins the knob values it
 // resolved in the args (knobsEnv), so a re-run of the plan resolves them
 // without drawing; a run that resolved none pins "off", and a run without the
-// variable carries no argument.
+// variable carries no argument. The tune's rate is the seed's drawn one when
+// the run draws (seedTune): a seed that drew 1 writes the plan with no
+// MANGOSIM_FAULT_RATE entry, which every reader takes as 1, for ever.
 func opPlan(o *execOpts, test string, seed uint64, r *host.Result) *host.Plan {
 	v := host.FSPlanVersion // every plan that records its profile (fsArgs)
 	if o.fullPlan != nil && o.fullPlan.Version < host.PlanVersion {
 		v = host.RecordVersion(o.fullPlan.Version)
 	}
-	args := append(append([]string{"MANGOSIM_FAULTS=" + o.faults}, o.tune.args()...), o.schedArgs()...)
+	args := append(append([]string{"MANGOSIM_FAULTS=" + o.faults}, o.seedTune(seed).args()...), o.schedArgs()...)
 	if v >= host.FSPlanVersion {
 		args = append(args, o.fsArgs()...)
 	}

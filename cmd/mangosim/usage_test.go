@@ -195,7 +195,7 @@ func TestAlarmsHaveNoPlanCodes(t *testing.T) {
 func TestUsageEnvNamesCompat(t *testing.T) {
 	var so, se bytes.Buffer
 	envCmd([]string{"-h"}, &so, &se)
-	if !strings.Contains(se.String(), "usage: mangosim env [-std fastpath,net,exec,syscall] [-dir D] [-compat all|none] [-modfile F]") {
+	if !strings.Contains(se.String(), "usage: mangosim env [-std fastpath,net,exec,syscall,cleanup] [-dir D] [-compat all|none] [-modfile F]") {
 		t.Errorf("mangosim env -h:\n%s", se.String())
 	}
 }

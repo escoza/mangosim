@@ -148,8 +148,8 @@ func envEndsInName(v string) bool {
 }
 
 // envVarProblems checks the table on its own (names well formed, unique and
-// sorted, a known tier, a one-line doc) and against found, the names the
-// code holds (both directions), and names every bare prefix.
+// sorted, a known tier, a one-line doc, a known exec use) and against found,
+// the names the code holds (both directions), and names every bare prefix.
 func envVarProblems(table []envSetting, found map[string]string, bare []string) []string {
 	var probs []string
 	for _, b := range bare {
@@ -169,6 +169,9 @@ func envVarProblems(table []envSetting, found map[string]string, bare []string) 
 		}
 		if v.tier != envStable && v.tier != envExperimental && v.tier != envInternal {
 			probs = append(probs, fmt.Sprintf("%s: tier %q is not stable, experimental or internal", v.name, v.tier))
+		}
+		if v.exec != execReads && v.exec != execWarns && v.exec != execUnknown && v.exec != execQuiet {
+			probs = append(probs, fmt.Sprintf("%s: exec use %q is not reads, warns, unknown or quiet: say what mangosim exec does with the setting", v.name, v.exec))
 		}
 		if strings.TrimSpace(v.doc) == "" || strings.Contains(v.doc, "\n") {
 			probs = append(probs, v.name+": doc must be one non-empty line")
@@ -244,11 +247,11 @@ func shippedEnvRows(t testing.TB, table []envSetting, found map[string]string) [
 // names and every stable or experimental row, named or not.
 func TestShippedEnvRows(t *testing.T) {
 	table := []envSetting{
-		{"MANGOSIM_GONE", envInternal, "x"},
-		{"MANGOSIM_NAMED", envInternal, "x"},
-		{"MANGOSIM_STABLE", envStable, "x"},
-		{"MANGOSIM_EXP", envExperimental, "x"},
-		{"MANGOSIM_GONE2", envInternal, "x"},
+		{"MANGOSIM_GONE", envInternal, "x", execReads, ""},
+		{"MANGOSIM_NAMED", envInternal, "x", execReads, ""},
+		{"MANGOSIM_STABLE", envStable, "x", execReads, ""},
+		{"MANGOSIM_EXP", envExperimental, "x", execReads, ""},
+		{"MANGOSIM_GONE2", envInternal, "x", execReads, ""},
 	}
 	found := map[string]string{"MANGOSIM_NAMED": "a.go"}
 	got := shippedEnvRows(t, table, found)
@@ -260,10 +263,10 @@ func TestShippedEnvRows(t *testing.T) {
 // TestEnvVarsFixtures: one row per class TestEnvVars must catch, over small
 // source trees.
 func TestEnvVarsFixtures(t *testing.T) {
-	a := []envSetting{{"MANGOSIM_A", envStable, "a"}}
+	a := []envSetting{{"MANGOSIM_A", envStable, "a", execReads, ""}}
 	// ab lists both names of the two-name literals below, so a row reports the
 	// run-time name and nothing else.
-	ab := []envSetting{{"MANGOSIM_A", envStable, "a"}, {"MANGOSIM_B", envStable, "b"}}
+	ab := []envSetting{{"MANGOSIM_A", envStable, "a", execReads, ""}, {"MANGOSIM_B", envStable, "b", execReads, ""}}
 	// concatMsg is the problem envVarProblems reports for a name built at run
 	// time; the concatenation rows below want the whole line.
 	const concatMsg = "a MANGOSIM_ name built at run time (write the whole name in one literal and add it to envSettings): "
@@ -293,16 +296,20 @@ func TestEnvVarsFixtures(t *testing.T) {
 		{"prose pattern", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A, no MANGOSIM_*_OK excuses it"`}, a, false, "", false},
 		{"lower case", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "mangosim_b"}`}, a, false, "", false},
 		{"scan error", map[string]string{"a.go": "package p; var _ = \"MANGOSIM_A\n"}, a, true, "", false},
-		{"unsorted", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "MANGOSIM_B"}`}, []envSetting{{"MANGOSIM_B", envStable, "b"}, {"MANGOSIM_A", envStable, "a"}}, false, "not sorted by name: MANGOSIM_A after MANGOSIM_B", false},
+		{"unsorted", map[string]string{"a.go": `package p; var _ = []string{"MANGOSIM_A", "MANGOSIM_B"}`}, []envSetting{{"MANGOSIM_B", envStable, "b", execReads, ""}, {"MANGOSIM_A", envStable, "a", execReads, ""}}, false, "not sorted by name: MANGOSIM_A after MANGOSIM_B", false},
 		{"twice", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{a[0], a[0]}, false, "MANGOSIM_A: listed twice", false},
-		{"empty doc", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", envStable, " "}}, false, "MANGOSIM_A: doc must be one non-empty line", false},
-		{"two-line doc", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", envStable, "a\nb"}}, false, "MANGOSIM_A: doc must be one non-empty line", false},
-		{"empty tier", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", "", "a"}}, false, `MANGOSIM_A: tier "" is not`, false},
-		{"tier extension", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", "stable2", "a"}}, false, `tier "stable2" is not`, false},
-		{"name trailing space", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A ", envStable, "a"}}, false, `name "MANGOSIM_A " is not`, false},
-		{"name two words", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A MANGOSIM_B", envStable, "a"}}, false, `name "MANGOSIM_A MANGOSIM_B" is not`, false},
-		{"name bare prefix", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_", envStable, "a"}, a[0]}, false, `name "MANGOSIM_" is not`, false},
-		{"name with comment", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A # x", envStable, "a"}}, false, `name "MANGOSIM_A # x" is not`, false},
+		{"empty doc", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", envStable, " ", execReads, ""}}, false, "MANGOSIM_A: doc must be one non-empty line", false},
+		{"two-line doc", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", envStable, "a\nb", execReads, ""}}, false, "MANGOSIM_A: doc must be one non-empty line", false},
+		{"empty tier", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", "", "a", execReads, ""}}, false, `MANGOSIM_A: tier "" is not`, false},
+		{"tier extension", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", "stable2", "a", execReads, ""}}, false, `tier "stable2" is not`, false},
+		// The exec use must be said: a new row without one fails here, and
+		// so does one whose word is no execUse.
+		{"empty exec use", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", envStable, "a", "", ""}}, false, `MANGOSIM_A: exec use "" is not`, false},
+		{"exec use not a word", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A", envStable, "a", "used", ""}}, false, `MANGOSIM_A: exec use "used" is not`, false},
+		{"name trailing space", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A ", envStable, "a", execReads, ""}}, false, `name "MANGOSIM_A " is not`, false},
+		{"name two words", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A MANGOSIM_B", envStable, "a", execReads, ""}}, false, `name "MANGOSIM_A MANGOSIM_B" is not`, false},
+		{"name bare prefix", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_", envStable, "a", execReads, ""}, a[0]}, false, `name "MANGOSIM_" is not`, false},
+		{"name with comment", map[string]string{"a.go": `package p; var _ = "MANGOSIM_A"`}, []envSetting{{"MANGOSIM_A # x", envStable, "a", execReads, ""}}, false, `name "MANGOSIM_A # x" is not`, false},
 		// A "+" after a literal that ends in the word MANGOSIM or a complete
 		// name builds a name at run time; want is the whole problem line, and
 		// the scan must report exactly it.
@@ -773,12 +780,12 @@ func TestEnvVarsDocumented(t *testing.T) {
 // must catch, and the malformed shapes of the help and page parsers.
 func TestEnvVarsDocumentedFixtures(t *testing.T) {
 	table := []envSetting{
-		{"MANGOSIM_E", envExperimental, "e"},
-		{"MANGOSIM_F", envExperimental, "f: mangosim exec does not read it"},
-		{"MANGOSIM_G", envExperimental, "g"},
-		{"MANGOSIM_I", envInternal, "i"},
-		{"MANGOSIM_S", envStable, "s"},
-		{"MANGOSIM_T", envStable, "t"},
+		{"MANGOSIM_E", envExperimental, "e", execReads, ""},
+		{"MANGOSIM_F", envExperimental, "f: mangosim exec does not read it", execReads, ""},
+		{"MANGOSIM_G", envExperimental, "g", execReads, ""},
+		{"MANGOSIM_I", envInternal, "i", execReads, ""},
+		{"MANGOSIM_S", envStable, "s", execReads, ""},
+		{"MANGOSIM_T", envStable, "t", execReads, ""},
 	}
 	help := "usage\n\n" + envStableHeader + "\n\n  MANGOSIM_S=X    s\n               more\n  MANGOSIM_T=1    t\n\n" + envExperimentalHeader + "\n\n  MANGOSIM_E=X    e\n  MANGOSIM_G=1    g\n\nClasses\n"
 	page := "# exec\n\n" + envDocStable + "\n\n| variable | x |\n|---|---|\n| `MANGOSIM_S` | s |\n| `MANGOSIM_T` | t |\n\n" + envDocExperimental + "\n\n| `MANGOSIM_E` | e |\n\n## Limits\n"

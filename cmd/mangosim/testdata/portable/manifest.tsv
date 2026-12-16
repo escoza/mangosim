@@ -14,7 +14,7 @@
 flaky-none	exec	none		./examples/flaky	TestFetch	91	1	fail
 crashstore-fixed	exec	none		./examples/crashstore	TestStoreSurvivesPowerLoss	1	0	pass
 crashstore-bug	exec	none	MANGOSIM_DEMO_BUG=1	./examples/crashstore	TestStoreSurvivesPowerLoss	2	1	fault-fail
-nettimeout-default	exec	default	MANGOSIM_FAULTS_MIN=1	./cmd/mangosim/testdata/exec/nettimeout	TestRequestWithinTimeout	1	1	fault-fail
-nettimeout-net	exec	net	MANGOSIM_FAULTS_MIN=1	./cmd/mangosim/testdata/exec/nettimeout	TestRequestWithinTimeout	1	1	fault-fail
-probe-hang	exec	probe		./cmd/mangosim/testdata/exec/probe	TestTwoListenersSecondHangs	1	1	fault-fail
+nettimeout-default	exec	default	MANGOSIM_FAULT_RATE=1,MANGOSIM_FAULTS_MIN=1	./cmd/mangosim/testdata/exec/nettimeout	TestRequestWithinTimeout	1	1	fault-fail
+nettimeout-net	exec	net	MANGOSIM_FAULT_RATE=1,MANGOSIM_FAULTS_MIN=1	./cmd/mangosim/testdata/exec/nettimeout	TestRequestWithinTimeout	1	1	fault-fail
+probe-hang	exec	probe	MANGOSIM_FAULT_RATE=1	./cmd/mangosim/testdata/exec/probe	TestTwoListenersSecondHangs	1	1	fault-fail
 raft-pin	raft	none		raftguest	-	415	1	violation

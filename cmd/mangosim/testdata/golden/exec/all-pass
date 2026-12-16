@@ -5,3 +5,4 @@ mangosim exec: unsupported: 0
 mangosim exec: report $SCRATCH/exec-pass/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults/report.md
 PASS
 --- stderr
+mangosim exec: warning: this shell shows no mangosim env (no eval "$(mangosim env)"), so this binary was built without the standard-library overlays and any module compat overlay, and the run goes ahead without them: run eval "$(mangosim env)" in this shell, then re-run go test

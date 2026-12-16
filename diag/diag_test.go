@@ -37,11 +37,13 @@ func TestFailureClasses(t *testing.T) {
 		pkg   string
 		class Class
 		file  string
+		fix   string // in the fix line; "" = only that there is one
+		note  string // in the first message; "" = not checked
 	}{
-		{"mmap", Mmap, "mmap/mmap.go:10"},
-		{"flock", Flock, "flock/flock.go:10"},
-		{"cgoonly", CGO, "cgoonly/cgoonly.go:7"},    // load error: no file left once cgo is off
-		{"cgomixed", CGO, "cgomixed/cgomixed.go:5"}, // compile error in the file that needs the dropped cgo file
+		{"mmap", Mmap, "mmap/mmap.go:10", "", ""},
+		{"flock", Flock, "flock/flock.go:10", "", ""},
+		{"cgoonly", CGO, "cgoonly/cgoonly.go:7", " needs cgo, which wasip1 lacks", CgoNote},    // load error: no file left once cgo is off
+		{"cgomixed", CGO, "cgomixed/cgomixed.go:5", " needs cgo, which wasip1 lacks", CgoNote}, // compile error in the file that needs the dropped cgo file
 	} {
 		t.Run(c.pkg, func(t *testing.T) {
 			rep := diagnose(t, "", fx+c.pkg)
@@ -49,8 +51,11 @@ func TestFailureClasses(t *testing.T) {
 			if f == nil || len(rep.Failures) != 1 || rep.Ok() {
 				t.Fatalf("want one %s failure in %s, got %+v", c.class, c.pkg, rep.Failures)
 			}
-			if !strings.Contains(f.Pos, c.file) || f.Fix == "" {
-				t.Errorf("pos %q fix %q, want pos containing %q", f.Pos, f.Fix, c.file)
+			if !strings.Contains(f.Pos, c.file) || f.Fix == "" || c.fix != "" && !strings.Contains(f.Fix, c.fix) {
+				t.Errorf("pos %q fix %q, want pos containing %q and a fix with %q", f.Pos, f.Fix, c.file, c.fix)
+			}
+			if c.note != "" && !strings.Contains(f.Msgs[0], c.note) {
+				t.Errorf("msg %q, want the dropped-files note (the build ran with cgo off here)", f.Msgs[0])
 			}
 			out := rep.Format(false)
 			if !strings.Contains(out, "["+string(c.class)+"] ") || !strings.Contains(out, Doc(c.class)) {

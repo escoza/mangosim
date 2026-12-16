@@ -77,22 +77,38 @@ MANGOSIM_FAULTS=disk MANGOSIM_SEEDS=1:40 go test -count=1 -exec 'mangosim exec' 
 ```text
 mangosim exec: example.com/shrinkdemo/store: 1 tests x seeds 1:40 (faults disk): 1 fault-fail
 mangosim exec: faults: 0 of 1 tests had no fault injected at any seed (their passes say nothing about faults)
-mangosim exec:   fault-fail    TestKeepsData failing seeds [3 8 16 17 18 20 22 30 31 33 ... (13)]: 13 of 40 seeds fail only under faults: fails under faults (1 disk-eio injected), passes with faults off at this seed
+mangosim exec: faults: each seed drew its own fault rate, runs per rate: 12 at 1, 13 at 0.3, 15 at 0.1 (MANGOSIM_FAULT_RATE sets one rate for all)
+mangosim exec:   fault-fail    TestKeepsData failing seeds [3 8 18 33 35 40]: 6 of 40 seeds fail only under faults: fails under faults (1 disk-eio injected), passes with faults off at this seed
 ```
 
-Exit code 1. The output's `shrink:` line names the command for one failing seed, and any failing seed's trace works the same way. Seed 17 had two faults injected. Shrink its trace:
+Exit code 1. The output's `shrink:` line names the command for one failing seed, and any failing seed's trace works the same way. Each of these six runs had a single fault, which leaves nothing to remove. Raise the rate to get runs with several:
+
+<!-- doccheck: not run: needs the scratch module above; output copied from a recorded run -->
+```sh
+MANGOSIM_FAULTS=disk MANGOSIM_FAULT_RATE=10 MANGOSIM_SEEDS=1:40 go test -count=1 -exec 'mangosim exec' ./store
+```
+
+Now 34 of the 40 seeds fail, and seed 13 had six faults injected. Shrink its trace:
 
 <!-- doccheck: not run: needs the trace written by the run above -->
 ```sh
-mangosim shrink -exec mangosim-out/exec/example.com/shrinkdemo/store/TestKeepsData/17/trace.txt -o shrunk.json
+mangosim shrink -exec mangosim-out/exec/example.com/shrinkdemo/store/TestKeepsData/13/trace.txt -o shrunk.json
 ```
 
 ```text
-mangosim shrink: exec:TestKeepsData: 2 -> 2 faults in 4 runs, keeps "fail (data_test.go:26, testing.go:1619)" (trace cb311010f556)
-mangosim shrink: replay: cd /home/you/shrinkdemo/store && MANGOSIM_PLAN=/home/you/shrinkdemo/shrunk.json MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s MANGOSIM_FS=posix ZONEINFO=/usr/local/go/lib/time/zoneinfo.zip mangosim exec /home/you/shrinkdemo/mangosim-out/exec/example.com/shrinkdemo/store/test-50f7f6c0e140.wasm -test.paniconexit0 -test.timeout=10m0s -test.count=1 -test.v=true '-test.run=^TestKeepsData$'
+run  1  original                                     faults=6 classes=[fail (data_test.go:26)]; keeping "fail (data_test.go:26)"
+run  2  drop faults [0 1 2]                          KEPT     faults=3 classes=[fail (data_test.go:26)]
+run  3  drop faults [3]                              KEPT     faults=2 classes=[fail (data_test.go:26)]
+run  4  drop faults [4]                              KEPT     faults=1 classes=[fail (data_test.go:26)]
+run  5  drop faults [5]                              rejected faults=0 classes=[pass]
+fault plan: seed 13, 1 fault(s), options MANGOSIM_FAULTS=disk MANGOSIM_FAULT_RATE=10 MANGOSIM_FS=posix
+  note: shrunk from mangosim-out/exec/example.com/shrinkdemo/store/TestKeepsData/13/trace.txt: 1 of 6 faults, 5 runs
+  0s             disk-eio       n0 disk op #24
+mangosim shrink: exec:TestKeepsData: 6 -> 1 faults in 6 runs, keeps "fail (data_test.go:26)" (trace 8b76fe620c29)
+mangosim shrink: replay: cd /home/you/shrinkdemo/store && MANGOSIM_PLAN=/home/you/shrinkdemo/shrunk.json MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s MANGOSIM_FS=posix ZONEINFO=/usr/local/go/lib/time/zoneinfo.zip mangosim exec /home/you/shrinkdemo/mangosim-out/exec/example.com/shrinkdemo/store/test-486acf3ab969.wasm -test.paniconexit0 -test.timeout=10m0s -test.count=1 -test.v=true '-test.run=^TestKeepsData$'
 ```
 
-Exit code 0. Both faults stayed: with either one alone the test failed as `fail (data_test.go:26)`, not the exact failure it started from.
+Exit code 0. One failed write is enough: the other five faults had nothing to do with the failure.
 
 To run the plan, copy the `replay:` line it printed. It fails again with exit code 1. A relative `MANGOSIM_PLAN=shrunk.json` with `go test` fails with `MANGOSIM_PLAN: open shrunk.json: no such file or directory`, because `go test` runs the test binary in the package directory. Give an absolute path instead: `MANGOSIM_PLAN=$PWD/shrunk.json go test -count=1 -exec 'mangosim exec' ./store`.
 

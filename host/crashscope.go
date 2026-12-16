@@ -259,6 +259,131 @@ func (s *Sim) crashMark(ctx context.Context, m api.Module, st []uint64) {
 	st[0] = 0
 }
 
+// crashFaulted is mangosim.crash_faulted() -> i32: faultCapable's answer,
+// 1 when a fault that can make a disk or network call return an error has
+// been injected so far in this run or could still be injected by the run's
+// configuration, 0 when none can. It draws nothing, counts nothing, reads
+// no clock and traces nothing, so a guest may ask it anywhere.
+func (s *Sim) crashFaulted(ctx context.Context, m api.Module, st []uint64) {
+	if s.faultCapable() {
+		st[0] = 1
+		return
+	}
+	st[0] = 0
+}
+
+// faultCapable answers the crash kit's question (crashtest's storeErr): is
+// a store call's error maybe a fault's, not the store's own? It answers yes
+// when any fault that can make a disk or network call return an error has
+// been injected so far (a disk's Stats.EIOs, ENOSPCs, StateErrs and
+// WritebackErrs, which the disk model counts wherever it injected one; the
+// fault window's recorded op faults, whatever their kind), and when the
+// run's configuration holds one that could still fire (faultCapableConfig).
+// It answers no only when nothing was injected and nothing is configured,
+// and only then is a store call's error the store's own: a wrong no would
+// fail a run whose error a fault really caused, so every doubtful case
+// lands on yes. Latency-only knobs (SlowDisks, SlowIOs, the disk's and the
+// net's latency fields) and the crash scope's own power loss (which changes
+// the image, never a live call's outcome) cannot fail a call and count for
+// nothing here.
+func (s *Sim) faultCapable() bool {
+	for _, d := range s.disks {
+		t := d.Stats
+		if t.EIOs > 0 || t.ENOSPCs > 0 || t.StateErrs > 0 || t.WritebackErrs > 0 {
+			return true
+		}
+	}
+	if s.arm != nil && len(s.arm.injected) > 0 {
+		return true
+	}
+	return s.cfg.faultCapableConfig()
+}
+
+// faultCapableConfig reports whether cfg holds a fault that can make a disk
+// or network call return an error, whether or not the run ever injects it:
+// every fault source the host has is configured here before the run, so a
+// configuration without one cannot have an injected error to answer for
+// (faultCapable). A fault window (Arm) or plan (Plan) counts only when it
+// holds such a fault (armFaults, planFaults): a window whose rates are all
+// zero and whose op faults are crash-points alone — a recorded run's plan
+// replays through Arm exactly so (planArm) — cannot fail a call, and the
+// crash kit's part 4 stays armed on one. Kills and random faults count
+// although a kill ends the process rather than failing a call: a killed
+// node's disk crash and its restart can, and the answer errs toward yes.
+// The net's plain drop rate (Net.DropProb) does not: a dropped segment is
+// retransmitted and no call returns an error.
+func (cfg Config) faultCapableConfig() bool {
+	if armFaults(cfg.Arm) || planFaults(cfg.Plan) || len(cfg.DiskFaults) > 0 || len(cfg.DiskPicks) > 0 ||
+		cfg.RandFaults > 0 || cfg.RandKills > 0 || len(cfg.Kills) > 0 {
+		return true
+	}
+	d := cfg.Disk
+	if d.EIOProb > 0 || d.ENOSPCProb > 0 || d.LostFsyncProb > 0 {
+		return true
+	}
+	n := &cfg.Net
+	if n.ResetProb > 0 || n.LossProb > 0 || n.PartitionDrops ||
+		len(n.Partitions) > 0 || n.RandPartitions > 0 {
+		return true
+	}
+	return false
+}
+
+// armFaults reports whether the fault window a holds a fault that can make
+// a disk or network call return an error (faultCapableConfig): an error
+// rate on the window's disk or net, a forced first fault (MinDisk, MinNet),
+// a half-open cut (a call it stalls can run into its caller's deadline), or
+// an op fault whose kind can fail a call (kindFaults). A silent prober
+// (ProbeProb) fails no call and counts for nothing.
+func armFaults(a *Arm) bool {
+	if a == nil {
+		return false
+	}
+	if a.Disk.EIOProb > 0 || a.Disk.ENOSPCProb > 0 || a.Disk.LostFsyncProb > 0 {
+		return true
+	}
+	n := &a.Net
+	if n.ResetProb > 0 || n.LossProb > 0 || n.PartitionDrops ||
+		len(n.Partitions) > 0 || n.RandPartitions > 0 {
+		return true
+	}
+	if a.MinDisk || a.MinNet || a.HalfOpenProb > 0 {
+		return true
+	}
+	for _, e := range a.Ops {
+		if kindFaults(e.Kind) {
+			return true
+		}
+	}
+	return false
+}
+
+// planFaults is armFaults for the time-based plan p: it counts when any of
+// its events can fail a call (kindFaults). A plan draws nothing from Gen
+// (plan.go): it is provenance, so it counts for nothing here.
+func planFaults(p *Plan) bool {
+	if p == nil {
+		return false
+	}
+	for _, e := range p.Faults {
+		if kindFaults(e.Kind) {
+			return true
+		}
+	}
+	return false
+}
+
+// kindFaults reports whether one fault of kind can make a disk or network
+// call return an error. It answers yes for every kind but crash-point: a
+// dropped, lost or half-open segment retransmits, resets or stalls a call,
+// a UDP kind can surface as a caller's timeout, a disk-pick can force an
+// error outcome, and a doubtful yes cannot make a false alarm while a wrong
+// no does (faultCapable) — so an unknown kind answers yes too. A crash-point
+// is the one exception: its power loss changes the crash image, never a
+// live call's outcome (crashCandidate), so a plan or window whose faults
+// are crash-points alone answers no.
+func kindFaults(kind string) bool { return kind != FCrashPoint }
+
 // crashCandidate counts one candidate of node n: a disk call that changed
 // the model and returned 0 (the call sites are crashCalls' true rows). It
 // is one branch when no scope is open (H2, B2). Under CrashSeeded the
@@ -558,5 +683,5 @@ var crashCalls = map[string]bool{
 
 	"path_filestat_get": false, "fd_readdir": false, "fd_seek": false, "fd_tell": false, "fd_pread": false,
 	"fd_read": false, "path_link": false, "path_filestat_set_times": false, "fd_filestat_set_times": false,
-	"mmap": false, "flock": false,
+	"mmap": false, "flock": false, "fcntl_lock": false,
 }

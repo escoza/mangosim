@@ -51,6 +51,24 @@ A different host or Go version only warns, unless you pass `-strict-host`. The c
 
 A fixed bug is a new build, so the old trace is refused. That is how you know the old seed no longer applies. Keep a scenario and the seed range that failed, not the trace file. See [fixing a bug and keeping the seed](../writing-tests.md#fixing-a-bug-and-keeping-the-seed).
 
+## Add log lines to a failing seed
+
+A trace replays only the test binary that wrote it, so a print you add later never shows up in a replay. Run the seed again instead:
+
+1. Add your prints.
+2. Run the same `go test` command as before, with the same settings and `MANGOSIM_SEEDS` set to the failing seed alone, such as `MANGOSIM_SEEDS=7:7`.
+3. Check that the seed still fails with the same message before you trust the new lines.
+
+If you no longer have the settings, they are in the trace. When `mangosim replay` finds no test binary that matches an `exec` trace, its refusal ends with the whole command:
+
+```text
+to run this seed again with the code as it is now: cd /home/you/mangosim/examples/crashkv && MANGOSIM_FAULTS=disk MANGOSIM_FAULT_RATE=1 MANGOSIM_TIMEOUT=1m0s MANGOSIM_VIRTUAL_LIMIT=1h0m0s MANGOSIM_WATCHDOG=0s MANGOSIM_FS=ext4 MANGOSIM_DEMO_BUG=nosync ZONEINFO=/home/you/sdk/go/lib/time/zoneinfo.zip MANGOSIM_SEEDS=1:1 go test -count=1 -exec 'mangosim exec' -run '^TestCrashKV$' .
+```
+
+Paste it into a shell where you ran `eval "$(mangosim env)"`.
+
+Print to stderr, not to a file. Disk faults are drawn per disk operation, so writing a log file moves every later fault: in one small test, 19 of 69 failing seeds still failed with a log file, and 69 of 69 with prints to stderr. In a large program even a print can change the run: on a 3-server cluster, 12 of 13 failing seeds still failed with the same message, and 5 of 27 passing seeds started to fail.
+
 ## Which entry points can be replayed
 
 | Entry point | Replay today |
@@ -72,6 +90,18 @@ mangosim replay: exec:TestFetch seed 91: identical trace 337e211766bd2d20fcf17e4
 ```
 
 Exit code 1.
+
+The replay needs the run's test binary: the copy the exec out directory keeps beside the trace, or the path the trace header records. When both are gone, it builds the binary again instead of refusing: it runs `go test -count=1 -vet=off -exec '<mangosim> exec-copy' .` in the package directory it would mount (each existing one, the recorded directory first), under the environment `mangosim env` leaves in force there — with none, what `mangosim env` computes by default (with the `sched` set, or without the compat overlays, when the trace records that) — and replays only when the new bytes' sha256 is the trace's `guest_sha256`:
+
+The output (copied from a recorded run; it needs a trace whose out directory is gone):
+
+```text
+no saved test binary matches; rebuilding it in /home/you/mangosim/examples/crashkv
+rebuilt the test binary from /home/you/mangosim/examples/crashkv: its sha256 matches the trace
+mangosim replay: exec:TestCrashKV seed 6: identical trace 337e211766bd2d20fcf17e43a2fefa08b2ccf690791b555063c9eb3fea34e8af; class fail
+```
+
+A build whose sha256 differs — you changed the code since the recording — still refuses, exit 2, with every binary and build it tried, and the refusal then names what to check: the trace's commit, the Go version, and the build flags (a recording made with `-tags` or other flags rebuilds to the same bytes only with those flags in `GOFLAGS`, as `eval "$(mangosim env)"` keeps them). A build that fails is refused with its first error line. `-no-build` (`mangosim replay`, `mangosim shrink -exec`, `mangosim report`) turns the rebuild off and refuses as before it existed.
 
 ## Resuming and forking: raft only
 

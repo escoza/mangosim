@@ -41,6 +41,12 @@ func TestExecSysProcAttr(t *testing.T) {
 		"TestSetsid":        rollUnsupported,
 		"TestSetpgid":       rollUnsupported,
 		"TestPgid":          rollUnsupported,
+		"TestForeground":    rollUnsupported,
+		"TestSetctty":       rollUnsupported,
+		"TestCtty":          rollUnsupported,
+		"TestNoctty":        rollUnsupported,
+		"TestPdeathsig":     rollUnsupported,
+		"TestCredential":    rollUnsupported,
 		"TestZero":          rollStablePass,
 	}
 	got := classes(rep)
@@ -49,9 +55,15 @@ func TestExecSysProcAttr(t *testing.T) {
 			t.Errorf("%s: %q, want %q\n%s", name, got[name], c, out)
 		}
 	}
-	for _, name := range []string{"TestSetsid", "TestSetpgid", "TestPgid"} {
-		if tt := testByName(rep, name); tt == nil || !strings.Contains(tt.Reason, "exec: sysprocattr is not implemented") {
-			t.Errorf("%s: %+v, want a reason naming exec: sysprocattr", name, tt)
+	// The refusal names exactly the fields the spawn set.
+	for _, c := range []struct{ name, fields string }{
+		{"TestSetsid", "setsid"}, {"TestSetpgid", "setpgid"}, {"TestPgid", "pgid"},
+		{"TestForeground", "foreground ctty"}, {"TestSetctty", "setctty ctty"}, {"TestCtty", "ctty"},
+		{"TestNoctty", "noctty"}, {"TestPdeathsig", "pdeathsig"}, {"TestCredential", "credential"},
+	} {
+		want := "exec: sysprocattr " + c.fields + " is not implemented"
+		if tt := testByName(rep, c.name); tt == nil || !strings.HasPrefix(tt.Reason, want) {
+			t.Errorf("%s: %+v, want a reason that starts %q", c.name, tt, want)
 		}
 	}
 	if rc != 3 {

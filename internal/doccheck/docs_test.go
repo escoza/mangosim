@@ -86,6 +86,8 @@ var docAllowList = []Rule{
 		"a placeholder checkout path: the reader copies the replay line of their own run"},
 	{"docs/quickstart.md", "mangosim view mangosim-out/httpretry-buggy/fail/4/trace.txt",
 		"needs the demo-bug run's output directory, which only the allow-listed run above produces"},
+	{"docs/quickstart.md", `eval "$(mangosim env)"`,
+		"runs ./yourpkg, which stands for a package of the reader's own module"},
 	// exec.md: the generic ./... line is the reader's own module; the
 	// 200-seed run exits 1 by design (it finds the flaky bug), and the
 	// replay reads that run's output.

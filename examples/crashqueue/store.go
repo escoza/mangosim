@@ -16,16 +16,30 @@
 // nocrc accepts a short or bad-CRC record (prefix-consistency); strict-open
 // fails Open on a torn or bad record (opens-after-crash).
 //
+// Maintain compacts the data file: it rewrites every push record it holds
+// into a temporary file, fsyncs it, and renames it over the data file, so the
+// rewrite is durable before the name changes; the head file keeps its popped
+// count, which the rewritten records' order still matches. Two bugs aim at
+// the workload's gap features: maintain-no-sync skips the rewrite's fsync,
+// so a crash after the rename can leave the queue short of messages an acked
+// Sync covers (acked-survives). It shows with MANGOSIM_FS=posix: ext4, the
+// default, writes a file's data out when a rename puts it over an existing
+// name, so there the missing fsync loses nothing. reopen-drops-last makes
+// Open ignore the last whole record, which the workload's judged pops
+// (QueueWorkload.Reopens, with "after clean reopen n" in the message) and the
+// recovery drain catch on the seeds where a later pop shows the drop.
+//
 //	MANGOSIM_DEMO_BUG=nosync MANGOSIM_SEEDS=1:50 go test -count=1 -timeout 0 -exec 'mangosim exec' ./examples/crashqueue
 //	go test -count=1 ./examples/crashqueue
 //
-// Measured with MANGOSIM_SEEDS=1:50 under mangosim exec (-run ^TestCrashQueue$):
+// nocrc and strict-open need MANGOSIM_FS=posix too, which tears an unsynced
+// append at any instant: ext4 writes nothing back in so short a run, so there
+// a lost append is gone whole.
 //
-//	nosync       rc=1  fault-fail   42/50  acked-survives
-//	pop-nosync   rc=1  fault-fail   21/50  no-resurrection
-//	nocrc        rc=1  fault-fail   33/50  prefix-consistency
-//	strict-open  rc=1  fault-fail   33/50  opens-after-crash
-//	"" (clean)   rc=0  stable-pass   0/50  none
+// The gap bugs run on TestCrashQueueMaintain and TestCrashQueueReopens,
+// whose workloads wire Maintain and set Reopens. docs/detection.md counts how
+// often mangosim exec caught each bug on seeds 1 to 200; the correct queue
+// passes every one.
 package crashqueue
 
 import (
@@ -50,24 +64,27 @@ const (
 type Bug string
 
 const (
-	BugNone       Bug = ""            // the correct store
-	BugNoSync     Bug = "nosync"      // Sync skips the data fsync
-	BugPopNoSync  Bug = "pop-nosync"  // Sync skips the head fsync
-	BugNoCRC      Bug = "nocrc"       // Open accepts a short or bad-CRC record
-	BugStrictOpen Bug = "strict-open" // Open fails on a torn or bad record
+	BugNone            Bug = ""                  // the correct store
+	BugNoSync          Bug = "nosync"            // Sync skips the data fsync
+	BugPopNoSync       Bug = "pop-nosync"        // Sync skips the head fsync
+	BugNoCRC           Bug = "nocrc"             // Open accepts a short or bad-CRC record
+	BugStrictOpen      Bug = "strict-open"       // Open fails on a torn or bad record
+	BugMaintainNoSync  Bug = "maintain-no-sync"  // Maintain renames the rewritten data without the fsync
+	BugReopenDropsLast Bug = "reopen-drops-last" // Open ignores the last whole record
 )
 
-// ParseBug parses s: "" is BugNone, and the four bug names are the other valid values.
+// ParseBug parses s: "" is BugNone, and the six bug names are the other valid values.
 func ParseBug(s string) (Bug, error) {
 	switch Bug(s) {
-	case BugNone, BugNoSync, BugPopNoSync, BugNoCRC, BugStrictOpen:
+	case BugNone, BugNoSync, BugPopNoSync, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast:
 		return Bug(s), nil
 	}
-	return "", fmt.Errorf("crashqueue: unknown bug %q: want one of %q, %q, %q, %q, %q", s, BugNone, BugNoSync, BugPopNoSync, BugNoCRC, BugStrictOpen)
+	return "", fmt.Errorf("crashqueue: unknown bug %q: want one of %q, %q, %q, %q, %q, %q, %q", s, BugNone, BugNoSync, BugPopNoSync, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast)
 }
 
 // Store is a durable FIFO queue backed by data and head files in its directory.
 type Store struct {
+	dir      string     // the directory the files live in; a compaction rewrites data here
 	data     *os.File   // push-record log, open for appending; non-nil while open
 	headFile *os.File   // 8-byte popped-count file, written at offset 0; non-nil while open
 	bug      Bug        // planted bug; BugNone is the correct store
@@ -126,6 +143,11 @@ func Open(dir string, bug Bug) (s *Store, err error) {
 	if prob != "" && bug == BugStrictOpen {
 		return nil, fmt.Errorf("crashqueue: %s: %s record at offset %d", dataPath, prob, off)
 	}
+	if bug == BugReopenDropsLast && len(recs) > 0 {
+		// The bug: the last whole record is ignored, as if it was never
+		// pushed; its bytes stay, so a later push follows them.
+		recs = recs[:len(recs)-1]
+	}
 	if off < len(raw) { // drop torn or bad tail so later appends follow good bytes
 		if err = dataFile.Truncate(int64(off)); err == nil {
 			err = dataFile.Sync()
@@ -135,7 +157,66 @@ func Open(dir string, bug Bug) (s *Store, err error) {
 		}
 	}
 	head = min(head, uint64(len(recs)))
-	return &Store{data: dataFile, headFile: headFile, bug: bug, recs: recs[head:], head: head}, nil
+	return &Store{dir: dir, data: dataFile, headFile: headFile, bug: bug, recs: recs[head:], head: head}, nil
+}
+
+// Maintain compacts the data file: it rewrites every push record it holds
+// into a temporary file, fsyncs the temporary file, renames it over the
+// data file, and fsyncs the directory, so the rewrite is durable before the
+// name changes. The head file keeps its popped count, which the rewritten
+// records' order still matches, and what Pop returns does not change: the
+// rewrite holds exactly the records the file held.
+func (s *Store) Maintain() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dataPath := filepath.Join(s.dir, "data")
+	raw, err := os.ReadFile(dataPath)
+	if err != nil {
+		return fmt.Errorf("crashqueue: maintain: %w", err)
+	}
+	recs, _, _ := parseRecords(raw, BugNone)
+	buf := make([]byte, 0, len(raw))
+	for _, rec := range recs {
+		start := len(buf) // the record's own bytes, whose checksum ends it
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(rec)))
+		buf = append(buf, rec...)
+		buf = binary.LittleEndian.AppendUint32(buf, crc32.ChecksumIEEE(buf[start:]))
+	}
+	tmp, err := os.OpenFile(dataPath+".tmp", os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("crashqueue: maintain: %w", err)
+	}
+	if _, err := tmp.Write(buf); err != nil {
+		tmp.Close()
+		return fmt.Errorf("crashqueue: maintain: %w", err)
+	}
+	if s.bug != BugMaintainNoSync {
+		// The rewrite must be durable before the rename: a crash after the
+		// rename would otherwise find the data's name over bytes it never
+		// kept.
+		if err := tmp.Sync(); err != nil {
+			tmp.Close()
+			return fmt.Errorf("crashqueue: maintain: sync: %w", err)
+		}
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("crashqueue: maintain: %w", err)
+	}
+	if err := s.data.Close(); err != nil { // the open file would otherwise keep the old inode
+		return fmt.Errorf("crashqueue: maintain: close: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), dataPath); err != nil {
+		return fmt.Errorf("crashqueue: maintain: rename: %w", err)
+	}
+	if err := syncDir(s.dir); err != nil {
+		return fmt.Errorf("crashqueue: maintain: sync dir: %w", err)
+	}
+	ndata, err := os.OpenFile(dataPath, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return fmt.Errorf("crashqueue: maintain: reopen: %w", err)
+	}
+	s.data = ndata
+	return nil
 }
 
 // parseRecords decodes push records from data and returns the end offset and problem ("", "torn", "bad").

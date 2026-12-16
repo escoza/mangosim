@@ -8,12 +8,12 @@ import (
 	"testing"
 )
 
-// TestRuleIDs pins the four rule ids and their evaluation order: scripts
+// TestRuleIDs pins the six rule ids and their evaluation order: scripts
 // and reports match the ids, and the order decides which rule a run with
 // several violations fails on.
 func TestRuleIDs(t *testing.T) {
-	want := [...]string{"opens-after-crash", "prefix-consistency", "acked-survives", "no-resurrection"}
-	if got := [...]string{RuleOpensAfterCrash, RulePrefixConsistency, RuleAckedSurvives, RuleNoResurrection}; got != want {
+	want := [...]string{"opens-after-crash", "readable-after-crash", "prefix-consistency", "acked-survives", "no-resurrection", "atomic-batch"}
+	if got := [...]string{RuleOpensAfterCrash, RuleReadableAfterCrash, RulePrefixConsistency, RuleAckedSurvives, RuleNoResurrection, RuleAtomicBatch}; got != want {
 		t.Errorf("rule ids = %q, want %q", got, want)
 	}
 	if ruleOrder != want {
@@ -21,7 +21,48 @@ func TestRuleIDs(t *testing.T) {
 	}
 }
 
-// TestFailingRuleOrder: over every subset of the four rules, each with two
+// TestAtomicBatchRuleOrderLast: atomic-batch is the last rule, so a run
+// whose split batch also lost an acked write fails on the earlier rule.
+// Against the rule before it, a violation of no-resurrection and of
+// atomic-batch together fails on no-resurrection.
+func TestAtomicBatchRuleOrderLast(t *testing.T) {
+	vs := []violation{
+		{rule: RuleNoResurrection, subject: "key k000001", detail: "d"},
+		{rule: RuleAtomicBatch, subject: "batch 1 of client 0", detail: "d"},
+	}
+	if v, ok := failing(vs); !ok || v.rule != RuleNoResurrection {
+		t.Errorf("failing = %q, %v; want %s first", v.String(), ok, RuleNoResurrection)
+	}
+}
+
+// TestReadableRuleOrderNeighbours: one case per neighbour of
+// readable-after-crash in ruleOrder. Against the rule before it, a store
+// that does not open still fails opens-after-crash; against the rule after
+// it, a store that opens but cannot be read fails readable-after-crash
+// before any bytes are judged.
+func TestReadableRuleOrderNeighbours(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		vs   []violation
+		want string
+	}{
+		{"after opens-after-crash", []violation{
+			{rule: RuleOpensAfterCrash, subject: "Open", detail: "d"},
+			{rule: RuleReadableAfterCrash, subject: "Records", detail: "d"},
+		}, RuleOpensAfterCrash},
+		{"before prefix-consistency", []violation{
+			{rule: RuleReadableAfterCrash, subject: "Records", detail: "d"},
+			{rule: RulePrefixConsistency, subject: "key k000001", detail: "d"},
+		}, RuleReadableAfterCrash},
+	} {
+		v, ok := failing(tt.vs)
+		if !ok || v.rule != tt.want {
+			t.Errorf("%s: failing = %q, %v; want %s", tt.name, v.String(), ok, tt.want)
+		}
+	}
+}
+
+// TestFailingRuleOrder: over every subset of the five rules, each with two
 // subjects, in every rotation and in shuffled orders, the failing
 // violation is the first rule of ruleOrder present, with its smallest
 // subject.

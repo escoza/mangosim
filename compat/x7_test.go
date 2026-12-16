@@ -36,6 +36,12 @@ func x7Pkg(m *compat.Module) string {
 		return m.Path + "/journal"
 	case "github.com/dgraph-io/ristretto/v2":
 		return m.Path + "/z"
+	case "github.com/dgraph-io/ristretto":
+		// z is the package the entry patches: badger v3.2011.0 imports it 30
+		// times, and z/simd, the package the entry's retags and add are in, is
+		// z's own dependency. Without the overlay z does not build: its
+		// mmap_unix.go matches wasip1 and its x/sys has no wasip1 files.
+		return m.Path + "/z"
 	case "github.com/prometheus/prometheus":
 		return m.Path + "/tsdb/fileutil"
 	case "github.com/prometheus/client_golang":
@@ -141,10 +147,22 @@ func wasip1(dir string, flags []string, pkg string) ([]byte, error) {
 // upstreamBuilds are the X7 entries whose module builds for wasip1 as upstream
 // ships it and fails at run time instead: ristretto's z answers ENOSYS from
 // mmap, which TestRistrettoBadgerUnderHost shows; mmap-go's mmap_wasm.go answers
-// ENOTSUP, which TestReachFixCMmapGo shows.
+// ENOTSUP, which TestReachMmapGo shows.
 var upstreamBuilds = map[string]bool{
-	"github.com/dgraph-io/ristretto/v2@v2.2.0": true,
-	"github.com/blevesearch/mmap-go@v1.2.0":    true, // mmap_wasm.go builds and answers ENOTSUP
+	"github.com/dgraph-io/ristretto/v2@v2.2.0":                       true,
+	"github.com/blevesearch/mmap-go@v1.2.0":                          true, // mmap_wasm.go builds and answers ENOTSUP
+	"github.com/edsrzf/mmap-go@v1.2.0":                               true, // the same file
+	"github.com/edsrzf/mmap-go@v1.2.1-0.20241212181136-fad1cd13edbd": true, // the same file
+}
+
+// studyEntries are the entries added from the ten-session debugging study
+// rather than from a census.csv row: no census repo's build list carries
+// atotto/clipboard, so their entries name no row and their Note says where
+// they come from. Every other entry must name at least one census row.
+var studyEntries = map[string]bool{
+	"github.com/atotto/clipboard@v0.1.4": true,
+	"github.com/atotto/clipboard@v0.1.3": true,
+	"github.com/atotto/clipboard@v0.1.2": true,
 }
 
 // Every X7 entry: the module version does not build for wasip1 as upstream
@@ -160,7 +178,7 @@ func TestX7EntriesBuild(t *testing.T) {
 		}
 		n++
 		t.Run(m.Path+"@"+m.Version, func(t *testing.T) {
-			if len(m.Census) == 0 || m.Note == "" {
+			if (len(m.Census) == 0 && !studyEntries[m.Path+"@"+m.Version]) || m.Note == "" {
 				t.Errorf("entry names no census rows or has no note")
 			}
 			switch m.Kind {
@@ -209,8 +227,8 @@ func TestX7EntriesBuild(t *testing.T) {
 			}
 		})
 	}
-	if n != 42 {
-		t.Errorf("only %d X7 entries; want 42: sockaddr 2, logrus 5, goleveldb 4, speakeasy 2, go-kit/log 1, etcd fileutil 1, etcd transport 3, go-systemd journal 1, ristretto 1, bbolt 3, pebble 4, procfs 1, prometheus 1, pb 1, mmap-go 1, moby/sys/user 2, azblob 4, mlock 1, xdg 1, client_golang 1, gosigar 1, theine-go 1", n)
+	if n != 67 {
+		t.Errorf("only %d X7 entries; want 67: sockaddr 2, logrus 5, goleveldb 4, speakeasy 2, go-kit/log 1, etcd fileutil 2, etcd transport 3, go-systemd journal 2, ristretto 2, bbolt 7, pebble 4, procfs 1, prometheus 1, pb 1, mmap-go 9, moby/sys/user 2, azblob 4, mlock 1, xdg 1, client_golang 1, gosigar 1, theine-go 1, gofrs/flock 1, clipboard 3, termenv 3, bubbletea 3", n)
 	}
 }
 

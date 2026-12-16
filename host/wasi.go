@@ -91,6 +91,20 @@ func (s *Sim) installHost() error {
 	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("crash_arm", s.crashArm)), []api.ValueType{i32, i32}, []api.ValueType{i32}).Export("crash_arm")
 	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("crash_mark", s.crashMark)), nil, []api.ValueType{api.ValueTypeI64}).Export("crash_mark")
 	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("crash_end", s.crashEnd)), nil, []api.ValueType{api.ValueTypeI64}).Export("crash_end")
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("crash_faulted", s.crashFaulted)), nil, []api.ValueType{i32}).Export("crash_faulted")
+	// The setup hold (arm.go): crashtest.Setup's two calls. A guest that
+	// never calls them draws nothing and traces nothing (H1).
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("setup_hold", s.setupHold)), nil, []api.ValueType{i32}).Export("setup_hold")
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("setup_release", s.setupRelease)), []api.ValueType{i32, i32}, nil).Export("setup_release")
+	// The TempDir cleanup hold (arm.go): the stdoverlay cleanup set's two
+	// calls, the testing package's removal of a t.TempDir, and the set's
+	// marker (a no-op: the hold imports are declared raw by the host's own
+	// testdata guest too, so they cannot identify the set). Like the setup
+	// hold's, they draw nothing and trace nothing where no window moves; a
+	// guest built without the set never calls them (H1).
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("cleanup_hold", s.cleanupHold)), nil, []api.ValueType{i32}).Export("cleanup_hold")
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("cleanup_release", s.cleanupRelease)), []api.ValueType{i32}, nil).Export("cleanup_release")
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("cleanup_set", s.cleanupSet)), nil, []api.ValueType{i32}).Export("cleanup_set")
 	s.installMmap(g)
 	s.installFastpath(g)
 	s.installProc(g)

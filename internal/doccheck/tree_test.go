@@ -245,6 +245,7 @@ type unregisteredPage struct {
 var unregisteredPages = []unregisteredPage{
 	{"docs/compatibility.md", "each block stands for the reader's own module (`./...`, `./yourpkg`), so nothing here can run it"},
 	{"docs/troubleshooting.md", "a recorded session: `$` prompts mixed with the output of a run that exits 1 by design"},
+	{"docs/detection.md", "the two commands reproduce counts of one measured line of each table: the planted-bug one exits 1 by design, and each runs 200 seeds of simulator time"},
 }
 
 // firstShellFence returns the line of the opening fence of page's first

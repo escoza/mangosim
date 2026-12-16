@@ -348,8 +348,9 @@ func TestEnvCompatKeyReadsGOFLAGSTags(t *testing.T) {
 
 // replacedDirs lists the directory replaces of the base modfile, sorted,
 // once per directory, relative ones as written (cleaned) and resolved
-// against the module root, not against the -modfile's directory; module
-// replaces are not listed, and a missing go.sum hashes as "".
+// against the module root, not against the -modfile's directory, each with
+// the module path its directive swaps; module replaces are not listed, and a
+// missing go.sum hashes as "".
 func TestEnvReplacedDirs(t *testing.T) {
 	root := t.TempDir()
 	m := filepath.Join(root, "m")
@@ -368,9 +369,9 @@ func TestEnvReplacedDirs(t *testing.T) {
 		t.Fatalf("replacedDirs: %v", err)
 	}
 	want := []replacedDir{
-		{Path: "../lib", Dir: filepath.Join(root, "lib"), ModSHA256: sha256Hex([]byte("module example.com/lib\n")), SumSHA256: sha256Hex([]byte("s\n"))},
-		{Path: "../zed", Dir: filepath.Join(root, "zed"), ModSHA256: sha256Hex([]byte("module example.com/zed\n"))},
-		{Path: filepath.ToSlash(abs), Dir: abs},
+		{Path: "../lib", Module: "example.com/lib", Dir: filepath.Join(root, "lib"), ModSHA256: sha256Hex([]byte("module example.com/lib\n")), SumSHA256: sha256Hex([]byte("s\n"))},
+		{Path: "../zed", Module: "example.com/zed", Dir: filepath.Join(root, "zed"), ModSHA256: sha256Hex([]byte("module example.com/zed\n"))},
+		{Path: filepath.ToSlash(abs), Module: "example.com/abs", Dir: abs},
 	}
 	sort.Slice(want, func(i, j int) bool { return want[i].Path < want[j].Path })
 	if !reflect.DeepEqual(got, want) {

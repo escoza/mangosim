@@ -32,11 +32,11 @@ Exit code 0. Your time will differ. Forget the `eval` and the run stops with `no
 
 `mangosim env` prints `export` lines for the stock `go` command, so that a test binary is built for the simulator. They apply to this module in this shell only. To go back to native builds, open a new shell.
 
-`-exec 'mangosim exec'` hands each package's test binary to the simulator, which runs every test once per seed. A seed is one number that decides each scheduling choice, each timer and each I/O delay of a run. The same seed is the same run.
+`-exec 'mangosim exec'` hands each package's test binary to the simulator, which runs every test once per seed. A seed is one number that decides what varies from run to run: I/O delays, random values, faults, and which process goes next when several could. The same seed is the same run. It does not choose the order of goroutines inside a process unless you build with the `sched` set, so a pass over many seeds is not a pass over many goroutine orders ([schedule exploration](../concepts.md#schedule-exploration)).
 
 ## Run more seeds
 
-A package passing on the default seeds says little. The settings are environment variables; [the settings you will use](../exec.md#the-settings-you-will-use) lists them, and the one that matters here is the seed range. This one runs a single test of the example on 200 seeds:
+A package passing on the default seeds says little. The settings are environment variables; [the settings you will use](../exec.md#the-settings-you-will-use) lists them. Your own variables do not reach the test, and nothing warns you: a test that reads `MY_MODE` sees it empty ([the guest's environment](../exec.md#the-guests-disk-and-environment)). To switch a variant, read `MANGOSIM_DEMO_BUG` in the test. The setting that matters here is the seed range. This one runs a single test of the example on 200 seeds:
 
 <!-- doccheck: not run: about 20 s, and its seeds are recorded in exec.md -->
 ```sh
@@ -69,6 +69,14 @@ The `=== RUN` and `--- FAIL` lines are the test's own output from the first fail
 The `mangosim exec:` lines are the summary. The first says what ran and gives a verdict per test: here `1 flaky`, a test that passed on some seeds and failed on others. The second lists the failing seeds. `unsupported: 0` counts tests that could not run under the simulator at all. `report` names a file with the full table.
 
 Every verdict is one of a fixed set of classes: [classes](../exec.md#classes).
+
+A test that fails on every seed may have hit a limit of the simulator, or a real bug that plain Go shows only once in many runs. To find out which, run the test natively. With faults off, the summary prints the command:
+
+```text
+mangosim exec:     native: cd /home/you/mymod/pkg/store && env -u GOOS -u GOARCH -u GOFLAGS go test -count=300 -timeout 0 -run '^TestStoreOpen$' .
+```
+
+Or set [`MANGOSIM_NATIVE=300`](../exec.md#experimental-settings), and `mangosim exec` runs it for you, for at most 2 minutes per test, and prints `native: failed 0 of 300 runs`. No failure in 300 runs doesn't prove the bug can't happen natively: see [troubleshooting](../troubleshooting.md#a-test-passes-natively-but-stable-fails-under-mangosim-exec).
 
 ## Replay a failing seed
 
@@ -130,7 +138,7 @@ This also drops your own `GOFLAGS`. [When the build fails](../compatibility.md#w
 
 `mangosim exec` exits 0 when every test passes on every seed, 1 when a test fails on some or all seeds, and 2 when the runner failed or a setting was refused. Exit 3 is not a pass: no test failed, but some seeds could not decide. Under `go test` all non-zero codes show as `FAIL`, so read the `mangosim exec:` lines. [Exit codes](../exec.md#exit-codes) has the full table.
 
-A test that passes natively and fails on every seed is usually comparing times at an exact boundary ([troubleshooting](../troubleshooting.md#a-test-passes-natively-but-stable-fails-under-mangosim-exec)).
+A test that passes natively and fails on every seed needs a closer look before you set it aside. It may compare times at an exact boundary, or it may hit a real bug that plain Go shows only rarely: [how to tell them apart](../troubleshooting.md#a-test-passes-natively-but-stable-fails-under-mangosim-exec).
 
 Next: [faults](03-faults.md). A store that must survive a power loss has its own test helper: [crash recovery](10-crash-recovery.md).
 

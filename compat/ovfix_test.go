@@ -521,7 +521,7 @@ func TestOverlayImportsNeedTheirOverlay(t *testing.T) {
 				needp = &p.Skipped[i]
 			}
 		}
-		if needp == nil || needp.Version != "v1.0.0" || !strings.Contains(needp.Note, "its overlay imports "+pinPath+" ("+pinPath+"@"+pinEntry+" is replaced by ./fork in the build list: the replacement is a directory") {
+		if needp == nil || needp.Version != "v1.0.0" || !strings.Contains(needp.Note, "its overlay imports "+pinPath+" ("+pinPath+"@"+pinEntry+" is replaced by ./fork in the build list: the replacement is a directory whose files are those of no covered version") {
 			t.Fatalf("Skipped %+v", p.Skipped)
 		}
 		if msg := p.Explain("example.com/needp/unix"); !strings.Contains(msg, "the overlay for example.com/needp does not apply") || !strings.Contains(msg, "imports "+pinPath) {
@@ -641,7 +641,7 @@ func TestOverlayImportsNeedTheirOverlay(t *testing.T) {
 		// overlay is not applied in this build"); this subtest never ran on
 		// origin/main (it skipped on the empty version), so the literal here
 		// had drifted to an older format.
-		if s := mainSkipped(p); p.MainOverlay != nil || p.Flags() != nil || p.Note != "" || s == nil || !strings.Contains(s.Note, "its overlay imports golang.org/x/sys (golang.org/x/sys@"+xv+" is replaced by ../xsys_fork in the build list: the replacement is a directory") {
+		if s := mainSkipped(p); p.MainOverlay != nil || p.Flags() != nil || p.Note != "" || s == nil || !strings.Contains(s.Note, "its overlay imports golang.org/x/sys (golang.org/x/sys@"+xv+" is replaced by ../xsys_fork in the build list: the replacement is a directory whose files are those of no covered version") {
 			t.Fatalf("Prepare: %+v", p)
 		}
 		if got, err := wasip1(dir, p.Flags(), "."); err != nil {

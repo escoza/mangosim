@@ -79,6 +79,14 @@ func nightlyCache() string {
 // go.mod and go.sum byte-unchanged (a go command run in this module with a
 // test's GOFLAGS=-mod=mod could rewrite them).
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == execCopyName {
+		// The test binary serves as a rebuild's go test -exec tool the way
+		// main() does for the command (execCopyCmd): an execBuildWasm the
+		// tests run in-process hands its tool this binary's path, and the
+		// generated test main would otherwise ignore the dispatch and run
+		// the tests again.
+		os.Exit(execCopyCmd(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	modFiles := []string{"go.mod", "go.sum"}
 	before := make([][]byte, len(modFiles))
 	for i, f := range modFiles {
@@ -110,6 +118,8 @@ func TestMain(m *testing.M) {
 	}
 	removeGuideGuest()
 	removeReportFixture()
+	removeByClassFixture()
+	removeRebuildBin()
 	for i, f := range modFiles {
 		if after, _ := os.ReadFile(f); !bytes.Equal(after, before[i]) {
 			fmt.Fprintf(os.Stderr, "TestMain: the tests changed %s\n", f)

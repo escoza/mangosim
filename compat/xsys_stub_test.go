@@ -118,6 +118,15 @@ func main() {
 	fmt.Printf("X setsid=%s %d\n", res(e), pid)
 	_, e = unix.IoctlGetInt(fd, 0x541b)
 	fmt.Printf("X fionread=%s\n", res(e))
+	// Linkat with one AT_FDCWD and one real dirfd reaches the host's
+	// xsys_linkat refusal (the names probe holds the ENOSYS and the
+	// both-real-dirfds path; here the refusal's own trace line is counted).
+	rdir, rderr := unix.Open("/", unix.O_RDONLY, 0)
+	if rderr != nil {
+		panic(rderr)
+	}
+	fmt.Printf("X linkat-mixed=%s\n", res(unix.Linkat(unix.AT_FDCWD, "/f", rdir, "f2", 0)))
+	unix.Close(rdir)
 	fmt.Println("DONE")
 }
 `
@@ -175,7 +184,8 @@ func TestXsysStubsUnderHost(t *testing.T) {
 	r := xsysStubRun(t, false)
 	want := append(append([]string(nil), xsysStubEmulated...),
 		"X lutimes=ENOSYS", "X utimes=ENOSYS", "X utimes2=ENOSYS",
-		"X statfs=ENOSYS", "X kill=ENOSYS", "X setsid=ENOSYS -1", "X fionread=ENOSYS", "DONE")
+		"X statfs=ENOSYS", "X kill=ENOSYS", "X setsid=ENOSYS -1", "X fionread=ENOSYS",
+		"X linkat-mixed=ENOSYS", "DONE")
 	if got := xsysLines(r.Trace); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("guest lines:\n%s\nwant:\n%s\ntrace:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"), r.Trace)
 	}
@@ -200,6 +210,7 @@ func TestXsysStubsUnderHost(t *testing.T) {
 		"unsupported xsys: kill returns ENOSYS",
 		"unsupported xsys: setsid returns ENOSYS",
 		"unsupported xsys: ioctl 0x541b returns ENOSYS",
+		"unsupported xsys: linkat returns ENOSYS",
 	} {
 		if !strings.Contains(string(r.Trace), " "+l+"\n") {
 			t.Errorf("trace has no line %q", l)

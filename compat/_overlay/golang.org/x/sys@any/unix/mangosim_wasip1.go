@@ -462,6 +462,8 @@ const (
 
 	TCGETS     = 0x5401
 	TCSETS     = 0x5402
+	TIOCGPGRP  = 0x540f
+	TIOCSPGRP  = 0x5410
 	TIOCGWINSZ = 0x5413
 	TIOCSWINSZ = 0x5414
 )
@@ -973,6 +975,11 @@ func IoctlGetInt(fd int, req uint) (int, error) { return 0, ioctl(fd, req) }
 
 func IoctlSetInt(fd int, req uint, value int) error { return ioctl(fd, req) }
 
+// IoctlSetPointerInt performs an ioctl that sets an int value, as x/sys's
+// does. No descriptor in the simulation is a terminal or a block device, so
+// the answer is ioctl's, and no argument is read or written through it.
+func IoctlSetPointerInt(fd int, req uint, value int) error { return ioctl(fd, req) }
+
 func IoctlGetTermios(fd int, req uint) (*Termios, error) { return nil, ioctl(fd, req) }
 
 func IoctlSetTermios(fd int, req uint, value *Termios) error { return ioctl(fd, req) }
@@ -1018,4 +1025,155 @@ func Setsid() (int, error) {
 		return -1, err
 	}
 	return Getpid(), nil
+}
+
+// Getpgrp is the process group of the calling process. The simulation has no
+// process groups (a process's own StartProcess refuses SysProcAttr.Setpgid
+// and Pgid, and Setsid above is a stub), so a process always leads its own
+// group, Linux's state for a process that never changed it: Getpgrp is the
+// caller's pid, as Getppid is its parent's. It reads, writes nothing, and
+// makes no host call.
+func Getpgrp() (pid int) { return syscall.Getpid() }
+
+// signalNames is the signal table of the wasip1 syscall package, number and
+// name, in number order: x/sys's signalList for this platform. The values
+// are the syscall package's constants, so a change there fails the build
+// rather than renaming a signal.
+var signalNames = []struct {
+	num  Signal
+	name string
+}{
+	{syscall.SIGHUP, "SIGHUP"},
+	{syscall.SIGINT, "SIGINT"},
+	{syscall.SIGQUIT, "SIGQUIT"},
+	{syscall.SIGILL, "SIGILL"},
+	{syscall.SIGTRAP, "SIGTRAP"},
+	{syscall.SIGABRT, "SIGABRT"},
+	{syscall.SIGBUS, "SIGBUS"},
+	{syscall.SIGFPE, "SIGFPE"},
+	{syscall.SIGKILL, "SIGKILL"},
+	{syscall.SIGUSR1, "SIGUSR1"},
+	{syscall.SIGSEGV, "SIGSEGV"},
+	{syscall.SIGUSR2, "SIGUSR2"},
+	{syscall.SIGPIPE, "SIGPIPE"},
+	{syscall.SIGALRM, "SIGALRM"},
+	{syscall.SIGTERM, "SIGTERM"},
+	{syscall.SIGCHLD, "SIGCHLD"},
+	{syscall.SIGCONT, "SIGCONT"},
+	{syscall.SIGSTOP, "SIGSTOP"},
+	{syscall.SIGTSTP, "SIGTSTP"},
+	{syscall.SIGTTIN, "SIGTTIN"},
+	{syscall.SIGTTOU, "SIGTTOU"},
+	{syscall.SIGURG, "SIGURG"},
+	{syscall.SIGXCPU, "SIGXCPU"},
+	{syscall.SIGXFSZ, "SIGXFSZ"},
+	{syscall.SIGPROF, "SIGPROF"},
+	{syscall.SIGWINCH, "SIGWINCH"},
+	{syscall.SIGPWR, "SIGPWR"},
+	{syscall.SIGSYS, "SIGSYS"},
+}
+
+// SignalName returns the name of s ("SIGTERM"), as x/sys's does. A signal
+// outside the table returns "", as x/sys's does.
+func SignalName(s Signal) string {
+	for _, n := range signalNames {
+		if n.num == s {
+			return n.name
+		}
+	}
+	return ""
+}
+
+// SignalNum returns the signal named s ("SIGTERM"), as x/sys's does: the
+// name carries the SIG prefix, and a name the table lacks returns 0, x/sys's
+// answer for none.
+func SignalNum(s string) Signal {
+	for _, n := range signalNames {
+		if n.name == s {
+			return n.num
+		}
+	}
+	return 0
+}
+
+// Chmod and Fchmod are the syscall package's: a stat of the path (an
+// ordinary path_filestat_get in the trace, with its disk states), which
+// succeeds iff the stat does. WASI has no permission bits, so the mode is
+// not stored, upstream's own wasip1 body; os.Chmod behaves the same.
+func Chmod(path string, mode uint32) error { return syscall.Chmod(path, mode) }
+
+func Fchmod(fd int, mode uint32) error { return syscall.Fchmod(fd, mode) }
+
+// AT_FDCWD and AT_SYMLINK_FOLLOW, Linux's values: Linkat's dirfd for "the
+// working directory", and the one flag of its a caller names. There is no
+// AT_SYMLINK_FOLLOW effect to model: the disk holds no symlinks.
+const (
+	AT_FDCWD          = -100
+	AT_SYMLINK_FOLLOW = 0x400
+)
+
+//go:wasmimport wasi_snapshot_preview1 path_link
+func wasiPathLink(oldFD int32, oldFlags uint32, oldPath, oldLen uint32, newFD int32, newPath, newLen uint32) uint32
+
+//go:wasmimport mangosim xsys_linkat
+func mangosimXsysLinkat() uint32
+
+// Linkat creates a hard link newpath to oldpath, as linkat(2) does with the
+// dirfds and flags a caller gives. The simulated disk holds no hard links:
+// the host's path_link answers as link(2) does across mounts, EXDEV, after
+// Linux's own checks in its order (a missing source, a new path whose parent
+// is missing or not a directory, an existing target), so Linkat returns
+// exactly what os.Link returns, and nothing is created. A flag other than 0
+// or AT_SYMLINK_FOLLOW is EINVAL, and AT_SYMLINK_FOLLOW changes nothing
+// (no symlink to follow). With both dirfds AT_FDCWD the paths go through
+// syscall.Link, which resolves them against the working directory as
+// upstream does. With one AT_FDCWD and one the descriptor of an opened
+// directory — the shape the *at(2) calls take — WASI's path_link has no
+// working directory to name for its side, and handing it AT_FDCWD's -100
+// would be EBADF, Linux's answer for a descriptor that is not open, which
+// AT_FDCWD is not: the host refuses the call instead (unsupported xsys:
+// linkat, and the end of the guest under StrictUnsupported). Two
+// real dirfds go to path_link, where a descriptor that is not open is EBADF
+// and one that is not a directory is ENOTDIR, as Linux answers a bad dirfd.
+func Linkat(olddirfd int, oldpath string, newdirfd int, newpath string, flags int) error {
+	if flags&^AT_SYMLINK_FOLLOW != 0 {
+		return EINVAL
+	}
+	if oldpath == "" || newpath == "" {
+		return EINVAL
+	}
+	cwdOld, cwdNew := olddirfd == AT_FDCWD, newdirfd == AT_FDCWD
+	if cwdOld && cwdNew {
+		return syscall.Link(oldpath, newpath)
+	}
+	if cwdOld || cwdNew {
+		return mangosimErr(mangosimXsysLinkat())
+	}
+	ob, nb := []byte(oldpath), []byte(newpath)
+	return mangosimErr(wasiPathLink(int32(olddirfd), 0, strPtr(ob), uint32(len(ob)),
+		int32(newdirfd), strPtr(nb), uint32(len(nb))))
+}
+
+// strPtr is the address of b's first byte for a WASI string parameter.
+func strPtr(b []byte) uint32 {
+	return uint32(uintptr(unsafe.Pointer(&b[0])))
+}
+
+// Link creates a hard link newpath to oldpath: Linkat with both dirfds the
+// working directory, as x/sys's does.
+func Link(oldpath string, newpath string) (err error) {
+	return Linkat(AT_FDCWD, oldpath, AT_FDCWD, newpath, 0)
+}
+
+//go:wasmimport mangosim xsys_mkfifo
+func mangosimXsysMkfifo() uint32
+
+// Mkfifo is a host stub: the simulated disk holds no FIFOs (it has no device
+// nodes, and WASI's path_open serves only files and directories), so mkfifo
+// would silently pretend a name it did not create. The host traces the call
+// and refuses it, as the syscall std set's syscall.Mkfifo does (mode is not
+// read); under mangosim exec such a call ends the guest, classified
+// unsupported.
+func Mkfifo(path string, mode uint32) error {
+	return mangosimErr(mangosimXsysMkfifo())
 }

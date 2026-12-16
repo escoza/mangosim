@@ -339,14 +339,99 @@ type ProcAttr struct {
 	Sys   *SysProcAttr
 }
 
-// mangosim: Setsid, Setpgid and Pgid are Linux's fields, declared so that
-// code which sets them builds; StartProcess refuses a spawn that sets any of
-// them (mangosim.sysprocattr), because a child guest has no session or
-// process group to put it in.
+// mangosim: the Linux fields are declared so that code which sets them
+// builds; StartProcess refuses a spawn that sets any of them
+// (mangosim.sysprocattr), because a child guest has no session, process
+// group, controlling terminal, parent-death signal or other user: the
+// simulation has none of the things the fields ask for. The fields and the
+// Credential type keep Linux's names, types and comments.
 type SysProcAttr struct {
-	Setsid  bool
+	Setsid bool // Create session.
+	// Setpgid sets the process group ID of the child to Pgid,
+	// or, if Pgid == 0, to the new child's process ID.
 	Setpgid bool
-	Pgid    int
+	// Setctty sets the controlling terminal of the child to
+	// file descriptor Ctty. Ctty must be a descriptor number
+	// in the child process: an index into ProcAttr.Files.
+	// This is only meaningful if Setsid is true.
+	Setctty bool
+	Noctty  bool // Detach fd 0 from controlling terminal.
+	Ctty    int  // Controlling TTY fd.
+	// Foreground places the child process group in the foreground.
+	// This implies Setpgid. The Ctty field must be set to
+	// the descriptor of the controlling TTY.
+	// Unlike Setctty, in this case Ctty must be a descriptor
+	// number in the parent process.
+	Foreground bool
+	Pgid       int // Child's process group ID if Setpgid.
+	// Pdeathsig, if non-zero, is a signal that the kernel will send to
+	// the child process when the creating thread dies. Note that the signal
+	// is sent on thread termination, which may happen before process termination.
+	// There are more details at https://go.dev/issue/27505.
+	Pdeathsig  Signal
+	Credential *Credential // Credential.
+}
+
+// mangosim: Credential is Linux's per-spawn user: the uid and gid the child
+// runs as, its supplementary groups, and whether the kernel may call
+// setgroups. A simulated node has one user (Getuid 1, Getgid 1) and no
+// kernel to switch it, so StartProcess refuses a spawn that sets one.
+type Credential struct {
+	Uid         uint32   // User ID.
+	Gid         uint32   // Group ID.
+	Groups      []uint32 // Supplementary group IDs.
+	NoSetGroups bool     // If true, don't set supplementary groups.
+}
+
+// sysProcFields names the bits of the mask StartProcess sends
+// mangosim.sysprocattr, in this order: each bit is one Linux field set to a
+// non-zero value. The host names the fields the mask lists; a bit the host
+// does not know is reported as "unknown" rather than dropped.
+const (
+	sysProcSetsid = 1 << iota
+	sysProcSetpgid
+	sysProcPgid
+	sysProcForeground
+	sysProcSetctty
+	sysProcCtty
+	sysProcNoctty
+	sysProcPdeathsig
+	sysProcCredential
+)
+
+// sysProcMask is the mask of the SysProcAttr's fields set to a non-zero
+// value: one bit of sysProcFields per field, so the host names every field
+// the spawn asked for and none it did not.
+func sysProcMask(sys *SysProcAttr) uint32 {
+	m := uint32(0)
+	if sys.Setsid {
+		m |= sysProcSetsid
+	}
+	if sys.Setpgid {
+		m |= sysProcSetpgid
+	}
+	if sys.Pgid != 0 {
+		m |= sysProcPgid
+	}
+	if sys.Foreground {
+		m |= sysProcForeground
+	}
+	if sys.Setctty {
+		m |= sysProcSetctty
+	}
+	if sys.Ctty != 0 {
+		m |= sysProcCtty
+	}
+	if sys.Noctty {
+		m |= sysProcNoctty
+	}
+	if sys.Pdeathsig != 0 {
+		m |= sysProcPdeathsig
+	}
+	if sys.Credential != nil {
+		m |= sysProcCredential
+	}
+	return m
 }
 
 func Syscall(trap, a1, a2, a3 uintptr) (r1, r2 uintptr, err Errno) {
@@ -437,19 +522,22 @@ func Sendfile(outfd int, infd int, offset *int64, count int) (written int, err e
 // own module when it is the marker /mangosim/self.wasm (os.Args[0] under mangosim
 // exec), else a wasm file on the simulated disk; a file that is not wasm is
 // ENOEXEC. attr.Files[0..2] are the child's stdio (a missing or nil entry is
-// the null device); further files are ENOTSUP. An attr.Sys that sets
-// Setsid, Setpgid or Pgid is refused before anything is spawned: the host's
-// mangosim.sysprocattr traces it and returns ENOSYS, or ends the guest
-// under strict unsupported mode.
+// the null device); further files are ENOTSUP. An attr.Sys that sets any of
+// the Linux fields (Setsid, Setpgid, Pgid, Foreground, Setctty, Ctty,
+// Noctty, Pdeathsig, Credential) is refused before anything is spawned: the
+// host's mangosim.sysprocattr names the fields the mask lists and returns
+// ENOSYS, or ends the guest under strict unsupported mode.
 func StartProcess(argv0 string, argv []string, attr *ProcAttr) (pid int, handle uintptr, err error) {
 	if attr == nil {
 		attr = &ProcAttr{}
 	}
-	if sys := attr.Sys; sys != nil && (sys.Setsid || sys.Setpgid || sys.Pgid != 0) {
-		if errno := mangosim_sysprocattr(); errno != 0 {
-			return 0, 0, errno
+	if sys := attr.Sys; sys != nil {
+		if m := sysProcMask(sys); m != 0 {
+			if errno := mangosim_sysprocattr(m); errno != 0 {
+				return 0, 0, errno
+			}
+			return 0, 0, ENOSYS
 		}
-		return 0, 0, ENOSYS
 	}
 	for i := 3; i < len(attr.Files); i++ {
 		if attr.Files[i] != ^uintptr(0) {
@@ -527,7 +615,7 @@ func mangosim_proc_wait(pid, options int32, status unsafe.Pointer) Errno
 func mangosim_proc_kill(pid, sig int32) Errno
 
 //go:wasmimport mangosim sysprocattr
-func mangosim_sysprocattr() Errno
+func mangosim_sysprocattr(fields uint32) Errno
 
 // mangosim: itoa replaces go1.27's internal/strconv.Itoa (go1.24's
 // internal/itoa.Itoa), so that one copy of this file builds on both.

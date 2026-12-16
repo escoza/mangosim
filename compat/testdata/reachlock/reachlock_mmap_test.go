@@ -1,5 +1,5 @@
-// reachlock_mmap_test.go is the guest tests of the mmap-go v1.2.0 route
-// (mmap_wasm.go) under the host. TestReachFixCMmapGoFlush copies it into a
+// reachlock_mmap_test.go is the guest tests of the mmap-go entries under the
+// host; the import below is rewritten to the module under test. TestReachMmapGoFlush copies it into a
 // probe module and runs the first two in a node that loses power at 500 ms and
 // restarts at 600 ms. The first incarnation creates /seg, two pages of zeros,
 // and syncs it and /, maps it shared read-write, stores a line through the
@@ -8,8 +8,8 @@
 // holds the store (host/MMAP.md: a store reaches the page cache at the next
 // pull, here the node's death, as a dirty sector, and is durable only through
 // fsync or msync). Output goes to stdout at once: the log of a test that is
-// killed is never written. TestReachFixCMmapGoFlushErr runs TestReachMmapFlushErr
-// with the node's disk failing the fsync of Flush, and TestReachFixCMmapGoCycle
+// killed is never written. TestReachMmapGoFlushErr runs TestReachMmapFlushErr
+// with the node's disk failing the fsync of Flush, and TestReachMmapGoCycle
 // TestReachMmapCycle, 200 map/unmap cycles of a 1 MiB file.
 
 package main
@@ -88,13 +88,14 @@ func TestReachMmapFlushed(t *testing.T) { reachMmapStore(t, true) }
 
 func TestReachMmapUnflushed(t *testing.T) { reachMmapStore(t, false) }
 
-// TestReachMmapFlushErr maps the synced file, stores through the mapping and
-// calls Flush while the node's disk fails that fsync (TestReachFixCMmapGoFlushErr's
-// pick): Flush must return the error; the line says whether it was nil, and its errno.
+// TestReachMmapFlushErr maps the synced file, stores through the mapping from
+// byte 4096 and flushes that part alone while the node's disk fails that fsync
+// (TestReachMmapGoFlushErr's pick): Flush must return the error, so a Flush of
+// part of a mapping reaches the disk; the line says whether it was nil, and its errno.
 func TestReachMmapFlushErr(t *testing.T) {
 	m := reachMmapMap(t, reachMmapFile(t, 2*os.Getpagesize()))
-	copy(m, reachStore)
-	err := m.Flush()
+	copy(m[4096:], reachStore)
+	err := m[4096 : 4096+len(reachStore)].Flush()
 	var errno syscall.Errno
 	errors.As(err, &errno)
 	fmt.Printf("REACH FLUSH nil=%v errno=%d\n", err == nil, errno)
@@ -128,4 +129,34 @@ func TestReachMmapCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Printf("REACH CYCLE first=%d\n", b[0]) // cycles-1: the store did not reach the file
+}
+
+// TestReachMmapRefused: the private and anonymous mappings the host does not
+// offer are errors, and Flush takes part of a mapping from one of its pages.
+func TestReachMmapRefused(t *testing.T) {
+	f := reachMmapFile(t, 3*4096)
+	if _, err := mmap.Map(f, mmap.COPY, 0); !errors.Is(err, syscall.EINVAL) {
+		t.Errorf("a private mapping: %v, want EINVAL", err)
+	}
+	if _, err := mmap.MapRegion(nil, 4096, mmap.RDWR, mmap.ANON, 0); !errors.Is(err, syscall.EINVAL) {
+		t.Errorf("an anonymous mapping: %v, want EINVAL", err)
+	}
+	m := reachMmapMap(t, f)
+	copy(m[4096:], reachStore)
+	if err := m[4096 : 4096+len(reachStore)].Flush(); err != nil {
+		t.Errorf("Flush from the mapping's second page: %v", err)
+	}
+	if err := m[1:].Flush(); !errors.Is(err, syscall.EINVAL) {
+		t.Errorf("Flush off a page of the mapping: %v, want EINVAL", err)
+	}
+	stale := m
+	if err := m.Unmap(); err != nil {
+		t.Fatal(err)
+	}
+	if err := stale.Flush(); err == nil {
+		t.Error("Flush after Unmap: want an error")
+	}
+	if b, err := os.ReadFile(reachSeg); err != nil || !bytes.HasPrefix(b[4096:], reachStore) {
+		t.Errorf("the file does not hold the store: %v", err)
+	}
 }

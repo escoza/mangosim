@@ -70,6 +70,7 @@ func (s *Sim) installMmap(g wazero.HostModuleBuilder) {
 	def("munmap", []api.ValueType{i32, i32}, s.mangosimMunmap)
 	def("msync", []api.ValueType{i32, i32}, s.mangosimMsync)
 	def("flock", []api.ValueType{i32, i32}, s.mangosimFlock)
+	def("fcntl_lock", []api.ValueType{i32, i32, i32, i32, i64, i64, i32}, s.mangosimFcntlLock) // fcntllock.go
 	// The names the stdoverlay syscall set adds that the host cannot serve
 	// (X8): one import per name, so the host fixes the name it reports.
 	// The marker the syscall set's init calls (Set.Detect): a no-op.
@@ -78,6 +79,7 @@ func (s *Sim) installMmap(g wazero.HostModuleBuilder) {
 	def("unixrights", nil, s.nosys("syscall: ", "unixrights"))
 	def("setsockopt_linger", nil, s.nosys("syscall: ", "setsockopt_linger"))
 	def("getrusage", nil, s.nosys("syscall: ", "getrusage"))
+	def("mkfifo", nil, s.nosys("syscall: ", "mkfifo"))
 	// The golang.org/x/sys/unix overlay's calls beyond X2 (xsys.go).
 	s.installXsys(def)
 }
@@ -259,7 +261,10 @@ func (n *node) unlock(f *fileFD) {
 // description (fileFD.shared: a child's stdio slot shares its parent's),
 // its flocks are released, as Linux releases them when the description's
 // last reference goes. Mappings stay (POSIX: closing the fd does not unmap).
+// The closing process's fcntl locks on the file go at any close of it
+// (fcntllock.go).
 func (n *node) closeFile(f *fileFD) {
+	n.root().dropRecLocks(f.in.Ino, n)
 	if f.shared > 0 {
 		f.shared--
 		return
@@ -463,6 +468,7 @@ func cloneMaps(n, c *node, ino func(*disk.Inode) *disk.Inode, fds map[*fileFD]*f
 		cp.in = ino(mp.in)
 		c.maps = append(c.maps, &cp)
 	}
+	cloneRecLocks(n, c)
 	c.locks = nil
 	inos := make([]uint64, 0, len(n.locks))
 	for i := range n.locks {

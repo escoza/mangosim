@@ -107,10 +107,18 @@ func TestKVModelCheck(t *testing.T) {
 	for k := range uint32(12) {
 		a.put(11-k, 1, nil)
 	}
+	// A get error at a crashed cut is readable-after-crash of the key, its
+	// detail scrubbed of the directory; with no crash it stays the plain
+	// failure naming the key.
 	if r := runCheck(func(r *recorder) {
 		a.m.Check(r, &Crash{Dir: "/tmp/d", crashed: true, k: 1}, func([]byte) ([]byte, bool, error) { return nil, false, errors.New("read /tmp/d/log: eio") })
-	}); len(r.fatal) != 1 || !strings.Contains(r.fatal[0], "Get(k000000)") || !strings.Contains(r.fatal[0], "$DIR/log") {
-		t.Fatalf("get error fatal = %q", r.fatal)
+	}); len(r.fatal) != 1 || !strings.HasPrefix(r.fatal[0], RuleReadableAfterCrash+": key k000000: read $DIR/log: eio; crash after candidate 1 (seed=7)") {
+		t.Fatalf("crashed get error fatal = %q, want the rule of the key", r.fatal)
+	}
+	if r := runCheck(func(r *recorder) {
+		a.m.Check(r, &Crash{}, func([]byte) ([]byte, bool, error) { return nil, false, errors.New("read /log: eio") })
+	}); len(r.fatal) != 1 || !strings.Contains(r.fatal[0], "Get(k000000)") || !strings.Contains(r.fatal[0], "no crash") {
+		t.Fatalf("no-crash get error fatal = %q, want the plain failure naming the key", r.fatal)
 	}
 	if r := runCheck(func(r *recorder) { a.m.Check(r, crash(1), a.get("", false)) }); len(r.logs) != maxLoggedViolations+1 || r.logs[maxLoggedViolations] != "crashtest: and 2 more violations" || !strings.Contains(r.logs[0], "key k000000") {
 		t.Fatalf("logs = %q", r.logs)
@@ -205,6 +213,8 @@ func TestKVModelReportSiteChild(t *testing.T) {
 	}
 	a, c := newAPIRun(false, nil), &Crash{crashed: true, k: 2}
 	switch kind {
+	case RuleReadableAfterCrash:
+		a.put(1, 1, nil).m.Check(t, c, func([]byte) ([]byte, bool, error) { return nil, false, errStore })
 	case RulePrefixConsistency:
 		a.put(1, 1, nil).m.Check(t, c, a.get("", true))
 	case RuleAckedSurvives:
@@ -216,12 +226,13 @@ func TestKVModelReportSiteChild(t *testing.T) {
 	}
 }
 
-// TestKVModelReportSites pins Check's four reporting sites as distinct file:line.
+// TestKVModelReportSites pins Check's reporting sites as distinct file:line.
 func TestKVModelReportSites(t *testing.T) {
 	seen := map[string]string{}
 	for _, tc := range []struct {
 		kind, prefix, file string // child selector, expected failure prefix, expected source file
 	}{
+		{RuleReadableAfterCrash, RuleReadableAfterCrash + ": ", "rules.go"},
 		{RulePrefixConsistency, RulePrefixConsistency + ": ", "rules.go"},
 		{RuleAckedSurvives, RuleAckedSurvives + ": ", "rules.go"},
 		{RuleNoResurrection, RuleNoResurrection + ": ", "rules.go"},

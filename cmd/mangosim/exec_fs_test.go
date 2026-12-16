@@ -657,7 +657,7 @@ func TestExecCrashSizeAhead(t *testing.T) {
 		t.Errorf("header disk %q, want %q", h.Disk, want)
 	}
 	var so, se bytes.Buffer
-	if rc := replayExec(first.Trace, h, body, "", "", execHostWarn, nil, &so, &se); rc != 1 || !strings.Contains(so.String(), "identical trace") {
+	if rc := replayExec(first.Trace, h, body, "", "", execHostWarn, nil, &so, &se, false); rc != 1 || !strings.Contains(so.String(), "identical trace") {
 		t.Errorf("replay of the ext4 trace: rc %d, want 1 (identical, failing)\n%s%s", rc, so.String(), se.String())
 	}
 	// The recorded profile wins over the environment: a replay under an

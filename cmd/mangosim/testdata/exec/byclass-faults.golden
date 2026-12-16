@@ -1,0 +1,10 @@
+mangosim report: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/faults: 3 of 5 tests not stable-pass, exit 1
+mangosim report:   fault-fail TestFsyncErrModel: 4 of 12 seeds: fails under faults (1 disk-eio injected), passes with faults off at this seed
+mangosim report:     seeds: 1 7 10 12
+mangosim report:     replay: mangosim replay $OUT/TestFsyncErrModel/1/trace.txt
+mangosim report:   fault-fail TestWriteFsyncRead: 3 of 12 seeds: fails under faults (1 disk-eio injected), passes with faults off at this seed
+mangosim report:     seeds: 3 5 8
+mangosim report:     replay: mangosim replay $OUT/TestWriteFsyncRead/3/trace.txt
+mangosim report:   fault-fail TestIgnoresWriteErrors: 2 of 12 seeds: fails under faults (1 disk-eio injected), passes with faults off at this seed
+mangosim report:     seeds: 3 8
+mangosim report:     replay: mangosim replay $OUT/TestIgnoresWriteErrors/3/trace.txt

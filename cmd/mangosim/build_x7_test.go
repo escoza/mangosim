@@ -184,3 +184,17 @@ func TestBuildDiagnosesPackageWithoutEntry(t *testing.T) {
 		t.Errorf("compat commented on a package it has no entry for:\n%s", so)
 	}
 }
+
+// badger v3.2011.0 is the 2021 release whose go.mod pins the ristretto
+// pseudo-version whose z/simd assembly is untagged and DataDog/zstd v1.4.1,
+// a cgo-only module. With the compat overlay it gets past ristretto (the
+// x/sys entry's wasip1 files for z's mmap and flock, the v0.x simd entry's
+// retags and pure-Go Search) and builds for wasip1: badger's own zstd import
+// lives behind the cgo tag (y/zstd_cgo.go), and a cross-compile has cgo off,
+// so the pure-Go y/zstd_nocgo.go path builds.
+func TestBuildAppliesCompatOverlayOldBadger(t *testing.T) {
+	x7Module(t, "github.com/dgraph-io/badger/v3", "v3.2011.0", nil)
+	if rc, so, se := runBuild(t, "./..."); rc != 0 || !strings.Contains(so, "builds for GOOS=wasip1") {
+		t.Fatalf("rc=%d\n%s%s", rc, so, se)
+	}
+}

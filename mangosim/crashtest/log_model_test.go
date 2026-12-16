@@ -199,6 +199,19 @@ func TestLogMarkBoundaries(t *testing.T) {
 	}
 }
 
+// TestLogAckedAtCrashWithoutDisk: an append that made no disk operation and
+// returned at k began and is acked: its record may be there, and must be.
+func TestLogAckedAtCrashWithoutDisk(t *testing.T) {
+	s := newLogScript(false).app(2, nil).app(0, nil) // appends 0-2, 2-2
+	crash := cut{crashed: true, k: 2}
+	if rule, detail := s.verdict(t, crash, s.records); rule != "" {
+		t.Errorf("r1 r2: got %q %q, want a pass", rule, detail)
+	}
+	if rule, _ := s.verdict(t, crash, s.records[:1]); rule != RuleAckedSurvives {
+		t.Errorf("r1: verdict %q, want %q", rule, RuleAckedSurvives)
+	}
+}
+
 // TestLogNoCrashExact: with no crash the store must hold every record whose
 // append returned nil, so exactly r1 to r4 passes.
 func TestLogNoCrashExact(t *testing.T) {

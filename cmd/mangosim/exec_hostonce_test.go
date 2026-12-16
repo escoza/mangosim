@@ -109,9 +109,11 @@ type hostVersionSite struct {
 // its own header from the report's fields. loadExecRunZone's is a replay's
 // build check (Header.Diff), once per replay command.
 var execHostVersionSites = []hostVersionSite{
+	// In the scan's (sorted) order: the comparison is slices.Equal, exact and
+	// order-sensitive.
+	{"execAcceptWasm:NewModuleHeader", "a candidate's or a rebuilt set of bytes' guest_sha256, compared with the trace's before any run and the header discarded; one per set of bytes read or rebuilt, and only the Module's sum is used (the Host field is not)"},
 	{"execPrepare:NewModuleHeader", "the report's guest_sha256 and host: the exec process's one evaluation of the host version"},
 	{"loadExecRunZone:NewModuleHeader", "a replay's build check against the recorded header, once per replay"},
-	{"resolveExecWasm:NewModuleHeader", "a candidate's guest_sha256, compared with the trace's before any run and the header discarded; one per candidate read, and only the Module's sum is used (the Host field is not)"},
 }
 
 // TestExecHostVersionOnce is the source belt over the host version: in the

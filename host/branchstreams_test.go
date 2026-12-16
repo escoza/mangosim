@@ -48,8 +48,8 @@ var branchExempt = map[string]branchExemptEntry{
 	"crashPickStream":   {"snapshot.go:233: a branch starts from a snapshot, which crashSnapshotErr refuses once a crash scope opened (the only time the stream exists)", "crashSnapshotErr"},
 	"crashImageStream":  {"snapshot.go:233: a branch starts from a snapshot, which crashSnapshotErr refuses once a crash scope opened (the only time the stream exists)", "crashSnapshotErr"},
 	"crashImageAt":      {"snapshot.go:233: a branch starts from a snapshot, which crashSnapshotErr refuses once a crash scope opened (the only time an image stream exists)", "crashSnapshotErr"},
-	"netProbeStream":    {"arm.go:182: armInit refuses Config.Arm with a branch re-seed, and the prober coin draws only under Config.Arm", "Config.Arm does not support a branch re-seed"},
-	"netHalfOpenStream": {"arm.go:182: armInit refuses Config.Arm with a branch re-seed, and the half-open coin draws only under Config.Arm", "Config.Arm does not support a branch re-seed"},
+	"netProbeStream":    {"arm.go:185: armInit refuses Config.Arm with a branch re-seed, and the prober coin draws only under Config.Arm", "Config.Arm does not support a branch re-seed"},
+	"netHalfOpenStream": {"arm.go:185: armInit refuses Config.Arm with a branch re-seed, and the half-open coin draws only under Config.Arm", "Config.Arm does not support a branch re-seed"},
 	"clockPhaseStream":  {"clockphase.go:71: the phase is drawn once at init from a PCG local to drawClockPhase, never a Sim stream; a branch keeps the run's realtime base (TestClockPhaseSurvivesSnapshot)", "func drawClockPhase"},
 }
 

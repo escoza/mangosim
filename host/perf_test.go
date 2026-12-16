@@ -98,14 +98,22 @@ func TestGuestProf(t *testing.T) {
 	if got.TraceHash != base.TraceHash {
 		t.Fatalf("profiling changed the trace: %s vs %s", got.TraceHash, base.TraceHash)
 	}
-	if gp.Samples() < 20 {
-		t.Fatalf("only %d samples", gp.Samples())
+	// Any samples will do: a floor tied to wall-clock ticks failed clean code
+	// under load with GOMAXPROCS=2 (17 samples, want 20), because the poller
+	// fires at most one tick each time it runs. TestGuestProfTicksOnGuestCPU
+	// guards the rate.
+	if gp.Samples() == 0 {
+		t.Fatal("the profiler took no samples")
 	}
 	var buf bytes.Buffer
 	gp.Report(&buf, 5, 0, 0)
 	t.Logf("%s", buf.String())
-	if !strings.Contains(buf.String(), "runtime.") {
-		t.Fatal("report names no runtime function; name section missing?")
+	// The call counts are exact, so this holds however few samples there are;
+	// the sampled top 5 may name no runtime function.
+	_, counts, _ := strings.Cut(buf.String(), "(exact counts, no sampling):\n")
+	counts, _, _ = strings.Cut(counts, "scheduler families")
+	if !strings.Contains(counts, "scheduler/timers/sync") {
+		t.Fatal("the call counts name no scheduler function; name section missing?")
 	}
 }
 

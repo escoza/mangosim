@@ -7,7 +7,7 @@ package main
 // The hanging tests live in their own fixture package (testdata/exec/hang),
 // never in testdata/exec/faults: an always-hanging test or a wall spin there
 // moves the shared fixture's pinned trace hashes and goldens and makes its
-// whole-binary runs time out. TestExecFaultsUnsetUnchanged, TestGoldenCLI and
+// whole-binary runs time out. TestExecFaultsRate1Unchanged, TestGoldenCLI and
 // TestExecReplayLineHeaderKeys read that shared fixture and stay unchanged.
 
 import (

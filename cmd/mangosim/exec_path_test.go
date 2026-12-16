@@ -65,6 +65,7 @@ func pathBuild(t *testing.T, dir string, trim bool) string {
 
 type pathRun struct {
 	wasmSHA string
+	out     string            // the MANGOSIM_OUT the run wrote (a test removes it to drop the binary copy)
 	traces  map[string]string // "Test/seed" -> trace sha256
 	files   map[string]string // "Test/seed" -> trace file
 	stdout  string
@@ -86,7 +87,7 @@ func pathExec(t *testing.T, dir, wasm string) pathRun {
 	env := map[string]string{"MANGOSIM_SEEDS": "1:3", "MANGOSIM_OUT": out, "MANGOSIM_J": "2"}
 	var so, se bytes.Buffer
 	execMain([]string{wasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.v"}, func(k string) string { return env[k] }, &so, &se)
-	r := pathRun{wasmSHA: hex.EncodeToString(sum[:]), traces: map[string]string{}, files: map[string]string{}, stdout: so.String(), stderr: se.String()}
+	r := pathRun{wasmSHA: hex.EncodeToString(sum[:]), out: out, traces: map[string]string{}, files: map[string]string{}, stdout: so.String(), stderr: se.String()}
 	rb, err := os.ReadFile(filepath.Join(execPkgOut(t, out, dir), "report.json"))
 	if err != nil {
 		t.Fatalf("no report: %v\nstderr: %s", err, r.stderr)
@@ -104,6 +105,27 @@ func pathExec(t *testing.T, dir, wasm string) pathRun {
 		}
 	}
 	return r
+}
+
+// withoutNativeLines is stdout without the two lines that name the native
+// commands of the fixture's stable-fail tests, TestPanics and TestFails: such a
+// command starts with a cd to the package directory dir, which is for the
+// reader and not the guest's. Any other count of these lines fails the test.
+func withoutNativeLines(t *testing.T, stdout, dir string) string {
+	t.Helper()
+	var rest []string
+	n := 0
+	for _, l := range strings.Split(stdout, "\n") {
+		if strings.HasPrefix(l, "mangosim exec:     native: cd "+dir+" && ") {
+			n++
+			continue
+		}
+		rest = append(rest, l)
+	}
+	if n != 2 {
+		t.Errorf("%d native command lines for %s, want 2:\n%s", n, dir, stdout)
+	}
+	return strings.Join(rest, "\n")
 }
 
 // TestExecCrossPath: the same test built from two checkouts at different
@@ -158,9 +180,10 @@ func TestExecCrossPath(t *testing.T) {
 				t.Errorf("TestWhere output lacks %q:\n%s", want, r1.stdout)
 			}
 		}
+		o1, o2 := withoutNativeLines(t, r1.stdout, d1), withoutNativeLines(t, r2.stdout, d2)
 		for _, p := range []string{d1, d2, base, goroot} {
-			if p != "" && (strings.Contains(r1.stdout, p) || strings.Contains(r2.stdout, p)) {
-				t.Errorf("guest output holds the host path %q", p)
+			if p != "" && (strings.Contains(o1, p) || strings.Contains(o2, p)) {
+				t.Errorf("output holds the host path %q:\n%s\n%s", p, o1, o2)
 			}
 		}
 	})
@@ -239,7 +262,7 @@ func TestExecReplayCrossCheckout(t *testing.T) {
 		t.Helper()
 		t.Chdir(cwd)
 		var so, se bytes.Buffer
-		code := replayExec(trace, h, body, "", "", execHostWarn, nil, &so, &se)
+		code := replayExec(trace, h, body, "", "", execHostWarn, nil, &so, &se, false)
 		return code, so.String() + se.String()
 	}
 	t.Run("checkout B", func(t *testing.T) {
@@ -303,7 +326,7 @@ func TestExecReplayRecordedStillWorks(t *testing.T) {
 		t.Helper()
 		t.Chdir(cwd)
 		var so, se bytes.Buffer
-		code := replayExec(trace, hdr, body, "", "", execHostWarn, nil, &so, &se)
+		code := replayExec(trace, hdr, body, "", "", execHostWarn, nil, &so, &se, false)
 		return code, so.String() + se.String()
 	}
 	t.Run("modified B, A intact", func(t *testing.T) {

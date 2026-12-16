@@ -6,11 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -165,8 +167,8 @@ func TestSyscallFlockTrace(t *testing.T) {
 }
 
 // TestSyscallStubsLenient: criterion 4, without StrictUnsupported Statfs,
-// UnixRights, SetsockoptLinger and Getrusage tell the host (one trace line
-// each) and fail soft: ENOSYS (UnixRights: nil).
+// UnixRights, SetsockoptLinger, Getrusage and Mkfifo tell the host (one
+// trace line each) and fail soft: ENOSYS (UnixRights: nil).
 func TestSyscallStubsLenient(t *testing.T) {
 	for _, c := range []struct {
 		mode    string
@@ -175,6 +177,7 @@ func TestSyscallStubsLenient(t *testing.T) {
 	}{
 		{"stubs", []string{"statfs err=function not implemented enosys=true", "unixrights nil=true"}, []string{"statfs", "unixrights"}},
 		{"stubs2", []string{"consts SOL_SOCKET=1 SO_LINGER=13 RUSAGE_SELF=0 sizeof(Linger)=8", "linger err=function not implemented enosys=true", "rusage err=function not implemented enosys=true"}, []string{"setsockopt_linger", "getrusage"}},
+		{"mkfifo", []string{"mkfifo err=function not implemented enosys=true", "mkfifo left nothing=true"}, []string{"mkfifo"}},
 	} {
 		r := sysRun(t, sysCfg(1, c.mode))
 		if got := results(r, "n0.0"); !slices.Equal(got, c.results) {
@@ -252,6 +255,7 @@ func TestSyscallStubsStrict(t *testing.T) {
 		{"stubs", "syscall: statfs"}, // the first call ends the guest
 		{"linger", "syscall: setsockopt_linger"},
 		{"rusage", "syscall: getrusage"},
+		{"mkfifo", "syscall: mkfifo"},
 	} {
 		cfg := sysCfg(1, c.mode)
 		cfg.StrictUnsupported = true
@@ -262,6 +266,117 @@ func TestSyscallStubsStrict(t *testing.T) {
 		if !bytes.Contains(r.Trace, []byte(fmt.Sprintf("exit %d", UnsupportedExit))) || len(results(r, "n0.0")) != 0 {
 			t.Errorf("%s: the guest was not ended at the call:\n%s", c.mode, tail(r.Trace, 10))
 		}
+	}
+}
+
+// namesWant are the portable RESULT lines of the syscalltest "names" mode:
+// what Linux answers for O_NONBLOCK on a regular file, Access, and Getpgrp,
+// and what the simulated node answers too.
+var namesWant = []string{
+	"names nonblock open err=<nil>",
+	"names nonblock write=1(<nil>) readat=1 \"x\"(<nil>)",
+	"names nonblock syscallopen fd>0=true err=<nil>",
+	"names access f r=ok w=ok x=eacces",
+	"names access d r=ok x=ok",
+	"names access missing=enoent badmode=einval",
+	"names getpgrp==getpid true",
+}
+
+// TestSyscallNames: O_NONBLOCK on a regular file opens the file as without
+// it (Linux's open(2) ignores the flag there), Access checks existence and
+// owner bits (the disk has one user, so X_OK passes only for a directory),
+// a mode bit Linux does not know is EINVAL, and Getpgrp is the caller's pid.
+func TestSyscallNames(t *testing.T) {
+	r := sysRun(t, sysCfg(1, "names"))
+	if got := results(r, "n0.0"); !slices.Equal(got, namesWant) {
+		t.Fatalf("names: results %q, want %q\n%s", got, namesWant, tail(r.Trace, 20))
+	}
+	if bytes.Contains(r.Trace, []byte("unsupported")) {
+		t.Errorf("names mode reached a stub:\n%s", tail(r.Trace, 20))
+	}
+}
+
+// TestSyscallNamesNative: namesWant is Linux's behaviour, from the same
+// fixture built natively (its syscall package has the same names; the probe
+// files go to a directory it may write).
+func TestSyscallNamesNative(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("namesWant is Linux's behaviour")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "syscalltest")
+	gocmd, err := goenv.Tool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command(gocmd, "build", "-o", bin, "./testdata/syscalltest")
+	build.Env = append(os.Environ(), "GOOS=", "GOARCH=", "CGO_ENABLED=0")
+	if o, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("native build: %v\n%s", err, o)
+	}
+	cmd := exec.Command(bin, "names")
+	// A process that leads its own process group is the state the simulation
+	// models for every process (no setpgid is possible there), so the native
+	// run is made a group leader and Getpgrp() is its pid on both platforms.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = append(os.Environ(), "NAMES_DIR="+dir)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("native run: %v\n%s", err, out)
+	}
+	var got []string
+	for _, ln := range strings.Split(string(out), "\n") {
+		if rest, ok := strings.CutPrefix(ln, "RESULT "); ok {
+			got = append(got, rest)
+		}
+	}
+	if !slices.Equal(got, namesWant) {
+		t.Fatalf("native results:\n%s\nwant (namesWant):\n%s", strings.Join(got, "\n"), strings.Join(namesWant, "\n"))
+	}
+}
+
+// TestSyscallOverlayMutants plants one wrong version of each in-guest
+// behaviour the syscall set gained and shows the guest runs that
+// TestSyscallNames and TestSyscallStubsLenient hold the honest overlay to
+// failing on it: Access that reports a missing file found, and an Mkfifo
+// that reports success without asking the host.
+func TestSyscallOverlayMutants(t *testing.T) {
+	for _, c := range []struct {
+		name, old, new string
+		mode           string
+		wantRow        string // the RESULT line of the honest overlay
+	}{
+		{"access-nil-on-missing",
+			"\tif err := Stat(path, &st); err != nil {\n\t\treturn err\n\t}",
+			"\tif err := Stat(path, &st); err != nil {\n\t\treturn nil\n\t}",
+			"names", "names access missing=enoent badmode=einval"},
+		{"mkfifo-returns-nil",
+			"\tif e := Errno(mangosimMkfifo()); e != 0 {\n\t\treturn e\n\t}\n\treturn ENOSYS",
+			"\treturn nil",
+			"mkfifo", "mkfifo err=function not implemented enosys=true"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			const rel = "syscall/mangosim_wasip1.go"
+			w, err := buildSetsEdit("./testdata/syscalltest", func(s stdoverlay.Set, r string, src []byte) ([]byte, error) {
+				if r != rel {
+					return src, nil
+				}
+				if !bytes.Contains(src, []byte(c.old)) {
+					return nil, fmt.Errorf("plant %s: no single %q in %s", c.name, c.old, rel)
+				}
+				return bytes.Replace(src, []byte(c.old), []byte(c.new), 1), nil
+			}, stdoverlay.Syscall)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := Run(w, sysCfg(1, c.mode))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := results(r, "n0.0"); slices.Contains(got, c.wantRow) {
+				t.Fatalf("mutant %s survived: %q still holds: results %q", c.name, c.wantRow, got)
+			}
+		})
 	}
 }
 

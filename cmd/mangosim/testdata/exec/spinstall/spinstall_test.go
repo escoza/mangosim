@@ -2,7 +2,7 @@
 // report hint (exec_spinstall_test.go, exec_spinmemcap_test.go): tests whose
 // goroutines stay runnable while main sleeps, stalling virtual time at t=0
 // until a resource bound (a wall timeout, a deliberate out-of-bounds wasm trap,
-// or the 4 GiB guest memory cap via memcapJump) ends the run, alongside tests
+// or the guest memory cap via memcapJump) ends the run, alongside tests
 // whose sleeps fire between clock reads (no stall), and controls that pass,
 // fail with a verdict at t=0, allocate to the cap without spinning, or advance
 // virtual time before hitting the bound. Built for wasip1 only.
@@ -160,10 +160,10 @@ var (
 	spinSink time.Duration
 )
 
-// memcapJump allocates 1 MiB blocks until linear memory outgrows wasm32's 4 GiB
-// limit. The growing heap reaches the exact 65536-page maximum, a request
-// wazero's own limit allows but the simulator's cap (one page below) refuses,
-// so capMem.Reallocate records the refusal, as it did for badger.
+// memcapJump allocates 1 MiB blocks until the guest memory cap refuses a
+// grow. The growing heap reaches the cap's last page, a request the cap
+// refuses (wasm32's 4 GiB limit when the run sets no cap), so
+// capMem.Reallocate records the refusal, as it did for badger.
 func memcapJump() {
 	for {
 		b := make([]byte, 1<<20)
@@ -174,7 +174,7 @@ func memcapJump() {
 
 // TestSpinToMemCap is the badger shape: it spins on reads of monotonic time
 // (time.Since) with no blocking call between them, interleaved with the
-// allocations that reach the 4 GiB guest memory cap, so the unbroken streak
+// allocations that reach the guest memory cap, so the unbroken streak
 // is still growing at the refusal while virtual time stays at 0s. Go's
 // runtime parks after the refusal and resets the end-of-run streak, as it
 // did for dgraph-io/badger TestCloseDBWhileReading.
@@ -227,7 +227,7 @@ func TestTimedSleepsTimeout(t *testing.T) {
 	}
 }
 
-// TestAllocMemCapNoSpin allocates retained memory until the 4 GiB guest memory
+// TestAllocMemCapNoSpin allocates retained memory until the guest memory
 // cap without spinning or reading the clock: virtual time stays near zero, and
 // the spin-stall hint must stay silent.
 func TestAllocMemCapNoSpin(t *testing.T) {

@@ -113,7 +113,9 @@ func (m *queueModel) check(c cut, drained [][]byte, durablePop bool) []violation
 // boundsLocked returns the numbers the check allows the image to hold: a,
 // the last acked push; s, the last started push; t, the pops that are
 // started and may have removed a message; pa, the pops that certainly
-// removed one. 0 means none. h.mu is held.
+// removed one. 0 means none. An acked pop counts in t also when it made no
+// disk operation: the workload had its message before the power went, so the
+// image may hold it or not, and its absence is no loss. h.mu is held.
 func (m *queueModel) boundsLocked(c cut) (a, s, t, pa int) {
 	for i, o := range m.pushes {
 		if c.acked(o) {
@@ -216,6 +218,50 @@ func (m *queueModel) checkLossLocked(c cut, empty, durablePop bool, a, t, pa, fi
 	}
 	sortViolations(vs)
 	return vs
+}
+
+// livePops is the workload's own check of its Pops, on while Reopens or
+// Maintain is: nothing can be read without removing it, so every Pop the
+// workload makes between operations is judged at once, no crash having
+// happened. The queue holds exactly the messages pushes delivered and pops
+// have not taken, so a Pop that takes one takes message took+1, and an
+// empty one leaves the queue empty exactly when every pushed message was
+// taken: "empty" with a message left is acked-survives, a message an
+// earlier Pop took is no-resurrection, and a later message or foreign bytes
+// are prefix-consistency. The acked-survives rule applies with no crash as
+// it does in cut.acked: nothing was lost to a power loss, so a call that
+// returned nil is there — the message the model wants is one the store's
+// own contract put in the queue, whether or not a Sync has covered it. It
+// judges the pops recorded since *judged, stops
+// at the first that breaks the order, and advances *judged and *took over
+// the ones it judged, so a run judges each pop once. c names the check in
+// the violation's detail: the last clean reopen's, once one has run, else
+// the plain no-crash one.
+func (m *queueModel) livePops(judged, took *int, c cut) (violation, bool) {
+	m.h.mu.Lock()
+	defer m.h.mu.Unlock()
+	for i := *judged; i < len(m.pops); i++ {
+		p := m.pops[i]
+		*judged = i + 1
+		if !p.got {
+			if len(m.pushes) > *took {
+				return queueViolation(c, RuleAckedSurvives, "queue", "is empty, want message %d: its push returned nil and no earlier pop took it", *took+1), true
+			}
+			continue
+		}
+		*took++
+		subject := fmt.Sprintf("pop %06d", i+1)
+		id, err := decodeValue(p.msg)
+		switch {
+		case err != nil || id.gen != kvGen || id.seed != m.seed || id.client != queueClient || id.key != queueKey:
+			return queueViolation(c, RulePrefixConsistency, subject, "returned bytes no push wrote"), true
+		case int(id.version) < *took:
+			return queueViolation(c, RuleNoResurrection, subject, "returned message %d again, want message %d", id.version, *took), true
+		case int(id.version) > *took:
+			return queueViolation(c, RulePrefixConsistency, subject, "returned message %d, want message %d", id.version, *took), true
+		}
+	}
+	return violation{}, false
 }
 
 // queueViolation builds one violation of rule on subject at cut c: format

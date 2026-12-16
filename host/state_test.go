@@ -37,6 +37,10 @@ var simFlat = map[string]bool{
 	"unsup": true, "emul": true, "arm": true, "stopped": true, "wk": true,
 	"powerLoss": true, "schedChaosRng": true, "yieldRng": true, "live": true,
 	"crash": true, // the crash scope (crashscope.go): nil until a crash_arm; a run that opened one refuses a snapshot (crashSnapshotErr), so no clone copies it
+	// the crashtest.Setup holds (arm.go): four plain values, and the open holds, which clone copies
+	"setupHolds": true, "setupNext": true, "setupHeld": true, "setupCalls": true, "setupBreak": true,
+	// the TempDir-cleanup holds (arm.go): the open holds, which clone copies, and the id counter
+	"cleanupHolds": true, "cleanupNext": true,
 }
 
 // TestSimStateShape pins the grouping of Sim's fields: every field is cfg,
@@ -97,7 +101,7 @@ var simGroupMembers = map[string][]string{
 	"simFast":      {"sha", "fastCalls", "fastBytes"},
 	"simProcs":     {"procs", "childMods"},
 	"simMem":       {"memCapHit", "memPeak"},
-	"simWatch":     {"wallEnd", "wallHit", "wd"},
+	"simWatch":     {"wallEnd", "wallHit", "wd", "sw"},
 }
 
 // TestSimGroupMembers pins the members of each of the nine group structs

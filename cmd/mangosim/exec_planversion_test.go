@@ -44,7 +44,7 @@ func TestExecPlanV2KeepsSYNDrop(t *testing.T) {
 	if rec == nil {
 		t.Fatalf("no failing seed of 1:12 injects a syn-drop under the net profile at rate 10:\n%s", out)
 	}
-	replayIdentical(t, wasm, rec, test)
+	replayIdentical(t, faultsDir, wasm, rec, test)
 	recorded := recordVersion(t, rec, host.FSPlanVersion) // a run with no plan writes this host's version, naming its profile
 	if !slices.Contains(recorded.Args, execFSEnv+"=posix") {
 		t.Errorf("the recorded plan of seed %d does not name the posix profile it ran under: %v", rec.Seed, recorded.Args)
@@ -66,7 +66,7 @@ func TestExecPlanV2KeepsSYNDrop(t *testing.T) {
 		}
 		return file
 	}
-	_, v2 := replayPlan(t, wasm, plan(2), test)
+	_, v2 := replayPlan(t, faultsDir, wasm, plan(2), test)
 	if v2.TraceSHA256 != rec.TraceSHA256 || v2.Class != rec.Class {
 		t.Errorf("the recorded faults as a version 2 plan: trace %s class %s, %d faults; want the seed run's %s %s (the SYN drops as drawn)", v2.TraceSHA256, v2.Class, v2.FaultsInjected, rec.TraceSHA256, rec.Class)
 	}
@@ -74,27 +74,27 @@ func TestExecPlanV2KeepsSYNDrop(t *testing.T) {
 	// the trace header's), so it replays that run, and so does a shrink of
 	// it: a version 3 record would decide "no SYN drop".
 	recordVersion(t, v2, 2)
-	replayIdentical(t, wasm, v2, test)
+	replayIdentical(t, faultsDir, wasm, v2, test)
 	shrinkWritesVersion(t, v2, 2)
 	// A version 1 plan the same way: the same run (the SYN drops as drawn),
 	// and its record at host.RecordVersion, version 2, so it replays that
 	// run with no 0.1.x note on its own replay (replayIdentical); a version 1
 	// record replays the run too, but prints PlanNoteV1 about a record this
 	// release wrote, and a version 3 record would decide the SYN drop.
-	_, v1 := replayPlan(t, wasm, plan(1), test)
+	_, v1 := replayPlan(t, faultsDir, wasm, plan(1), test)
 	if v1.TraceSHA256 != rec.TraceSHA256 || v1.Class != rec.Class {
 		t.Errorf("the recorded faults as a version 1 plan: trace %s class %s, %d faults; want the seed run's %s %s (the SYN drops as drawn)", v1.TraceSHA256, v1.Class, v1.FaultsInjected, rec.TraceSHA256, rec.Class)
 	}
 	recordVersion(t, v1, 2)
-	replayIdentical(t, wasm, v1, test)
+	replayIdentical(t, faultsDir, wasm, v1, test)
 	shrinkWritesVersion(t, v1, 2)
 	// The recorded plan's replay writes the same version, naming the profile
 	// again; the same faults as a version 3 plan (no profile: a release
 	// before the ext4 default wrote it) run on posix too and decide no SYN
 	// drop.
-	_, r3 := replayPlan(t, wasm, rec.FaultPlan, test)
+	_, r3 := replayPlan(t, faultsDir, wasm, rec.FaultPlan, test)
 	recordVersion(t, r3, host.FSPlanVersion)
-	_, v3 := replayPlan(t, wasm, plan(3), test)
+	_, v3 := replayPlan(t, faultsDir, wasm, plan(3), test)
 	if v3.TraceSHA256 == rec.TraceSHA256 || v3.FaultsInjected != len(data) {
 		t.Errorf("the same faults as a version 3 plan: trace %s, %d faults; want the SYN kept (another trace) and %d faults", v3.TraceSHA256, v3.FaultsInjected, len(data))
 	}

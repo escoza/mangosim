@@ -1,0 +1,2 @@
+package example.com/le
+	imports example.com/le/dep: build constraints exclude all Go files in /home/user/probe/le/dep

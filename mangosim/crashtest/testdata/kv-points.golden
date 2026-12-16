@@ -1,0 +1,4 @@
+maintain seed=1 ops=200: 27 77 94 145 160 162 180 182
+maintain seed=7 ops=80: 3 9 56
+reopen seed=1 ops=200 n=3: 109 120 128
+reopen seed=7 ops=80 n=2: 40 78

@@ -17,6 +17,13 @@ const (
 	// Experimental: may change in any 0.x release.
 	RuleOpensAfterCrash = "opens-after-crash"
 
+	// RuleReadableAfterCrash: the store opened on the bytes that survived,
+	// and reading what it holds returned an error. It needs a crash: with
+	// no crash a read error is reported as itself, without a rule.
+	//
+	// Experimental: may change in any 0.x release.
+	RuleReadableAfterCrash = "readable-after-crash"
+
 	// RulePrefixConsistency: per key, the store returned bytes no operation
 	// of the workload wrote there (torn or foreign bytes), or an
 	// operation's result although the operation had not started when the
@@ -36,13 +43,25 @@ const (
 	//
 	// Experimental: may change in any 0.x release.
 	RuleNoResurrection = "no-resurrection"
+
+	// RuleAtomicBatch: a store with Batch split a batch: after the power
+	// loss one key of the batch holds the batch's write and another holds
+	// what it held before the batch, so the store kept part of the batch and
+	// lost the rest. Checked for batches that were not acked or returned an
+	// error too: all of a batch's writes or none is the contract even then.
+	//
+	// Experimental: may change in any 0.x release.
+	RuleAtomicBatch = "atomic-batch"
 )
 
 // ruleOrder is the order the rules are evaluated in: the first one with a
 // violation fails the test. A store that does not open cannot be read; a
-// read of bytes never written makes its loss and resurrection verdicts
-// meaningless; a lost write is checked before an undone removal.
-var ruleOrder = [...]string{RuleOpensAfterCrash, RulePrefixConsistency, RuleAckedSurvives, RuleNoResurrection}
+// store that opens but returns read errors makes every other verdict
+// meaningless; a read of bytes never written makes its loss and
+// resurrection verdicts meaningless; a lost write is checked before an
+// undone removal; a split batch is judged last, so a run whose lost or
+// resurrected key is one of the batch's keeps its earlier verdict.
+var ruleOrder = [...]string{RuleOpensAfterCrash, RuleReadableAfterCrash, RulePrefixConsistency, RuleAckedSurvives, RuleNoResurrection, RuleAtomicBatch}
 
 // maxLoggedViolations is how many violations a report lists before it
 // counts the rest.
@@ -120,12 +139,16 @@ func reportViolation(t TB, v violation, seed uint64) {
 	switch v.rule {
 	case RuleOpensAfterCrash:
 		failOpensAfterCrash(t, msg)
+	case RuleReadableAfterCrash:
+		failReadableAfterCrash(t, msg)
 	case RulePrefixConsistency:
 		failPrefixConsistency(t, msg)
 	case RuleAckedSurvives:
 		failAckedSurvives(t, msg)
 	case RuleNoResurrection:
 		failNoResurrection(t, msg)
+	case RuleAtomicBatch:
+		failAtomicBatch(t, msg)
 	default:
 		t.Fatalf("crashtest: unknown rule: %s", msg)
 	}
@@ -133,6 +156,9 @@ func reportViolation(t TB, v violation, seed uint64) {
 
 // failOpensAfterCrash is RuleOpensAfterCrash's reporting site.
 func failOpensAfterCrash(t TB, msg string) { t.Fatalf("%s", msg) }
+
+// failReadableAfterCrash is RuleReadableAfterCrash's reporting site.
+func failReadableAfterCrash(t TB, msg string) { t.Fatalf("%s", msg) }
 
 // failPrefixConsistency is RulePrefixConsistency's reporting site.
 func failPrefixConsistency(t TB, msg string) { t.Fatalf("%s", msg) }
@@ -142,3 +168,6 @@ func failAckedSurvives(t TB, msg string) { t.Fatalf("%s", msg) }
 
 // failNoResurrection is RuleNoResurrection's reporting site.
 func failNoResurrection(t TB, msg string) { t.Fatalf("%s", msg) }
+
+// failAtomicBatch is RuleAtomicBatch's reporting site.
+func failAtomicBatch(t TB, msg string) { t.Fatalf("%s", msg) }

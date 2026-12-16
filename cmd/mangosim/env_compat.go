@@ -59,6 +59,12 @@ type compatSource struct {
 	// swap modules for (replacedDirs): their go.mod is part of the build
 	// list, so an edit of it makes the overlay stale too.
 	Replaced []replacedDir `json:"replaced,omitempty"`
+	// DirOverlays are the compat overlays the env applied in place to
+	// replaced directories whose files are a version an entry covers
+	// (Prep.DirOverlays): like MainOverlay, the build info of a binary does
+	// not record them, so mangosim exec takes them from here, and a pinned
+	// file of one edited since makes the env stale. nil = none.
+	DirOverlays []compat.DirOverlay `json:"dir_overlays,omitempty"`
 	// Workspace is the absolute path of the go.work set aside with GOWORK=off
 	// when the directory was made (Prep.Workspace); "" = none.
 	Workspace string `json:"workspace,omitempty"`
@@ -97,9 +103,11 @@ type workspaceFile struct {
 // go.sum. A missing file has an empty hash.
 type replacedDir struct {
 	Path      string `json:"path"`                 // as written, cleaned and slash-separated: relative to the module root, or absolute
+	Module    string `json:"module,omitempty"`     // module path the directive swaps Dir for, as the go command reads the modfile
 	Dir       string `json:"dir"`                  // absolute
 	ModSHA256 string `json:"mod_sha256,omitempty"` // hex sha256 of Dir/go.mod; "" if the file is missing
 	SumSHA256 string `json:"sum_sha256,omitempty"` // hex sha256 of Dir/go.sum; "" if the file is missing
+	fp        string // what compat's structural check reads in Dir when compat has an entry for Module (compat.MainFingerprint; "" otherwise), hashed into the key by compatKey
 }
 
 // fileSHA256 is the sha256 of the file f, "" if there is none. Any other
@@ -162,6 +170,11 @@ func replacedDirs(goCmd, modRoot, base string) (dirs []replacedDir, module strin
 		}
 		// Replace holds the replace directives, in modfile order.
 		Replace []struct {
+			// Old is the left-hand side of the directive, the module path
+			// (and version, if any) being replaced.
+			Old struct {
+				Path string // the module path being replaced
+			}
 			// New is the right-hand side of the directive.
 			New struct {
 				Path    string // a directory (Version empty) or a module path
@@ -188,7 +201,7 @@ func replacedDirs(goCmd, modRoot, base string) (dirs []replacedDir, module strin
 			continue
 		}
 		seen[key] = true
-		rd, err := hashReplacedDir(replacedDir{Path: key, Dir: d})
+		rd, err := hashReplacedDir(replacedDir{Path: key, Module: r.Old.Path, Dir: d})
 		if err != nil {
 			return nil, "", err
 		}
@@ -281,6 +294,13 @@ func compatKey(version, modRel string, modfile, sum []byte, settings compat.Sett
 	fmt.Fprintf(h, "replaced %d\x00", len(repl))
 	for _, r := range repl {
 		fmt.Fprintf(h, "%q %q %q\x00", r.Path, r.ModSHA256, r.SumSHA256)
+	}
+	// Only a replaced directory compat has an entry for adds a line: the
+	// others' keys stay what they were (replacedFingerprints).
+	for _, r := range repl {
+		if r.fp != "" {
+			fmt.Fprintf(h, "replaced files %q %s\x00", r.Path, r.fp)
+		}
 	}
 	if len(ws) > 0 {
 		fmt.Fprintf(h, "workspace %d\x00", len(ws))
@@ -666,6 +686,7 @@ func compatEnvBaseOf(goCmd, cwd, modfile string, settings compat.Settings) (comp
 	if settings.Tags == "" { // the caller's own -tags win over GOFLAGS', as the go command's command line does
 		settings.Tags, _ = goflags.Value(gf, "tags")
 	}
+	replacedFingerprints(repl, settings)
 	key := compatKey(me.version, modRel, modBytes, sumBytes, settings, vendor, repl, mainFingerprint(modRoot, modPath, settings), wsFiles)
 	b = compatEnvBase{me: me, work: work, modRoot: modRoot, base: base, modRel: modRel, settings: settings, key: key, repl: repl,
 		wsFiles: wsFiles, modBytes: modBytes, sumBytes: sumBytes, vendor: vendor}
@@ -699,6 +720,7 @@ func (w *compatEnvBuild) build(tmp, final compatDirs) (bool, error) {
 	p := scope.PrepareAt(w.goCmd, w.modRoot, w.base, at)
 	w.note, w.wrote = p.Note, w.src
 	w.wrote.MainOverlay, w.wrote.MainSkipped = p.MainOverlay, mainSkippedOf(p)
+	w.wrote.DirOverlays = p.DirOverlays
 	if p.Build.Overlay == "" {
 		return false, nil
 	}
@@ -744,6 +766,18 @@ func mainFingerprint(modRoot, modPath string, settings compat.Settings) string {
 	return ""
 }
 
+// replacedFingerprints sets the fp of every replaced directory that compat has
+// an entry for (r.Module, as mainFingerprint does for the module under test):
+// an overlay may then be applied to the directory in place, by what its files
+// are, so an edit of one is another key; the fp of the others stays "".
+func replacedFingerprints(repl []replacedDir, settings compat.Settings) {
+	for i := range repl {
+		if repl[i].Module != "" && compat.Known(repl[i].Module) {
+			repl[i].fp = compat.MainFingerprint(repl[i].Dir, repl[i].Module, settings)
+		}
+	}
+}
+
 // mainSkippedOf is the module under test in p.Skipped (compat has entries for
 // it and its structural check refused the tree), or nil.
 func mainSkippedOf(p compat.Prep) *compat.Skipped {
@@ -755,18 +789,24 @@ func mainSkippedOf(p compat.Prep) *compat.Skipped {
 	return nil
 }
 
-// mainOverlayNotes are mangosim env's stderr lines on the module under test,
-// from what a compat directory's source.json records: the overlay applied to
-// it, or why none was though compat has entries for it. nil when compat has
-// no entry for that module, the common case: nothing is said.
+// mainOverlayNotes are mangosim env's stderr lines on the overlays applied in
+// place, from what a compat directory's source.json records: on the module
+// under test, the overlay applied to it or why none was though compat has
+// entries for it; and on each replaced directory overlaid in place
+// (DirOverlays), the overlay. nil when there is none, the common case: nothing
+// is said.
 func mainOverlayNotes(src compatSource) []string {
+	var notes []string
 	if src.MainOverlay != nil {
-		return []string{fmt.Sprintf("compat overlay on main module %s (matched %s; disk unchanged): %s", src.MainOverlay.Path, src.MainOverlay.Matched, compat.FormatOverlayFiles(src.MainOverlay.Files))}
+		notes = append(notes, fmt.Sprintf("compat overlay on main module %s (matched %s; disk unchanged): %s", src.MainOverlay.Path, src.MainOverlay.Matched, compat.FormatOverlayFiles(src.MainOverlay.Files)))
 	}
 	if src.MainSkipped != nil {
-		return []string{fmt.Sprintf("compat overlay skipped for main module %s (supported: %s): %s", src.MainSkipped.Path, src.MainSkipped.Supported, src.MainSkipped.Note)}
+		notes = append(notes, fmt.Sprintf("compat overlay skipped for main module %s (supported: %s): %s", src.MainSkipped.Path, src.MainSkipped.Supported, src.MainSkipped.Note))
 	}
-	return nil
+	for _, d := range src.DirOverlays {
+		notes = append(notes, fmt.Sprintf("compat overlay on %s, replaced by %s (matched %s; disk unchanged): %s", d.Path, d.Target, d.Matched, compat.FormatOverlayFiles(d.Files)))
+	}
+	return notes
 }
 
 // userOverlay is the -overlay of gf (the caller's GOFLAGS), made

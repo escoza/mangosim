@@ -25,6 +25,10 @@ import (
 //	Flock(fd, how)                      real: mangosim.flock (the X2 flock table);
 //	                                    without LOCK_NB a conflict retries
 //	                                    every virtual millisecond
+//	FcntlFlock(fd, cmd, lk), Flock_t    real: mangosim.fcntl_lock (the host's
+//	                                    record locks, owned by a process);
+//	                                    F_SETLKW retries every virtual
+//	                                    millisecond
 //	UnixRights(fds...)                  stub: mangosim.unixrights, returns nil
 //	RawSockaddrUnix                     type, Linux layout, compile-only
 //	Statfs(path, buf), Statfs_t         stub: mangosim.statfs, returns ENOSYS
@@ -32,6 +36,21 @@ import (
 //	O_DIRECT, MSG_PEEK, MSG_DONTWAIT    Linux values, compile-only
 //	SOL_SOCKET, SO_LINGER, RUSAGE_SELF  Linux values, compile-only
 //	Linger                              type, Linux layout, compile-only
+//	O_NONBLOCK, O_NDELAY                Linux's open(2) flag value; the
+//	                                    wasip1 open ignores it, so a regular
+//	                                    file opens as without it, as Linux's
+//	                                    open(2) does for a regular file
+//	F_OK, X_OK, W_OK, R_OK              Linux's access(2) modes
+//	Access(path, mode)                  real: a stat, owner bits (the disk
+//	                                    has one user; X_OK only for a
+//	                                    directory, as the x/sys overlay's
+//	                                    Access; EINVAL for another bit)
+//	Mkfifo(path, mode)                  stub: mangosim.mkfifo, returns
+//	                                    ENOSYS (the disk holds no FIFOs)
+//	Getpgrp()                           the caller's pid: no process groups,
+//	                                    a process leads its own group, as
+//	                                    StartProcess's refusal of Setpgid
+//	                                    and Pgid says
 //	SetsockoptLinger(fd, lvl, opt, l)   stub: mangosim.setsockopt_linger,
 //	                                    returns ENOSYS
 //	Getrusage(who, rusage)              stub: mangosim.getrusage, returns
@@ -113,7 +132,7 @@ var Syscall = Set{
 	Deps: []File{
 		{Rel: "syscall/net_wasip1.go", Pins: []Pin{pin("9c9d74c7e16d6ce014c780740ea44cc47c718135723982df6a83051b3ac2691c", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
 	},
-	Imports: []string{"mangosim.flock", "mangosim.getrusage", "mangosim.setsockopt_linger", "mangosim.statfs", "mangosim.syscall_set", "mangosim.unixrights"},
+	Imports: []string{"mangosim.fcntl_lock", "mangosim.flock", "mangosim.getrusage", "mangosim.mkfifo", "mangosim.setsockopt_linger", "mangosim.statfs", "mangosim.syscall_set", "mangosim.unixrights"},
 	// mangosim.flock is also imported by mangosim/mmap and the compat overlays for
 	// bbolt, boltdb, goleveldb and etcd fileutil, and a program that calls
 	// only Flock imports neither of the others, so the set is identified by

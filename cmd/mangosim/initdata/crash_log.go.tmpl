@@ -11,8 +11,8 @@ import (
 // appends (and Syncs when LogStore.Sync is set) on the store openCrashLog
 // returns, a power loss at a seeded disk operation, a reopen of what survived
 // it, and a check against the model of every acked call. A failure line starts
-// with the rule the store broke: opens-after-crash, prefix-consistency or
-// acked-survives.
+// with the rule the store broke: opens-after-crash, readable-after-crash,
+// prefix-consistency or acked-survives.
 //
 // Run it natively first, then under the host on many seeds:
 //
@@ -45,5 +45,8 @@ func openCrashLog(dir string) (crashtest.LogStore, error) {
 		Close: func() error { return todo },
 		// Optional: set Sync when the store is durable only after a sync call.
 		// Sync: func() error { return db.Sync() },
+		// Optional: set Maintain when the store compacts or merges on its own;
+		// a pass with nothing to do is a nil error.
+		// Maintain: func() error { return db.Compact() },
 	}, todo
 }

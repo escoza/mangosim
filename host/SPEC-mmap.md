@@ -20,10 +20,12 @@ stores such as bbolt run under the sim with the page cache's durability.
 
 - Imports in module `mangosim`, installed by `Sim.installMmap` (`mmap.go:64`):
   `mmap(fd, off, len, ptr, prot)`, `munmap(ptr, len)`, `msync(ptr, len)`,
-  `flock(fd, how)`; each returns an errno (`mangosimMmap`, `mangosimMunmap`,
-  `mangosimMsync`, `mangosimFlock`).
+  `flock(fd, how)`, `fcntl_lock(fd, cmd, type, whence, start, len, out)`; each
+  returns an errno (`mangosimMmap`, `mangosimMunmap`, `mangosimMsync`,
+  `mangosimFlock`, `mangosimFcntlLock`).
 - Node state: `node.maps []*mapping`, `node.mmem`, and the lock table
-  `root().locks`, a map from inode number to `*flockState`.
+  `root().locks`, a map from inode number to `*flockState`; `root().recLocks`,
+  the fcntl locks per inode number, sorted by start (`fcntllock.go`).
 - Hooks: `push(in, from, to)` (page cache to mappings), `pull(in)` and
   `pullAll()` (writable mappings to page cache), `closeFile`, `unlock`,
   `hasWritableMaps()` (snapshot guard), `cloneMaps` (snapshot copy).
@@ -65,6 +67,13 @@ stores such as bbolt run under the sim with the page cache's durability.
    (`cloneMaps`, `mmap.go:363`).
 7. **Zero cost without mappings**: the hooks test `len(n.maps)` first.
 8. **Mappings and locks belong to the incarnation** and die with it.
+9. **fcntl locks have Linux semantics on processes, with one difference.** The
+   node's guest and its child processes are the processes. A lock of one never
+   conflicts with another of its own, a request replaces what the process held
+   in its range, and any close of the file or the process's end drops them.
+   The difference: a wait that Linux ends with `EDEADLK` goes on. Tests:
+   `TestFcntlLock`, `TestFcntlLockNative` (the same program on Linux),
+   `TestRecLockModel` (the table against a per-byte model), `TestCloneRecLocks`.
 
 ## Determinism and trace obligations
 
@@ -90,5 +99,7 @@ stores such as bbolt run under the sim with the page cache's durability.
 ## Covers
 
 - `installMmap`, `mangosimMmap`, `mangosimMunmap`, `mangosimMsync`, `mangosimFlock`
+- `fcntllock.go`: `mangosimFcntlLock`, `recRange`, `recConflict`, `setRecLock`,
+  `dropRecLocks`, `putRecLocks`, `cloneRecLocks`
 - `mapping`, `flockState`, `findMap`, `push`, `pushOne`, `pull`, `pullAll`,
   `setLock`, `unlock`, `closeFile`, `hasWritableMaps`, `cloneMaps`

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -311,4 +312,99 @@ func waitZombie(t *testing.T, pid int) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("process %d did not exit in %v", pid, supWait)
+}
+
+// TestExecSupervisorParentGone: the parent watch's way out of the loop
+// (orphaned), with the watcher driven by hand — the channel is the one the
+// real watcher sends on; the real watcher and its stopping of a real worker
+// are TestExecSupervisorOrphanedByParent's. Once the watch fires, P stops W
+// and exits 2 whatever else is going on: no run open, a run open whose
+// deadline is far ahead (the watch, not the deadline, is the killer), and W
+// ended by itself in the watch-to-kill window (its own status is never
+// passed through: nobody is left to read it). The control row is a quiet
+// watch on a run that ends by itself: the code passes through, W is not
+// killed, stderr stays empty — a run whose parent lives never sees the
+// watch fire.
+func TestExecSupervisorParentGone(t *testing.T) {
+	if !execSupervised {
+		t.Skip("the worker runs on Linux only")
+	}
+	rows := []struct {
+		name     string
+		quiet    bool   // the watch is set but never fires (the control row)
+		withRun  bool   // a run is open, its deadline 3 s of fake time ahead
+		endW     bool   // W ends by itself, at the supOrphan hook (after the watch fired)
+		wantRC   int    // the loop's exit code
+		wantSaid string // a substring of stderr; "" = stderr must be empty
+	}{
+		{"the watch fires with no run open", false, false, false, 2, "the parent went away"},
+		{"the watch fires with a run open, its deadline far ahead", false, true, false, 2, "the parent went away"},
+		{"W ended by itself in the window: P still exits 2, not W's code", false, false, true, 2, "the parent went away"},
+		{"a quiet watch never fires: W's exit code passes through", true, false, false, 0, ""},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			proc := exec.Command("sleep", "60")
+			if err := proc.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = proc.Process.Kill() })
+			waited := make(chan error, 1)
+			if row.endW {
+				// W's own end is the test's, delivered at the supOrphan hook:
+				// after the watch fired, before P's kill can reach W.
+				execSupHook = func(ev execSupEvent) {
+					if ev == supOrphan {
+						_ = syscall.Kill(proc.Process.Pid, syscall.SIGTERM)
+					}
+				}
+				t.Cleanup(func() { execSupHook = nil })
+				go func() { waited <- proc.Wait() }()
+			} else if row.quiet {
+				waited <- nil // W ends by itself with code 0 before the loop starts
+			} else {
+				killed := false
+				go func() {
+					err := proc.Wait()
+					killed = killedBy(err, syscall.SIGKILL)
+					waited <- err
+				}()
+				t.Cleanup(func() {
+					if !killed {
+						t.Errorf("the worker did not die by the supervisor's SIGKILL")
+					}
+				})
+			}
+			lines := make(chan supLine, 1)
+			clock := &fakeClock{now: time.Unix(0, 0)}
+			var stderr bytes.Buffer
+			s := &execSup{stderr: &stderr, clock: clock, open: map[int64]*supRun{}}
+			if row.withRun {
+				if why := s.record("B 1 1000000000 TestX"); why != "" {
+					t.Fatal(why)
+				}
+			}
+			s.parent = make(chan struct{}, 1)
+			if !row.quiet {
+				s.parent <- struct{}{} // the watch fires before the loop's first select
+			}
+			before := fallbacks()
+			r := runSupLoop(t, s, proc, lines, waited)
+			if r.fallback || r.rc != row.wantRC {
+				t.Errorf("loop returned rc %d, fallback %v; want rc %d, no fallback\nstderr:\n%s", r.rc, r.fallback, row.wantRC, stderr.String())
+			}
+			if got := stderr.String(); row.wantSaid == "" && got != "" || row.wantSaid != "" && !strings.Contains(got, row.wantSaid) {
+				t.Errorf("stderr said:\n%s\nwant %q (empty: nothing)", got, row.wantSaid)
+			}
+			if row.withRun && strings.Contains(stderr.String(), "still running") {
+				t.Errorf("the deadline was named as the killer, want the parent:\n%s", stderr.String())
+			}
+			if d := fallbacks() - before; d != 0 {
+				t.Errorf("execFallbacks moved by %d, want 0: nobody is left for a checked pass", d)
+			}
+			if row.quiet && processGone(proc.Process.Pid) {
+				t.Errorf("the quiet watch killed the worker anyway")
+			}
+		})
+	}
 }

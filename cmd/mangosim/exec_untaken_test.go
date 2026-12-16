@@ -194,7 +194,7 @@ func TestShrinkDropsUntaken(t *testing.T) {
 	}
 	// The replay line's plan through mangosim exec: accepted, the same
 	// fault-fail (not exit 2, re-record it).
-	if rc, pr := replayPlan(t, wasm, shrunk, test); rc != 1 || pr.Class != clsFaultFail {
+	if rc, pr := replayPlan(t, faultsDir, wasm, shrunk, test); rc != 1 || pr.Class != clsFaultFail {
 		t.Fatalf("replay of the shrunk plan: rc %d, %+v, want 1 (fault-fail)", rc, pr)
 	}
 }

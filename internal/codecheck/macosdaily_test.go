@@ -6,11 +6,15 @@ package codecheck
 // a push or a pull request, runs `ci.sh test`, `quickstart` and `portable` on macos-latest under
 // one time limit, and has a ubuntu-latest watchdog that cancels the run if the macOS job is still
 // queued after its wait (it alone may write, to cancel). The watchdog needs the linux job, so
-// its wait starts when the macOS job can be queued, not at run start. Every key the file may hold is a field
+// its wait starts when the macOS job can be queued, not at run start. The macOS job carries
+// job-level continue-on-error: true, so its failure — or a day with no hosted macOS runner at
+// all — leaves the run green (GitHub emails the owner when a run ends as failed): the job's own
+// conclusion is the finding. The steps carry no continue-on-error, so a failed download or ci.sh
+// step still fails the job. Every key the file may hold is a field
 // below (KnownFields), `on:` is a struct so an unknown trigger is a decode error, and the two
 // shell scripts are pinned byte for byte and also run against a fake gh. TestMacOSDailyMutants
 // plants one wrong line of the real file per check, so a check that reads a field no line can
-// move fails.
+// move fails, and TestMacOSDailyStepKeys plants the step-level key on every step of every job.
 
 import (
 	"bytes"
@@ -170,7 +174,10 @@ type macosDailyJob struct {
 	TimeoutMinutes int               `yaml:"timeout-minutes"` // the job's time limit, minutes
 	Needs          string            `yaml:"needs"`           // the job id this job waits for
 	Permissions    map[string]string `yaml:"permissions"`     // the token's scopes, nil to inherit
-	Steps          []macosDailyStep  `yaml:"steps"`           // in order
+	// ContinueOnError is the job-level continue-on-error; nil when absent, which GitHub reads as
+	// false, so a failed job fails the run.
+	ContinueOnError *bool            `yaml:"continue-on-error"`
+	Steps           []macosDailyStep `yaml:"steps"` // in order
 }
 
 // macosDailyStep is one step of a job.
@@ -227,6 +234,18 @@ func macosDailyIsDailyCron(cron string) bool {
 		}
 	}
 	return true
+}
+
+// macosDailyCoE names a job-level continue-on-error value the way the problems do: absent (the
+// value GitHub gives a job without the key), true or false.
+func macosDailyCoE(b *bool) string {
+	if b == nil {
+		return "absent"
+	}
+	if *b {
+		return "true"
+	}
+	return "false"
 }
 
 // TestMacOSDailyWorkflow parses the workflow and checks the parsed tree; the unplanted file is
@@ -331,6 +350,13 @@ func checkMacOSDailyMacOSJob(j macosDailyJob) (problems []string) {
 	if j.TimeoutMinutes != macosDailyTimeoutMinutes {
 		bad("job %s: timeout-minutes %d, want %d", macosDailyMacOSJob, j.TimeoutMinutes, macosDailyTimeoutMinutes)
 	}
+	// The job's failure must not fail the run: GitHub emails the owner when a run ends as failed,
+	// and a job no hosted runner ever acquired is not fixable in the repository. The job's own
+	// conclusion stays the finding (the file's header comment), and the steps keep no
+	// continue-on-error, so a failed download or ci.sh step still fails this job.
+	if j.ContinueOnError == nil || !*j.ContinueOnError {
+		bad("job %s: continue-on-error %s, want exactly true (a failed job, or one no hosted runner acquired, must leave the run green)", macosDailyMacOSJob, macosDailyCoE(j.ContinueOnError))
+	}
 	if len(j.Permissions) != 0 {
 		bad("job %s: permissions %v, want none (it inherits the read-only workflow token)", macosDailyMacOSJob, j.Permissions)
 	}
@@ -403,6 +429,9 @@ func checkMacOSDailyLinuxJob(j macosDailyJob) (problems []string) {
 	}
 	if len(j.Permissions) != 0 {
 		bad("job %s: permissions %v, want none (it inherits the read-only workflow token)", macosDailyLinuxJob, j.Permissions)
+	}
+	if j.ContinueOnError != nil {
+		bad("job %s: continue-on-error %s, want none (a failed linux job is a break in this repository, which the run must report)", macosDailyLinuxJob, macosDailyCoE(j.ContinueOnError))
 	}
 	if len(j.Steps) != macosDailyLinuxJobSteps {
 		bad("job %s: %d steps, want %d (checkout, toolchain, setup-go, portable, upload)", macosDailyLinuxJob, len(j.Steps), macosDailyLinuxJobSteps)
@@ -477,6 +506,9 @@ func checkMacOSDailyWatchdog(j macosDailyJob) (problems []string) {
 	if want := map[string]string{"actions": "write"}; !reflect.DeepEqual(j.Permissions, want) {
 		bad("job %s: permissions %v, want exactly %v (it cancels the run and writes nothing else)", macosDailyWatchdogJob, j.Permissions, want)
 	}
+	if j.ContinueOnError != nil {
+		bad("job %s: continue-on-error %s, want none (a failed watchdog must fail the run: its cancel may not have fired)", macosDailyWatchdogJob, macosDailyCoE(j.ContinueOnError))
+	}
 	if len(j.Steps) != macosDailyWatchdogSteps {
 		bad("job %s: %d steps, want %d", macosDailyWatchdogJob, len(j.Steps), macosDailyWatchdogSteps)
 		return problems
@@ -523,6 +555,15 @@ func TestMacOSDailyMutants(t *testing.T) {
 		{"unknown trigger key", "on:\n", "on:\n  repository_dispatch:\n", ""},
 		{"macOS time limit changed", "    timeout-minutes: 120\n", "    timeout-minutes: 60\n", ""},
 		{"macOS time limit removed", "    timeout-minutes: 120\n", "", ""},
+		// The macOS job's failure must leave the run green: GitHub emails the owner when a run ends
+		// as failed, and a job no hosted runner acquired is not fixable in the repository. The key
+		// is the job's alone: the steps keep none, and the other two jobs must report their own
+		// failures.
+		{"macOS job continue-on-error removed", "    continue-on-error: true\n", "", ""},
+		{"macOS job continue-on-error false", "    continue-on-error: true\n", "    continue-on-error: false\n", ""},
+		{"macOS job continue-on-error moved to a step", "    continue-on-error: true\n    steps:\n      - uses: " + macosDailyCheckout + " # v4.3.1\n", "    steps:\n      - uses: " + macosDailyCheckout + " # v4.3.1\n        continue-on-error: true\n", ""},
+		{"linux job gets continue-on-error", "  linux:\n", "  linux:\n    continue-on-error: true\n", ""},
+		{"watchdog job gets continue-on-error", "  watchdog:\n", "  watchdog:\n    continue-on-error: true\n", ""},
 		{"watchdog wait changed", `WAIT_SECONDS: "1200"`, `WAIT_SECONDS: "600"`, ""},
 		{"watchdog wait removed", "          WAIT_SECONDS: \"1200\"\n", "", ""},
 		{"watchdog may read only", "      actions: write", "      actions: read", ""},
@@ -580,6 +621,53 @@ func TestMacOSDailyMutants(t *testing.T) {
 				t.Errorf("%s planted and the check passed", m.name)
 			}
 		})
+	}
+}
+
+// TestMacOSDailyStepKeys plants step-level continue-on-error: true on every step of every job of
+// the real file: the steps keep no continue-on-error of their own (a skipped or failure-tolerant
+// download, ci.sh or watchdog step would report a red job green), and the step struct has no such
+// field, so the plant is refused as an unknown key and the planted file cannot even be parsed.
+// The unplanted file is the positive control, and the per-job step counts are the pinned ones, so
+// a step the walk misses cannot quietly skip its plant.
+func TestMacOSDailyStepKeys(t *testing.T) {
+	b, err := os.ReadFile(macosDailyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := macosDailyProblems(b); len(p) != 0 {
+		t.Fatalf("positive control: the workflow itself fails: %q", p)
+	}
+	lines := strings.Split(string(b), "\n")
+	job, got := "", make(map[string]int, 3)
+	for i, line := range lines {
+		switch {
+		case line == "  "+macosDailyLinuxJob+":", line == "  "+macosDailyMacOSJob+":", line == "  "+macosDailyWatchdogJob+":":
+			job = strings.TrimSuffix(strings.TrimPrefix(line, "  "), ":")
+		case strings.HasPrefix(line, "      - "): // a step's first line
+			if job == "" {
+				t.Fatalf("line %d: a step before any job: %q", i+1, line)
+			}
+			n := got[job]
+			got[job] = n + 1
+			t.Run(fmt.Sprintf("%s/step%d", job, n), func(t *testing.T) {
+				// The step's own keys sit at eight spaces; the plant uses the same indent.
+				mutated := append(append([]string{}, lines[:i+1]...), "        continue-on-error: true")
+				mutated = append(mutated, lines[i+1:]...)
+				p := macosDailyProblems([]byte(strings.Join(mutated, "\n")))
+				if len(p) == 0 {
+					t.Errorf("job %s step %d: continue-on-error planted and the check passed", job, n)
+				} else if !strings.Contains(p[0], "continue-on-error") {
+					t.Errorf("job %s step %d: the refusal names something else: %q", job, n, p[0])
+				}
+			})
+		}
+	}
+	want := map[string]int{macosDailyLinuxJob: macosDailyLinuxJobSteps, macosDailyMacOSJob: macosDailyJobSteps, macosDailyWatchdogJob: macosDailyWatchdogSteps}
+	for j, n := range want {
+		if got[j] != n {
+			t.Errorf("job %s: the walk found %d steps, want %d; a missed step skips its plant", j, got[j], n)
+		}
 	}
 }
 

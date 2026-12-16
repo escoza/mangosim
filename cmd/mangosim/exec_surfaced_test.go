@@ -54,7 +54,7 @@ func surfacedFixture(t *testing.T) string {
 func runSurfaced(t *testing.T, tests string, env map[string]string) (int, string, *execReport, string) {
 	t.Helper()
 	out := t.TempDir()
-	e := map[string]string{"MANGOSIM_FAULTS": "disk", "MANGOSIM_FAULTS_MIN": "1", "MANGOSIM_SEEDS": "1:4", "MANGOSIM_J": "4", "MANGOSIM_OUT": out}
+	e := map[string]string{"MANGOSIM_FAULTS": "disk", "MANGOSIM_FAULT_RATE": "1", "MANGOSIM_FAULTS_MIN": "1", "MANGOSIM_SEEDS": "1:4", "MANGOSIM_J": "4", "MANGOSIM_OUT": out}
 	for k, v := range env {
 		e[k] = v
 	}

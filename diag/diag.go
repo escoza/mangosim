@@ -299,7 +299,11 @@ func Diagnose(o Options, patterns []string) (*Report, error) {
 		raw := append(se, so...)
 		r.Raw += string(raw)
 		if berr != nil {
-			if n := d.parseBuild(string(raw), failed); n == 0 && len(bad) == 0 {
+			n := d.parseBuild(string(raw), failed)
+			if d.cgoBlock { // the build ran cgo, which cannot work on wasm: name the cgo-only dependencies that made it
+				n += d.blameCgoOnly()
+			}
+			if n == 0 && len(bad) == 0 {
 				r.Unparsed += string(raw)
 			}
 		}
@@ -314,13 +318,16 @@ func Diagnose(o Options, patterns []string) (*Report, error) {
 }
 
 type differ struct {
-	o      Options             // options the go tool is run with
-	by     map[string]*lpkg    // loaded packages by import path
-	ps     []lpkg              // loaded packages in go list order
-	rep    *Report             // report being filled in
-	parent map[string]string   // BFS tree from the requested packages
-	cgo    map[string][]string // import path -> cgo files (loaded lazily)
-	cgoRan bool                // true once the lazy cgo go list has run
+	o        Options             // options the go tool is run with
+	by       map[string]*lpkg    // loaded packages by import path
+	ps       []lpkg              // loaded packages in go list order
+	rep      *Report             // report being filled in
+	parent   map[string]string   // BFS tree from the requested packages
+	cgo      map[string][]string // import path -> cgo files (loaded lazily)
+	cgoRan   bool                // true once the lazy cgo go list has run
+	cgoOnly  map[string]string   // import path -> Dir of each cgo-only package of the lazy cgo list
+	cgoImp   map[string]string   // import path -> the first importer of a cgo-only package that itself builds without cgo
+	cgoBlock bool                // a "# runtime/cgo" block was in a build's output: the build ran cgo, which cannot work on wasm
 }
 
 // parents records, for each package, who imported it first from a root.
@@ -428,6 +435,17 @@ type Native struct {
 	Raw     string // output of the native go command, kept for -v
 }
 
+// NativeEnv is the pairs that make a go build native, the one form Compare's
+// native half and mangosim check's and exec's own native builds append after
+// the process's environment (R1): GOOS and GOARCH set to the host platform
+// and GOFLAGS cleared, so whatever the shell's mangosim env exported (the
+// wasip1 target, the overlay and modfile flags) stays out of the native
+// build, then extra after them (the undo of a shadow GOROOT and of GOWORK=off,
+// the user's own GOFLAGS), where a later pair wins.
+func NativeEnv(extra ...string) []string {
+	return append([]string{"GOOS=" + runtime.GOOS, "GOARCH=" + runtime.GOARCH, "GOFLAGS="}, extra...)
+}
+
 // Compare diagnoses patterns for wasip1/wasm and, only when that fails,
 // builds the same packages for the host with Options.NativeEnv and none of
 // Options.Env. A non-nil error is an internal failure or a half that could
@@ -448,7 +466,7 @@ func Compare(o Options, patterns []string) (*Comparison, error) {
 	}
 	n := o
 	n.Env = nil // mangosim's overlay and modfile flags stay out of the native half
-	env := append([]string{"GOOS=" + runtime.GOOS, "GOARCH=" + runtime.GOARCH, "GOFLAGS="}, o.NativeEnv...)
+	env := NativeEnv(o.NativeEnv...)
 	so, se, berr := n.run(env, n.buildArgs(nil, patterns)...)
 	if err := o.done(); err != nil {
 		return nil, err
@@ -756,12 +774,24 @@ func Block(line string) (pkg string, vet, ok bool) {
 // plain package with a compile error outside a _test.go file: a block with
 // only a setup failure ("# p" over "package p (test)"), only test-file
 // errors or only vet findings (vet runs on a package that compiled) does not
-// stop p from compiling.
+// stop p from compiling. Two things the compiler does not put in a block it
+// attributes too: the load error of a dependency go fails to load ("package
+// <root>" over a tab-indented "imports p: build constraints exclude all Go
+// files"), which only a build that reaches p can print, is blamed on p; and
+// a "# runtime/cgo" block marks d.cgoBlock, so the caller blames the
+// cgo-only dependencies that made the build run cgo at all.
 func (d *differ) parseBuild(out string, failed map[string]bool) int {
 	pkg, vet, n := "", false, 0
 	for _, line := range strings.Split(out, "\n") {
 		if p, v, ok := Block(line); ok {
 			pkg, vet = p, v
+			if p == "runtime/cgo" && !v {
+				d.cgoBlock = true
+			}
+		} else if m := loadErrRE.FindStringSubmatch(line); m != nil {
+			if d.addCgoOnly(m[1], m[2]) {
+				n++
+			}
 		} else if m := posRE.FindStringSubmatch(line); m != nil && pkg != "" {
 			if vet {
 				d.addAs(&d.rep.Failures, Vet, pkg, m[1], m[2])
@@ -776,6 +806,15 @@ func (d *differ) parseBuild(out string, failed map[string]bool) int {
 	}
 	return n
 }
+
+// loadErrRE is go build's line for a dependency that failed to load, as
+// against a "# p" block for one that failed to compile. Go prints it under
+// the "package <root>" line of the command that imports p, tab-indented:
+// "imports p: build constraints exclude all Go files in <dir>". The one-line
+// "package p: <error>" form is go's own line for a root, and a root is always
+// in the go list (it runs with -e), so the list path blames it and this
+// branch must not.
+var loadErrRE = regexp.MustCompile(`^\timports (\S+): (.*)$`)
 
 var (
 	mmapRE  = regexp.MustCompile(`undefined: (?:syscall|unix)\.(?:Mmap|Munmap|Madvise|Mlock\w*|Munlock\w*|Msync|PROT_\w+|MAP_\w+|MADV_\w+|MS_\w+)\b`)
@@ -942,33 +981,125 @@ func declares(decl ast.Decl, name string) bool {
 // hasCgo asks go list with cgo on, which fills CgoFiles for the packages that
 // have them. Under CGO_ENABLED=0 those files are dropped, which is why the
 // failure otherwise reads "build constraints exclude all Go files" or
-// "undefined: helper".
+// "undefined: helper". The same pass fills cgoOnly with the packages whose
+// only files for wasip1 are cgo files, or that go cannot load for wasip1 at
+// all although a cgo build reaches them: those need cgo, which wasip1 lacks,
+// whatever CGO_ENABLED says.
 func (d *differ) hasCgo(pkg string) []string {
-	if !d.cgoRan {
-		d.cgoRan = true
-		d.cgo = map[string][]string{}
-		var roots []string
-		for _, p := range d.ps {
-			if !p.DepOnly && !variant(p) {
-				roots = append(roots, p.ImportPath)
+	d.runCgoList()
+	return d.cgo[pkg]
+}
+
+// runCgoList runs the lazy go list with cgo on over the requested packages
+// and their dependencies, once. A non-standard package of it is cgo-only when
+// its CgoFiles are set and it has no plain Go files (a package that also has
+// plain files builds without cgo), or when go reports it excluded from the
+// build all the same (a cgo file it cannot process reports both ways). A
+// package the wasip1 go list without cgo loaded is never cgo-only: it builds
+// without cgo, whatever cgo would add. For each cgo-only package it also
+// records the first importer (in go list order) that itself builds without
+// cgo — it is in the cgo-off list — because that importer is the non-cgo
+// fallback the fix names: with cgo off its cgo file is dropped and the import
+// with it.
+func (d *differ) runCgoList() {
+	if d.cgoRan {
+		return
+	}
+	d.cgoRan = true
+	d.cgo = map[string][]string{}
+	d.cgoOnly = map[string]string{}
+	d.cgoImp = map[string]string{}
+	var roots []string
+	for _, p := range d.ps {
+		if !p.DepOnly && !variant(p) {
+			roots = append(roots, p.ImportPath)
+		}
+	}
+	if ps, _, err := d.o.list([]string{wasip1, "GOARCH=wasm", "CGO_ENABLED=1"}, "ImportPath,Dir,Standard,GoFiles,CgoFiles,Imports,Error", roots); err == nil {
+		for _, p := range ps {
+			if p.Standard || len(p.CgoFiles) == 0 {
+				continue
+			}
+			for _, f := range p.CgoFiles {
+				d.cgo[p.ImportPath] = append(d.cgo[p.ImportPath], filepath.Join(p.Dir, f))
+			}
+			if _, listed := d.by[p.ImportPath]; listed {
+				continue
+			}
+			if len(p.GoFiles) == 0 || (p.Error != nil && excludeAllRE.MatchString(p.Error.Err)) {
+				d.cgoOnly[p.ImportPath] = p.Dir
 			}
 		}
-		if ps, _, err := d.o.list([]string{wasip1, "GOARCH=wasm", "CGO_ENABLED=1"}, "ImportPath,Dir,Standard,CgoFiles", roots); err == nil {
-			for _, p := range ps {
-				if !p.Standard && len(p.CgoFiles) > 0 {
-					for _, f := range p.CgoFiles {
-						d.cgo[p.ImportPath] = append(d.cgo[p.ImportPath], filepath.Join(p.Dir, f))
-					}
+		for _, p := range ps {
+			if d.by[p.ImportPath] == nil {
+				continue // the importer itself needs cgo: it promises no fallback
+			}
+			for _, imp := range p.Imports {
+				if d.cgoOnly[imp] != "" && d.cgoImp[imp] == "" {
+					d.cgoImp[imp] = p.ImportPath
 				}
 			}
 		}
 	}
-	return d.cgo[pkg]
 }
 
-// CgoNote starts the note that ends a CGO finding's first message; the
-// compiler's message is the text before it.
-const CgoNote = " (cgo files, dropped when cross-compiling: "
+// cgoOnFix is the fix of a finding whose package the build reached only with
+// cgo on: with cgo off the build does not load pkg at all (it is not in the
+// cgo-off list), so CGO_ENABLED=0 is the one-step remedy, and when an
+// importer of pkg builds without cgo it is the non-cgo fallback — the library
+// need not be replaced.
+func (d *differ) cgoOnFix(pkg string) string {
+	if imp := d.cgoImp[pkg]; imp != "" {
+		return "set CGO_ENABLED=0 (or unset it): " + imp + " then builds without cgo and no longer imports " + pkg
+	}
+	return "set CGO_ENABLED=0 (or unset it): with cgo off the build does not reach " + pkg
+}
+
+// addCgoOnly blames the cgo-only package pkg with go's own load error msg: a
+// module that has no Go files for wasip1 and needs cgo, which wasip1 lacks.
+// It reports whether it blamed: a pkg the cgo list does not know stays
+// unblamed (the list is the evidence that the package needs cgo), so the
+// caller keeps the failure unattributed. A package the cgo-off list loaded is
+// never in cgoOnly, so blaming it twice — from the list and from the build's
+// echo of its load error — cannot happen.
+func (d *differ) addCgoOnly(pkg, msg string) bool {
+	d.runCgoList()
+	dir, ok := d.cgoOnly[pkg]
+	if !ok {
+		return false
+	}
+	d.addAsFix(&d.rep.Failures, CGO, pkg, dir, msg, d.cgoOnFix(pkg))
+	return true
+}
+
+// cgoRanMsg is the message of a finding the "# runtime/cgo" block led to:
+// there go printed no load error (the build stops before one), so the finding
+// says what happened instead of wording a message as if go had.
+const cgoRanMsg = "the build ran with cgo on (CGO_ENABLED=1), which wasip1 cannot do"
+
+// blameCgoOnly blames every cgo-only dependency the cgo list found: the build
+// ran cgo (a "# runtime/cgo" block in its output), which cannot work on wasm,
+// and each of these packages is in the build only through cgo, so it fails
+// wherever CGO_ENABLED points. It returns how many findings it added.
+func (d *differ) blameCgoOnly() int {
+	d.runCgoList()
+	n := 0
+	for _, pkg := range slices.Sorted(maps.Keys(d.cgoOnly)) {
+		d.addAsFix(&d.rep.Failures, CGO, pkg, d.cgoOnly[pkg], cgoRanMsg, d.cgoOnFix(pkg))
+		n++
+	}
+	return n
+}
+
+// CgoNote starts the note that ends a CGO finding's first message for a
+// package the cgo-off build loaded: its cgo files were dropped from that
+// build. CgoRanNote is the note for a package only a cgo-on build reaches:
+// its cgo files are what made the build run cgo. The compiler's message (or
+// the cgo-on finding's own) is the text before the note.
+const (
+	CgoNote    = " (cgo files, dropped when cross-compiling: "
+	CgoRanNote = " (its only files for wasip1 are cgo files: "
+)
 
 var patternErrRE = regexp.MustCompile(`no required module provides package|cannot find package|cannot find module|missing go.sum entry|is not in std|import cycle|directory not found|matched no packages`)
 
@@ -977,6 +1108,12 @@ func (d *differ) add(list *[]Finding, pkg, pos, msg string) {
 }
 
 func (d *differ) addAs(list *[]Finding, c Class, pkg, pos, msg string) {
+	d.addAsFix(list, c, pkg, pos, msg, "")
+}
+
+// addAsFix appends to list the finding for one message, as addAs does, with
+// fix in place of Fix(c, pkg) when fix is not empty.
+func (d *differ) addAsFix(list *[]Finding, c Class, pkg, pos, msg, fix string) {
 	pkg = strip(pkg)
 	for i := range *list {
 		if f := &(*list)[i]; f.Package == pkg && f.Class == c {
@@ -991,7 +1128,15 @@ func (d *differ) addAs(list *[]Finding, c Class, pkg, pos, msg string) {
 			for _, f := range files {
 				names = append(names, filepath.Base(f))
 			}
-			msg += CgoNote + strings.Join(names, ", ") + ")"
+			if _, listed := d.by[pkg]; listed {
+				// the build ran with cgo off: the files were dropped from it
+				msg += CgoNote + strings.Join(names, ", ") + ")"
+			} else {
+				// the build reached the package only with cgo on: its cgo
+				// files are what made the build run cgo, which wasip1 cannot
+				// do — they were not dropped from anything
+				msg += CgoRanNote + strings.Join(names, ", ") + ")"
+			}
 			if strings.HasPrefix(msg, "build constraints exclude") { // point at the file, not the importer
 				fset := token.NewFileSet()
 				if af, err := parser.ParseFile(fset, files[0], nil, parser.ImportsOnly); err == nil {
@@ -1004,12 +1149,15 @@ func (d *differ) addAs(list *[]Finding, c Class, pkg, pos, msg string) {
 			}
 		}
 	}
+	if fix == "" {
+		fix = Fix(c, pkg)
+	}
 	// Own: go list placed the package in the main module. A package go list
 	// did not load (a pattern, the standard library) is not the caller's code.
 	p := d.by[pkg]
 	own := p != nil && p.Module != nil && p.Module.Main
 	pos = relTo(d.o.Dir, pos)
-	*list = append(*list, Finding{Class: c, Package: pkg, Pos: pos, Msgs: []string{msg}, Poss: []string{pos}, Via: d.via(pkg), Fix: Fix(c, pkg), Own: own})
+	*list = append(*list, Finding{Class: c, Package: pkg, Pos: pos, Msgs: []string{msg}, Poss: []string{pos}, Via: d.via(pkg), Fix: fix, Own: own})
 }
 
 func sortFindings(f []Finding) {

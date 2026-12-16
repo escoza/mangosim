@@ -30,33 +30,39 @@ type fakeQueueEvent struct {
 // the disk while the store is whole; once a call failed (failed), or with bug
 // close-error, it does not. bug plants bugs by name.
 type fakeQueue struct {
-	sync       bool              // the store has Sync
-	durablePop bool              // smallQueue sets QueueWorkload.DurablePop from this
-	failPopDel bool              // a failing write-side Pop removes the head message on disk before returning errFake; false: leaves the head intact
-	reuseBuf   bool              // Pop copies each returned message into popBuf, aliasing across calls; false: fresh slice per Pop
-	popBuf     []byte            // shared buffer returned by Pop when reuseBuf is true; nil when unused
-	bug        string            // space-separated planted bugs; "" none
-	k          int64             // crash_end's answer: -1 no crash, 0 a plan with no point, >= 1 a crash after candidate k
-	failAt     int               // the store call (1-based: Push, Pop, Sync during write) that returns errFake; 0 none
-	failed     bool              // a store call returned errFake: the store is broken, so Close puts no buffered event on the disk
-	seed       uint64            // the fake seed source's answer; 0: defaultSeed's
-	live       [][]byte          // the in-memory queue during write
-	disk       []fakeQueueEvent  // the candidates, in order
-	buf        []fakeQueueEvent  // with Sync: events the next Sync puts on the disk
-	held       []fakeQueueEvent  // a bug's events, put on the disk at the start of the next call or at Close
-	marks      []int64           // with Sync: the candidate count after each Sync that flushed, in order
-	pushMarks  []int64           // the candidate count when each Push returned nil
-	popMarks   []int64           // the candidate count when each non-empty Pop returned nil
-	calls      int               // store calls made during write
-	pushes     int               // Push calls made during write
-	emptyPops  int               // Pop calls during write that saw an empty queue
-	reopenPops int               // Pop calls made after reopen
-	opens      []string          // Open's dir, per call
-	armed      []string          // crash_arm's dir, per call
-	seeds      int               // seed source calls
-	trace      []string          // every store call during write, for the determinism test
-	ids        []valueID         // the header of every message pushed
-	stores     []*fakeQueueStore // every store value Open returned, write's first
+	sync          bool              // the store has Sync
+	durablePop    bool              // smallQueue sets QueueWorkload.DurablePop from this
+	failPopDel    bool              // a failing write-side Pop removes the head message on disk before returning errFake; false: leaves the head intact
+	reuseBuf      bool              // Pop copies each returned message into popBuf, aliasing across calls; false: fresh slice per Pop
+	popBuf        []byte            // shared buffer returned by Pop when reuseBuf is true; nil when unused
+	bug           string            // space-separated planted bugs; "" none
+	k             int64             // crash_end's answer: -1 no crash, 0 a plan with no point, >= 1 a crash after candidate k
+	failAt        int               // the store call (1-based: Push, Pop, Sync during write) that returns errFake; 0 none
+	failed        bool              // a store call returned errFake: the store is broken, so Close puts no buffered event on the disk
+	seed          uint64            // the fake seed source's answer; 0: defaultSeed's
+	ended         bool              // crash_end was called: the write phase is over, so a later Open is the recovery's
+	maintains     int               // Maintain calls made
+	firstMaintain bool              // Maintain is set on the first Open only, so a reopen's differs
+	live          [][]byte          // the in-memory queue during write
+	popped        [][]byte          // the messages write-side pops took, in order
+	didPopBug     bool              // a pop bug fired once
+	disk          []fakeQueueEvent  // the candidates, in order
+	buf           []fakeQueueEvent  // with Sync: events the next Sync puts on the disk
+	held          []fakeQueueEvent  // a bug's events, put on the disk at the start of the next call or at Close
+	marks         []int64           // with Sync: the candidate count after each Sync that flushed, in order
+	pushMarks     []int64           // the candidate count when each Push returned nil
+	popMarks      []int64           // the candidate count when each non-empty Pop returned nil
+	calls         int               // store calls made during write
+	events        []string          // the calls around the gaps' boundaries, in order: maintain, sync, close, open
+	pushes        int               // Push calls made during write
+	emptyPops     int               // Pop calls during write that saw an empty queue
+	reopenPops    int               // Pop calls made after reopen
+	opens         []string          // Open's dir, per call
+	armed         []string          // crash_arm's dir, per call
+	seeds         int               // seed source calls
+	trace         []string          // every store call during write, for the determinism test
+	ids           []valueID         // the header of every message pushed
+	stores        []*fakeQueueStore // every store value Open returned, write's first
 }
 
 // fakeQueueStore is one open store value.
@@ -67,13 +73,69 @@ type fakeQueueStore struct {
 
 func (f *fakeQueue) has(bug string) bool { return slices.Contains(strings.Fields(f.bug), bug) }
 
-// host is a kitHost over f.
+// wantsMaintain reports whether the fake's Open returns a store with
+// Maintain: any bug whose name begins with maintain plants one.
+func (f *fakeQueue) wantsMaintain() bool {
+	return slices.ContainsFunc(strings.Fields(f.bug), func(b string) bool { return strings.HasPrefix(b, "maintain") })
+}
+
+// maintainCall is the fake's one maintenance pass. Bug maintain is the
+// correct twin (a pass that changes nothing the workload can see);
+// maintain-fails ends the workload; maintain-drops-last drops the newest
+// message from the queue it serves, so a later pop finds the queue short.
+func (f *fakeQueue) maintainCall() error {
+	f.maintains++
+	f.events = append(f.events, "maintain")
+	f.flushHeld()
+	switch {
+	case f.has("maintain-fails"):
+		return errFake
+	case f.has("maintain-drops-last") && len(f.live) > 0:
+		f.live = f.live[:len(f.live)-1]
+	}
+	return nil
+}
+
+// popBug plants the one pop the workload's live judging exists to catch,
+// on the first pop that follows a clean reopen. It returns the pop's
+// answer with fired true when it fired, fired false when it did not.
+func (f *fakeQueue) popBug() (msg []byte, ok bool, err error, fired bool) {
+	if f.didPopBug {
+		return nil, false, nil, false
+	}
+	switch {
+	case f.has("empty-early") && len(f.live) > 0:
+		f.didPopBug = true
+		return nil, false, nil, true // empty while messages are left
+	case f.has("pop-old") && len(f.live) > 0 && len(f.popped) > 0:
+		f.didPopBug = true
+		return f.popBytes(f.popped[0]), true, nil, true // message 1 again, nothing removed
+	case f.has("pop-late") && len(f.live) > 1:
+		f.didPopBug = true
+		m := f.live[1]      // message took+2
+		f.live = f.live[2:] // message took+1 is silently gone with it
+		return f.popBytes(m), true, nil, true
+	case f.has("pop-foreign") && len(f.live) > 0:
+		f.didPopBug = true
+		f.live = f.live[1:] // the head is silently gone
+		return []byte("bytes no push wrote"), true, nil, true
+	}
+	return nil, false, nil, false
+}
+
+// host is a kitHost over f. native says the run is a plain go test one,
+// where no host can inject a fault (crash_faulted answers no); an exec run
+// answers yes, so every verdict the tests pinned before the crash_faulted
+// import is unchanged.
 func (f *fakeQueue) host(native bool) kitHost {
 	return kitHost{
-		arm:    func(dir string) uint32 { f.armed = append(f.armed, dir); return 0 },
-		mark:   func() int64 { return int64(len(f.disk)) },
-		end:    func() int64 { return f.k },
-		native: native,
+		arm:  func(dir string) uint32 { f.armed = append(f.armed, dir); return 0 },
+		mark: func() int64 { return int64(len(f.disk)) },
+		end: func() int64 {
+			f.ended = true // crashRecover calls it once, between write and recover
+			return f.k
+		},
+		faulted: func() bool { return !native },
 		seed: func() uint64 {
 			f.seeds++
 			if f.seed == 0 {
@@ -128,8 +190,9 @@ func (f *fakeQueue) pushCall(msg []byte) error {
 	return nil
 }
 
-// popCall is Pop during write: late-pop holds its disk event past the call.
-func (f *fakeQueue) popCall() ([]byte, bool, error) {
+// popCall is Pop during write: late-pop holds its disk event past the call;
+// with a clean reopen serving the call, a planted pop bug fires once.
+func (f *fakeQueue) popCall(wreopen bool) ([]byte, bool, error) {
 	f.calls++
 	f.trace = append(f.trace, "pop")
 	f.flushHeld()
@@ -141,12 +204,18 @@ func (f *fakeQueue) popCall() ([]byte, bool, error) {
 		f.failed = true
 		return nil, false, errFake
 	}
+	if wreopen {
+		if msg, ok, err, fired := f.popBug(); fired {
+			return msg, ok, err
+		}
+	}
 	if len(f.live) == 0 {
 		f.emptyPops++
 		return nil, false, nil
 	}
 	msg := f.live[0]
 	f.live = f.live[1:]
+	f.popped = append(f.popped, msg)
 	ev := fakeQueueEvent{pop: true}
 	switch {
 	case f.has("late-pop"):
@@ -166,6 +235,7 @@ func (f *fakeQueue) popCall() ([]byte, bool, error) {
 func (f *fakeQueue) syncCall() error {
 	f.calls++
 	f.trace = append(f.trace, "sync")
+	f.events = append(f.events, "sync")
 	f.flushHeld()
 	if f.calls == f.failAt || f.has("sync-fails") {
 		f.failed = true
@@ -216,35 +286,54 @@ func (f *fakeQueue) image() [][]byte {
 	case f.has("lost-all"):
 		img = nil // reopen empty after acked pushes
 	}
+	if f.has("reopen-drops-last") && len(img) > 0 {
+		img = img[:len(img)-1] // a reopen that ignores the last whole message
+	}
 	return img
 }
 
 // open is QueueWorkload.Open: the first call is write's, later ones reopen.
 func (f *fakeQueue) open(dir string) (QueueStore, error) {
 	f.opens = append(f.opens, dir)
+	f.events = append(f.events, "open")
 	fs := &fakeQueueStore{}
 	reopen := len(f.opens) > 1
+	wreopen := reopen && !f.ended // a clean reopen of the write phase, not the recovery's
+	if wreopen && f.has("reopen-drops-last") && len(f.live) > 0 {
+		// The reopened queue is short of its last message; the recovery
+		// image is short of it too (image).
+		f.live = f.live[:len(f.live)-1]
+	}
 	if reopen {
 		switch {
 		case f.has("open-error"):
 			return QueueStore{}, fmt.Errorf("open %s/MANIFEST: corrupt", dir)
 		case f.has("open-panic"):
 			panic("bad page in " + dir)
+		case f.has("open-second-fails") && len(f.opens) == 2:
+			return QueueStore{}, fmt.Errorf("open %s/LOCK: busy", dir)
 		}
 		fs.img = f.image()
 	}
 	f.stores = append(f.stores, fs)
 	s := QueueStore{
-		Push: f.pushCall,
+		Push: func(msg []byte) error {
+			if fs.closed {
+				return errors.New("store: closed") // the run went on with a closed store
+			}
+			return f.pushCall(msg)
+		},
 		Pop: func() ([]byte, bool, error) {
 			switch {
 			case fs.closed:
 				return nil, false, errors.New("store: closed")
-			case reopen && f.has("pop-error-reopen"):
+			case f.ended && reopen && f.has("pop-error-reopen"):
 				return nil, false, fmt.Errorf("read %s/queue: bad block", dir)
 			}
-			if !reopen {
-				return f.popCall()
+			if !f.ended {
+				// The write phase, on the first store value or on the one a
+				// clean reopen returned: the queue it serves is f.live.
+				return f.popCall(wreopen)
 			}
 			f.reopenPops++
 			if f.has("never-empty") {
@@ -267,6 +356,7 @@ func (f *fakeQueue) open(dir string) (QueueStore, error) {
 		},
 		Close: func() error {
 			fs.closed = true
+			f.events = append(f.events, "close")
 			f.flushHeld()
 			if !f.failed && !f.has("close-error") {
 				f.disk = append(f.disk, f.buf...)
@@ -280,6 +370,14 @@ func (f *fakeQueue) open(dir string) (QueueStore, error) {
 	}
 	if f.sync {
 		s.Sync = f.syncCall
+	}
+	if f.wantsMaintain() && !(f.firstMaintain && len(f.opens) > 1) {
+		s.Maintain = f.maintainCall
+	}
+	if len(f.opens) > 1 && f.has("reopen-no-pop") {
+		// The reopen returns a store whose Pop is nil: a missing required
+		// func, which the kit refuses.
+		s.Pop = nil
 	}
 	return s, nil
 }
@@ -620,6 +718,75 @@ func TestRunQueueStoreErrors(t *testing.T) {
 				t.Errorf("logs %q lack %q", r.logs, tt.in)
 			}
 		})
+	}
+}
+
+// TestRunQueueReadableAfterCrash: a Pop that errors on the reopen fails
+// with readable-after-crash when a crash was injected, and with no crash
+// keeps the plain failure with no rule (the two "pop after recovery error"
+// rows of TestRunQueueStoreErrors pin it too). Pop fails as a whole: one
+// violation, and the messages are not judged. The message names no
+// temporary directory.
+func TestRunQueueReadableAfterCrash(t *testing.T) {
+	for _, k := range []int64{-1, 5} {
+		f := &fakeQueue{bug: "pop-error-reopen", k: k, seed: 7}
+		r := f.run(t, smallQueue(f), false)
+		want := "readable-after-crash: Pop: read $DIR/queue: bad block; crash after candidate 5 (seed=7)"
+		if k < 1 {
+			want = "crashtest: Pop after recovery: read $DIR/queue: bad block; no crash (seed=7)"
+		}
+		if len(r.fatal) != 1 || r.fatal[0] != want {
+			t.Errorf("k=%d: fatal %q, want %q", k, r.fatal, want)
+		}
+		if strings.Contains(r.fatal[0], r.dir) {
+			t.Errorf("k=%d: fatal %q names the run's temporary directory", k, r.fatal[0])
+		}
+		for _, l := range r.logs {
+			if strings.Contains(l, "drained message ") || strings.Contains(l, "crashtest: acked-survives: queue") {
+				t.Errorf("k=%d: the partly drained queue was judged beside the read error: %q", k, l)
+			}
+		}
+	}
+}
+
+// TestRunQueueReadableNotPartial: a Pop that has drained one message and
+// then errors is reported as readable-after-crash alone. The two first
+// pushes of a seed whose workload opens push, push are both in the image and
+// both acked at the cut, so the drain holds message 1 while message 2 is
+// acked: were the partly drained messages judged, the run would fail
+// acked-survives (an undrained message read as a lost one), not the read.
+func TestRunQueueReadableNotPartial(t *testing.T) {
+	seed := uint64(0)
+	for s := uint64(1); s <= 200 && seed == 0; s++ {
+		ops := queueGenerate(queueConfig{seed: s, ops: 80, maxValue: 80})
+		if ops[0].kind == opPush && ops[1].kind == opPush {
+			seed = s
+		}
+	}
+	if seed == 0 {
+		t.Fatal("no seed of 1..200 opens with two pushes")
+	}
+	f := &fakeQueue{k: 2, seed: seed} // the cut follows the second push: both messages are in the image, both acked
+	w := smallQueue(f)
+	w.Open = func(dir string) (QueueStore, error) {
+		s, err := f.open(dir)
+		if len(f.opens) > 1 {
+			inner := s.Pop
+			calls := 0
+			s.Pop = func() ([]byte, bool, error) {
+				calls++
+				if calls == 2 {
+					return nil, false, fmt.Errorf("read %s/queue: bad block", dir)
+				}
+				return inner()
+			}
+		}
+		return s, err
+	}
+	r := f.run(t, w, false)
+	want := fmt.Sprintf("readable-after-crash: Pop: read $DIR/queue: bad block; crash after candidate 2 (seed=%d)", seed)
+	if len(r.fatal) != 1 || r.fatal[0] != want {
+		t.Fatalf("seed %d: fatal %q, want %q", seed, r.fatal, want)
 	}
 }
 
@@ -995,8 +1162,8 @@ func TestRunQueueSeed(t *testing.T) {
 	if r := fSync.run(t, wSync, true); verdict(r) != "" || len(r.logs) == 0 || r.logs[0] != "crashtest: queue workload gen=1 seed=99 ops=80 maxvalue=80 sync=Sync durable-pop=true" {
 		t.Errorf("Sync+DurablePop log: fatal %q, logs %q", r.fatal, r.logs)
 	}
-	if !native || defaultSeed() != 1 {
-		t.Errorf("native %v, defaultSeed %d; want true and 1 off wasip1", native, defaultSeed())
+	if crashFaulted() || defaultSeed() != 1 {
+		t.Errorf("crashFaulted %v, defaultSeed %d; want false and 1 off wasip1", crashFaulted(), defaultSeed())
 	}
 	f := &fakeQueue{k: -1}
 	if r := f.run(t, smallQueue(f), true); len(r.logs) == 0 || !strings.Contains(r.logs[0], " seed=1 ") {
@@ -1004,16 +1171,17 @@ func TestRunQueueSeed(t *testing.T) {
 	}
 }
 
-// TestRunQueueNative is RunQueue itself under plain go test, with a
-// *testing.T: no crash is injected, the seed is 1, the store (durable at the
-// call and at Sync, with and without DurablePop) passes the exact check, and
+// TestRunQueueNative is RunQueue under plain go test, with a *testing.T and
+// the fake's host, whose crash scope answers as the real one does with no
+// host: no crash is injected, the seed is 1, the store (durable at the call
+// and at Sync, with and without DurablePop) passes the exact check, and
 // every generated call reached it.
 func TestRunQueueNative(t *testing.T) {
 	for _, sync := range []bool{false, true} {
 		for _, durablePop := range []bool{false, true} {
 			t.Run(fmt.Sprintf("sync=%v/durablePop=%v", sync, durablePop), func(t *testing.T) {
 				f := &fakeQueue{sync: sync, durablePop: durablePop, k: -1}
-				RunQueue(t, QueueWorkload{Open: f.open, DurablePop: durablePop})
+				runQueue(t, QueueWorkload{Open: f.open, DurablePop: durablePop}, f.host(true))
 				if want := len(queueGenerate(queueConfig{seed: 1, ops: kvDefaultOps, maxValue: kvDefaultMaxValue, sync: sync})); f.calls != want || len(f.opens) != 2 {
 					t.Errorf("%d store calls, %d opens; want %d and 2", f.calls, len(f.opens), want)
 				}

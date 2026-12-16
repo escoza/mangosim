@@ -21,7 +21,7 @@ import (
 	"unsafe"
 )
 
-// TestHelperMemCap allocates past the guest's 4 GiB linear memory limit when
+// TestHelperMemCap allocates past the guest's linear memory cap when
 // HELPER_MEMCAP=1, so the memory cap ends the child process, never the test.
 func TestHelperMemCap(t *testing.T) {
 	if os.Getenv("HELPER_MEMCAP") != "1" {

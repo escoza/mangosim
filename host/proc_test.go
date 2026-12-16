@@ -195,10 +195,11 @@ func TestProcMissing(t *testing.T) {
 }
 
 // sysProcAttrCells is every subset of {Setsid, Setpgid, Pgid != 0}, the
-// three terms of StartProcess's refusal check: a reading of the terms that
-// takes one for all of them, or leaves a pair out, refuses the wrong cells
-// here. The name is the exectest "sysprocattr" mode's: "+" joins the fields
-// the cell sets.
+// three terms of StartProcess's first refusal check, plus one cell per later
+// field (Foreground, Setctty, Ctty, Noctty, Pdeathsig, Credential) and one
+// pairing a field of each half: a reading of the terms that takes one for
+// all of them, or leaves a pair out, refuses the wrong cells here. The name
+// is the exectest "sysprocattr" mode's: "+" joins the fields the cell sets.
 var sysProcAttrCells = []struct {
 	name   string // the exectest "sysprocattr" mode's name for the cell
 	refuse bool   // StartProcess refuses the spawn: ENOSYS, and no child
@@ -211,6 +212,31 @@ var sysProcAttrCells = []struct {
 	{"setsid+pgid", true},
 	{"setpgid+pgid", true},
 	{"setsid+setpgid+pgid", true},
+	{"foreground", true},
+	{"setctty", true},
+	{"ctty", true},
+	{"noctty", true},
+	{"pdeathsig", true},
+	{"credential", true},
+	{"setsid+credential", true},
+}
+
+// sysProcFieldOrder is the exec set's overlay mask bit order, the struct's
+// field order: the order the refusal names the fields in.
+var sysProcFieldOrder = []string{"setsid", "setpgid", "pgid", "foreground", "setctty", "ctty", "noctty", "pdeathsig", "credential"}
+
+// sysProcCall is the call name of a cell's refusal: "sysprocattr" and then
+// the fields the cell sets, in sysProcFieldOrder.
+func sysProcCall(name string) string {
+	var kept []string
+	for _, f := range sysProcFieldOrder {
+		for _, part := range strings.Split(name, "+") {
+			if part == f {
+				kept = append(kept, f)
+			}
+		}
+	}
+	return "sysprocattr " + strings.Join(kept, " ")
 }
 
 // sysProcAttrResult is the exectest "sysprocattr" mode's RESULT line for
@@ -240,8 +266,8 @@ func sysProcAttrStrict(t *testing.T, name string, refuse bool) {
 		}
 		return
 	}
-	const strict = "unsupported exec: sysprocattr is not implemented: the host ends the guest"
-	if r.Unsupported == nil || *r.Unsupported != (Unsupported{Node: "n0.0", Call: "exec: sysprocattr"}) {
+	strict := "unsupported exec: " + sysProcCall(name) + " is not implemented: the host ends the guest"
+	if r.Unsupported == nil || *r.Unsupported != (Unsupported{Node: "n0.0", Call: "exec: " + sysProcCall(name)}) {
 		t.Fatalf("%s: Unsupported %+v\n%s", name, r.Unsupported, tail(r.Trace, 10))
 	}
 	if got := results(r, "n0.0"); len(got) != 0 {
@@ -255,31 +281,29 @@ func sysProcAttrStrict(t *testing.T, name string, refuse bool) {
 	}
 }
 
-// TestProcSysProcAttr: a spawn whose SysProcAttr sets any of Setsid,
-// Setpgid or Pgid is refused before anything is spawned, for every cell of
-// sysProcAttrCells: ENOSYS and one "unsupported exec: sysprocattr returns
-// ENOSYS" trace line each, or under StrictUnsupported the end of the guest
-// with Result.Unsupported "exec: sysprocattr". Only the empty SysProcAttr
-// spawns, as a nil one does, in both modes. The lenient half is its own
-// "lenient" subtest, so every strict cell reports by name even when the
-// lenient half fails. exectest builds without the exec set too (its
-// sysProcAttr), so the plain build runs first: a run of this test alone
-// fails the same way guestsAB's tests do if a fixture change breaks it.
+// TestProcSysProcAttr: a spawn whose SysProcAttr sets any Linux field is
+// refused before anything is spawned, for every cell of sysProcAttrCells:
+// ENOSYS and one "unsupported exec: sysprocattr <fields> returns ENOSYS"
+// trace line each, naming the fields the cell sets in the mask's order, or
+// under StrictUnsupported the end of the guest with Result.Unsupported
+// "exec: sysprocattr <fields>". Only the empty SysProcAttr spawns, as a nil
+// one does, in both modes. The lenient half is its own "lenient" subtest, so
+// every strict cell reports by name even when the lenient half fails.
+// exectest builds without the exec set too (its sysProcAttr), so the plain
+// build runs first: a run of this test alone fails the same way guestsAB's
+// tests do if a fixture change breaks it.
 func TestProcSysProcAttr(t *testing.T) {
 	guestWasmFor(t, "./testdata/exectest")
-	const lenient = "unsupported exec: sysprocattr returns ENOSYS"
 	c := procCfg(12, "sysprocattr")
 
 	t.Run("lenient", func(t *testing.T) {
 		// Lenient mode: every cell, then a nil SysProcAttr, in one guest.
 		var names, want []string
-		refused, spawns := 0, 1 // the nil SysProcAttr spawns once
+		spawns := 1 // the nil SysProcAttr spawns once
 		for _, cell := range sysProcAttrCells {
 			names = append(names, cell.name)
 			want = append(want, sysProcAttrResult(cell.name, cell.refuse))
-			if cell.refuse {
-				refused++
-			} else {
+			if !cell.refuse {
 				spawns++
 			}
 		}
@@ -290,8 +314,14 @@ func TestProcSysProcAttr(t *testing.T) {
 		if r.Unsupported != nil {
 			t.Fatalf("Unsupported %+v without StrictUnsupported", r.Unsupported)
 		}
-		if n := bytes.Count(r.Trace, []byte("n0.0  "+lenient)); n != refused {
-			t.Errorf("%d trace lines %q, want %d\n%s", n, lenient, refused, tail(r.Trace, 30))
+		for _, cell := range sysProcAttrCells {
+			if !cell.refuse {
+				continue
+			}
+			line := "n0.0  unsupported exec: " + sysProcCall(cell.name) + " returns ENOSYS"
+			if n := bytes.Count(r.Trace, []byte(line)); n != 1 {
+				t.Errorf("%d trace lines %q, want 1\n%s", n, line, tail(r.Trace, 30))
+			}
 		}
 		if n := bytes.Count(r.Trace, []byte(" spawn by n0.0: ")); n != spawns {
 			t.Errorf("%d spawns, want %d\n%s", n, spawns, tail(r.Trace, 30))
@@ -303,6 +333,40 @@ func TestProcSysProcAttr(t *testing.T) {
 		t.Run(cell.name, func(t *testing.T) { sysProcAttrStrict(t, cell.name, cell.refuse) })
 	}
 	t.Run("nil", func(t *testing.T) { sysProcAttrStrict(t, "nil", false) })
+}
+
+// TestSysProcAttrMaskMutant plants the mask checking the wrong Credential
+// field (the obvious mutant of a field being ignored: NoSetGroups instead of
+// the pointer itself) and shows the refusal the honest overlay gives for the
+// credential cell going away: the spawn the honest overlay refuses happens.
+func TestSysProcAttrMaskMutant(t *testing.T) {
+	const rel = "syscall/syscall_wasip1.go"
+	const old = "\tif sys.Credential != nil {\n\t\tm |= sysProcCredential\n\t}"
+	w, err := buildSetsEdit("./testdata/exectest", func(s stdoverlay.Set, r string, src []byte) ([]byte, error) {
+		if r != rel {
+			return src, nil
+		}
+		if !bytes.Contains(src, []byte(old)) {
+			return nil, fmt.Errorf("plant: no single mask check in %s", rel)
+		}
+		return bytes.Replace(src, []byte(old), []byte("\tif sys.Credential != nil && sys.Credential.NoSetGroups {\n\t\tm |= sysProcCredential\n\t}"), 1), nil
+	}, stdoverlay.Exec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := procCfg(12, "sysprocattr")
+	c.Args = func(int) []string { return []string{"sysprocattr", "credential"} }
+	r, err := Run(w, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := results(r, "n0.0")
+	if len(got) != 1 {
+		t.Fatalf("results %q, want one line\n%s", got, tail(r.Trace, 10))
+	}
+	if !strings.Contains(got[0], `out="credential" err=<nil>`) {
+		t.Fatalf("the mutant still refuses the spawn: result %q\n%s", got[0], tail(r.Trace, 10))
+	}
 }
 
 // TestProcDiskWasm: a wasm file on the simulated disk, found through $PATH,

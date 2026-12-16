@@ -62,8 +62,40 @@ type Sim struct {
 	emul       [emulCount]bool          // Result.Emulated: the fixed tables the guest read so far, by emulatedTables (xsys.go); all false = none
 	arm        *armState                // Config.Arm (arm.go)
 	crash      *simCrash                // the crash scope (crashscope.go); nil until the first crash_arm under CrashSeeded or CrashPlan
-	stopped    bool                     // the loop saw done and abandoned the run
-	wk         *wakeRun                 // Config.Wakes accumulator for this run
+	// setupHolds is the open crashtest.Setup holds (mangosim.setup_hold, any
+	// process of the run): while one is open the fault window stays closed
+	// whatever the runs on stdout say (arm.go). A hold that began while a run
+	// was open is dropped at that run's verdict (dropRunHolds); one that
+	// began with no run open ends at its release or the run's end.
+	// nil = none.
+	setupHolds []setupHoldEntry
+	// setupNext is the id the next setup_hold returns (a plain counter,
+	// metadata: no trace, no draw).
+	setupNext uint32
+	// setupHeld is sticky: true once a hold a run left open was dropped at
+	// that run's verdict, so the run reads SetupHeld at its end although its
+	// holds are gone (Result.SetupHeld).
+	setupHeld bool
+	// setupCalls counts the crashtest.Setup entries the run made so far;
+	// 0 = the guest never called Setup (Result.SetupCalls).
+	setupCalls int
+	// setupBreak is set when a Setup's function left by panic or
+	// runtime.Goexit (t.Fatal, t.Skip), which the guest's release reports;
+	// false = every Setup returned, or none was made (Result.SetupBreak).
+	setupBreak bool
+	// cleanupHolds is the open TempDir-cleanup holds (mangosim.cleanup_hold,
+	// the testing package's removal of a t.TempDir; any process of the run):
+	// while one is open the fault window stays closed, as under a
+	// crashtest.Setup hold (arm.go). It counts no Setup call and touches no
+	// report field: a hold dropped at its run's verdict sets no setupHeld.
+	// nil = none.
+	cleanupHolds []setupHoldEntry
+	// cleanupNext is the id the next cleanup_hold returns (a plain counter,
+	// metadata: no trace, no draw). It is setupNext's twin, not shared with
+	// it: a release names its own list's ids.
+	cleanupNext uint32
+	stopped     bool     // the loop saw done and abandoned the run
+	wk          *wakeRun // Config.Wakes accumulator for this run
 	// powerLoss is set while kill releases a powered-off node's fds (and
 	// its children's): they reset under every NetConfig.Close (D10).
 	powerLoss bool
@@ -187,6 +219,7 @@ type simWatch struct {
 	wallEnd time.Time // wall instant Config.WallLimit stops the run; zero = no limit
 	wallHit bool      // the loop stopped the run at wallEnd
 	wd      *watchdog // Config.Watchdog sampler (watchdog.go); nil = off
+	sw      spinWin   // the last steps, for a stopped run's spin report (spinwatch.go); records only when the run can be stopped
 }
 
 type nodeState int
@@ -262,6 +295,9 @@ type node struct {
 	maps  []*mapping
 	mmem  api.Memory             // the instance's linear memory (mmap.go); nil once dead
 	locks map[uint64]*flockState // flock state per inode; only the root incarnation's table is used (mmap.go)
+	// recLocks is the fcntl locks per inode, sorted by start; likewise only
+	// the root incarnation's is used (fcntllock.go).
+	recLocks map[uint64][]recLock
 	// nextPort is the next ephemeral TCP port to try (loopback.go; 0: from 49152).
 	nextPort int
 	// rlim holds the resource limits Setrlimit changed (xsys.go), for

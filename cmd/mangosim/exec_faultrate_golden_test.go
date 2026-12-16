@@ -11,8 +11,9 @@ import (
 
 // goldenFile pins the fault fixtures' records (class, faults, trace sha256)
 // for every MANGOSIM_FAULTS profile at seeds 1:6, captured on origin/main
-// before MANGOSIM_FAULT_RATE and MANGOSIM_FAULTS_MIN existed. With both unset the
-// records must be unchanged, except all|disk/TestIgnoresWriteErrors/5,
+// before MANGOSIM_FAULT_RATE and MANGOSIM_FAULTS_MIN existed. At
+// MANGOSIM_FAULT_RATE=1 (which the collection pins; unset now draws a rate
+// per seed) the records must be unchanged, except all|disk/TestIgnoresWriteErrors/5,
 // re-recorded for the ENOSPC block rule: seed 5's drawn ENOSPC lands on
 // round 0's last write (off=9000 of a 10000-byte file written in 1000-byte
 // chunks), which stays inside the file's last partly-filled block and so no
@@ -37,7 +38,13 @@ func collectProfileRecs(t *testing.T, wasm string) map[string]string {
 	t.Helper()
 	m := map[string]string{}
 	for _, profile := range []string{"none", "disk", "net", "all"} {
-		_, _, rep := runExec(t, faultsDir, wasm, map[string]string{"MANGOSIM_FAULTS": profile, "MANGOSIM_SEEDS": "1:6", "MANGOSIM_J": "4"},
+		// Rate 1 pins the pre-draw run for the profiles that arm; a rate is
+		// refused with none, which armed nothing anyway.
+		env := map[string]string{"MANGOSIM_FAULTS": profile, "MANGOSIM_SEEDS": "1:6", "MANGOSIM_J": "4"}
+		if profile != "none" {
+			env["MANGOSIM_FAULT_RATE"] = "1"
+		}
+		_, _, rep := runExec(t, faultsDir, wasm, env,
 			"-test.run=^Test(WriteFsyncRead|IgnoresWriteErrors|NoIO|TCPEcho)$")
 		for _, tt := range rep.Tests {
 			for _, s := range tt.Seeds {
@@ -55,9 +62,13 @@ func collectProfileRecs(t *testing.T, wasm string) map[string]string {
 	return m
 }
 
-// TestExecFaultsUnsetUnchanged: with MANGOSIM_FAULT_RATE and MANGOSIM_FAULTS_MIN
-// unset, the exec fixtures' trace hashes equal origin/main's.
-func TestExecFaultsUnsetUnchanged(t *testing.T) {
+// TestExecFaultsRate1Unchanged: at MANGOSIM_FAULT_RATE=1 (and
+// MANGOSIM_FAULTS_MIN unset) the exec fixtures' trace hashes equal
+// origin/main's, where the rate did not exist and the same runs left
+// MANGOSIM_FAULT_RATE unset. A seed that draws 1 under the unset default
+// therefore has the hash origin/main gave it (TestExecFaultRateDrawMatchesExplicit
+// equates the two), and an old trace replays as it was recorded.
+func TestExecFaultsRate1Unchanged(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs the fixtures under four profiles")
 	}

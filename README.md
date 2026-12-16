@@ -2,7 +2,7 @@
 
 [![go test](https://img.shields.io/github/actions/workflow/status/escoza/mangosim/ci.yml?branch=main&label=go%20test)](https://github.com/escoza/mangosim/actions/workflows/ci.yml) [![Go Reference](https://pkg.go.dev/badge/go.escoza.com/mangosim.svg)](https://pkg.go.dev/go.escoza.com/mangosim) [![codecov](https://codecov.io/gh/escoza/mangosim/branch/main/graph/badge.svg)](https://codecov.io/gh/escoza/mangosim)
 
-**Documentation: [escoza.com/mangosim](https://escoza.com/mangosim/).** Start with the [quick start](https://escoza.com/mangosim/docs/quickstart/), which takes you from install to a found, replayed and viewed bug.
+**Documentation: [escoza.com/mangosim](https://escoza.com/mangosim/).** Start with the [quick start](https://escoza.com/mangosim/docs/quickstart/), which takes you from install to a found, replayed and viewed bug. The same pages are in this repository under [`docs/`](docs/README.md).
 
 Run your existing Go tests under mangosim, unchanged, and a failing seed leaves a trace that `mangosim replay` re-runs to the same trace: `go test -exec 'mangosim exec'` runs each test once per seed. In our census of the top 120 repos by stars among 246 candidate repos (distributed systems, databases, consensus, messaging, controllers), 73 run at least one existing test package unmodified under mangosim, and 62 have a package that passes (census of 2026-12-01). With schedule exploration on, it reproduced 3 documented upstream flaky tests, each with its own setting; most flakes we tried did not reproduce, and the [limits](https://escoza.com/mangosim/docs/guide/limits/) say why.
 

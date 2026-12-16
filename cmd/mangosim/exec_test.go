@@ -38,13 +38,21 @@ func buildTestWasm(t *testing.T, dir string, goflags ...string) string {
 }
 
 // runExec runs mangosim exec in dir (as go test -exec does) with env as its
-// whole environment, and returns the exit code, stdout and the report.
+// whole environment, and returns the exit code, stdout and the report. dir
+// is relative to testWd, or absolute (a fixture written into a temp
+// directory).
 func runExec(t *testing.T, dir, wasm string, env map[string]string, args ...string) (int, string, *execReport) {
 	t.Helper()
+	if env == nil {
+		env = map[string]string{}
+	}
 	if env["MANGOSIM_OUT"] == "" {
 		env["MANGOSIM_OUT"] = t.TempDir()
 	}
-	t.Chdir(filepath.Join(testWd, dir))
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(testWd, dir)
+	}
+	t.Chdir(dir)
 	var so, se bytes.Buffer
 	rc := execMain(append([]string{wasm, "-test.paniconexit0", "-test.timeout=10m0s"}, args...), func(k string) string { return env[k] }, &so, &se)
 	if se.Len() > 0 {
@@ -79,6 +87,44 @@ func execPkgOut(t *testing.T, out, dir string) string {
 var testWd, _ = os.Getwd()
 
 const classifyDir = "testdata/exec/classify"
+
+// TestExecOutDirInsideNamesDefault: the refusal of a MANGOSIM_OUT inside the
+// package directory names a directory that would be accepted, the module
+// root's mangosim-out/exec, and that path passes the same check from every
+// package directory of the module, the root package's included (a mangosim-out
+// directory is not copied onto the disk, snapshotSkips, and from a subpackage
+// the path leaves the package directory).
+func TestExecOutDirInsideNamesDefault(t *testing.T) {
+	modRoot := t.TempDir()
+	pkg := filepath.Join(modRoot, "sub") // a subpackage: MANGOSIM_OUT below it is refused
+	if err := os.Mkdir(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		dir  string // the package directory execOutDir is asked about
+	}{
+		{"a subpackage", pkg},
+		{"the module root's own package", modRoot},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := execOutDir(filepath.Join(c.dir, "out"), modRoot, c.dir, "x")
+			want := "; MANGOSIM_OUT=" + filepath.Join(modRoot, "mangosim-out", "exec") + ", the default, would do"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("execOutDir inside %s: %v; want the refusal to name the default (%s)", c.dir, err, want)
+			}
+			if _, err := execOutDir(filepath.Join(modRoot, "mangosim-out", "exec"), modRoot, c.dir, "x"); err != nil {
+				t.Errorf("the named default is refused too: %v", err)
+			}
+		})
+	}
+	// The relative-path refusal keeps its own advice (an absolute path), and
+	// no default is named there: the input is not inside anything.
+	_, err := execOutDir("relative", modRoot, pkg, "x")
+	if err == nil || strings.Contains(err.Error(), ", the default, would do") || !strings.Contains(err.Error(), "use an absolute path") {
+		t.Fatalf("relative MANGOSIM_OUT: %v; want the absolute-path advice and no default named", err)
+	}
+}
 
 // TestExecClassify (spec 14 AC 5): one test per class, and the report
 // matches the golden file modulo hashes and durations.

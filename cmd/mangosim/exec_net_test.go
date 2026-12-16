@@ -544,7 +544,7 @@ func TestEnvCmd(t *testing.T) {
 	if rc := envCmd([]string{"-std", "bogus"}, &so, &se); rc != 2 || !strings.Contains(se.String(), "unknown set") {
 		t.Errorf("-std bogus: rc %d\n%s", rc, se.String())
 	}
-	if sets, err := stdSets(defaultStd); err != nil || stdSetNames(sets) != "fastpath,net,exec,syscall" {
+	if sets, err := stdSets(defaultStd); err != nil || stdSetNames(sets) != "fastpath,net,exec,syscall,cleanup" {
 		t.Errorf("default sets %v %v", sets, err)
 	}
 }

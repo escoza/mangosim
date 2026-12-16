@@ -230,16 +230,20 @@ func printHostWarn(warn string, stderr io.Writer) string {
 // and verdict note, and is refused under execHostStrict) and the package
 // directory (refusing a mismatch, as mangosim replay does). dirPath is replay's
 // -dir ("" = no flag): given, it is the only package directory tried, still
-// accepted only when its mount hashes to the trace's.
-func loadExecRun(file string, h host.Header, wasmPath, dirPath string, policy execHostPolicy, stderr io.Writer) (*execRun, error) {
-	return loadExecRunZone(file, h, wasmPath, dirPath, "", policy, os.Getenv, stderr)
+// accepted only when its mount hashes to the trace's. allowBuild lets
+// resolveExecWasm rebuild the test binary when no candidate has the trace's
+// guest_sha256 (execBuildWasm; replay's, shrink's and report's -no-build
+// turn it off).
+func loadExecRun(file string, h host.Header, wasmPath, dirPath string, policy execHostPolicy, allowBuild bool, stderr io.Writer) (*execRun, error) {
+	return loadExecRunZone(file, h, wasmPath, dirPath, "", policy, os.Getenv, allowBuild, stderr)
 }
 
 // loadExecRunBundle is loadExecRunZone on the process environment: the one
 // place a report bundle replay (bundle.go reads no environment itself) gets
-// MANGOSIM_CACHE from.
+// MANGOSIM_CACHE from. A bundle replays its own test.wasm alone (replayBundle
+// names it), so it never rebuilds.
 func loadExecRunBundle(file string, h host.Header, wasmPath, dirPath, zoneFirst string, policy execHostPolicy, stderr io.Writer) (*execRun, error) {
-	return loadExecRunZone(file, h, wasmPath, dirPath, zoneFirst, policy, os.Getenv, stderr)
+	return loadExecRunZone(file, h, wasmPath, dirPath, zoneFirst, policy, os.Getenv, false, stderr)
 }
 
 // errBuildDiffers is wrapped by loadExecRun's refusal of a trace whose build
@@ -258,8 +262,10 @@ var errBuildDiffers = errors.New("the build differs from the one that wrote it")
 // re-runs' Compiler comes from MANGOSIM_CACHE through getenv (compilerForEnv,
 // the rule the recording exec followed), and the guest's first compile is made
 // here, after every refusal (execFirstCompile: on stderr, a dir cache that
-// fails it is reported and the re-runs compile in memory).
-func loadExecRunZone(file string, h host.Header, wasmPath, dirPath, zoneFirst string, policy execHostPolicy, getenv func(string) string, stderr io.Writer) (*execRun, error) {
+// fails it is reported and the re-runs compile in memory). allowBuild lets
+// resolveExecWasm rebuild the test binary (execBuildWasm) when no candidate
+// has the trace's guest_sha256; a bundle replay never does (loadExecRunBundle).
+func loadExecRunZone(file string, h host.Header, wasmPath, dirPath, zoneFirst string, policy execHostPolicy, getenv func(string) string, allowBuild bool, stderr io.Writer) (*execRun, error) {
 	if policy != execHostWarn && policy != execHostStrict {
 		return nil, fmt.Errorf("host policy: unset or unknown exec host policy %d (pass execHostWarn or execHostStrict)", policy)
 	}
@@ -267,7 +273,7 @@ func loadExecRunZone(file string, h host.Header, wasmPath, dirPath, zoneFirst st
 	if err != nil {
 		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
 	}
-	mod, wasm, wasmFile, err := resolveExecWasm(file, h, wasmPath, model)
+	mod, wasm, wasmFile, err := resolveExecWasm(file, h, wasmPath, dirPath, model, allowBuild, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -491,7 +497,7 @@ var (
 
 // shrinkExecUsage is the `mangosim shrink -exec` usage line without its
 // "usage: " prefix: mangosim shrink's own usage prints it as its third mode.
-const shrinkExecUsage = "mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-dir DIR] [-q] [-merge]"
+const shrinkExecUsage = "mangosim shrink -exec <trace.txt> [-budget N] [-o shrunk.json] [-wasm test.wasm] [-dir DIR] [-no-build] [-q] [-merge]"
 
 // shrinkStartPlan is the plan shrink -exec starts from: the trace header's
 // plan (a run under a fault profile or MANGOSIM_PLAN), or, for a run under
@@ -537,8 +543,9 @@ type shrinkExecOpts struct {
 	trace       string // path to the trace file to shrink
 	budget      int    // -budget: max runs including original and final check (>= 2)
 	outPath     string // -o: output plan path; "" = shrunk.json next to trace
-	wasmPath    string // -wasm: guest test binary; "" = header's copy
+	wasmPath    string // -wasm: guest test binary; "" = header's copy, then a rebuild (execBuildWasm)
 	dirPath     string // -dir: package directory to mount; "" = the recorded one, then the checkout
+	noBuild     bool   // -no-build: true refuses a trace whose test binary no candidate has, as before the rebuild
 	quiet       bool   // -q: true suppresses per-run logging
 	merge       bool   // -merge: true tries merging two same-kind timed faults
 	unrandomise bool   // -unrandomise: true resets MANGOSIM_KNOBS pins before shrinking
@@ -554,6 +561,7 @@ func parseShrinkExecFlags(args []string, stderr io.Writer) (shrinkExecOpts, bool
 	fs.StringVar(&o.outPath, "o", "", "write the minimal plan here (default shrunk.json next to the trace)")
 	fs.StringVar(&o.wasmPath, "wasm", "", "the test binary (default: the header's copy)")
 	fs.StringVar(&o.dirPath, "dir", "", "experimental: the package directory to mount (default: the recorded directory, then the module around the working directory or the trace)")
+	fs.BoolVar(&o.noBuild, "no-build", false, "experimental: do not rebuild the test binary when no candidate has the trace's guest_sha256 (refuse as before the rebuild existed)")
 	fs.BoolVar(&o.quiet, "q", false, "do not log every run")
 	fs.BoolVar(&o.merge, "merge", true, "when no single fault can go, try merging two same-kind timed faults (op faults never merge; a merge marks the plan derived)")
 	fs.BoolVar(&o.unrandomise, "unrandomise", true, "first reset each knob the plan pins (MANGOSIM_KNOBS) to its default, keeping the resets that keep the failure")
@@ -613,7 +621,7 @@ func shrinkExecCmd(args []string, stdout, stderr io.Writer) int {
 	if h.Exec["wasm"] == "" {
 		return fail("%s records no test binary path (a report bundle's trace.txt has its host paths blanked), so no replay line could name one: shrink the run's own trace, or replay the bundle with mangosim replay <bundle-dir>", trace)
 	}
-	x, err := loadExecRun(trace, h, o.wasmPath, o.dirPath, execHostWarn, stderr)
+	x, err := loadExecRun(trace, h, o.wasmPath, o.dirPath, execHostWarn, !o.noBuild, stderr)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -961,15 +969,34 @@ func execWasmCandidates(file string, h host.Header, wasmPath string) []string {
 
 // resolveExecWasm loads the first of execWasmCandidates whose sha256 is the
 // trace's guest_sha256 and returns the loaded Module, its bytes and the path
-// it came from. Every candidate is hashed through host.Load, the one hashing
-// site (host.ModuleHashes; host's TestOneModuleHashSite), and the caller takes
-// the returned Module, so the accepted guest is hashed exactly once on the
-// happy path. A candidate of the right name with other bytes is not the guest:
-// if none matches, the replay is refused (exit 2, fail closed) with every
-// candidate tried and why, in resolveExecMountZone's form, so a trace whose
-// guest is not at hand is never replayed as if it were
-// (TestReplayWrongGuestBeside, TestReplayHashesGuestOnce).
-func resolveExecWasm(file string, h host.Header, wasmPath string, model disk.Model) (mod *host.Module, wasm []byte, path string, err error) {
+// it came from. Every candidate is hashed through execAcceptWasm (host.Load,
+// the one hashing site, host.ModuleHashes; host's TestOneModuleHashSite), and
+// the caller takes the returned Module, so the accepted guest is hashed
+// exactly once on the happy path. A candidate of the right name with other
+// bytes is not the guest: if none matches, the replay is refused (exit 2,
+// fail closed) with every candidate tried and why, in resolveExecMountZone's
+// form, so a trace whose guest is not at hand is never replayed as if it were
+// (TestReplayWrongGuestBeside, TestReplayHashesGuestOnce). The refusal ends
+// with execSeedAgainLine: the command that re-runs the seed under the code as
+// it is now, the way out of reading the refusal as "I cannot add a print"
+// (TestReplaySeedAgainLine).
+//
+// When no candidate matched, the shell named no -wasm (an explicit one is the
+// only candidate by the alone rule, execWasmCandidates) and allowBuild holds,
+// the binary is built again (execBuildWasm) in each existing package
+// directory the replay resolves (execRebuildDirs), in order, and taken only
+// when its sha256 is the trace's; a match prints execRebuildNote on stderr
+// and the replay goes ahead as with the saved binary, and a mismatch or
+// failed build is one more entry of the refusal's tried list, with the
+// rebuild's sha256 or the build's first error line — and, when a rebuild's
+// hash differed, the refusal names what to check (execRebuildMismatch). Each
+// build prints execRebuildStart on stderr first. dirPath is replay's -dir
+// ("" = no flag): the only package directory a rebuild runs in, when given.
+// The path returned for a rebuild names the package directory the bytes were
+// rebuilt from; the temporary file itself is gone by then (execBuildWasm
+// removes it before returning), so a later error may name a file that is not
+// there, and the bytes are what the replay runs.
+func resolveExecWasm(file string, h host.Header, wasmPath, dirPath string, model disk.Model, allowBuild bool, stderr io.Writer) (mod *host.Module, wasm []byte, path string, err error) {
 	cands := execWasmCandidates(file, h, wasmPath)
 	if len(cands) == 0 {
 		return nil, nil, "", fmt.Errorf("refusing to replay %s: the trace records no test binary (guest_sha256 %q); pass -wasm <the test binary>", file, h.GuestSHA256)
@@ -981,14 +1008,31 @@ func resolveExecWasm(file string, h host.Header, wasmPath string, model disk.Mod
 			tried = append(tried, fmt.Sprintf("%s: %v", p, rerr))
 			continue
 		}
-		m := host.Load(data) // the candidate's one hash (host.ModuleHashes)
-		if got := host.NewModuleHeader(m, h.Seed, h.Args, model).GuestSHA256; got == h.GuestSHA256 {
+		m, got := execAcceptWasm(data, h, model)
+		if got == h.GuestSHA256 {
 			return m, data, p, nil
-		} else {
-			tried = append(tried, fmt.Sprintf("%s: sha256 %s", p, got))
+		}
+		tried = append(tried, fmt.Sprintf("%s: sha256 %s", p, got))
+	}
+	mismatch := ""
+	if wasmPath == "" && allowBuild {
+		for _, dir := range execRebuildDirs(file, h, dirPath) {
+			fmt.Fprint(stderr, execRebuildStart(dir))
+			data, berr := execBuildWasm(dir, h)
+			if berr != nil {
+				tried = append(tried, berr.Error())
+				continue
+			}
+			m, got := execAcceptWasm(data, h, model)
+			if got == h.GuestSHA256 {
+				fmt.Fprint(stderr, execRebuildNote(dir))
+				return m, data, filepath.Join(dir, "test.wasm"), nil
+			}
+			tried = append(tried, fmt.Sprintf("rebuilt from %s: sha256 %s", dir, got))
+			mismatch = execRebuildMismatch()
 		}
 	}
-	return nil, nil, "", fmt.Errorf("refusing to replay %s: no test binary has the trace's guest_sha256 %s; tried:\n  %s\n(pass -wasm <the test binary>)", file, h.GuestSHA256, strings.Join(tried, "\n  "))
+	return nil, nil, "", fmt.Errorf("refusing to replay %s: no test binary has the trace's guest_sha256 %s; tried:\n  %s\n(pass -wasm <the test binary>)%s%s", file, h.GuestSHA256, strings.Join(tried, "\n  "), mismatch, execSeedAgainLine(file, h))
 }
 
 // execZoneCandidates lists the time zone database files to try, in order: for

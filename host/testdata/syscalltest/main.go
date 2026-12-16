@@ -27,6 +27,12 @@
 //	pagesize    os.Getpagesize and syscall.Getpagesize (Linux's 4096 with
 //	            the set, wasm's 65536 without), then a 32 MiB allocation
 //	            that grows linear memory
+//	names       the names the set gained: O_NONBLOCK on a regular file (the
+//	            open ignores it, as Linux's open(2) does), Access (existence
+//	            and owner bits), Getpgrp (the caller's pid). NAMES_DIR is
+//	            the directory of the probe files (default "/"), so
+//	            TestSyscallNamesNative can run the same program natively.
+//	mkfifo      syscall.Mkfifo, which the host refuses (nothing created)
 package main
 
 import (
@@ -76,10 +82,75 @@ func main() {
 		b := make([]byte, 32<<20) // grows linear memory, by wasm's 64 KiB pages
 		b[len(b)-1] = 1
 		res("grew %d MiB", len(b)>>20)
+	case "names":
+		names()
+	case "mkfifo":
+		mkfifo()
 	default:
 		res("unknown mode %q", mode)
 		os.Exit(2)
 	}
+}
+
+// names runs the syscall set's O_NONBLOCK, Access and Getpgrp. The probe
+// files live under NAMES_DIR (default "/", the simulated node's root), so a
+// native run can use a directory it may write.
+func names() {
+	dir := os.Getenv("NAMES_DIR")
+	if dir == "" {
+		dir = "/"
+	}
+	dir += "/"
+	must(os.WriteFile(dir+"f", []byte("payload"), 0o644))
+	must(os.Mkdir(dir+"d", 0o755))
+	// O_NONBLOCK on a regular file: Linux's open(2) ignores it there, and so
+	// does the wasip1 open (it passes the flags it knows to WASI), so the
+	// file opens, and reads and writes work as without the flag.
+	f, err := os.OpenFile(dir+"f", os.O_RDWR|syscall.O_NONBLOCK, 0)
+	res("names nonblock open err=%v", err)
+	if err == nil {
+		n, werr := f.Write([]byte("x"))
+		b := make([]byte, 1)
+		n2, rerr := f.ReadAt(b, 0)
+		res("names nonblock write=%d(%v) readat=%d %q(%v)", n, werr, n2, b, rerr)
+		f.Close()
+	}
+	fd, serr := syscall.Open(dir+"f", syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	res("names nonblock syscallopen fd>0=%v err=%v", fd > 0, serr)
+	if fd > 0 {
+		syscall.Close(fd)
+	}
+	// Access: existence and owner bits. Both platforms report the owner rw
+	// for a 0644 file and rwx for a 0755 directory, so X_OK on the file is
+	// EACCES on both.
+	acc := func(p string, mode uint32) string {
+		err := syscall.Access(p, mode)
+		if err == nil {
+			return "ok"
+		}
+		for _, e := range []struct {
+			n string
+			v syscall.Errno
+		}{{"eacces", syscall.EACCES}, {"enoent", syscall.ENOENT}, {"einval", syscall.EINVAL}} {
+			if err == e.v {
+				return e.n
+			}
+		}
+		return "other:" + err.Error()
+	}
+	res("names access f r=%s w=%s x=%s", acc(dir+"f", rOK), acc(dir+"f", wOK), acc(dir+"f", xOK))
+	res("names access d r=%s x=%s", acc(dir+"d", rOK), acc(dir+"d", xOK))
+	res("names access missing=%s badmode=%s", acc(dir+"nope", fOK), acc(dir+"f", 8))
+	res("names getpgrp==getpid %v", syscall.Getpgrp() == syscall.Getpid())
+}
+
+// mkfifo: the host refuses the call (nothing is created), so the error is
+// ENOSYS and the name stays free.
+func mkfifo() {
+	err := syscall.Mkfifo("/fifo", 0o644)
+	res("mkfifo err=%v enosys=%v", err, errors.Is(err, syscall.ENOSYS))
+	_, serr := os.Stat("/fifo")
+	res("mkfifo left nothing=%v", os.IsNotExist(serr))
 }
 
 func res(f string, a ...any) { fmt.Printf("RESULT "+f+"\n", a...) }
@@ -264,7 +335,7 @@ func linkOrCopy(oldname, newname string) error {
 }
 
 func errno() {
-	for _, e := range []syscall.Errno{syscall.ENOSPC, syscall.EIO, syscall.EAGAIN, syscall.ENOSYS, syscall.ENOTCAPABLE, syscall.Errno(200)} {
+	for _, e := range []syscall.Errno{syscall.ENOSPC, syscall.EIO, syscall.EAGAIN, syscall.ENOSYS, errnoNotCapable, syscall.Errno(200)} {
 		res("errno %d %q", int(e), e.Error())
 	}
 	res("is enoent=%v eexist=%v enotempty=%v eacces=%v eperm=%v enosys=%v enospc-exist=%v",

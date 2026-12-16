@@ -40,6 +40,7 @@ type execRecord struct {
 	// fault-surfaced tag, and the MANGOSIM_PLAN form of the replay.
 	FaultsInjected int    `json:"faults_injected,omitempty"`
 	Net            string `json:"net,omitempty"`         // the guest's net note: "simnet" or "in-guest fake, no faults"
+	FaultRate      string `json:"fault_rate,omitempty"`  // the rate the run ran the profile at (seedTune): the seed's drawn one or the explicit MANGOSIM_FAULT_RATE, as the plan and the header record it; "" is 1, for ever
 	FaultKinds     string `json:"fault_kinds,omitempty"` // the injected faults as "<count> <kind>, ..."; "" with faults off
 	Baseline       string `json:"baseline,omitempty"`    // class of the faults-off re-run (attribute); "" when none was made
 	Tag            string `json:"tag,omitempty"`         // tagFaultSurfaced when the injected fault surfaced in the guest's output; "" otherwise
@@ -56,6 +57,20 @@ type execRecord struct {
 	// Emulated is the fixed tables this run's guest read (host.Result.Emulated):
 	// "rlimit" for a getrlimit or setrlimit, "uname" for a uname. nil = none.
 	Emulated []string `json:"emulated,omitempty"`
+	// Setup is true when the run made a crashtest.Setup call (host
+	// Result.SetupCalls > 0): the test's setup ran under it. A run that never
+	// called Setup reads false.
+	Setup bool `json:"setup,omitempty"`
+	// SetupEnd is true when the run's faults, if a window ever opened, were
+	// held off at its end (host Result.SetupHeld): a crashtest.Setup hold was
+	// open (a run stopped inside the setup, a hold a leaked goroutine or a
+	// child left open, or a TestMain that held m.Run), or the verdict dropped
+	// a hold the run left open.
+	SetupEnd bool `json:"setup_end,omitempty"`
+	// SetupBreak is true when a Setup's function left by panic or
+	// runtime.Goexit (t.Fatal, t.Skip: host Result.SetupBreak), so the run
+	// ran past a setup that did not return.
+	SetupBreak bool `json:"setup_break,omitempty"`
 	// A record holds nothing else of its run: a *host.Result's Disks reach the run's Sim (the
 	// disks' Clock), and with it the decoded wasm module, so records that
 	// held one kept every run's host alive until the report (about 10 MB a
@@ -182,6 +197,29 @@ type execTest struct {
 	// seed reached: declared in any seed, seen in none. Sorted, each once.
 	// nil = none missing.
 	PairsMissing []string `json:"pairs_missing,omitempty"`
+	// SetupNote is the one crashtest.Setup line the test earned (setupNote),
+	// printed after the result rows and written to report.md; "" = none. It
+	// changes no verdict, class or exit code.
+	SetupNote string `json:"setup_note,omitempty"`
+	// Native is the ready-to-paste native go test command of the stable-fail
+	// test (nativeCommand): a cd into the package directory and a
+	// -count=300 -run of the test, with the reader's own GOFLAGS kept when
+	// mangosim env recorded any. "" = no line: not a stable-fail of a plain
+	// run (nativeEligible), the whole-binary row, or no package directory is
+	// known. It changes no class, roll-up, exit code or trace.
+	Native string `json:"native,omitempty"`
+	// NativeFailed is how many of the native runs failed (MANGOSIM_NATIVE;
+	// nativeRuns); 0 = none failed or no run was made. Feeds the printed
+	// line, report.md and report.json alone.
+	NativeFailed int `json:"native_failed,omitempty"`
+	// NativeRuns is how many of the native runs finished (MANGOSIM_NATIVE);
+	// 0 = none finished or none was made.
+	NativeRuns int `json:"native_runs,omitempty"`
+	// NativeNote is what else the native run has to say: nativeStoppedNote
+	// when the wall limit stopped it with runs left, or a "not run: ..."
+	// reason (a native build failure, no go tool, a limit spent before it);
+	// "" = the N runs were made and finished.
+	NativeNote string `json:"native_note,omitempty"`
 	// pairsWant are the pairs any seed declared, the union, sorted, each
 	// once; nil = none. Not in report.json: the summary line reads them for
 	// its "m of k declared".
@@ -293,7 +331,9 @@ func execMainEdge(e *execEdge, args []string, getenv func(string) string, stdout
 		return 2
 	}
 	if tr := getenv("MANGOSIM_REPLAY"); tr != "" {
-		rc, _ := replayFileRelax(tr, "", "", "", false, false, keep, stdout, stderr)
+		// No rebuild: this is a go test run replaying a trace of its own
+		// binary, which go test built and the trace's out directory holds.
+		rc, _ := replayFileRelax(tr, "", "", "", false, false, keep, stdout, stderr, false)
 		return rc
 	}
 	if keep != nil {
@@ -305,9 +345,13 @@ func execMainEdge(e *execEdge, args []string, getenv func(string) string, stdout
 		return 2
 	}
 	if pipe := getenv(execWorkerEnv); pipe != "" {
-		return execWorkerMain(pipe, args, getenv, stdout, stderr)
+		return execWorkerMain(e, pipe, args, getenv, stdout, stderr)
 	}
 	checked := func() int {
+		// The ignored-setting warning (warnIgnoredEnv) leads this process's
+		// stderr: it is about the environment alone, and it must stand ahead
+		// of every run output, a refusal included.
+		warnIgnoredEnv(e, stderr)
 		rc, err := execSteps(nil, args, getenv, stdout, stderr)
 		if err != nil {
 			fmt.Fprintf(stderr, "mangosim exec: %v\n", err)
@@ -324,13 +368,18 @@ func execMainEdge(e *execEdge, args []string, getenv func(string) string, stdout
 // execWorkerMain is the worker's process (execWorkerPipe): it opens the
 // control pipe the supervisor named, before anything else so that a variable
 // set by hand ends here (exit 2) and no run is made, then runs the steps with
-// every run unchecked under a record (execPlan.sup).
-func execWorkerMain(pipe string, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+// every run unchecked under a record (execPlan.sup). warnIgnoredEnv prints
+// the worker's own ignored-setting warning: the worker is one mangosim exec
+// process, so its lines stand ahead of its runs like the checked process's
+// do. On the supervisor's fallback the package then runs twice, and the
+// warning says itself twice, as every prepare warning on that path does.
+func execWorkerMain(e *execEdge, pipe string, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	w, err := dialExecWorker(pipe, execWorkerDialWait, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim exec: %v\n", err)
 		return 2
 	}
+	warnIgnoredEnv(e, stderr)
 	rc, err := execSteps(w, args, getenv, stdout, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "mangosim exec: %v\n", err)
@@ -450,6 +499,17 @@ type execPlan struct {
 	// error (sqliteLockHint). false for a dotlk build, no driver, or no
 	// readable function table.
 	sqliteLockless bool
+	// userGOFLAGS is the GOFLAGS the reader's shell had before mangosim env,
+	// as mangosim env recorded it (MANGOSIM_ENV_USER_GOFLAGS); "" = none was
+	// recorded. The native command keeps it (a -tags survives), and the
+	// native build builds with it.
+	userGOFLAGS string
+	// nativeUndo is what a native build in this shell must undo of the
+	// shell's mangosim env (nativeUndoEnv): the shadow GOROOT's and
+	// GOWORK=off's KEY=VALUE pairs while an earlier eval still has them in
+	// force, nil when the shell's env builds natively as it stands. The
+	// native build env appends it and the printed command spells it.
+	nativeUndo []string
 }
 
 // heldWarn is the stderr of execPrepare (execSteps): it writes to w, but

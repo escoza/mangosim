@@ -22,12 +22,11 @@ import (
 // bug (nosync, delete-nosync, nocrc, strict-open), which still passes natively
 // and fails under mangosim exec on the seeds that exercise the broken rule.
 //
-// The workload's MaxValue is 16 KiB, well above a 4 KiB page: the simulator's
-// ext4 crash model tears an unsynced append only at a page boundary, so with
-// the default 512-byte values most appends cannot tear and nocrc and
-// strict-open are almost never caught. With these settings and
-// MANGOSIM_SEEDS=1:50, every planted bug fails on its own rule and the
-// correct store passes:
+// nocrc and strict-open need MANGOSIM_FS=posix, which tears an unsynced
+// append at any instant: a run this short ends before ext4, the default,
+// writes anything back, so there a lost append is gone whole. The workload's
+// MaxValue is 16 KiB, so that most appends are long enough to tear.
+// docs/detection.md counts how often each bug is caught:
 //
 //	MANGOSIM_DEMO_BUG=nosync MANGOSIM_SEEDS=1:50 go test -count=1 -timeout 0 -exec 'mangosim exec' ./examples/crashkv
 //	go test -count=1 ./examples/crashkv
@@ -65,10 +64,10 @@ func TestCrashKVClients(t *testing.T) {
 	}})
 }
 
-// TestParseBug checks the seven accepted names and that anything else is
-// refused with a message that names all six bugs.
+// TestParseBug checks the eight accepted names and that anything else is
+// refused with a message that names all of them.
 func TestParseBug(t *testing.T) {
-	for _, s := range []string{"", "nosync", "delete-nosync", "nocrc", "strict-open", "chunk-split", "group-ack"} {
+	for _, s := range []string{"", "nosync", "delete-nosync", "nocrc", "strict-open", "chunk-split", "batch-split", "import-no-sync", "group-ack"} {
 		b, err := ParseBug(s)
 		if err != nil {
 			t.Fatalf("ParseBug(%q): %v", s, err)
@@ -82,7 +81,7 @@ func TestParseBug(t *testing.T) {
 		if err == nil {
 			t.Fatalf("ParseBug(%q) accepted it", s)
 		}
-		want := `crashkv: unknown bug "` + s + `": want one of "", "nosync", "delete-nosync", "nocrc", "strict-open", "chunk-split", "group-ack"`
+		want := `crashkv: unknown bug "` + s + `": want one of "", "nosync", "delete-nosync", "nocrc", "strict-open", "chunk-split", "batch-split", "import-no-sync", "group-ack"`
 		if got := err.Error(); got != want {
 			t.Errorf("ParseBug(%q) error = %q; want %q", s, got, want)
 		}
@@ -598,3 +597,360 @@ func flipByte(t *testing.T, path string, off int) {
 
 // recordLen is the length of a record holding key and value.
 func recordLen(key, value []byte) int { return headerLen + len(key) + len(value) + crcLen }
+
+// TestCrashKVBatch runs crashtest.RunKV's seeded workload with the store's
+// Batch set: about one write in three runs as a batch, acked when Batch
+// returns nil, and every batch must land all of its writes or none. With the correct store every batch is one record fsynced
+// as a unit, so it passes on every seed. MANGOSIM_DEMO_BUG=batch-split
+// plants the store that writes each op of a batch as its own record, so a
+// crash in the middle of a batch leaves the records before the cut readable:
+// the run fails with atomic-batch (see the measurement in the pull request).
+func TestCrashKVBatch(t *testing.T) {
+	bug, err := ParseBug(os.Getenv("MANGOSIM_DEMO_BUG"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := knob.Choice("read-chunk", defaultChunk, 16<<10, 64<<10, 256<<10, 1<<20)
+	crashtest.RunKV(t, crashtest.KVWorkload{MaxValue: 16 << 10, Open: func(dir string) (crashtest.KVStore, error) {
+		s, err := Open(dir, bug, chunk)
+		if err != nil {
+			return crashtest.KVStore{}, err
+		}
+		return crashtest.KVStore{Put: s.Put, Delete: s.Delete, Get: s.Get, Close: s.Close, Batch: func(ops []crashtest.KVOp) error {
+			ws := make([]Write, len(ops))
+			for i, o := range ops {
+				ws[i] = Write(o)
+			}
+			return s.Batch(ws)
+		}}, nil
+	}})
+}
+
+// TestStoreBatch: the correct Batch applies the ops as one unit — one record
+// in the log, all of them applied, and a reopen sees all of them.
+func TestStoreBatch(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, BugNone, defaultChunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Put([]byte("old"), []byte("1")); err != nil {
+		t.Fatal(err)
+	}
+	err = s.Batch([]Write{
+		{Key: []byte("a"), Value: []byte("1")},
+		{Key: []byte("b"), Value: []byte("2")},
+		{Key: []byte("old"), Delete: true},
+		{Key: []byte("empty"), Value: []byte{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, found, _ := s.Get([]byte("a")); !found || string(v) != "1" {
+		t.Fatalf("Get(a) = %q, %v; want 1, true", v, found)
+	}
+	if v, found, _ := s.Get([]byte("b")); !found || string(v) != "2" {
+		t.Fatalf("Get(b) = %q, %v; want 2, true", v, found)
+	}
+	if _, found, _ := s.Get([]byte("old")); found {
+		t.Fatal("Get(old) found the key, want absent: the batch's delete applied")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir, BugNone, defaultChunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if v, found, _ := s.Get([]byte("a")); !found || string(v) != "1" {
+		t.Fatalf("after reopen: Get(a) = %q, %v; want 1, true", v, found)
+	}
+	if v, found, _ := s.Get([]byte("b")); !found || string(v) != "2" {
+		t.Fatalf("after reopen: Get(b) = %q, %v; want 2, true", v, found)
+	}
+	if _, found, _ := s.Get([]byte("old")); found {
+		t.Fatal("after reopen: Get(old) found the key, want absent")
+	}
+	if v, found, _ := s.Get([]byte("empty")); !found || len(v) != 0 {
+		t.Fatalf("after reopen: Get(empty) = %q, %v; want an empty value, true: a put of no bytes is not a delete", v, found)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The put's one record (9 + key + value + checksum), then one batch
+	// record: its header (1 + 4), four writes of 9 + key + value, and the
+	// checksum.
+	want := int64((9 + 3 + 1 + 4) + (5 + 4*9 + (1 + 1) + (1 + 1) + 3 + 5 + 4))
+	if fi.Size() != want {
+		t.Fatalf("log is %d bytes, want %d: the batch is one record", fi.Size(), want)
+	}
+}
+
+// TestStoreBatchTorn: a batch record torn by a power loss is dropped whole,
+// so recovery applies none of the batch's writes: all or none at every cut.
+func TestStoreBatchTorn(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, BugNone, defaultChunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Batch([]Write{
+		{Key: []byte("a"), Value: []byte("1")},
+		{Key: []byte("b"), Value: []byte("2")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cut := range []int64{1, 5, 9, fi.Size() - 5} {
+		d := t.TempDir()
+		b, err := os.ReadFile(filepath.Join(dir, "log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "log"), b[:cut], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Open(d, BugNone, defaultChunk)
+		if err != nil {
+			t.Fatalf("cut %d: Open: %v", cut, err)
+		}
+		for _, k := range []string{"a", "b"} {
+			if _, found, _ := s.Get([]byte(k)); found {
+				t.Errorf("cut %d: Get(%s) found the key, want absent: a torn batch record is dropped whole", cut, k)
+			}
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestStoreBatchSplitBug: with BugBatchSplit the batch's ops are their own
+// records, each durable as it is written, so a crash between two of them
+// leaves a prefix of the batch readable — the shape the kit's atomic-batch
+// rule catches end to end.
+func TestStoreBatchSplitBug(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, BugBatchSplit, defaultChunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Batch([]Write{
+		{Key: []byte("a"), Value: []byte("1")},
+		{Key: []byte("b"), Value: []byte("2")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two single records, not one batch record: the first record's length is
+	// where a crash between the ops leaves the log.
+	first := int64(9 + 1 + 1 + 4)
+	if fi.Size() != 2*first {
+		t.Fatalf("log is %d bytes, want %d: the bug writes one record per op", fi.Size(), 2*first)
+	}
+	for _, cut := range []int64{first, first + 4} {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, "log"), b[:cut], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Open(d, BugBatchSplit, defaultChunk)
+		if err != nil {
+			t.Fatalf("cut %d: Open: %v", cut, err)
+		}
+		defer s.Close()
+		if v, found, _ := s.Get([]byte("a")); !found || string(v) != "1" {
+			t.Fatalf("cut %d: Get(a) = %q, %v; want 1, true: the prefix of the batch survived", cut, v, found)
+		}
+		if _, found, _ := s.Get([]byte("b")); found {
+			t.Fatalf("cut %d: Get(b) found the key, want absent: the second op was lost", cut)
+		}
+	}
+}
+
+// TestCrashKVWrites runs the workload with the store's own Import wired as a
+// write of KVStore.Writes: about one write in three that no batch took
+// becomes a call of it, acked when Import returns nil, and a power loss may
+// hold a prefix of a call's ops (the call is not atomic), each key on its
+// own. With the correct store every acked call is there after the crash, on
+// every seed. MANGOSIM_DEMO_BUG=import-no-sync plants the Import that
+// returns before its one fsync, so an acked call's writes are lost: the run
+// fails with acked-survives, or with no-resurrection when the lost write is
+// a delete, and the failure names "import".
+func TestCrashKVWrites(t *testing.T) {
+	bug, err := ParseBug(os.Getenv("MANGOSIM_DEMO_BUG"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := knob.Choice("read-chunk", defaultChunk, 16<<10, 64<<10, 256<<10, 1<<20)
+	crashtest.RunKV(t, crashtest.KVWorkload{MaxValue: 16 << 10, Open: func(dir string) (crashtest.KVStore, error) {
+		s, err := Open(dir, bug, chunk)
+		if err != nil {
+			return crashtest.KVStore{}, err
+		}
+		return crashtest.KVStore{Put: s.Put, Delete: s.Delete, Get: s.Get, Close: s.Close, Writes: []crashtest.KVWrite{{
+			Name: "import",
+			Keys: 8,
+			Do: func(ops []crashtest.KVOp) error {
+				ws := make([]Write, len(ops))
+				for i, o := range ops {
+					ws[i] = Write(o)
+				}
+				return s.Import(ws)
+			},
+		}}}, nil
+	}})
+}
+
+// TestStoreImport: the correct Import applies the ops in order, its one fsync
+// makes them durable together as far as a later Put's is, a delete and a put
+// of an empty value survive a reopen as any Put's and Delete's do, and the
+// records are the ops' own, one per op in order.
+func TestStoreImport(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, BugNone, defaultChunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put([]byte("old"), []byte("1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Import([]Write{
+		{Key: []byte("a"), Value: []byte("2")},
+		{Key: []byte("b"), Value: []byte("3")},
+		{Key: []byte("old"), Delete: true},
+		{Key: []byte("empty"), Value: []byte{}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if v, found, _ := s.Get([]byte("a")); !found || string(v) != "2" {
+		t.Fatalf("Get(a) = %q, %v; want 2, true", v, found)
+	}
+	if _, found, _ := s.Get([]byte("old")); found {
+		t.Fatal("Get(old) found the key, want absent: the import's delete applied")
+	}
+	if v, found, _ := s.Get([]byte("empty")); !found || len(v) != 0 {
+		t.Fatalf("Get(empty) = %q, %v; want an empty value, true: a put of no bytes is not a delete", v, found)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir, BugNone, defaultChunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if v, found, _ := s.Get([]byte("a")); !found || string(v) != "2" {
+		t.Fatalf("after reopen: Get(a) = %q, %v; want 2, true", v, found)
+	}
+	if v, found, _ := s.Get([]byte("b")); !found || string(v) != "3" {
+		t.Fatalf("after reopen: Get(b) = %q, %v; want 3, true", v, found)
+	}
+	if _, found, _ := s.Get([]byte("old")); found {
+		t.Fatal("after reopen: Get(old) found the key, want absent")
+	}
+	if v, found, _ := s.Get([]byte("empty")); !found || len(v) != 0 {
+		t.Fatalf("after reopen: Get(empty) = %q, %v; want an empty value, true", v, found)
+	}
+	// The import's ops are their own records, one per op in order, after the
+	// put's one.
+	fi, err := os.Stat(filepath.Join(dir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := int64(recordLen([]byte("old"), []byte("1")) +
+		recordLen([]byte("a"), []byte("2")) +
+		recordLen([]byte("b"), []byte("3")) +
+		recordLen([]byte("old"), nil) +
+		recordLen([]byte("empty"), nil))
+	if fi.Size() != want {
+		t.Fatalf("log is %d bytes, want %d: one record per op of the import", fi.Size(), want)
+	}
+}
+
+// TestStoreImportTorn: a power loss during an Import leaves a prefix of its
+// ops, each on its own — the call is not atomic, and recovery reads that
+// prefix back.
+func TestStoreImportTorn(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, BugNone, defaultChunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Import([]Write{
+		{Key: []byte("a"), Value: []byte("1")},
+		{Key: []byte("b"), Value: []byte("2")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := int64(9 + 1 + 1 + 4) // the first record's length
+	for _, cut := range []int64{first, first + 4} {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, "log"), b[:cut], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Open(d, BugNone, defaultChunk)
+		if err != nil {
+			t.Fatalf("cut %d: Open: %v", cut, err)
+		}
+		defer s.Close()
+		if v, found, _ := s.Get([]byte("a")); !found || string(v) != "1" {
+			t.Fatalf("cut %d: Get(a) = %q, %v; want 1, true: the prefix of the import survived", cut, v, found)
+		}
+		if _, found, _ := s.Get([]byte("b")); found {
+			t.Fatalf("cut %d: Get(b) found the key, want absent: the second op was lost", cut)
+		}
+	}
+}
+
+// TestReadBatchRecord: a batch record parses whole or not at all — a cut
+// header, a cut body, a cut checksum and a bad checksum are all torn, and a
+// whole record returns its writes in order, with the delete marked as one.
+func TestReadBatchRecord(t *testing.T) {
+	rec := encodeBatch([]Write{
+		{Key: []byte("a"), Value: []byte("1")},
+		{Key: []byte("b"), Delete: true},
+	})
+	ops, n, torn := readBatchRecord(rec)
+	if torn || n != len(rec) {
+		t.Fatalf("whole record: torn %v n %d, want false and %d", torn, n, len(rec))
+	}
+	if len(ops) != 2 || string(ops[0].Key) != "a" || string(ops[0].Value) != "1" || ops[0].Delete || string(ops[1].Key) != "b" || !ops[1].Delete {
+		t.Fatalf("ops = %+v, want a put of a and a delete of b", ops)
+	}
+	for _, cut := range []int{1, 5, 6, 9, 14, len(rec) - 5} {
+		if _, _, torn := readBatchRecord(rec[:cut]); !torn {
+			t.Errorf("cut %d: read as a whole record, want torn", cut)
+		}
+	}
+	bad := slices.Clone(rec)
+	bad[len(bad)-1] ^= 0xff
+	if _, _, torn := readBatchRecord(bad); !torn {
+		t.Error("a bad checksum read as a whole record, want torn")
+	}
+}

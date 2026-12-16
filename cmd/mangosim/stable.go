@@ -46,4 +46,5 @@ var stableStdSets = map[string]bool{
 	"sched":    false,
 	"yield":    false,
 	"leak":     false,
+	"cleanup":  false,
 }

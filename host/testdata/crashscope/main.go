@@ -65,11 +65,17 @@ func crashMark() int64
 //go:wasmimport mangosim crash_end
 func crashEnd() int64
 
+//go:wasmimport mangosim crash_faulted
+func crashFaulted() int32
+
 //go:wasmimport wasi_snapshot_preview1 fd_datasync
 func fdDatasync(fd int32) uint32
 
 //go:wasmimport wasi_snapshot_preview1 fd_allocate
 func fdAllocate(fd int32, off, n int64) uint32
+
+//go:wasmimport mangosim fcntl_lock
+func fcntlLock(fd int32, cmd, typ, whence uint32, start, n int64, out unsafe.Pointer) uint32
 
 func arm(dir string) uint32 {
 	b := []byte(dir)
@@ -126,6 +132,10 @@ func main() {
 	nops := flag.Int("ops", 0, "nops: candidates in the tested scope")
 	flag.Parse()
 	switch *mode {
+	case "faulted":
+		// crash_faulted's raw answer, with the scope never armed: the run's
+		// configuration decides it.
+		fmt.Printf("RESULT faulted=%d\n", crashFaulted())
 	case "lose":
 		armOK("/tmp/s")
 		syncFile("/tmp/s/A", "aaaa")
@@ -457,6 +467,12 @@ func ops() {
 	op("msync", func() { must(mmap.Sync(mp)) })
 	op("munmap", func() { must(mmap.Unmap(mp)) })
 	op("flock", func() { must(mmap.Flock(f, mmap.LOCK_EX)) })
+	op("fcntl_lock", func() {
+		var out [4]int64
+		if e := fcntlLock(int32(f.Fd()), 1, 1, 0, 0, 1, unsafe.Pointer(&out)); e != 0 { // a write lock on byte 0
+			must(fmt.Errorf("fcntl_lock errno %d", e))
+		}
+	})
 	must(f.Close())
 	op("path_open+existing", func() { f, err = os.OpenFile("/tmp/s/a", os.O_RDWR|os.O_CREATE, 0o644); must(err) })
 	must(f.Close())

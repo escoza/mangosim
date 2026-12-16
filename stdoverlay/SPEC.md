@@ -23,7 +23,7 @@ Go release that edits any of them is refused instead of silently mis-patched.
   `Go`: the releases whose file has that hash), `Set.Identify()`.
 - The sets: `Fastpath` (`stdoverlay.go:116`), `Net` (`:159`), `Exec`
   (`exec.go`), `Sched` (`sched.go`), `Syscall` (`syscall.go`), `Yield`
-  (`yield.go`), `Leak` (`leak.go`); the registry
+  (`yield.go`), `Leak` (`leak.go`), `Cleanup` (`cleanup.go`); the registry
   `Sets` (`:188`) and `Lookup` (`:191`).
 - `Source(s, rel)` (`:201`): the embedded replacement source,
   `_overlay/<set>/<rel>`.
@@ -84,16 +84,21 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
    if upstream has exactly one `func runqget(pp *p)` with an end and exactly one
    anchor line in its body (`sched.go:63`); `fixExec` renames `lookPath` to
    `LookPath` in `os/exec/lp_wasm.go` only when upstream defines `LookPath` and
-   the source has exactly one `lookPath` (`exec.go:78`). Anything else is an
+   the source has exactly one `lookPath` (`exec.go:78`); `fixCleanup` replaces
+   `testing/testing.go`'s TempDir cleanup closure only when upstream has
+   exactly one of it and the replacement keeps the closure's lines once each —
+   the removal and upstream's `Errorf` among them, so a removal that fails for
+   a reason no fault injected still fails the test — and opens and releases
+   the hold (`cleanup.go`, `cleanupAnchor`). Anything else is an
    error, not a guess. Tests: `TestFixSchedFailsClosed`, `TestFixSchedInserts`,
-   `TestFixExec`.
+   `TestFixExec`, `TestFixCleanupFailsClosed`, `TestFixCleanupInserts`.
 6. **A set's pinned sources compile.** Each set builds a wasip1 program on the
    running toolchain with its overlay. Tests: `TestExecBuilds`, `TestSchedBuilds`,
    `TestSyscallBuilds`, `TestLeakBuilds`. `TestPins` also requires that the sources call exactly the set's
    `Imports`.
 7. **The registry is complete and ordered.** `Sets` lists every `Set` value and
    every `_overlay/<name>` directory exactly once, names unique and non-empty,
-   in the order fastpath, net, exec, sched, syscall, yield, leak (`stdoverlay.go:188`). Test:
+   in the order fastpath, net, exec, sched, syscall, yield, leak, cleanup (`stdoverlay.go:188`). Test:
    `TestSetsTable`. `cmd/mangosim` iterates this order.
 8. **A wasm can be told to have a set only by an import that set alone makes.**
    `Identify()` returns `Detect` if set, else `Imports`; every such import is
@@ -182,13 +187,22 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
     `syscall.Fstat`, an opened `/dev/null`, and `os.Stat("/dev/null")`; the
     disk has no symlinks, so the test shows only that `os.Symlink` fails
     with ENOSYS).
-15. **`SetsockoptLinger` and `Getrusage` are host-visible stubs.** Like
-    `Statfs`, each calls its own import (`mangosim.setsockopt_linger`,
-    `mangosim.getrusage`), which the host registers with `nosys`: ENOSYS and
-    a trace line, or the end of the guest under `StrictUnsupported` with
-    `Unsupported{Call: "syscall: <name>"}`. `SOL_SOCKET`, `SO_LINGER`,
-    `RUSAGE_SELF` and `Linger` are compile-only, with Linux values and layout.
-    Tests: `host` `TestSyscallStubsLenient`, `TestSyscallStubsStrict`,
+15. **`SetsockoptLinger`, `Getrusage` and `Mkfifo` are host-visible stubs.**
+    Like `Statfs`, each calls its own import (`mangosim.setsockopt_linger`,
+    `mangosim.getrusage`, `mangosim.mkfifo`), which the host registers with
+    `nosys`: ENOSYS and a trace line, or the end of the guest under
+    `StrictUnsupported` with `Unsupported{Call: "syscall: <name>"}`;
+    `Mkfifo` refuses because the simulated disk holds no FIFOs, so the name it
+    asks for must not appear. `SOL_SOCKET`, `SO_LINGER`, `RUSAGE_SELF` and
+    `Linger` are compile-only, with Linux values and layout. Names of the set
+    that reach no import: `O_NONBLOCK` and `O_NDELAY` are Linux's open(2) flag
+    value and the wasip1 open ignores it, so a regular file opens as without
+    it, as Linux's does; `Access` with `F_OK`, `X_OK`, `W_OK`, `R_OK` is a
+    `syscall.Stat` checked against the owner bits, the x/sys overlay's
+    emulation (one user; `X_OK` only for a directory; `EINVAL` for another
+    bit); `Getpgrp` is the caller's pid, the model where every process leads
+    its own group. Tests: `host` `TestSyscallStubsLenient`,
+    `TestSyscallStubsStrict`, `TestSyscallNames`, `TestSyscallNamesNative`,
     `cmd/mangosim` `TestExecSyscallStub`.
 16. **The Leak set's `os/proc.go` is upstream's file plus the hook.** The
     one file has one hash from go1.24.4 to go1.27.3. `os.Exit` calls
@@ -229,18 +243,25 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
   `mangosim.sched_seed` (stream key 4 in `host/SPEC-sched.md`); the overlay source
   `_overlay/sched/runtime/mangosim_sched_wasip1.go` is the guest half, and its
   draw order is part of the trace contract of `host/SPEC-sched.md`.
-- The Exec set's `StartProcess` refuses a spawn whose `SysProcAttr` sets
-  `Setsid`, `Setpgid` or `Pgid` (Linux's fields, declared so that code which
-  sets them builds; a child guest has no session or process group). The
-  refusal is the host import `mangosim.sysprocattr`, which `host/proc.go`
-  registers with `nosys("exec: ", "sysprocattr")`: ENOSYS and the trace line
-  `unsupported exec: sysprocattr returns ENOSYS`, or under
-  `StrictUnsupported` the end of the guest with
-  `Unsupported{Call: "exec: sysprocattr"}`. Nothing is spawned and the
-  import returns no success, so a refused spawn is never silent. Pgid alone,
-  which Linux ignores without Setpgid, is refused too. A guest that never
-  sets the fields makes no new host call and its trace is unchanged. Tests:
-  `host` `TestProcSysProcAttr`, `cmd/mangosim` `TestExecSysProcAttr`.
+- The Exec set's `StartProcess` refuses a spawn whose `SysProcAttr` sets any
+  of its Linux fields — `Setsid`, `Setpgid`, `Pgid`, `Foreground`,
+  `Setctty`, `Ctty`, `Noctty`, `Pdeathsig`, `Credential` (declared so that
+  code which sets them builds; a child guest has no session, process group,
+  controlling terminal, parent-death signal or other user). The refusal is
+  the host import `mangosim.sysprocattr`, which the guest calls with a mask,
+  one bit per field set in struct order (`sysProcMask` of the overlay,
+  `sysProcFields` of `host/proc.go`), and the host registers as a refusal
+  that names them: ENOSYS and the trace line
+  `unsupported exec: sysprocattr setsid credential returns ENOSYS`, or under
+  `StrictUnsupported` the end of the guest with `Unsupported{Call: "exec:
+  sysprocattr setsid credential"}`. The zero mask keeps the plain name; a bit
+  the host does not know is reported `unknown`, never dropped. Nothing is
+  spawned and the import returns no success, so a refused spawn is never
+  silent. Pgid alone, which Linux ignores without Setpgid, and Ctty alone,
+  which Linux ignores without Setctty or Foreground, are refused too. A
+  guest that never sets the fields makes no new host call and its trace is
+  unchanged. Tests: `host` `TestProcSysProcAttr`,
+  `cmd/mangosim` `TestExecSysProcAttr`.
 - The Syscall set's errno table (invariant 12) changes the text of every
   error a guest prints from a `syscall.Errno`, so a trace with such a line
   differs from the plain build's there, and only there (`host`
@@ -265,6 +286,22 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
   guest built with the set traces as one built without it (`host`
   `TestLeakSetStubTraceIdentity`, `TestLeakSetStubSpinYieldIdentity`). No
   `hashcheck.sh` lane builds with it.
+- The Cleanup set's hold moves the fault window only: under a fault profile
+  a test whose testing package runs a `t.TempDir` removal gains the window's
+  own two trace lines around it (`faults disarmed`, `faults armed`), the
+  removal's ops draw and count nothing, and everything else draws exactly
+  what the run without the set draws (`host` `TestCleanupHoldFaultsContinue`,
+  `TestCleanupHoldHeldRemoveAll`). Under no profile the hold traces nothing,
+  and the host keeps the set's three imports (the two holds and the
+  `cleanup_set` marker, a no-op the added testing file calls always) out of
+  `SpinYield` counting, so a guest with no fault profile traces as one built
+  without the set (`host` `TestCleanupHoldSpinYieldIdentity`); a test that
+  never calls `t.TempDir` makes none of the calls. A hold counts no
+  `crashtest.Setup` call: `SetupCalls`, `SetupHeld`, `SetupBreak` and the
+  exec report's `setup*` fields and summary lines are as for a test that
+  never calls `Setup` (`host` `TestCleanupHoldCounters`, cmd/mangosim
+  `TestExecCleanupHoldTempDirSurvives`). No `hashcheck.sh` lane builds with
+  it (the pin guests are main programs; `testing` is not linked).
 - Some files under `_overlay/fastpath` mention `README.md` by name and are
   covered by hash pins and a golden file; do not edit them for documentation
   (the same applies to `compat/_overlay`, which cites `host/MMAP.md`).
@@ -286,7 +323,7 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
 ## Covers
 
 - `File`, `File.Added`, `File.Hashes`, `Pin`, `Set`, `Set.Identify`
-- `Fastpath`, `Net`, `Exec`, `Sched`, `Syscall`, `Yield`, `Leak`, `Sets`, `Lookup`, `Source`
+- `Fastpath`, `Net`, `Exec`, `Sched`, `Syscall`, `Yield`, `Leak`, `Cleanup`, `Sets`, `Lookup`, `Source`
 - `Build`, `Build.Flags`, `Options`, `GoEnv`, `Options.GoEnv`, `Sum`
 - `Write`, `WriteFor`, `Check`, `ErrUnknownToolchain`, `UnknownVersionPhrase`, `KnownGoVersions`
 - `Key`, `KeyFormat`

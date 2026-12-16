@@ -74,9 +74,11 @@ func (o *Op) Done(err error) {
 }
 
 // Check checks every written key via get at c's cut, logs violations sorted
-// and capped, and fails via each rule's own site (no t.Helper). Fails
-// before any call on nil c, get or m, on get error, or when nothing was
-// acked or written.
+// and capped, and fails via each rule's own site (no t.Helper), with the
+// rules in RunKV's order. It fails before any call on nil c, get or m, on a
+// get error when c's cut did not crash (with a crash the error is
+// RuleReadableAfterCrash of its key and the check goes on), or when
+// nothing was acked or written.
 //
 // Experimental: may change in any 0.x release.
 func (m *KVModel) Check(t TB, c *Crash, get func(key []byte) ([]byte, bool, error)) {
@@ -92,7 +94,7 @@ func (m *KVModel) Check(t TB, c *Crash, get func(key []byte) ([]byte, bool, erro
 		m.m.h.unsynced()
 	}
 	cu := cutOf(c)
-	vs, err := m.m.check(cu, get)
+	vs, err := m.m.check(cu, scrubGet(c.Dir, get))
 	if err != nil {
 		msg := err.Error()
 		if c.Dir != "" {

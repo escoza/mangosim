@@ -108,10 +108,38 @@ func (s *Sim) installProc(g wazero.HostModuleBuilder) {
 	def("proc_wait", []api.ValueType{i32, i32, i32}, s.procWait)
 	def("proc_waitfd", []api.ValueType{i32, i32}, s.procWaitFD)
 	def("proc_kill", []api.ValueType{i32, i32}, s.procKill)
-	// SysProcAttr.Setsid, Setpgid or Pgid at StartProcess: a child guest has
-	// no session or process group, so the spawn is refused where the host
-	// sees it (one import, so the host fixes the name it reports).
-	def("sysprocattr", nil, s.nosys("exec: ", "sysprocattr"))
+	// SysProcAttr's Linux fields (Setsid, Setpgid, Pgid, Foreground, Setctty,
+	// Ctty, Noctty, Pdeathsig, Credential) at StartProcess: a child guest has
+	// no session, process group, controlling terminal, parent-death signal or
+	// other user, so the spawn is refused where the host sees it. The guest
+	// passes one bit per field set (sysProcFields of the exec set's overlay);
+	// the refusal names them, so the trace says which ask was refused.
+	def("sysprocattr", []api.ValueType{i32}, s.sysprocattr)
+}
+
+// sysProcFields names the mask bits the exec set's overlay sends
+// sysprocattr, in its bit order. A bit beyond this table (a guest newer than
+// this host) is reported as unknown rather than dropped.
+var sysProcFields = []string{"setsid", "setpgid", "pgid", "foreground", "setctty", "ctty", "noctty", "pdeathsig", "credential"}
+
+// sysprocattr is the refusal of a spawn whose SysProcAttr sets any Linux
+// field: the name is "sysprocattr" and then the fields the mask lists, in
+// the mask's bit order. The zero mask keeps the plain name (a caller that
+// asks for nothing); an unknown bit appends "unknown".
+func (s *Sim) sysprocattr(ctx context.Context, m api.Module, st []uint64) {
+	mask := uint32(st[0])
+	name := "sysprocattr"
+	for i := 0; mask != 0; i, mask = i+1, mask>>1 {
+		if mask&1 == 0 {
+			continue
+		}
+		f := "unknown"
+		if i < len(sysProcFields) {
+			f = sysProcFields[i]
+		}
+		name += " " + f
+	}
+	s.nosys("exec: ", name)(ctx, m, st)
 }
 
 // argv0 is the guest's argv[0] (Config.Argv0, default "guest").

@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -16,12 +18,59 @@ import (
 // every run is checked in one process, as before the worker existed.
 const execSupervised = true
 
+// execSupParentPoll is how often the parent watch looks at Getppid: far
+// under a second, so an orphaned supervisor stops its worker promptly (the
+// reproduction's 5 s listing sees none of it), and seldom enough that hours
+// of watching cost a few thousand system calls.
+const execSupParentPoll = 250 * time.Millisecond
+
 // execSupAttr gives the worker SIGKILL when the thread that forked it exits
 // (Pdeathsig): go test kills only P at its own limit, and W must not outlive
 // it. The signal follows the forking thread, not the process, so the
 // goroutine that starts W locks its thread until W is gone (execSup.run).
 func execSupAttr(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+}
+
+// execSupParentWatch watches P's own parent, for the death of go test
+// itself: go test kills only P at its limit, but a run whose go test dies
+// elsewhere (a kill -9, a timeout that ended it) leaves P running with its
+// worker, writing verdicts nobody will read. It sends once on the channel it
+// returns when P's parent is no longer the process that started P (its pid
+// here), which is the re-parenting that follows that death, and stops at
+// stop (the loop has ended; P is on its way out either way). It polls
+// Getppid rather than arming a Pdeathsig on P itself, because that signal
+// follows the forking thread (go test's, here) and would kill P as soon as
+// that thread exits, while go test goes on; a live parent keeps its pid and
+// its children, so the poll cannot fire in a run whose go test is alive.
+// The pid is read once, when the watch starts (right after W is up): a
+// parent that died in the few microseconds before that read is one the watch
+// never saw, and the deadline still bounds its worker.
+func execSupParentWatch() (parent chan struct{}, stop func()) {
+	orig := syscall.Getppid()
+	parent = make(chan struct{}, 1)
+	done := make(chan struct{})
+	var once sync.Once
+	stop = func() { once.Do(func() { close(done) }) }
+	go func() {
+		t := time.NewTicker(execSupParentPoll)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				if syscall.Getppid() != orig {
+					select { // the loop may have taken W's own exit first: the send must not block
+					case parent <- struct{}{}:
+					default:
+					}
+					return
+				}
+			}
+		}
+	}()
+	return parent, stop
 }
 
 // execSupFifo makes the control pipe in a private temporary directory: a

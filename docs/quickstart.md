@@ -1,6 +1,6 @@
 # Quickstart
 
-Install `mangosim`, find a planted bug, replay the failing run and view its trace.
+Install `mangosim`, find a planted bug, replay the failing run and view its trace. Then run the tests of your own module ([step 6](#6-start-with-the-tests-you-have)).
 
 The output below is one run on Linux (amd64) with Go 1.27.3, trimmed with `...`. Another Go gives other seeds ([why](concepts.md#what-a-seed-covers)); use the seeds in your own output.
 
@@ -101,6 +101,26 @@ wrote mangosim-out/httpretry-buggy/fail/4/trace.html (44224 bytes, 212 trace lin
 
 Open `trace.html` in a browser: one lane per node, with the messages and faults between them. Your own checks are not drawn yet; see `report.txt`.
 
+## 6. Start with the tests you have
+
+In your own module, run the tests it already has before you write a new one, and leave faults off. From the module's root:
+
+```sh
+eval "$(mangosim env)"
+go test -count=1 -timeout 0 -exec 'mangosim exec' ./yourpkg
+```
+
+What each result tells you to do next:
+
+- **Passes on every seed** (`stable-pass`): the test runs under the simulator. Try more seeds, then [faults](guide/03-faults.md).
+- **Fails on some seeds** (`flaky`): replay a failing seed with the `replay:` line.
+- **Fails on every seed** (`stable-fail`): run the test natively, in a new shell. If it passes there, [find out why](troubleshooting.md#a-test-passes-natively-but-stable-fails-under-mangosim-exec) before you set it aside: it can be a real bug that plain Go shows only rarely.
+- **Could not run** (`unsupported`): see [what does not run](compatibility.md#what-does-not-run).
+
+A module with a `vendor/` folder needs nothing extra to run the tests it already has: the same two commands build from the vendor folder.
+
+[Run your existing tests](guide/02-run-existing-tests.md) explains each step.
+
 ## Next
 
-The [guide](README.md#guide) goes on from here: [test your own service](guide/01-test-your-service.md) or [run your existing tests](guide/02-run-existing-tests.md).
+The [guide](README.md#guide) goes on from here. To write a new test for a service of your own, start with [test your service](guide/01-test-your-service.md).

@@ -1634,8 +1634,11 @@ func TestReportOutInsidePackageDir(t *testing.T) {
 				return
 			}
 			want := "mangosim report: -o " + filepath.Clean(c.o) + " is inside the package directory "
-			if rc != 2 || checks != 0 || !strings.HasPrefix(se, want) || !strings.Contains(se, "or under a mangosim-out directory") {
-				t.Errorf("exit %d, %d checks, stderr %q; want 2, no check and %q", rc, checks, se, want)
+			// The refusal names the default -o (beside the trace, out of the
+			// package directory here), a directory that would be accepted.
+			defaults := "-o " + filepath.Join(filepath.Dir(trace), "report") + ", the default, would do"
+			if rc != 2 || checks != 0 || !strings.HasPrefix(se, want) || !strings.Contains(se, "or under a mangosim-out directory") || !strings.Contains(se, defaults) {
+				t.Errorf("exit %d, %d checks, stderr %q; want 2, no check, %q and the default named (%s)", rc, checks, se, want, defaults)
 			}
 			if _, err := os.Lstat(c.target); err == nil {
 				t.Errorf("%s was written", c.target)

@@ -31,7 +31,12 @@ func main() {
 	var fs syscall.Stat_t
 	var rus syscall.Rusage
 	l := syscall.Linger{Onoff: 1, Linger: 0}
+	lk := syscall.Flock_t{Type: syscall.F_WRLCK, Len: 1}
+	fmt.Println(syscall.FcntlFlock(3, syscall.F_SETLK, &lk), lk.Whence, lk.Start, lk.Pid)
 	fmt.Println(fs.Rdev, syscall.SetsockoptLinger(3, syscall.SOL_SOCKET, syscall.SO_LINGER, &l), syscall.Getrusage(syscall.RUSAGE_SELF, &rus), unsafe.Sizeof(l))
+	fmt.Println(syscall.O_NONBLOCK, syscall.O_NDELAY, syscall.F_OK, syscall.X_OK, syscall.W_OK, syscall.R_OK)
+	fmt.Println(syscall.Access("/", syscall.R_OK), syscall.Getpgrp())
+	fmt.Println(syscall.Mkfifo("/f", 0o644))
 }
 `
 

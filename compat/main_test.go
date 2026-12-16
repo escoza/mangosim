@@ -467,6 +467,11 @@ func TestMainOverlaySkips(t *testing.T) {
 			writeFiles(t, d, map[string]string{"lock_unix.go": "package mainov\n\nfunc newLock() int { return 1 }\n"})
 			e.Retag["lock_unix.go"] = compat.Retag{SHA256: fileSHA256Of(t, d, "lock_unix.go"), Line: mainovUnix}
 		}, `retag lock_unix.go no longer has the constraint line "//go:build !windows"`},
+		{"untagged retag file grew a constraint", func(t *testing.T, d string, e *compat.Module, _ *[]compat.Module) {
+			// the pin follows the file: only the constraint it grew refuses it
+			writeFiles(t, d, map[string]string{"lock_unix.go": "//go:build linux\n\npackage mainov\n\nfunc newLock() int { return 1 }\n"})
+			e.Retag["lock_unix.go"] = compat.Retag{SHA256: fileSHA256Of(t, d, "lock_unix.go"), Line: ""}
+		}, `retag lock_unix.go carries the build constraint "//go:build linux" now; the entry pins an untagged file`},
 		{"add package directory gone", func(t *testing.T, d string, _ *compat.Module, _ *[]compat.Module) {
 			if err := os.RemoveAll(filepath.Join(d, "extra")); err != nil {
 				t.Fatal(err)

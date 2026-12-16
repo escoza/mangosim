@@ -3,12 +3,15 @@ package host
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"go.escoza.com/mangosim/disk"
 )
 
 // Tests of the crash scope (crashscope.go); testdata/crashscope is the guest.
@@ -498,15 +501,140 @@ func TestCrashModeNames(t *testing.T) {
 	}
 }
 
-// TestHostExportsCrash: the three crash-scope imports are exported.
+// TestHostExportsCrash: the four crash-scope imports are exported.
 func TestHostExportsCrash(t *testing.T) {
 	ex, err := HostExports()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"crash_arm", "crash_mark", "crash_end"} {
+	for _, n := range []string{"crash_arm", "crash_mark", "crash_end", "crash_faulted"} {
 		if !slices.Contains(ex[ImportModule], n) {
 			t.Errorf("%s.%s missing", ImportModule, n)
+		}
+	}
+}
+
+// TestCrashFaultedConfig: faultCapableConfig answers yes for every fault
+// that can make a disk or network call return an error, and no for a run
+// that configures none — the crash scope's power loss and the latency-only
+// knobs included, which cannot fail a call. An unknown or empty answer
+// fails closed: the zero Config answers no only because nothing fault-like
+// is set anywhere in it.
+func TestCrashFaultedConfig(t *testing.T) {
+	clean := Config{RunSpec: RunSpec{Seed: 1, Nodes: 1, StopAt: time.Second, Net: DefaultNet(), Crash: CrashSeeded}}
+	if clean.faultCapableConfig() {
+		t.Error("a clean crash run (the power loss is its only fault) reads as fault-capable")
+	}
+	for _, tt := range []struct {
+		name string
+		f    func(*Config)
+	}{
+		{"Arm disk rate", func(c *Config) { c.Arm = &Arm{On: "=== RUN", Disk: disk.Mode{EIOProb: 0.01}} }},
+		{"Arm net reset", func(c *Config) { c.Arm = &Arm{On: "=== RUN", Net: NetConfig{ResetProb: 0.01}} }},
+		{"Arm MinDisk", func(c *Config) { c.Arm = &Arm{On: "=== RUN", MinDisk: true} }},
+		{"Arm op disk-eio", func(c *Config) { c.Arm = &Arm{On: "=== RUN", Ops: []FaultEvent{{Kind: FDiskEIO, Op: 1}}} }},
+		{"Plan kill", func(c *Config) { c.Plan = &Plan{Faults: []FaultEvent{{Kind: FKill}}} }},
+		{"Plan op disk-eio", func(c *Config) { c.Plan = &Plan{Faults: []FaultEvent{{Kind: FDiskEIO, Op: 1}}} }},
+		{"DiskFaults", func(c *Config) { c.DiskFaults = []DiskFault{{}} }},
+		{"DiskPicks", func(c *Config) { c.DiskPicks = []DiskPick{{}} }},
+		{"RandFaults", func(c *Config) { c.RandFaults = 1 }},
+		{"RandKills", func(c *Config) { c.RandKills = 1 }},
+		{"Kills", func(c *Config) { c.Kills = []Kill{{}} }},
+		{"Disk EIOProb", func(c *Config) { c.Disk.EIOProb = 0.01 }},
+		{"Disk ENOSPCProb", func(c *Config) { c.Disk.ENOSPCProb = 0.01 }},
+		{"Disk LostFsyncProb", func(c *Config) { c.Disk.LostFsyncProb = 0.01 }},
+		{"Net ResetProb", func(c *Config) { c.Net.ResetProb = 0.01 }},
+		{"Net LossProb", func(c *Config) { c.Net.LossProb = 0.01 }},
+		{"Net PartitionDrops", func(c *Config) { c.Net.PartitionDrops = true }},
+		{"Net Partitions", func(c *Config) { c.Net.Partitions = []Partition{{}} }},
+		{"Net RandPartitions", func(c *Config) { c.Net.RandPartitions = 1 }},
+	} {
+		c := clean
+		tt.f(&c)
+		if !c.faultCapableConfig() {
+			t.Errorf("%s: faultCapableConfig = false, want true", tt.name)
+		}
+	}
+	// Latency-only knobs, the crash mode, and a window or plan whose only
+	// faults are crash-points (a recorded run's plan replays through Arm
+	// with zero rates) count for nothing: none of them can fail a call.
+	for _, tt := range []struct {
+		name string
+		f    func(*Config)
+	}{
+		{"Arm bare window", func(c *Config) { c.Arm = &Arm{On: "=== RUN"} }},
+		{"Arm probe only", func(c *Config) { c.Arm = &Arm{On: "=== RUN", ProbeProb: 0.5} }},
+		{"Arm crash-point only", func(c *Config) {
+			c.Arm = &Arm{On: "=== RUN", Ops: []FaultEvent{{Kind: FCrashPoint, Op: 1, Nodes: []int{0}}}}
+		}},
+		{"Plan bare", func(c *Config) { c.Plan = &Plan{} }},
+		{"Plan crash-point only", func(c *Config) { c.Plan = &Plan{Faults: []FaultEvent{{Kind: FCrashPoint, Op: 1, Nodes: []int{0}}}} }},
+		{"Net DropProb", func(c *Config) { c.Net.DropProb = 0.01 }}, // a dropped segment retransmits: no call errors
+		{"Disk FsyncLat", func(c *Config) { c.Disk.FsyncLat = time.Millisecond }},
+		{"SlowDisks", func(c *Config) { c.SlowDisks = []SlowDisk{{}} }},
+		{"SlowIOs", func(c *Config) { c.SlowIOs = []SlowIO{{}} }},
+		{"Pauses", func(c *Config) { c.Pauses = []Pause{{}} }},
+	} {
+		c := clean
+		tt.f(&c)
+		if c.faultCapableConfig() {
+			t.Errorf("%s: faultCapableConfig = true, want false: it cannot fail a call", tt.name)
+		}
+	}
+}
+
+// TestCrashFaultedInjected: a fault that has actually been injected answers
+// yes even though the configuration walk would say no — the disk model's
+// own injected-error counters and the fault window's recorded op faults.
+func TestCrashFaultedInjected(t *testing.T) {
+	s := &Sim{cfg: Config{RunSpec: RunSpec{Net: DefaultNet()}}}
+	if s.faultCapable() {
+		t.Error("a bare Sim reads as fault-capable")
+	}
+	fs := disk.New(disk.Mode{}, rand.New(rand.NewPCG(1, 1)))
+	s.disks = []*disk.FS{fs}
+	if s.faultCapable() {
+		t.Error("a disk with no injected error reads as fault-capable")
+	}
+	fs.Stats.EIOs = 2
+	if !s.faultCapable() {
+		t.Error("a disk with an injected EIO reads as not fault-capable")
+	}
+	fs.Stats.EIOs = 0
+	s.arm = &armState{injected: []FaultEvent{{Kind: FNetDrop}}}
+	if !s.faultCapable() {
+		t.Error("a recorded op fault reads as not fault-capable")
+	}
+}
+
+// TestCrashFaultedRun: the guest's raw crash_faulted answers 0 on a clean
+// crash run (the power loss is its only fault) and on a replay of a plan
+// whose only fault is a crash-point (B1: a plan re-run sets Arm, whose
+// rates a plan replay leaves at zero), and 1 when the run's configuration
+// holds a fault that can fail a disk or network call.
+func TestCrashFaultedRun(t *testing.T) {
+	r := csRun(t, "faulted", 1, CrashSeeded, nil)
+	if got := csInt(t, csResult(t, r), "faulted"); got != 0 {
+		t.Errorf("a clean crash run answered %d, want 0", got)
+	}
+	for i, f := range []func(*Config){
+		func(c *Config) { c.Disk.EIOProb = 0.01 },
+		func(c *Config) { c.Arm = &Arm{On: "=== RUN", Disk: disk.Mode{EIOProb: 0.01}} },
+	} {
+		r := csRunWith(t, "faulted", 1, CrashSeeded, nil, f)
+		if got := csInt(t, csResult(t, r), "faulted"); got != 1 {
+			t.Errorf("a run with fault source %d configured answered %d, want 1", i, got)
+		}
+	}
+	for i, f := range []func(*Config){
+		func(c *Config) {
+			c.Crash = CrashPlan
+			c.Plan = &Plan{Faults: []FaultEvent{{Kind: FCrashPoint, Op: 1, Nodes: []int{0}}}}
+		},
+	} {
+		r := csRunWith(t, "faulted", 1, CrashSeeded, nil, f)
+		if got := csInt(t, csResult(t, r), "faulted"); got != 0 {
+			t.Errorf("fault source %d (a crash-point-only plan) answered %d, want 0", i, got)
 		}
 	}
 }

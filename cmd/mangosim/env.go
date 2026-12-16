@@ -19,12 +19,16 @@ import (
 )
 
 // defaultStd is the -std default: every standard-library overlay set but
-// sched (which changes goroutine run order, so traces, by design). syscall
-// (X8) is in it: it adds names wasip1 lacks, gives Linux's errno text and
-// 4096-byte page size, and changes no trace of a guest that calls none of
-// Flock, Statfs, UnixRights or Getpagesize and prints no errno
-// (STD=1 ./hashcheck.sh).
-const defaultStd = "fastpath,net,exec,syscall"
+// sched (which changes goroutine run order, so traces, by design) and the
+// experimental yield and leak sets. syscall (X8) is in it: it adds names
+// wasip1 lacks, gives Linux's errno text and 4096-byte page size, and
+// changes no trace of a guest that calls none of Flock, Statfs, UnixRights
+// or Getpagesize and prints no errno (STD=1 ./hashcheck.sh). cleanup is in
+// it: it holds the fault window closed while the testing package removes a
+// t.TempDir, so an injected unlink there stops failing a test whose own work
+// all succeeded, and a test that never calls t.TempDir traces as before
+// (host TestCleanupHoldSpinYieldIdentity).
+const defaultStd = "fastpath,net,exec,syscall,cleanup"
 
 // stdSets parses a -std value: a comma-separated list of stdoverlay set
 // names, or "none" (or "") for no overlay.
@@ -62,8 +66,8 @@ func stdSetNames(sets []stdoverlay.Set) string {
 	return strings.Join(n, ",")
 }
 
-// envCmd is `mangosim env [-std fastpath,net,exec,syscall] [-dir D] [-compat
-// all|none] [-modfile F]`: it writes the standard library overlay for the go
+// envCmd is `mangosim env [-std fastpath,net,exec,syscall,cleanup] [-dir D]
+// [-compat all|none] [-modfile F]`: it writes the standard library overlay for the go
 // toolchain of the current directory to a cache directory, and the module
 // compat overlay (package compat) for the module around the current
 // directory, and prints shell lines that make the stock go command build
@@ -112,8 +116,8 @@ func envCmd(args []string, stdout, stderr io.Writer) int {
 	compatMode := fs.String("compat", "all", "experimental: module compat overlay: all (every patched module of the build list) or none")
 	modfile := fs.String("modfile", "", "experimental: base modfile of the compat overlay (default: GOFLAGS' -modfile, else go.mod)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: mangosim env [-std fastpath,net,exec,syscall] [-dir D] [-compat all|none] [-modfile F]   (then: eval \"$(mangosim env)\" && go test -timeout 0 -exec 'mangosim exec' ./...)")
-		fmt.Fprintln(stderr, "sets: fastpath (sha256 and crc32 on the host), net (net.Listen and net.Dial TCP through the simulated network), exec (os/exec runs child guests), syscall (syscall.Flock and the Unix names wasip1 lacks), sched (seeded goroutine run order; not in the default); none for no overlay")
+		fmt.Fprintln(stderr, "usage: mangosim env [-std fastpath,net,exec,syscall,cleanup] [-dir D] [-compat all|none] [-modfile F]   (then: eval \"$(mangosim env)\" && go test -timeout 0 -exec 'mangosim exec' ./...)")
+		fmt.Fprintln(stderr, "sets: fastpath (sha256 and crc32 on the host), net (net.Listen and net.Dial TCP through the simulated network), exec (os/exec runs child guests), syscall (syscall.Flock and the Unix names wasip1 lacks), cleanup (the testing package's t.TempDir RemoveAll holds the faults off), sched (seeded goroutine run order; not in the default); none for no overlay")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -342,6 +346,30 @@ func goworkUndo(lookup func(string) (string, bool)) (kv string, ok bool) {
 		return "", false
 	}
 	return "GOWORK=" + user, true
+}
+
+// nativeUndoEnv is what a native build made in this process's shell must
+// undo of the shell's mangosim env, as KEY=VALUE pairs (an empty value:
+// unset): the shadow GOROOT's GOROOT, GOTOOLCHAIN and PATH while an earlier
+// eval still has them in force (shadowUndo), and GOWORK while an earlier
+// eval still holds it at off (goworkUndo; a pair the shell cannot spell as
+// unset-or-value is read back the same way). nil when the shell's env builds
+// natively as it stands. mangosim check's native half and mangosim exec's
+// native build and native command share it, so none of them runs the shell's
+// patched standard library (R1).
+func nativeUndoEnv(getenv func(string) string) []string {
+	undo := shadowUndo(getenv)
+	// goworkUndo's lookup wants a present variable, and a getenv reads
+	// empty and unset alike; mangosim env exports the marker even when the
+	// caller's GOWORK was empty, so a GOWORK=off still in force with an
+	// empty marker undoes to unset (go's own workspace discovery, what the
+	// caller without a GOWORK had).
+	if kv, ok := goworkUndo(func(k string) (string, bool) { v := getenv(k); return v, v != "" }); ok {
+		undo = append(undo, kv)
+	} else if getenv("GOWORK") == "off" {
+		undo = append(undo, "GOWORK=")
+	}
+	return undo
 }
 
 // goworkPairs is the export pairs and unset names for GOWORK and

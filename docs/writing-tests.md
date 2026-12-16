@@ -515,7 +515,7 @@ mangosim test . -run 'TestReplicated$/buggy' -seeds 1:100     # only the buggy o
 
 The replay line keeps the same `-run` pattern, so a failing variant replays as itself.
 
-For one switch over the whole run (a demo that must stay off in `go test ./...`, as `examples/httpretry` does with `MANGOSIM_DEMO_BUG=1`), read an environment variable in the test: `MYSVC_BUGGY=1 mangosim test .` reaches it, and `Args` can add the flag when `os.Getenv("MYSVC_BUGGY") != ""`. Set it for the replay too, `MYSVC_BUGGY=1 mangosim replay <trace>`: the trace records the build and the seed, not your environment. Without it the replay runs the other variant and exits 3 (differs) when both variants share one `Scenario.Name`, or exits 2 ("no test of scenario ... ran") when the variable changes the name.
+For one switch over the whole run (a demo that must stay off in `go test ./...`, as `examples/httpretry` does with `MANGOSIM_DEMO_BUG=1`), read an environment variable in the test: `MYSVC_BUGGY=1 mangosim test .` reaches it (under `mangosim exec` your own variables do not, so use `MANGOSIM_DEMO_BUG` there: [the guest's environment](exec.md#the-guests-disk-and-environment)), and `Args` can add the flag when `os.Getenv("MYSVC_BUGGY") != ""`. Set it for the replay too, `MYSVC_BUGGY=1 mangosim replay <trace>`: the trace records the build and the seed, not your environment. Without it the replay runs the other variant and exits 3 (differs) when both variants share one `Scenario.Name`, or exits 2 ("no test of scenario ... ran") when the variable changes the name.
 
 ## Fixing a bug and keeping the seed
 

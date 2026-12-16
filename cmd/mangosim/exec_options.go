@@ -60,7 +60,11 @@ options:
                           process init or after the test, e.g. TestMain
                           teardown). The host reads that text from the guest's
                           stdout; a guest that prints such a line itself moves
-                          the window. Profiles:
+                          the window. A setup wrapped in crashtest.Setup (the
+                          go.escoza.com/mangosim/mangosim/crashtest package)
+                          holds the window closed while it runs, so the setup
+                          takes no faults; see docs/exec.md#faults-after-setup.
+                          Profiles:
 %s  MANGOSIM_PLAN=FILE        replay an exact fault plan (a faults.json mangosim exec
                           wrote, or one mangosim shrink -exec wrote): its seed (unless
                           MANGOSIM_SEEDS is set), its profile's draws, its faults only
@@ -120,8 +124,14 @@ experimental options (may change or be removed in any 0.x release):
                           drop, reset, loss, probe) by X >= 0, each clamped to 1; latencies
                           stay. The profile's rates are low (a test with a few disk
                           ops rarely sees a fault): 10 or 20 makes faults common.
-                          Default 1. Recorded in the trace header and the plan, which
-                          replays use. Needs a MANGOSIM_FAULTS profile other than none.
+                          Default: unset. Unset, every seed draws its own rate from
+                          1, 0.3 and 0.1, one third each, a pure function of the seed,
+                          so one seed range covers the rates a test may need;
+                          MANGOSIM_FAULT_RATE=1 gives the old run. The rate a seed
+                          ran at is recorded in the trace header and the plan, which
+                          replays use; a seed that drew 1 records none (an absent rate
+                          reads as 1, for ever). Needs a MANGOSIM_FAULTS profile other
+                          than none.
   MANGOSIM_FAULTS_MIN=1      at least one fault in every test that does a faultable disk
                           op or TCP segment in its window (UDP is not forced): the
                           first eligible disk op (or TCP segment, if the profile has
@@ -203,6 +213,16 @@ experimental options (may change or be removed in any 0.x release):
                           list like draw,a=3 or a=3,b=2. Each drawn or pinned value
                           is one EV knob trace line. Recorded in the trace header's
                           env, which replays use; a plan replay line repeats it.
+  MANGOSIM_NATIVE=N       run the native go test of every stable-fail test N times (1
+                          to 10000): mangosim builds the package's test binary once
+                          and runs the test N times with this machine's go tool (2
+                          minutes of wall time per test, 5 per package), then prints
+                          "failed X of N runs" under the test's row, with the
+                          ready-to-paste native command. A build that fails natively,
+                          no go tool or a limit spent first prints native: not run:
+                          <reason> instead. The result never changes a class, a
+                          roll-up, the exit code or a trace. Unset, the command
+                          alone is printed.
   MANGOSIM_PAIRS_REQUIRE=1   fail the package (exit 1) when a test declared a
                           pair (mangosim.Want) that no seed reached; the summary
                           names each with a "pairs required:" line. Off by
@@ -333,6 +353,7 @@ type execOpts struct {
 	fsSet       bool                // whether MANGOSIM_FS or MANGOSIM_PLAN fixed fs (setFS); false = resolveFS applies fsDefault
 	fsDefault   disk.FSProfile      // default FS profile for this run kind (resolveFS): execCrashFSDefault (ext4) for a crash binary, posix (zero) otherwise; faultsLabel names fs when fs != fsDefault
 	pairsReq    bool                // MANGOSIM_PAIRS_REQUIRE=1: a test's missing pair (declared, never reached) fails the package (execExit)
+	native      int                 // MANGOSIM_NATIVE: run each eligible stable-fail test's native go test this many times (1 to nativeMaxRuns); 0 = off, print the command alone
 }
 
 // execWatchdogDefault is MANGOSIM_WATCHDOG's default, the D4 watchdog: off. The
@@ -445,6 +466,13 @@ func execOptions(getenv func(string) string) (*execOpts, error) {
 	case "", "0":
 	default:
 		return nil, fmt.Errorf("MANGOSIM_PAIRS_REQUIRE=%q: want 1 (or 0/unset)", s)
+	}
+	if s := getenv("MANGOSIM_NATIVE"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > nativeMaxRuns {
+			return nil, fmt.Errorf("MANGOSIM_NATIVE=%q: want an integer from 1 to %d (unset = off)", s, nativeMaxRuns)
+		}
+		o.native = n
 	}
 	if s := getenv("MANGOSIM_J"); s != "" {
 		j, err := strconv.Atoi(s)

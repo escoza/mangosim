@@ -1,7 +1,7 @@
 exit 2
 --- stdout
 --- stderr
-usage: mangosim build [-v] [-o out.wasm [-std fastpath,net,exec,syscall|none] [-fastpath=false]] [-modfile f] [-tags t] [-compat=false] [packages]  (default ./...)
+usage: mangosim build [-v] [-o out.wasm [-std fastpath,net,exec,syscall,cleanup|none] [-fastpath=false]] [-modfile f] [-tags t] [-compat=false] [packages]  (default ./...)
        mangosim build -overlay DIR
   -compat
     	experimental: apply the dependency overlays of go.escoza.com/mangosim/compat to the build (default true)
@@ -14,7 +14,7 @@ usage: mangosim build [-v] [-o out.wasm [-std fastpath,net,exec,syscall|none] [-
   -overlay string
     	experimental: write the fast-path overlay to this directory, print how to use it, and exit
   -std string
-    	with -o: standard-library overlay sets (mangosim env -h; none for no overlay): fastpath routes sha256 and crc32 to the host, net routes net.Listen and net.Dial TCP (loopback) through the simulated network, exec runs os/exec children as child guests, syscall adds syscall.Flock and the Unix names wasip1 lacks, sched makes the goroutine run order a function of the seed (not in the default) (default "fastpath,net,exec,syscall")
+    	with -o: standard-library overlay sets (mangosim env -h; none for no overlay): fastpath routes sha256 and crc32 to the host, net routes net.Listen and net.Dial TCP (loopback) through the simulated network, exec runs os/exec children as child guests, syscall adds syscall.Flock and the Unix names wasip1 lacks, cleanup holds the fault window closed while the testing package removes a t.TempDir, sched makes the goroutine run order a function of the seed (not in the default) (default "fastpath,net,exec,syscall,cleanup")
   -tags string
     	the build tags of the guest build (passed to the go command as -tags)
   -v	also print the raw output of the go command

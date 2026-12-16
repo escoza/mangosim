@@ -253,7 +253,7 @@ mangosim replay: exec:TestStoreSurvivesPowerLoss seed 1: identical trace e29ba01
 mangosim replay: -keep-disk: kept 3 captures (14 files, 1238712 bytes) in /home/you/mangosim/keep1
 ```
 
-Exit code 1: the replay's own code, since the seed fails. There is one directory per capture:
+Exit code 1: the replay's own code, since the seed fails. Replay before you edit: once a file in the package directory has changed, also a new test, the replay is refused ([why](../troubleshooting.md#a-replay-is-refused)), and you run the seeds again. There is one directory per capture:
 
 - `crash-0001-n0` is the disk right after the power loss, as the disk model kept it. This is what `recover` was given.
 - `fail-n0` was taken at the first failing line of the test (`store_test.go:44`), before `testing` cleaned up.

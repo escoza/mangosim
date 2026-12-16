@@ -3,6 +3,7 @@ module extfixtures
 go 1.27.3
 
 require (
+	github.com/DataDog/zstd v1.5.2
 	github.com/hashicorp/raft-wal v0.5.0
 	go.etcd.io/bbolt v1.5.0
 	modernc.org/sqlite v1.61.1

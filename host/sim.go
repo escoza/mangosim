@@ -55,6 +55,21 @@ type Result struct {
 	// Arm); OpFaults are the op faults injected after it, in order.
 	ArmedAt  time.Duration
 	OpFaults []FaultEvent // op faults injected after arming, in injection order (SYN arrival for FNetProbe; ArmedAt); nil = none
+	// SetupCalls counts the run's crashtest.Setup entries (mangosim.setup_hold,
+	// any process of the run); 0 = the guest never called Setup. Metadata,
+	// never traced (H1, R15).
+	SetupCalls int
+	// SetupHeld is true when the run's faults, if a window ever opened, were
+	// held off at its end: a crashtest.Setup hold was open (a run stopped
+	// inside the setup, or a hold a leaked goroutine or a child left open),
+	// or the run's verdict dropped a hold it left open. Metadata, never
+	// traced (H1, R15).
+	SetupHeld bool
+	// SetupBreak is true when a Setup's function left by panic or
+	// runtime.Goexit (t.Fatal, t.Skip: the guest's release says so), so the
+	// run ran past a setup that did not return. Metadata, never traced
+	// (H1, R15).
+	SetupBreak bool
 	// PlanUntaken are Arm.Ops's op-fault events whose op could not take that
 	// fault (disk-enospc when the -fs profile or op rules it out; net-halfopen
 	// on a pre-SYN or a prober's segment; net-probe whose SYN never reached
@@ -401,6 +416,7 @@ func (fresh Sim) run(mod *Module, from *Snapshot) (*Result, error) {
 	if cfg.WallLimit > 0 {
 		s.wch.wallEnd = wall.Add(cfg.WallLimit)
 	}
+	s.wch.sw.on = cfg.preempt() || cfg.WallLimit > 0 // a stoppable run records its steps for the spin report (spinwatch.go)
 	if cfg.Wakes != nil {
 		s.wk = newWakeRun()
 	}
@@ -479,13 +495,20 @@ func (s *Sim) result(wall time.Time, compile time.Duration) (*Result, error) {
 	pend := s.maxPendWait()
 	spins := s.maxMonoReads()
 	capSpins := s.maxCapMonoReads()
+	spinSteps, spinWall, spinVirt, spinNode := 0, time.Duration(0), time.Duration(0), ""
+	virtFlat := false
+	if s.wch.sw.on {
+		virtFlat, spinSteps, spinWall, spinVirt, spinNode = s.wch.sw.report()
+	}
 	r := s.finish(wall, compile)
 	if s.stopped {
 		cause := context.Cause(s.ctx)
 		if s.wch.wallHit {
 			cause = fmt.Errorf("%w (%v)", ErrWallLimit, s.cfg.WallLimit)
 		}
-		return nil, &StoppedError{err: fmt.Errorf("%w after %v of wall time (virtual %v, %d steps): %w%s", ErrStopped, time.Since(wall).Round(time.Millisecond), time.Duration(s.now), s.steps, cause, starved), MaxPendWait: pend, VirtNow: time.Duration(s.now), MaxMonoReads: spins, CapMonoReads: capSpins}
+		return nil, &StoppedError{err: fmt.Errorf("%w after %v of wall time (virtual %v, %d steps): %w%s", ErrStopped, time.Since(wall).Round(time.Millisecond), time.Duration(s.now), s.steps, cause, starved), MaxPendWait: pend, VirtNow: time.Duration(s.now), MaxMonoReads: spins, CapMonoReads: capSpins,
+			VirtFlat: virtFlat, SpinSteps: spinSteps, SpinWall: spinWall, SpinVirt: spinVirt, SpinNode: spinNode,
+			SetupCalls: s.setupCalls, SetupHeld: s.setupHeld || len(s.setupHolds) > 0, SetupBreak: s.setupBreak}
 	}
 	// Here, not in finish: a stopped run also runs finish, and its disks are
 	// cut at an arbitrary point, so it gets no end capture.
@@ -609,6 +632,41 @@ type StoppedError struct {
 	// really blocking, at the moment the guest memory cap refused a grow
 	// (maxCapMonoReads); 0 = the cap refused no fresh grow.
 	CapMonoReads int64
+	// VirtFlat is the measured shape of the steps the run recorded before
+	// the stop (spinwatch.go): the window full (spinWinSteps steps), a wall
+	// span measured, and at most spinMaxVirtPerStep of virtual advance a
+	// step - the shape of a spin-wait that yields, and equally of work that
+	// never waits on a timer (a CPU-bound guest's goroutine handoffs take
+	// steps at a frozen clock too). The host sees nodes' steps, not guest
+	// goroutines or channels, so no signal here separates the two: this
+	// field states the measurement, not a verdict, and the report's consumer
+	// (cmd/mangosim wallTimeoutReason) names both hypotheses. false = no
+	// window measured (a short run, a progressing one, or a run that cannot
+	// be stopped). Metadata, never traced (H1, R15).
+	VirtFlat bool
+	// SpinSteps is the number of steps in the window the spin report read
+	// (spinWinSteps when the window is full, whatever VirtFlat is); 0 = the
+	// run recorded fewer than two steps, or could not be stopped. Metadata,
+	// never traced.
+	SpinSteps int
+	// SpinWall is the window's wall span, from its oldest recorded step's
+	// entry to its newest's; 0 = no window. Metadata, never traced.
+	SpinWall time.Duration
+	// SpinVirt is the window's virtual advance over the same steps;
+	// 0 = the virtual clock did not move in the window. Metadata, never
+	// traced.
+	SpinVirt time.Duration
+	// SpinNode is the trace name of the node whose guest goroutine ran the
+	// most steps of the window, the oldest entry's node on a tie; "" = no
+	// window. Metadata, never traced.
+	SpinNode string
+	// SetupCalls, SetupHeld and SetupBreak are Result's same-named fields at
+	// the stop: a run the host stopped inside a crashtest.Setup (the hold
+	// never released) reads SetupHeld here, where no Result is built.
+	// Metadata, never traced (H1, R15).
+	SetupCalls int  // the crashtest.Setup entries the run made before the stop; 0 = it never called Setup
+	SetupHeld  bool // true when a Setup hold was open at the stop, or the verdict had dropped one
+	SetupBreak bool // true when a Setup's function had left by panic or Goexit before the stop
 }
 
 func (e *StoppedError) Error() string { return e.err.Error() }
@@ -650,7 +708,8 @@ func (s *Sim) finish(wall time.Time, compile time.Duration) *Result {
 		}
 	}
 	res := &Result{Trace: s.trace.Bytes(), Nodes: cfg.Nodes, Steps: s.steps, Events: s.events, VirtEnd: time.Duration(s.now), Disks: s.disks, FastCalls: s.fp.fastCalls, FastBytes: s.fp.fastBytes, Unsupported: s.unsup, ArmedAt: s.arm.armedAt(),
-		DiskModel: disk.Models(s.disks), StrictTags: disk.StrictTags(s.disks), DiskFaults: s.diskFaults}
+		DiskModel: disk.Models(s.disks), StrictTags: disk.StrictTags(s.disks), DiskFaults: s.diskFaults,
+		SetupCalls: s.setupCalls, SetupHeld: s.setupHeld || len(s.setupHolds) > 0, SetupBreak: s.setupBreak}
 	// Each "disk crash:" line was one disk.FS.Crash, which the disk counts
 	// (Stats.Crashes). A fork's disks carry the count of the run it forked
 	// from (FS.Clone copies Stats), as its trace carries the lines.
@@ -818,6 +877,9 @@ func (s *Sim) loop() {
 
 func (s *Sim) step(n *node) {
 	s.steps++
+	if s.wch.sw.on { // the spin report's ring (spinwatch.go): wall only for the report (R12)
+		s.wch.sw.record(int64(s.steps), s.now, n, int64(time.Since(s.wall0)))
+	}
 	if s.cfg.TraceSched {
 		s.tracef(n.name, trace.FmtRun)
 	}

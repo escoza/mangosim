@@ -58,10 +58,13 @@ func firstSeed(t *execTest, class string) *execRecord {
 	return nil
 }
 
-// replayPlan runs MANGOSIM_PLAN=plan for one test and returns its record.
-func replayPlan(t *testing.T, wasm, plan, test string) (int, *execRecord) {
+// replayPlan runs MANGOSIM_PLAN=plan for one test in the fixture package dir
+// (the same one the plan was recorded in: the trace hash covers the exec
+// context, so a plan recorded under diskeio replays only there) and returns
+// its record.
+func replayPlan(t *testing.T, dir, wasm, plan, test string) (int, *execRecord) {
 	t.Helper()
-	rc, out, rep := runExec(t, faultsDir, wasm, map[string]string{"MANGOSIM_PLAN": plan}, "-test.run=^"+test+"$")
+	rc, out, rep := runExec(t, dir, wasm, map[string]string{"MANGOSIM_PLAN": plan}, "-test.run=^"+test+"$")
 	tt := testByName(rep, test)
 	if tt == nil || len(tt.Seeds) != 1 {
 		t.Fatalf("MANGOSIM_PLAN=%s: no single record for %s\n%s", plan, test, out)
@@ -113,7 +116,7 @@ func TestExecFaultsDisk(t *testing.T) {
 		t.Errorf("mangosim replay %s: rc %d\n%s%s", rec.Trace, rc, so.String(), se.String())
 	}
 	// Replay from the plan: the same trace hash and class.
-	if rc, pr := replayPlan(t, wasm, rec.FaultPlan, "TestWriteFsyncRead"); rc != 1 || pr.Seed != rec.Seed || pr.TraceSHA256 != rec.TraceSHA256 || pr.Class != clsFaultFail {
+	if rc, pr := replayPlan(t, faultsDir, wasm, rec.FaultPlan, "TestWriteFsyncRead"); rc != 1 || pr.Seed != rec.Seed || pr.TraceSHA256 != rec.TraceSHA256 || pr.Class != clsFaultFail {
 		t.Errorf("MANGOSIM_PLAN replay: rc %d, %+v; want seed %d trace %s fault-fail", rc, pr, rec.Seed, rec.TraceSHA256)
 	}
 	checkPlanPickOK(t, wasm, rec)
@@ -171,7 +174,7 @@ func checkPlanPickOK(t *testing.T, wasm string, rec *execRecord) {
 	if err := os.WriteFile(file, p.Marshal(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if rc, pr := replayPlan(t, wasm, file, "TestWriteFsyncRead"); rc != 0 || pr.Class != clsPass || pr.FaultsInjected != 0 {
+	if rc, pr := replayPlan(t, faultsDir, wasm, file, "TestWriteFsyncRead"); rc != 0 || pr.Class != clsPass || pr.FaultsInjected != 0 {
 		t.Errorf("plan %s plus disk-pick=ok on every op: rc %d, %+v; want pass with no fault injected", rec.FaultPlan, rc, pr)
 	}
 }
@@ -281,7 +284,7 @@ func TestExecFaultsShrink(t *testing.T) {
 	if len(p.Faults) >= rec.FaultsInjected || len(p.Faults) == 0 {
 		t.Errorf("shrunk to %d faults from %d:\n%s", len(p.Faults), rec.FaultsInjected, so.String())
 	}
-	if rc, pr := replayPlan(t, wasm, shrunk, "TestTCPEcho"); rc != 1 || pr.Class != clsFaultFail {
+	if rc, pr := replayPlan(t, faultsDir, wasm, shrunk, "TestTCPEcho"); rc != 1 || pr.Class != clsFaultFail {
 		t.Errorf("shrunk plan replay: rc %d, %+v", rc, pr)
 	}
 }
@@ -364,7 +367,7 @@ func TestExecFaultsOptions(t *testing.T) {
 		}
 	}
 	// A hand-written plan runs its seed only, with exactly its fault.
-	rc, pr := replayPlan(t, wasm, diskPlan, "TestWriteFsyncRead")
+	rc, pr := replayPlan(t, faultsDir, wasm, diskPlan, "TestWriteFsyncRead")
 	if pr.Seed != 3 || pr.FaultsInjected > 1 {
 		t.Errorf("hand-written plan: rc %d %+v", rc, pr)
 	}
@@ -814,7 +817,7 @@ func TestExecFaultsPlanReplayCollision(t *testing.T) {
 				break
 			}
 		}
-		_, pr := replayPlan(t, wasm, rec.FaultPlan, "TestTCPEcho")
+		_, pr := replayPlan(t, faultsDir, wasm, rec.FaultPlan, "TestTCPEcho")
 		replayed++
 		if pr.TraceSHA256 != rec.TraceSHA256 || pr.FaultKinds != rec.FaultKinds {
 			t.Errorf("seed %d: plan replay trace %s (%s), recorded %s (%s)", rec.Seed, pr.TraceSHA256, pr.FaultKinds, rec.TraceSHA256, rec.FaultKinds)

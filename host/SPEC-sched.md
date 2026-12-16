@@ -53,7 +53,7 @@ streams must stay apart.
 
 1. **A guest without the set is unaffected.** It never imports `sched_seed`,
    so nothing here runs for it, no stream is drawn, and `Header.Sched` is absent
-   (its trace files stay byte-identical). `defaultStd` is `fastpath,net,exec,syscall` (`cmd/mangosim/env.go`);
+   (its trace files stay byte-identical). `defaultStd` is `fastpath,net,exec,syscall,cleanup` (`cmd/mangosim/env.go`);
    `sched` is opt-in. Tests: `TestHeaderSched`, `TestSchedModeImports`,
    `TestSwarmSchedNotAppliedWithoutSet` (`raftguest/scenario`),
    `TestCheckSchedMode` (`cmd/mangosim`).

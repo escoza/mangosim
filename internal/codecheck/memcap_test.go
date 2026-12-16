@@ -41,6 +41,10 @@ var memPagesCallers = map[string]memPagesRow{
 	"cmd/mangosim/main.go":  {readers: []string{"cmd/mangosim/kv.go"}},
 	"cmd/mangosim/kv.go":    {readers: []string{"cmd/mangosim/kv.go"}}, // the sweep's warm-up copies mk's cap; its result is discarded, every seed goes through add
 	"cmd/mangosim/bench.go": {exempt: "speed only, prints no verdict; a capped bench measures a dying guest (follow-up)"},
+	// mangosim exec sets no cap; its tests do (execTestMemPages), so their
+	// rows fill a small guest. classify makes a capped seed inconclusive, or
+	// a fail when the test had already failed.
+	"cmd/mangosim/exec_run.go": {readers: []string{"cmd/mangosim/exec_classify.go"}},
 }
 
 // memCapReaders are the identifiers a reader file must name: the hit itself,

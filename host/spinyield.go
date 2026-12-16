@@ -44,15 +44,20 @@ func (cfg Config) checkSpinYield() error {
 // invariant 2). The names come from fastpath.Imports, so a new one cannot be
 // missed (TestSpinYieldFastpathImports). leak_settle and leak_report
 // (stdoverlay/leak.go) are called by the os.Exit hook even when leak
-// checking is off, so counting them would make the leak overlay change the
-// trace and virtual clock under SpinYield > 0
-// (TestLeakSetStubSpinYieldIdentity).
+// checking is off, and cleanup_hold and cleanup_release
+// (stdoverlay/cleanup.go) by the testing package of every guest built with
+// that set, faults on or off, so counting any of them would make its overlay
+// change the trace and virtual clock under SpinYield > 0
+// (TestLeakSetStubSpinYieldIdentity, TestCleanupHoldSpinYieldIdentity).
 var noSpinCount = func() map[string]bool {
 	m := map[string]bool{
-		"poll_oneoff": true,
-		"proc_exit":   true,
-		"leak_settle": true,
-		"leak_report": true,
+		"poll_oneoff":     true,
+		"proc_exit":       true,
+		"leak_settle":     true,
+		"leak_report":     true,
+		"cleanup_hold":    true,
+		"cleanup_release": true,
+		"cleanup_set":     true,
 	}
 	for _, imp := range fastpath.Imports {
 		m[strings.TrimPrefix(imp, ImportModule+".")] = true

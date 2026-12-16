@@ -51,3 +51,35 @@ func TestPgid(t *testing.T) { spawn(t, &syscall.SysProcAttr{Pgid: 1}) }
 
 // TestZero: a zero SysProcAttr spawns as before.
 func TestZero(t *testing.T) { spawn(t, &syscall.SysProcAttr{}) }
+
+// TestForeground puts the child in the foreground of its terminal on Linux
+// (a TUI runner's); under mangosim exec the host refuses the spawn, naming
+// the field.
+func TestForeground(t *testing.T) {
+	spawn(t, &syscall.SysProcAttr{Foreground: true, Ctty: 1})
+}
+
+// TestSetctty sets the child's controlling terminal on Linux; the host
+// refuses it too.
+func TestSetctty(t *testing.T) { spawn(t, &syscall.SysProcAttr{Setctty: true, Ctty: 1}) }
+
+// TestCtty sets Ctty alone, which Linux ignores without Setctty or
+// Foreground; the exec set refuses it too (it refuses a spawn that sets any
+// of the fields).
+func TestCtty(t *testing.T) { spawn(t, &syscall.SysProcAttr{Ctty: 1}) }
+
+// TestNoctty detaches fd 0 from the controlling terminal on Linux; the host
+// refuses it.
+func TestNoctty(t *testing.T) { spawn(t, &syscall.SysProcAttr{Noctty: true}) }
+
+// TestPdeathsig asks for a signal on the parent thread's death on Linux
+// (a watchdog's); the host refuses it.
+func TestPdeathsig(t *testing.T) {
+	spawn(t, &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM})
+}
+
+// TestCredential runs the child as another user on Linux (a drop-privileges
+// launcher's); the host refuses it.
+func TestCredential(t *testing.T) {
+	spawn(t, &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 2, Gid: 2}})
+}

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/host"
@@ -555,17 +556,42 @@ func runErrOutcome(runErr error, timeout, watchdog string) outcome {
 		return o
 	}
 	if errors.Is(runErr, host.ErrStopped) {
-		// The reason also says when an armed watchdog saw the step starved
-		// (its thread had under half the window's wall as CPU: the box is
-		// oversubscribed) and so did not trip: without that note a
-		// timeout says nothing about whether the watchdog was armed.
-		reason := "wall timeout " + timeout + " (MANGOSIM_TIMEOUT): the guest did not finish"
-		if strings.Contains(runErr.Error(), watchdogStarvedNote) {
-			reason += "; MANGOSIM_WATCHDOG=" + watchdog + " was armed and saw the step starved, so it did not trip"
-		}
-		return outcome{Class: clsTimeout, Reason: reason, Exit: -1}
+		return outcome{Class: clsTimeout, Reason: wallTimeoutReason(runErr, timeout, watchdog), Exit: -1}
 	}
 	return outcome{Class: clsInternal, Reason: "host: " + runErr.Error(), Exit: -1}
+}
+
+// wallTimeoutReason is the reason of a run host.Run stopped at the wall
+// timeout. When the host's spin report (host.StoppedError's Spin* fields,
+// host/spinwatch.go) measured a full window of steps that barely advanced
+// the clock (VirtFlat), it replaces "the guest did not finish" with the
+// measured facts - the window's virtual advance (or none) over its step
+// count and wall span - and names both hypotheses, a spin-wait or work that
+// never waits on a timer: the host sees nodes' steps, not guest goroutines
+// or channels, so it cannot tell the two apart and claims neither. The most
+// steps' node is named as a node ("n0.0"); the guest's function is never
+// named, because a stopped wasm guest exposes no stack. The class and exit
+// code are the same either way, and a run with no measured window keeps
+// today's text. The reason also says when an armed watchdog saw the step
+// starved (its thread had under half the window's wall as CPU: the box is
+// oversubscribed) and so did not trip: without that note a timeout says
+// nothing about whether the watchdog was armed.
+func wallTimeoutReason(runErr error, timeout, watchdog string) string {
+	reason := "wall timeout " + timeout + " (MANGOSIM_TIMEOUT): the guest did not finish"
+	var st *host.StoppedError
+	if errors.As(runErr, &st) && st.VirtFlat {
+		advanced := "did not advance"
+		if st.SpinVirt > 0 {
+			advanced = "advanced " + st.SpinVirt.String()
+		}
+		reason = "wall timeout " + timeout + " (MANGOSIM_TIMEOUT): " +
+			fmt.Sprintf("virtual time %s over the last %d steps (%v of wall): a spin-wait, or work that never waits on a timer; the most-run node was %s",
+				advanced, st.SpinSteps, st.SpinWall.Round(time.Microsecond), st.SpinNode)
+	}
+	if strings.Contains(runErr.Error(), watchdogStarvedNote) {
+		reason += "; MANGOSIM_WATCHDOG=" + watchdog + " was armed and saw the step starved, so it did not trip"
+	}
+	return reason
 }
 
 // scanVerdict reads test's verdict (test == "": the binary's PASS or FAIL),
@@ -765,7 +791,8 @@ func lastMark(l string, m byte) int {
 // and the bound that fired.
 //
 // The host refused a memory.grow past the guest's linear memory limit
-// (exec sets no Config.MemPages, so it is wasm32's 4 GiB, which wazero
+// (exec sets no Config.MemPages outside its own tests, so it is wasm32's
+// 4 GiB, which wazero
 // itself enforces; host/memgrow.go records the refusal from the guest's
 // runtime.growMemory, at any grow size) and the Go runtime died of it
 // ("fatal error: out of memory", or a trap on the refused grow). Natively the test has no such ceiling, so its exit

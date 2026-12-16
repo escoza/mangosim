@@ -11,7 +11,14 @@ import (
 // deletes on the store openCrashKV returns, a power loss at a seeded disk
 // operation, a reopen of what survived it, and a check against the model of
 // every acked call. A failure line starts with the rule the store broke:
-// opens-after-crash, prefix-consistency, acked-survives or no-resurrection.
+// opens-after-crash, readable-after-crash, prefix-consistency,
+// acked-survives, no-resurrection or atomic-batch.
+//
+// Off by default, and on only when the store's docs say so: KVStore.Maintain
+// (one maintenance pass; "nothing to do" is a nil error), KVWorkload.Reopens
+// (clean reopens between operations, at most 64), KVWorkload.CloseDuringReads
+// (reads may run while the store closes) and KVStore.Batch (an atomic batch;
+// the ops of one batch touch distinct keys and all of them survive together).
 //
 // Run it natively first, then under the host on many seeds:
 //
@@ -41,5 +48,12 @@ func openCrashKV(dir string) (crashtest.KVStore, error) {
 		Get: func(key []byte) ([]byte, bool, error) { return nil, false, todo },
 		// TODO(mangosim): db.Close()
 		Close: func() error { return todo },
+		// TODO(mangosim): set only when the store's docs promise an atomic
+		// batch: a transaction that writes several keys is a Batch —
+		// begin, write, commit inside the func; nil runs every write alone.
+		// Batch: func(ops []crashtest.KVOp) error {
+		// 	return db.Update(func(tx *mystore.Tx) error { ... })
+		// },
+		// TODO(mangosim): a write of the store's own (a bulk import, a range delete) is one KVWrite on Writes; nil runs none of them.
 	}, todo
 }

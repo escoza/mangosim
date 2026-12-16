@@ -95,6 +95,8 @@ func execPrepare(args []string, getenv func(string) string, held *heldWarn, comp
 	mh := host.NewModuleHeader(x.mod, 0, nil, disk.Strict) // build identity only
 	x.rep = &execReport{Package: pkg, pkgRel: pkgRel, Dir: dir, GuestSHA256: mh.GuestSHA256, MountSHA256: mount.sha, ZoneinfoSHA: mount.zoneSHA, zoneSrc: zoneinfo, zoneGuest: zoneGuest, Host: mh.Host,
 		Seeds: fmt.Sprintf("%d:%d", o.lo, o.hi), Faults: o.faultsLabel(), Timeout: o.timeout.String()}
+	x.userGOFLAGS = getenv(envUserGoflagsVar) // the reader's own GOFLAGS (mangosim env recorded them); the native command keeps them
+	x.nativeUndo = nativeUndoEnv(getenv)      // the shell's shadow GOROOT and GOWORK=off, while in force; the native build and command undo them
 	if x.trimmed {
 		x.rep.GuestDir = x.guestDir
 	}
@@ -140,6 +142,11 @@ func (x *execPlan) planGuest(testArgs []string, mount []host.File, getenv func(s
 		// runtime.GOROOT() is empty in a -trimpath binary, so
 		// time.LoadLocation cannot find <GOROOT>/lib/time/zoneinfo.zip.
 		x.env = append(x.env, "ZONEINFO="+rep.zoneGuest)
+	}
+	if x.list == "" && noMangosimEnv(getenv) {
+		// Before the -trimpath warning, whose cause this is: the env sets
+		// -trimpath, so a shell without one is why the binary has none.
+		fmt.Fprint(stderr, execNoEnvWarning+"\n")
 	}
 	if !x.trimmed && x.list == "" {
 		fmt.Fprint(stderr, execNoTrimpathWarning)
@@ -321,6 +328,16 @@ var errNoCrashMode = errors.New("mangosim exec: execHostConfig needs the run's c
 // tests see that every run of a process carried the one Compiler.
 var execCompilerHook func(*host.Compiler)
 
+// execTestMemPages is a test-only cap: execHostConfig sets it as
+// host.Config.MemPages (64 KiB pages) on every config it builds when it is
+// not 0 (0 in production, so exec stays at wasm32's 4 GiB), so the fixture
+// rows whose guest really allocates until the cap refuses fill a small guest
+// instead of a 4 GiB one — the host grows linear memory by copying, so each
+// such row cost the test process gigabytes of RSS for nothing its assertions
+// read (they read the refusal, not the cap's size). Tests set it through
+// setExecTestMemCapPages, never by hand.
+var execTestMemPages uint32
+
 // execHostConfig builds the host.Config of one guest run: the one place every
 // exec option that reaches the host is set (R1) — for mangosim exec's own runs
 // (execPlan.hostConfig, filled from execOpts) and for the re-runs replay -exec
@@ -390,6 +407,11 @@ func execHostConfig(ctx context.Context, comp *host.Compiler, fast bool, spec ex
 	cfg.SpinYield = spec.spinYield
 	cfg.Watchdog = spec.watchdog
 	cfg.DiskTap = spec.tap
+	if execTestMemPages != 0 {
+		// The test rows' small guest (setExecTestMemCapPages): 0 leaves
+		// exec's cap unset, wasm32's 4 GiB.
+		cfg.MemPages = execTestMemPages
+	}
 	return cfg
 }
 
@@ -886,6 +908,20 @@ func baselineWanted(class string, runErr error, faults int, plan bool) bool {
 	return class == clsFail || (class == clsTimeout && runErr == nil)
 }
 
+// testRunPattern is the -test.run value that runs exactly test: one
+// ^element$ per slash-separated level of its name, each element quoted for
+// the regexp, so a name holding a regexp metachar matches literally. The
+// testing package rewrites each pattern element itself, as it rewrites the
+// subtest names it matches them against (testing's match.go), so the name
+// goes in as printed. runOne and the native command build it once, here.
+func testRunPattern(test string) string {
+	levels := strings.Split(test, "/")
+	for i, l := range levels {
+		levels[i] = "^" + regexp.QuoteMeta(l) + "$"
+	}
+	return strings.Join(levels, "/")
+}
+
 // runOne runs one (test, seed) and classifies it: under faults, a failing or
 // virtually hanging run that injected a fault is re-run with faults off
 // (attribute); a non-pass run's trace is written (writeExecTrace, whose error
@@ -894,7 +930,7 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 	o := x.o
 	ga := append([]string{}, x.base...)
 	if test != "" {
-		run := "^" + test + "$"
+		run := testRunPattern(test)
 		if _, sub := splitRunPattern(x.userRun); sub != "" {
 			run += "/" + sub // the user's subtest elements
 		}
@@ -903,7 +939,9 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 		ga = append(ga, "-test.run="+x.userRun)
 	}
 	t0 := time.Now()
-	r, err := x.runT(displayName(test), execCrashMode(o), o.timeout, seed, ga, o.arm, o.plan)
+	// The seed's own arm: at its drawn rate when the run draws (drawsRate),
+	// o.arm otherwise (an explicit rate or a plan applies to every seed).
+	r, err := x.runT(displayName(test), execCrashMode(o), o.timeout, seed, ga, o.seedArm(seed), o.plan)
 	if execRunHook != nil {
 		execRunHook(r)
 	}
@@ -912,6 +950,9 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 	}
 	oc := classify(x.marks, test, r, err, o.timeout.String(), o.watchdog.String())
 	rec := execRecord{Test: displayName(test), Seed: seed, Class: oc.Class, Reason: oc.Reason, Skipped: oc.Skipped, WallNS: int64(time.Since(t0)), out: oc.Out.plain(), rawOut: oc.Out, Net: x.rep.Net, verdict: oc.Verdict, failedEarly: oc.FailedEarly, virtBase: x.listVirt, listMono: x.listMono}
+	if rt := o.seedTune(seed).Rate; rt != "" && rt != "1" {
+		rec.FaultRate = rt // named when it is not 1; an absent rate reads as 1
+	}
 	if o.whole {
 		rec.virtBase = -1 // no listing run, so no per-test start (execRecord.virtBase)
 		rec.listMono = 0  // and no TestMain baseline to subtract
@@ -933,6 +974,7 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 		rec.Pairs = coverage.Analyze(r.Trace).Pairs()
 		rec.pairsWant = coverage.Wants(r.Trace)
 		rec.FaultsInjected, rec.FaultKinds = len(r.OpFaults), faultSummary(r.OpFaults)
+		rec.Setup, rec.SetupEnd, rec.SetupBreak = r.SetupCalls > 0, r.SetupHeld, r.SetupBreak
 		rec.pendWait = r.MaxPendWait
 		rec.monoReads = r.MaxMonoReads
 		rec.capMonoReads = r.CapMonoReads
@@ -960,6 +1002,7 @@ func (x *execPlan) runOne(test string, seed uint64) (execRecord, error) {
 			rec.pendWait, rec.stopVirt = st.MaxPendWait, int64(st.VirtNow)
 			rec.monoReads = st.MaxMonoReads
 			rec.capMonoReads = st.CapMonoReads
+			rec.Setup, rec.SetupEnd, rec.SetupBreak = st.SetupCalls > 0, st.SetupHeld, st.SetupBreak
 		}
 	}
 	return rec, werr
