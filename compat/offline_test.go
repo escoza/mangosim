@@ -24,9 +24,12 @@ import (
 
 // The modules of the offline proxy besides golang.org/x/sys. The entry-bearing
 // ones (anyver, natonly, wasmonly, testonly, orig) have the shape the anyver
-// tests use: a unix/ whose only file is for linux, so the guard holds and the
-// overlay adds unix/mangosim_wasip1.go; the probe imports them blank, so the
-// native build and the wasip1 build both compile without a symbol of them.
+// tests use: a unix/ whose only file is for every GOOS but wasip1 (a
+// //go:build !wasip1 file, not a _linux.go one: the premise builds and tests
+// natively, and on macOS a linux-only package has no file to build), so the
+// guard holds and the overlay adds unix/mangosim_wasip1.go; the probe imports
+// them blank, so the native build and the wasip1 build both compile without a
+// symbol of them.
 // newdep is the premise: an imported go 1.21 dependency whose go.mod requires
 // un1, whose go.mod requires un2, and nothing imports either.
 const (
@@ -54,7 +57,7 @@ type offmod struct {
 func unixMod() offmod {
 	return offmod{
 		gomod: "module example.com/x\n\ngo 1.21\n",
-		files: map[string]string{"unix/unix_linux.go": "package unix\n\nconst Linux = true\n"},
+		files: map[string]string{"unix/unix_native.go": "//go:build !wasip1\n\npackage unix\n\nconst Native = true\n"},
 	}
 }
 
@@ -322,8 +325,8 @@ func TestOfflineWaysAgree(t *testing.T) {
 			gomod: "module offagree\n\ngo 1.24\n\nrequire " + anyPath + " v1.0.0\n\nreplace " + anyPath + " => ./copy\n",
 			mods:  map[string]offmod{anyPath + "@v1.0.0": unixMod()},
 			files: map[string]string{
-				"copy/go.mod":             "module " + anyPath + "\n\ngo 1.21\n",
-				"copy/unix/unix_linux.go": "package unix\n\nconst Linux = true\n",
+				"copy/go.mod":              "module " + anyPath + "\n\ngo 1.21\n",
+				"copy/unix/unix_native.go": "//go:build !wasip1\n\npackage unix\n\nconst Native = true\n",
 			},
 		},
 	}
@@ -373,7 +376,7 @@ func TestOfflineWaysAgree(t *testing.T) {
 			map[string]string{
 				"m.go":                   "package mainskip\n\nimport _ \"" + skipAPath + "/unix\"\n",
 				"unix/syscall_wasip1.go": "//go:build wasip1\n\npackage unix\n\nconst Planted = true\n",
-				"unix/unix_linux.go":     "package unix\n",
+				"unix/unix_native.go":    "//go:build !wasip1\n\npackage unix\n",
 			},
 			map[string]offmod{skipAPath + "@v1.2.0": unixMod()}, nil)
 		t.Setenv("GOPROXY", proxy)
@@ -597,8 +600,8 @@ func TestOfflineWasip1OnlyImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFiles(t, v, map[string]string{
-		"go.mod":             "module " + wasmPath + "\n\ngo 1.21\n",
-		"unix/unix_linux.go": "package unix\n\nconst Linux = true\n",
+		"go.mod":              "module " + wasmPath + "\n\ngo 1.21\n",
+		"unix/unix_native.go": "//go:build !wasip1\n\npackage unix\n\nconst Native = true\n",
 	})
 	dl := filepath.Join(mc, "cache", "download", "example.com", "wasmonly", "@v")
 	if err := os.MkdirAll(dl, 0o755); err != nil {

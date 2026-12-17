@@ -4,7 +4,9 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
-## [0.5.1] - 2026-12-17
+## [0.5.2] - 2026-12-17
+
+The `v0.5.1` tag was never released: on macOS, four tests of the offline compat overlay failed because their fixture modules built only on Linux (the tests, not the overlay; fixed in this release). This release holds 0.5.1's changes.
 
 ### Fixed
 
