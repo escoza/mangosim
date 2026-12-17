@@ -164,6 +164,31 @@ if ! scripts/quickstart_docs.sh; then
 	record_fail quickstart-docs
 fi
 
+echo "== site-links: every docs link and anchor the site builds resolves"
+# site/gen.py checks every relative link and heading anchor of the pages site/nav.tsv lists, with
+# no --paths file, so it checks them against the filesystem under the root. A dead same-page anchor
+# in a docs page passed every check and was found only when the site was built after the release
+# tag; running the check here fails a broken link or anchor on the PR that wrote it. site/ ships in
+# the public export, so the section runs there unchanged. A missing gen.py or python3 fails the
+# section too, never skips it.
+if [ ! -f site/gen.py ]; then
+	echo "FAIL site-links: site/gen.py not found"
+	record_fail site-links
+elif ! command -v python3 >/dev/null 2>&1; then
+	echo "FAIL site-links: python3 not found"
+	record_fail site-links
+else
+	# A named template, so a test can fail this one mktemp and no other.
+	site_out=$(mktemp -d "${TMPDIR:-/tmp}/site-links.XXXXXX") || { echo "FAIL site-links: mktemp failed"; record_fail site-links; site_out=; }
+	if [ -n "$site_out" ]; then
+		if ! python3 site/gen.py --root . --out "$site_out"; then
+			echo "FAIL site-links: see the findings above"
+			record_fail site-links
+		fi
+		rm -rf -- "$site_out"
+	fi
+fi
+
 # The internal sections: rename18, rename18_post and export run scripts the public export does not
 # ship. trim18_internal (scripts/trim18_lib.sh: the export-shape rule the trim18 and raftsim16 scans
 # above share) counts them. All three present: the sections run. None: they are skipped with one line,
@@ -211,10 +236,12 @@ else
 	# scripts/export_test.sh is the export closure test (release prep E3): every tracked path under
 	# mangosim/ matches exactly one rule of scripts/export-allow.txt or scripts/export-deny.txt, and no rule
 	# is stale or malformed, so a new file nobody classified fails lint instead of shipping in (or
-	# silently missing from) the public export. It runs its fixture self-tests first, then the real
-	# tree. In a dispatch export (mangosim/ only, no .git) it lists every file the tree's .gitignore files
-	# do not ignore; rc 2 (a tool error) and a missing script fail like a finding.
-	if ! bash scripts/export_test.sh; then
+	# silently missing from) the public export, and the scrub stage passes. --tree checks the real tree
+	# only: the script's fixture self-tests take minutes, so CI's script-tests step runs them
+	# (scripts/cisteps.sh), not every lint. In a dispatch export (mangosim/ only, no .git) it lists every
+	# file the tree's .gitignore files do not ignore; rc 2 (a tool error) and a missing script fail like a
+	# finding.
+	if ! bash scripts/export_test.sh --tree; then
 		echo "FAIL export: see the findings above"
 		record_fail export
 	fi

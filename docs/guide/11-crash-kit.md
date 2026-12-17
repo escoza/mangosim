@@ -224,7 +224,7 @@ delete the `todo` error:
   is safe for concurrent use; then set 4.
 - Keep the default `Ops` and `Keys`. Raise `MaxValue` when only larger records
   reach a code path (a segment roll, a page split).
-- Your own environment variables do not reach the test; `MANGOSIM_DEMO_BUG` does.
+- Your own environment variables do not reach the test; `MANGOSIM_DEMO_BUG` and `MANGOSIM_KNOBS` do.
 - Off by default; set one only when the docs say the store compacts on its own
   (the store's `Maintain`: one pass; "nothing to do" is a nil error), survives
   a reopen mid-run (`Reopens`, at most 64; a queue needs `DurablePop`), serves

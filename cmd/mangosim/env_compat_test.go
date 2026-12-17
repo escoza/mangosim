@@ -219,37 +219,74 @@ func TestEnvDropHasFlag(t *testing.T) {
 
 // The compat key covers every input of compat.Prepare and no absolute path.
 func TestEnvCompatKey(t *testing.T) {
-	base := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil)
+	base := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil, nil)
 	if len(base) != 16 {
 		t.Fatalf("key %q", base)
 	}
-	if again := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil); again != base {
+	if again := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil, nil); again != base {
 		t.Errorf("key not stable: %s %s", base, again)
 	}
-	if emptyWS := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", []workspaceFile{}); emptyWS != base {
+	if emptyWS := compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", []workspaceFile{}, nil); emptyWS != base {
 		t.Errorf("empty workspace slice changed key: %s vs %s", emptyWS, base)
 	}
+	// the second way's modules, as compatEnvKey passes them
+	wayMods := []compat.PkgMod{{Path: "example.com/a", Version: "v1.0.0"}}
 	for name, k := range map[string]string{
-		"go.mod":       compatKey("go1.27.3", "go.mod", []byte("module m\n// x\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil),
-		"go.sum":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum2\n"), compat.Settings{}, nil, nil, "", nil),
-		"no go.sum":    compatKey("go1.27.3", "go.mod", []byte("module m\n"), nil, compat.Settings{}, nil, nil, "", nil),
-		"go version":   compatKey("go1.27.4", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil),
-		"modfile path": compatKey("go1.27.3", "alt.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil),
-		"-mod":         compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{Mod: "readonly"}, nil, nil, "", nil),
-		"-tags":        compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{Tags: "gccgo"}, nil, nil, "", nil),
-		"vendor":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, []byte("# x v1\n"), nil, "", nil),
-		"bytes moved":  compatKey("go1.27.3", "go.mod", []byte("module m\nsum"), []byte("\n"), compat.Settings{}, nil, nil, "", nil),
-		"main files":   compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "abc", nil),
+		"go.mod":       compatKey("go1.27.3", "go.mod", []byte("module m\n// x\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil, nil),
+		"go.sum":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum2\n"), compat.Settings{}, nil, nil, "", nil, nil),
+		"no go.sum":    compatKey("go1.27.3", "go.mod", []byte("module m\n"), nil, compat.Settings{}, nil, nil, "", nil, nil),
+		"go version":   compatKey("go1.27.4", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil, nil),
+		"modfile path": compatKey("go1.27.3", "alt.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil, nil),
+		"-mod":         compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{Mod: "readonly"}, nil, nil, "", nil, nil),
+		"-tags":        compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{Tags: "gccgo"}, nil, nil, "", nil, nil),
+		"vendor":       compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, []byte("# x v1\n"), nil, "", nil, nil),
+		"bytes moved":  compatKey("go1.27.3", "go.mod", []byte("module m\nsum"), []byte("\n"), compat.Settings{}, nil, nil, "", nil, nil),
+		"main files":   compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "abc", nil, nil),
+		"packages way": compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil, wayMods),
 	} {
 		if k == base {
 			t.Errorf("key does not change with %s", name)
 		}
 	}
 
+	// The second way's modules: what its listings found, keyed by path,
+	// version and replacement. nil is the first way's key, so no module of
+	// the way is hashed and an empty wayMods would be another build's key
+	// only through the way line. There is no directory to keep out: PkgMod
+	// has none, the module cache path being absolute (the same build list
+	// names the same key on every machine).
+	wayKey := func(mods ...compat.PkgMod) string {
+		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", nil, mods)
+	}
+	a := wayMods[0]
+	if wayKey() != base {
+		t.Error("an empty second way is not the first way's key")
+	}
+	for name, k := range map[string]string{
+		"another module":  wayKey(a, compat.PkgMod{Path: "example.com/b", Version: "v1.0.0"}),
+		"module version":  wayKey(compat.PkgMod{Path: "example.com/a", Version: "v1.1.0"}),
+		"replace version": wayKey(compat.PkgMod{Path: "example.com/a", Version: "v1.0.0", ReplacePath: "example.com/fork", ReplaceVersion: "v1.2.0"}),
+		"replace path":    wayKey(compat.PkgMod{Path: "example.com/a", Version: "v1.0.0", ReplacePath: "example.com/other"}),
+	} {
+		if k == wayKey(wayMods...) {
+			t.Errorf("the second way's key does not change with %s", name)
+		}
+		if k == base {
+			t.Errorf("the second way's key with %s is the first way's", name)
+		}
+	}
+	// the fields are delimited: moving bytes between them changes the key
+	if wayKey(compat.PkgMod{Path: "a", Version: "bc"}) == wayKey(compat.PkgMod{Path: "ab", Version: "c"}) {
+		t.Error("key: module path and version not delimited")
+	}
+	if wayKey(compat.PkgMod{Path: "a", ReplacePath: "b", ReplaceVersion: "c"}) == wayKey(compat.PkgMod{Path: "a", ReplacePath: "bc"}) {
+		t.Error("key: replacement path and version not delimited")
+	}
+
 	// The go.mod and go.sum of each directory a replace directive names; its
 	// absolute directory (Dir) is not in the key, its Path as written is.
 	key := func(r ...replacedDir) string {
-		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, r, "", nil)
+		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, r, "", nil, nil)
 	}
 	lib := replacedDir{Path: "../lib", Dir: "/a/lib", ModSHA256: "m1", SumSHA256: "s1"}
 	two := replacedDir{Path: "../two", Dir: "/a/two", ModSHA256: "m2"}
@@ -284,7 +321,7 @@ func TestEnvCompatKey(t *testing.T) {
 	// Workspace files: relative Path and SHA256 are in the key; absolute File
 	// is not, so the key stays independent of the checkout location.
 	wsKey := func(ws ...workspaceFile) string {
-		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", ws)
+		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, nil, "", ws, nil)
 	}
 	gw := workspaceFile{Path: "../go.work", File: "/a/go.work", SHA256: "w1"}
 	modB := workspaceFile{Path: "../b/go.mod", File: "/a/b/go.mod", SHA256: "b1"}
@@ -325,7 +362,7 @@ func TestEnvCompatKeyReadsGOFLAGSTags(t *testing.T) {
 		if err != nil {
 			t.Fatalf("compatEnvBaseOf(GOFLAGS=%q): %v", goflags, err)
 		}
-		return b.key
+		return compatKeyOf(b, nil) // the way does not read GOFLAGS
 	}
 	none := key("")
 	gccgo := key("-tags=gccgo")

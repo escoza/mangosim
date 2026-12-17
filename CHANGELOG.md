@@ -4,6 +4,14 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-17
+
+### Fixed
+
+- On a machine with no network and a module cache that holds only what the build and its tests fetch, `mangosim env` and `mangosim build` printed `compat overlay not applied: go list -m all: ...: module lookup disabled by GOPROXY=off` and applied no overlay, although the build needs none of the missing `go.mod` files (they are of modules that only the module graph names, a `go 1.17+` dependency's own requirements). The compat overlay is now read from the packages the build needs instead and applies as anywhere else; one stderr line says so, a module that `go.mod` requires but that no package of the build imports is overlaid only where `go list -m all` reads the build list, `mangosim env` keys its compat directory by the way the build list was read and, where the packages listing read it, by the modules that listing found (so an import added between two evals, with `go.mod` unchanged, is another compat directory), and a module the build itself needs without the cache having it is still refused, naming both errors and `go mod download` ([troubleshooting](docs/troubleshooting.md#mangosim-env-says-compat-overlay-not-applied-offline)).
+- The `mangosim exec` help, the crash kit chapter of the guide and the `mangosim init crash` recipe said that `MANGOSIM_DEMO_BUG` is the only one of your environment variables that reaches the test. `MANGOSIM_KNOBS` reaches it too, as the [exec reference](docs/exec.md#the-guests-disk-and-environment) said. Only the text changed.
+- A link in the [exec reference](docs/exec.md#terminal-output) pointed at a heading the page does not have; it now points at the terminal output section.
+
 ## [0.5.0] - 2026-12-17
 
 ### Added

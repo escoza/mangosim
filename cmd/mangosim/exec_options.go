@@ -202,9 +202,9 @@ experimental options (may change or be removed in any 0.x release):
                           2147483648): at most once a day, entries older than 7 days go, then
                           the oldest until the rest fit; the newest entry always stays. A
                           byte count of 1 or more; 0 or anything else is an error.
-  MANGOSIM_DEMO_BUG=1        passed to the test binary when set (the guest's environment
-                          holds no other caller variable): the examples' switch to their
-                          planted bug. Recorded in the trace header's env, which replays
+  MANGOSIM_DEMO_BUG=1        passed to the test binary when set (of the caller's variables,
+                          only this and MANGOSIM_KNOBS reach the guest): the examples' switch
+                          to their planted bug. Recorded in the trace header's env, which replays
                           use; a plan replay line repeats it.
   MANGOSIM_KNOBS=VALUE      passed to the test binary when set: a test's knob.Int
                           and knob.Choice calls (package mangosim/knob) give each

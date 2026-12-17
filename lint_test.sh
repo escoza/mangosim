@@ -95,6 +95,28 @@ IFS=$oldIFS
 PATH=$newpath
 export PATH
 [ "$(command -v go)" = "$fake_bin/go" ] || { echo "harness: real go first on PATH: $(command -v go)"; exit 1; }
+# The site-links rows' two PATHs. stub_mk first: a mktemp that refuses lint.sh's site-links template
+# (site-links.XXXXXX) and runs the real one for every other call. nopy_bin alone: a link to every
+# command of this PATH except python3 (the first of each name, as the PATH finds it), so command -v
+# python3 finds nothing and every other tool lint.sh runs is still there.
+real_mktemp=$(command -v mktemp) || { echo "harness: no mktemp on PATH"; exit 1; }
+stub_mk=$work/stub-mktemp nopy_bin=$work/nopy-bin
+mkdir -p "$stub_mk" "$nopy_bin" || exit 1
+printf '%s\n' '#!/usr/bin/env bash' \
+	'case "$*" in *site-links.XXXXXX*) echo "stub mktemp: refused $*" >&2; exit 1 ;; esac' \
+	"exec '$real_mktemp' \"\$@\"" >"$stub_mk/mktemp" && chmod +x "$stub_mk/mktemp" || exit 1
+oldIFS=$IFS
+IFS=:
+for d in $PATH; do
+	[ -n "$d" ] && [ -d "$d" ] || continue
+	for f in "$d"/*; do
+		n=${f##*/}
+		[ "$n" = python3 ] || [ -e "$nopy_bin/$n" ] || { [ -f "$f" ] && [ -x "$f" ] && ln -s "$f" "$nopy_bin/$n"; } || true
+	done
+done
+IFS=$oldIFS
+[ -z "$(PATH=$nopy_bin command -v python3)" ] && [ "$(PATH=$nopy_bin command -v go)" = "$nopy_bin/go" ] ||
+	{ echo "harness: the no-python3 PATH is wrong"; exit 1; }
 
 failed=0
 # row_throttle: before each fork, wait until fewer than J row subshells are running. The
@@ -164,6 +186,7 @@ row() {
 		mkdir -p "$d/$M/docs"
 		cp "$PWD/scripts/ci.sh" "$PWD/scripts/quickstart_docs.sh" "$PWD/scripts/quickstart_docs_lib.sh" "$d/$M/scripts/"
 		cp "$PWD/docs/quickstart.md" "$PWD/docs/exec.md" "$d/$M/docs/"
+		site_fx "$d/$M"
 		fx_gomod_scrub "$d/$M"
 		printf '# comment\n' >"$d/$M/scripts/export-deny.txt"
 		printf 'safe help text\n' >"$d/$M/cmd/mangosim/testdata/golden/help/a.txt"
@@ -196,6 +219,21 @@ row() {
 		printf '%s %s\n' "$st" "$EPOCHREALTIME" >"$work/verdict/$seq.t"
 	) &
 }
+# The site-links fixture: the real site/gen.py and two pages of its own, listed by a site/nav.tsv of
+# its own. Page a links to a heading of its own and to a heading of page b, so a passing row proves
+# gen.py followed both kinds of link. The fixture never lists the real docs: a link a real page adds
+# later must not break every row of this suite (the real docs are checked by lint.sh itself).
+site_fx() { # site_fx MODROOT
+	local d=$1
+	mkdir -p "$d/site" "$d/docs"
+	cp "$PWD/site/gen.py" "$d/site/gen.py"
+	printf 'docs/site-a.md\t.\t-\t-\ndocs/site-b.md\tb\t-\t-\n' >"$d/site/nav.tsv"
+	printf '# Site fixture A\n\n## Part one\n\nSee [part two](#part-two) and [page b](site-b.md#b-part).\n\n## Part two\n\nEnd.\n' >"$d/docs/site-a.md"
+	printf '# Site fixture B\n\n## B part\n\nEnd.\n' >"$d/docs/site-b.md"
+}
+site_anchor() { printf '\n[x](#no-such-heading)\n' >>"$1/$M/docs/site-a.md" && stage_all "$1"; }
+site_link() { printf '\n[x](no-such-file.md)\n' >>"$1/$M/docs/site-a.md" && stage_all "$1"; }
+site_no_gen() { rm -- "$1/$M/site/gen.py" && stage_all "$1"; }
 stage_all() { git -C "$1" add -A; }                                        # lint.sh + sample.go
 stage_none() { :; }                                                        # nothing tracked: the empty-list size branch
 bigfile() { head -c 1048577 /dev/zero >"$1/$M/big.bin" && stage_all "$1"; }   # 1 MiB + 1 byte
@@ -222,11 +260,15 @@ exporterr() { rm -- "$1/$M/scripts/export-deny.txt" && stage_all "$1"; }
 exportgone() { rm -- "$1/$M/scripts/export_test.sh" && stage_all "$1"; }
 exportok() { stage_all "$1" && fx_rules "$1/$M" sample.go; }
 exportbadf() { printf 'lint.sh\tthe one classified path\n' >"$1/scripts/export-allow.txt" && stage_all "$1"; }
-# The export self-test guard: a planted matcher mutant the real tree never shows (no stale rule
-# exists there) must still fail lint through the copied self-tests; an export_test.sh whose main
-# swallows a failed self-test ([ "$st" != 0 ] gone) would pass this row green. The mutant hides the
-# stale verdict (every rule reports one hit), which only the stale self-test rows notice.
+# The export --tree guard: lint.sh runs export_test.sh --tree, the fixture tree's closure and scrub
+# without the script's self-tests (minutes per run; CI's script-tests step runs them). A planted
+# matcher mutant the fixture tree never shows (it hides the stale verdict: every rule reports one hit,
+# which only the stale self-test rows notice) leaves lint green; a lint.sh that drops --tree runs the
+# self-tests again and turns this row red.
 exportmut() { sed -i 's/hits\[r\] + 0/hits[r] + 1/' "$1/$M/scripts/export_lib.sh" && stage_all "$1"; }
+# The scrub stage under --tree: a tracked file with a path under root's home (scrub-patterns.txt's
+# path-root rule, spelled with %s so this line is no hit itself) and no baseline row fails lint.
+exportscrub() { printf 'see /%s/x\n' root >"$1/$M/scrubhit.txt" && stage_all "$1"; }
 # The rename18_post rows pin lint.sh's post-rename section: on an internal tree it is not armed and
 # passes; armed (go.mod names another module), an old name left in scope fails, a tool error (the allow
 # file gone) and the script itself gone fail too. The parser table is scripts/rename18_post_test.sh.
@@ -620,6 +662,7 @@ rowf() {
 		# the quickstart-docs fixture (row above), in the flat layout
 		cp "$PWD/scripts/ci.sh" "$PWD/scripts/quickstart_docs.sh" "$PWD/scripts/quickstart_docs_lib.sh" "$d/scripts/"
 		mkdir -p "$d/docs" && cp "$PWD/docs/quickstart.md" "$PWD/docs/exec.md" "$d/docs/"
+		site_fx "$d"
 		printf 'safe help text\n' >"$d/cmd/mangosim/testdata/golden/help/a.txt"
 		printf 'package main\n' >"$d/sample.go"
 		(cd "$d" && git init -q . && fx_exclude "" && "$setup" "$d" && fx_rules "$d" &&
@@ -759,7 +802,8 @@ row export     1 'lint: FAILED (export)'     exportbad
 row export-err 1 'lint: FAILED (export)'     exporterr
 row export-miss 1 'lint: FAILED (export)'    exportgone
 row export-ok  0 'lint: OK'                  exportok
-row export-mut 1 'lint: FAILED (export)'     exportmut
+row export-mut 0 'lint: OK'                  exportmut
+ROW_RE='scrub: hit scrubhit.txt:1: path-root (no baseline row)' row export-scrub 1 'lint: FAILED (export)' exportscrub
 ROW_RE="rename18_post: not armed (module $old_mod)" row r18p-unarmed 0 'lint: OK' stage_all
 ROW_RE="$(printf 'bad\tdoc.md:1: word: run %s now' "$old_cmd")" row r18p-bad 1 'lint: FAILED (rename18_post)' r18pbad
 ROW_RE='rename18_post: ERROR' row r18p-err 1 'lint: FAILED (rename18_post)' r18perr
@@ -891,6 +935,15 @@ ROW_RE='quickstart-docs: ERROR cannot source' row qd-lib-gone 1 'lint: FAILED (q
 # the unit-gate tree shape (rowf): judged, never skipped
 rowf flat-qd-ok 0 'lint: OK' stage_all
 ROW_RE='docs/exec.md: no doccheck fence holds an eval line' rowf flat-qd-exec-eval-gone 1 'lint: FAILED (quickstart-docs)' qd_exec_eval_gonef
+
+# The site-links rows: the fixture's two pages pass; a planted same-page dead anchor or missing-file link
+# fails with the page and target named, and a missing gen.py fails closed.
+ROW_RE='== site-links: every docs link and anchor the site builds resolves' row site-ok 0 'lint: OK' stage_all
+ROW_RE='docs/site-a.md: anchor #no-such-heading is on no heading of the page' row site-anchor 1 'lint: FAILED (site-links)' site_anchor
+ROW_RE='docs/site-a.md: link no-such-file.md: docs/no-such-file.md does not exist' row site-link 1 'lint: FAILED (site-links)' site_link
+ROW_RE='FAIL site-links: site/gen.py not found' row site-no-gen 1 'lint: FAILED (site-links)' site_no_gen
+ROW_RE='FAIL site-links: mktemp failed' row site-mktemp-fail 1 'lint: FAILED (site-links)' stage_all PATH="$stub_mk:$PATH"
+ROW_RE='FAIL site-links: python3 not found' row site-no-python 1 'lint: FAILED (site-links)' stage_all PATH="$nopy_bin"
 
 # Every row has been launched; print their verdicts in launch order before the replay and the
 # lib rows, so a run's output keeps today's order whatever LINT_TEST_J was.
@@ -1227,11 +1280,12 @@ qd_case ci-missing 1 "$C: $MISSING" 1 "rm $C"
 qd_case ci-dir 1 "$C: $MISSING" 1 "rm $C && mkdir $C"
 qd_case ci-empty 1 "$NOJOB" 1 ": >$C" # no job body: that one finding ends the check
 # ci.sh with no job body to read (the job's lines are the body of job_quickstart, nowhere else): the
-# function renamed, its } line gone, the function defined twice, the header with a trailing space or
+# function renamed, its } line gone (with every } line after it, indented or not: the reader strips the
+# indentation, so a later function's } would end the body there), the function defined twice, the header with a trailing space or
 # a space before its (), an empty body (each held line then missing), a } line of its own inside the
 # body (the lines after it are no longer the job's)
 qd_case ci-job-renamed 1 "$NOJOB" 1 "sed -i 's/^job_quickstart() {\$/job_quick() {/' $C"
-qd_case ci-job-nobrace 1 "$NOJOB" 1 "sed -i '/^job_quickstart() {\$/,/^}\$/{/^}\$/d}' $C"
+qd_case ci-job-nobrace 1 "$NOJOB" 1 "sed -i '/^job_quickstart() {\$/,\${/^[[:space:]]*}\$/d}' $C"
 qd_case ci-job-twice 1 "$NOJOB" 1 "sed -n '/^job_quickstart() {\$/,/^}\$/p' $C >>\$C"
 qd_case ci-job-tws 1 "$NOJOB" 1 "sed -i 's/^job_quickstart() {\$/job_quickstart() { /' $C"
 qd_case ci-job-spaced 1 "$NOJOB" 1 "sed -i 's/^job_quickstart() {\$/job_quickstart () {/' $C"
@@ -1273,7 +1327,7 @@ qd_case qs-h1-nodot 1 "$FEW" 1 "sed -i 's/^## 1\. Install\$/## 1 Install/' $Q"
 qd_case qs-h1-ext 1 "$FEW" 1 "sed -i 's/^## 1\. Install\$/## 11. Install/' $Q"
 qd_case qs-h1-text 0 '' 0 "sed -i 's/^## 1\. Install\$/## 1. Get it/' $Q"
 qd_case qs-h1-twoblank 0 '' 0 "sed -i 's/^## 1\. Install\$/## 1.  Install/' $Q"
-qd_case qs-h3-ext 1 "$Q: command 5, MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:50 -j 2, is not a line of the quickstart job in $C" 3 "sed -i 's/^## 3\. Find the bug\$/## 30. Find the bug/' $Q"
+qd_case qs-h3-ext 1 "$Q: command 5, MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:50 -j 2, is not a line of the quickstart job in $C" 5 "sed -i 's/^## 3\. Find the bug\$/## 30. Find the bug/' $Q"
 # its fences: bash or an indent is not read (no command left); an info string that starts with sh is
 # read, doccheck or not
 qd_case qs-fence-bash 1 "$FEW" 1 "sed -i 's/^${qdF}sh doccheck\$/\x60\x60\x60bash/' $Q"

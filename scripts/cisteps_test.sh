@@ -55,7 +55,7 @@ REAL_SHA256=ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5 # t
 REAL_VERSION=go1.26.10
 TARNAME=$REAL_VERSION.linux-amd64.tar.gz
 LIST_WANT=$'script-tests\ngo126'
-SKIP_PINNED=$'lint_test.sh\nscripts/export_test.sh\nscripts/shapes_test.sh\nscripts/sweep_preflight_test.sh\nscripts/sweep_registry_mut_test.sh'
+SKIP_PINNED=$'scripts/shapes_test.sh\nscripts/sweep_preflight_test.sh\nscripts/sweep_registry_mut_test.sh'
 WANT=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef # any 64 hex digits: the stub gate takes any. Never a real pin (repin_test.sh pin-locations: a file holding the pin must be in repin.sh's spot table)
 GOOD='PK fake go1.26.10 tarball: cisteps_test'
 BAD='not the tarball'
@@ -103,12 +103,12 @@ st-byname-repin-removed@s/^  local byname=(adapters\/nats\/build_lock_test\.sh r
 st-byname-install-removed@s/^  local byname=(adapters\/nats\/build_lock_test\.sh repin_test\.sh action\/install_test\.sh)$/  local byname=(adapters\/nats\/build_lock_test.sh repin_test.sh)/
 st-missing-suite-ignored@s/^    if \[ ! -f "\$s" \]; then echo "== \$s: no such file/    if false; then echo "== $s: no such file/
 receipt-on-failure@s/^if \[ "\$rc" -eq 0 \]; then echo "ci-step/if true; then echo "ci-step/
-st-skip-added-unpinned@s/^    \[scripts\/export_test\.sh\]=/    [scripts\/ci_test.sh]='added without the pinned list'\n    [scripts\/export_test.sh]=/
+st-skip-added-unpinned@s/^    \[scripts\/shapes_test\.sh\]=/    [scripts\/ci_test.sh]='added without the pinned list'\n    [scripts\/shapes_test.sh]=/
 st-skip-lookup-flipped@s/if \[ -n "${skip\[\$s\]+x}" \]; then/if [ -z "${skip[$s]+x}" ]; then/
 st-skip-lookup-all-skipped@s/${skip\[\$s\]+x}/${skip[$s]-x}/
 st-rc-line-dropped@s/^  echo "script suites rc=\$rc"$/:/
 st-rc-line-misspelled@s/script suites rc=/script suite rc=/
-st-skip-keys-quoted@s/^    \[scripts\/export_test\.sh\]=/    ["scripts\/export_test.sh"]=/;s/^    \[scripts\/shapes_test\.sh\]=/    ["scripts\/shapes_test.sh"]=/;s/^    \[scripts\/sweep_preflight_test\.sh\]=/    ["scripts\/sweep_preflight_test.sh"]=/;s/^    \[lint_test\.sh\]=/    ["lint_test.sh"]=/;s/^    \[scripts\/sweep_registry_mut_test\.sh\]=/    ["scripts\/sweep_registry_mut_test.sh"]=/
+st-skip-keys-quoted@s/^    \[scripts\/shapes_test\.sh\]=/    ["scripts\/shapes_test.sh"]=/;s/^    \[scripts\/sweep_preflight_test\.sh\]=/    ["scripts\/sweep_preflight_test.sh"]=/;s/^    \[scripts\/sweep_registry_mut_test\.sh\]=/    ["scripts\/sweep_registry_mut_test.sh"]=/
 st-default-signal-dropped@s|^  if env --default-signal=INT true 2>/dev/null; then sigenv=(env --default-signal=INT,QUIT,HUP)$|  if env --default-signal=INT true 2>/dev/null; then sigenv=()|
 st-default-signal-no-int@s|^  if env --default-signal=INT true 2>/dev/null; then sigenv=(env --default-signal=INT,QUIT,HUP)$|  if env --default-signal=INT true 2>/dev/null; then sigenv=(env --default-signal=QUIT,HUP)|
 st-unsupported-line-dropped@s|^  else echo "cisteps: env --default-signal unsupported;.*"; fi$|  else :; fi|
@@ -166,8 +166,8 @@ suite() { # <path under gosim2/> <rc>: a stub suite that prints its name and exi
 
 mk() { # a fresh scratch module tree $D: a copy of the script under test (the real sha256 pin
   # replaced by the fake tarball's), stub ../.gitea/local-go.sh, ../.gitea/memcap.sh and
-  # scripts/pingate.sh that record their call to $REC, the five skip-list files and the three
-  # by-name suites as no-op stubs, a fake curl, df and go in $D/bin, and an empty $D/tc
+  # scripts/pingate.sh that record their call to $REC, the three skip-list files, export_test.sh
+  # and lint_test.sh (two suites that run) and the three by-name suites as no-op stubs, a fake curl, df and go in $D/bin, and an empty $D/tc
   D=$(mktemp -d "${TMPDIR:-/tmp}/cisteps.XXXXXX") || return 1
   REC=$D/rec
   X=$D/x
@@ -307,10 +307,10 @@ t_st_mixed() { # a passing, a failing and a skipped suite: rc 1, the failing one
 }
 t_st_all_pass() { # rc 0, the receipt as the last line, every skip entry reported skipped, the three by-name suites run
   run -- script-tests
-  want_rc 0; lastr "^ci-step script-tests OK suites=3 skipped=5 [0-9]+s$"
+  want_rc 0; lastr "^ci-step script-tests OK suites=5 skipped=3 [0-9]+s$"
   has '^script suites rc=0$'
   local s
-  for s in scripts/export_test.sh scripts/shapes_test.sh scripts/sweep_preflight_test.sh scripts/sweep_registry_mut_test.sh lint_test.sh; do
+  for s in scripts/shapes_test.sh scripts/sweep_preflight_test.sh scripts/sweep_registry_mut_test.sh; do
     has "^== $(printf '%s' "$s" | sed 's/\./\\./g'): skipped \(.+\)$" || return 1
   done
   has '^adapters/nats/build_lock_test\.sh rc=0$' && has '^repin_test\.sh rc=0$' && has '^action/install_test\.sh rc=0$'
@@ -337,7 +337,7 @@ t_st_empty_glob() { # no scripts/*_test.sh at all (and an empty skip list, whose
   has '^lint_test\.sh rc=0$' && has '^repin_test\.sh rc=0$' && has '^action/install_test\.sh rc=0$' || { echo "  the suites after the empty glob did not run"; return 1; }
 }
 t_st_zero_ran() { # every suite on the skip list: no suite ran is a failure, not a green step
-  sed -i "s|^    \[lint_test.sh\]=|    [adapters/nats/build_lock_test.sh]='x'\n    [repin_test.sh]='x'\n    [action/install_test.sh]='x'\n    [lint_test.sh]=|" "$D/gosim2/scripts/cisteps.sh"
+  sed -i "s|^    \[scripts/shapes_test.sh\]=|    [adapters/nats/build_lock_test.sh]='x'\n    [repin_test.sh]='x'\n    [action/install_test.sh]='x'\n    [scripts/export_test.sh]='x'\n    [lint_test.sh]='x'\n    [scripts/shapes_test.sh]=|" "$D/gosim2/scripts/cisteps.sh"
   grep -q '\[adapters/nats/build_lock_test.sh\]=' "$D/gosim2/scripts/cisteps.sh" || { echo "  the plant did not take"; return 1; }
   run -- script-tests
   want_rc 1; noreceipt; last 'script suites rc=1'
@@ -360,7 +360,7 @@ t_st_skip_pinned() { # the skip names in the script equal the list pinned here, 
   local keys
   keys=$(grep -oE "^    \[(scripts/[a-z0-9_]+|lint_test)\.sh\]=" "$STEPS" | sed -e 's/^    \[//' -e 's/\]=$//' | LC_ALL=C sort)
   [ "$keys" = "$SKIP_PINNED" ] || { echo "  skip keys differ from the pinned list:"; diff <(printf '%s\n' "$SKIP_PINNED") <(printf '%s\n' "$keys") | sed 's/^/    /'; return 1; }
-  [ "$(grep -cE "^    \[[^]]+\]='[^']+'$" "$STEPS")" -eq 5 ] || { echo "  not every skip entry carries a reason:"; grep -E '^    \[' "$STEPS" | sed 's/^/    /'; return 1; }
+  [ "$(grep -cE "^    \[[^]]+\]='[^']+'$" "$STEPS")" -eq 3 ] || { echo "  not every skip entry carries a reason:"; grep -E '^    \[' "$STEPS" | sed 's/^/    /'; return 1; }
 }
 sigstub() { # a stub suite reporting HUP, INT and QUIT as a command it runs sees them: /proc/self/status
   # SigIgn is a hex mask; HUP is signal 1 (bit 0), INT 2 (bit 1), QUIT 3 (bit 2); a set bit means ignored.
@@ -381,7 +381,7 @@ t_st_suite_exit() { # <n>: a glob suite that exits <n> (1 and 2: a failing suite
   run -- script-tests
   has "^scripts/rc_test\.sh rc=$n$" || return 1
   if [ "$n" -eq 0 ]; then
-    want_rc 0; lastr "^ci-step script-tests OK suites=4 skipped=5 [0-9]+s$"
+    want_rc 0; lastr "^ci-step script-tests OK suites=6 skipped=3 [0-9]+s$"
   else
     want_rc 1; noreceipt; last 'script suites rc=1'
   fi
@@ -421,7 +421,7 @@ t_st_real_set() { # the real module's *_test.sh set (names only: a no-op stub pe
 t_st_signal_default() { # a caller that ignores HUP, INT and QUIT (a detached job's launcher does) hands none of them on: the suite sees the default disposition of all three, and no line about env
   sigstub
   RUNPRE=(trap '' INT QUIT HUP); run -- script-tests; unset RUNPRE
-  want_rc 0; lastr "^ci-step script-tests OK suites=4 skipped=5 [0-9]+s$"
+  want_rc 0; lastr "^ci-step script-tests OK suites=6 skipped=3 [0-9]+s$"
   has '^stub sig: hup=0 int=0 quit=0$' || { echo "  the suite inherited one of the caller's ignored signals"; return 1; }
   has '^scripts/sig_test\.sh rc=0$' && nohas 'env --default-signal unsupported'
 }
@@ -438,7 +438,7 @@ EOF
   [ "$(PATH="$D/bin:$PATH" command -v env)" = "$D/bin/env" ] || { echo "  the fake env is not the env on PATH; refusing"; return 1; }
   sigstub
   RUNPRE=(trap '' INT QUIT HUP); run -- script-tests; unset RUNPRE
-  want_rc 0; lastr "^ci-step script-tests OK suites=4 skipped=5 [0-9]+s$"
+  want_rc 0; lastr "^ci-step script-tests OK suites=6 skipped=3 [0-9]+s$"
   [ "$(printf '%s\n' "$OUT" | grep -cxF "cisteps: env --default-signal unsupported; suites inherit the caller's signal dispositions")" -eq 1 ] || { echo "  the unsupported line is not printed exactly once: $OUT"; return 1; }
   has '^stub sig: hup=1 int=1 quit=1$' || { echo "  without the wrapper the suite should see the caller's ignored HUP, INT and QUIT"; return 1; }
   has '^repin_test\.sh rc=0$'

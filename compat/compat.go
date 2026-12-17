@@ -45,6 +45,11 @@ var files embed.FS
 // test layers its own entries' files over (export_test.go).
 var overlayFiles fs.FS = files
 
+// forcePkgs makes resolve read every build list the second way (from the
+// packages the build needs), even where `go list -m all` works, so a test can
+// compare the two ways where both work. Set only by WithPkgsList (export_test.go).
+var forcePkgs = false
+
 // Retag appends "&& !wasip1" to an upstream file's build constraint. On a
 // file with no constraint at all (an untagged one, an assembly file the go
 // command feeds to the assembler for every GOARCH), Line is "" and the
@@ -1101,7 +1106,7 @@ type listed struct {
 // the module cache (downloading them if needed). A module in the build list
 // at a version compat does not support is an error.
 func Resolve(goCmd, dir, modfile string) (map[*Module]string, error) {
-	found, _, _, err := resolve(goCmd, dir, modfile, true, Settings{})
+	found, _, _, _, err := resolve(goCmd, dir, modfile, true, Settings{}, Scope{})
 	return found, err
 }
 
@@ -1152,45 +1157,37 @@ func dirEnv(dir string, extra ...string) []string {
 // by an absolute path, whether compat knows them or not. env is added to the
 // go commands' environment (GOWORK=off for a workspace, see workOff). s are
 // the build's settings, whose -tags the structural check of the module under
-// test and the AnyVersion guard read as the go command does.
+// test and the AnyVersion guard read as the go command does. sc is the build
+// whose packages the second way lists when the first cannot read the build
+// list. list is why the build list was read the second way (pkgsNote plus the
+// first line of the failure; "" = `go list -m all` read it).
 // An entry whose overlay imports a package of a module compat has an entry
 // for is applied only when that module's entry is applied too
 // (withoutUnmet).
-func resolve(goCmd, dir, modfile string, strict bool, s Settings, env ...string) (found map[*Module]string, skipped []Skipped, dirs []dirRepl, err error) {
-	args := []string{"list", "-m", "-json"}
-	if modfile != "" {
-		args = append(args, "-modfile="+modfile)
-	}
-	args = append(args, "all")
-	cmd := exec.Command(goCmd, args...)
-	cmd.Dir = dir
-	cmd.Env = append(dirEnv(dir, "GOOS=", "GOARCH=", "GOFLAGS=-mod=mod"), env...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		if se := strings.TrimSpace(stderr.String()); se != "" {
-			return nil, nil, nil, fmt.Errorf("go list -m all: %v: %s", err, se)
+func resolve(goCmd, dir, modfile string, strict bool, s Settings, sc Scope, env ...string) (found map[*Module]string, skipped []Skipped, dirs []dirRepl, list string, err error) {
+	cmdEnv := append(dirEnv(dir, "GOOS=", "GOARCH=", "GOFLAGS=-mod=mod"), env...)
+	ms, dirs, stderr, err := listAll(goCmd, dir, modfile, cmdEnv)
+	if err != nil || forcePkgs {
+		// the caller's extra environment only (GOWORK=off): listPkgs sets the
+		// platform of each of its listings itself, and a GOOS or GOARCH here
+		// would come after its own and win, making both listings native
+		pms, pdirs, perr := listPkgs(goCmd, dir, modfile, sc, env)
+		if perr != nil {
+			if err != nil {
+				return nil, nil, nil, "", bothWaysFail(err, perr)
+			}
+			return nil, nil, nil, "", perr
 		}
-		return nil, nil, nil, fmt.Errorf("go list -m all: %v", err)
+		ms, dirs = pms, pdirs
+		if err != nil {
+			list = pkgsNote + firstReason(stderr, err)
+		}
 	}
 	found = map[*Module]string{}
-	dec := json.NewDecoder(bytes.NewReader(out))
-	for dec.More() {
-		var m listed
-		if err := dec.Decode(&m); err != nil {
-			return nil, nil, nil, err
-		}
-		if r := m.Replace; r != nil && r.Version == "" && filepath.IsAbs(r.Path) && !m.Main {
-			d := r.Dir
-			if d == "" {
-				d = r.Path
-			}
-			dirs = append(dirs, dirRepl{Path: m.Path, Version: m.Version, Dir: d})
-		}
+	for _, m := range ms {
 		match, known, err := lookup(m.Path, m.Version)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, "", err
 		}
 		if !known {
 			continue
@@ -1207,7 +1204,7 @@ func resolve(goCmd, dir, modfile string, strict bool, s Settings, env ...string)
 				dm, rDir, why := dirReplaced(goCmd, dir, &m, s)
 				if dm == nil {
 					if strict && !x7Only(m.Path) {
-						return nil, nil, nil, fmt.Errorf("compat: %s is replaced by %s in go.mod; overlay not applied: %s", m.Path, r.Path, why)
+						return nil, nil, nil, "", fmt.Errorf("compat: %s is replaced by %s in go.mod; overlay not applied: %s", m.Path, r.Path, why)
 					}
 					skipped = append(skipped, Skipped{Path: m.Path, Version: m.Version, Supported: supported(m.Path), Target: r.Path, Note: why})
 					continue
@@ -1217,7 +1214,7 @@ func resolve(goCmd, dir, modfile string, strict bool, s Settings, env ...string)
 			}
 			rm, why, err := replacedBy(m.Path, m.Version, r.Path, r.Version)
 			if err != nil {
-				return nil, nil, nil, err
+				return nil, nil, nil, "", err
 			}
 			if rm == nil {
 				target := r.Path
@@ -1225,7 +1222,7 @@ func resolve(goCmd, dir, modfile string, strict bool, s Settings, env ...string)
 					target += "@" + r.Version
 				}
 				if strict && !x7Only(m.Path) {
-					return nil, nil, nil, fmt.Errorf("compat: %s is replaced by %s in go.mod; overlay not applied", m.Path, target)
+					return nil, nil, nil, "", fmt.Errorf("compat: %s is replaced by %s in go.mod; overlay not applied", m.Path, target)
 				}
 				skipped = append(skipped, Skipped{Path: m.Path, Version: m.Version, Supported: supported(m.Path), Target: target, Note: why})
 				continue
@@ -1250,7 +1247,7 @@ func resolve(goCmd, dir, modfile string, strict bool, s Settings, env ...string)
 		}
 		if match == nil {
 			if strict && !x7Only(m.Path) {
-				return nil, nil, nil, fmt.Errorf("%s@%s: no wasip1 overlay for this version (supported: %s)", m.Path, m.Version, supported(m.Path))
+				return nil, nil, nil, "", fmt.Errorf("%s@%s: no wasip1 overlay for this version (supported: %s)", m.Path, m.Version, supported(m.Path))
 			}
 			skipped = append(skipped, Skipped{Path: m.Path, Version: m.Version, Supported: supported(m.Path)})
 			continue
@@ -1258,20 +1255,20 @@ func resolve(goCmd, dir, modfile string, strict bool, s Settings, env ...string)
 		if m.Dir == "" {
 			dl := exec.Command(goCmd, "mod", "download", "-json", m.Path+"@"+m.Version)
 			dl.Dir = dir
-			dl.Env = cmd.Env
+			dl.Env = cmdEnv
 			b, err := dl.Output()
 			if err != nil {
-				return nil, nil, nil, fmt.Errorf("go mod download %s@%s: %v", m.Path, m.Version, err)
+				return nil, nil, nil, "", fmt.Errorf("go mod download %s@%s: %v", m.Path, m.Version, err)
 			}
 			var d listed
 			if err := json.Unmarshal(b, &d); err != nil {
-				return nil, nil, nil, err
+				return nil, nil, nil, "", err
 			}
 			m.Dir = d.Dir
 		}
 		if why := match.guard(m.Dir, s); why != "" {
 			if strict && !x7Only(m.Path) {
-				return nil, nil, nil, fmt.Errorf("%s@%s: overlay not applied: %s", m.Path, m.Version, why)
+				return nil, nil, nil, "", fmt.Errorf("%s@%s: overlay not applied: %s", m.Path, m.Version, why)
 			}
 			skipped = append(skipped, Skipped{Path: m.Path, Version: m.Version, Supported: supported(m.Path), Note: why})
 			continue
@@ -1296,10 +1293,55 @@ func resolve(goCmd, dir, modfile string, strict bool, s Settings, env ...string)
 		return path + " is not in the build list"
 	}
 	if err := withoutUnmet(found, &skipped, strict, why); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, "", err
 	}
 	dirs = slices.DeleteFunc(dirs, func(d dirRepl) bool { return inPlacePath(found, d.Path) })
-	return found, skipped, dirs, nil
+	return found, skipped, dirs, list, nil
+}
+
+// listAll is the build list of the module in dir, the way resolve reads it
+// first: `go list -m -json all` (with modfile instead of go.mod when not
+// empty), in the order the go command prints it: the main module first, then
+// the others in path order. dirs are the modules that a replace directive
+// swaps for a directory named by an absolute path, whether compat knows them
+// or not. stderr is the go command's stderr, for the error a build list that
+// cannot be read either way reports. env is the command's environment; the
+// caller computes it once, so both ways run in the same one.
+func listAll(goCmd, dir, modfile string, env []string) (ms []listed, dirs []dirRepl, stderr string, err error) {
+	args := []string{"list", "-m", "-json"}
+	if modfile != "" {
+		args = append(args, "-modfile="+modfile)
+	}
+	args = append(args, "all")
+	cmd := exec.Command(goCmd, args...)
+	cmd.Dir = dir
+	cmd.Env = env
+	var se bytes.Buffer
+	cmd.Stderr = &se
+	out, err := cmd.Output()
+	stderr = strings.TrimSpace(se.String())
+	if err != nil {
+		if stderr != "" {
+			return nil, nil, stderr, fmt.Errorf("go list -m all: %v: %s", err, stderr)
+		}
+		return nil, nil, stderr, fmt.Errorf("go list -m all: %v", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for dec.More() {
+		var m listed
+		if derr := dec.Decode(&m); derr != nil {
+			return nil, nil, stderr, derr
+		}
+		if r := m.Replace; r != nil && r.Version == "" && filepath.IsAbs(r.Path) && !m.Main {
+			d := r.Dir
+			if d == "" {
+				d = r.Path
+			}
+			dirs = append(dirs, dirRepl{Path: m.Path, Version: m.Version, Dir: d})
+		}
+		ms = append(ms, m)
+	}
+	return ms, dirs, stderr, nil
 }
 
 // supported lists the versions Modules has entries for, "any version" for an

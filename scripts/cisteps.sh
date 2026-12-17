@@ -30,16 +30,12 @@
 # suite the glob no longer yields (deleted or renamed) would otherwise stay listed silently,
 # so every entry is checked against the tree first, and one that names no existing file fails
 # the step, naming the entry:
-# - export_test.sh: lint.sh runs it in the Lint step, same tree.
 # - shapes_test.sh: a library sourced by pingate_test.sh and repin_test.sh; a direct run
 #   executes zero tests.
 # - sweep_preflight_test.sh: its "real sweep_build" section builds the 7 adapter targets,
 #   each its own Go module, with real Go: a cost this step does not take on, and no other
 #   CI step builds those targets either, so a break there is not caught by CI today; see the
 #   PR's follow-ups.
-# - lint_test.sh: fails on main (its fixture repos do not stage scripts/rename18.sh, which
-#   lint.sh's rename18 section runs), so it would redden every run; the follow-up fixes the
-#   staging and drops this skip.
 # - sweep_registry_mut_test.sh: fails on main (its r1090r2-ctlgap row gets rc=0 where it must
 #   exit 3, BAD-KILL, after main's target-table changes); the follow-up re-derives that row
 #   and drops this skip.
@@ -140,10 +136,8 @@ step_script_tests() {
   # names no existing file fails the step, naming the entry (the header comment lists the
   # same entries with their reasons: change both together).
   declare -A skip=(
-    [scripts/export_test.sh]='lint.sh runs it in the Lint step, same tree'
     [scripts/shapes_test.sh]='a library sourced by pingate_test.sh and repin_test.sh; a direct run executes zero tests'
     [scripts/sweep_preflight_test.sh]='its real sweep_build section builds the 7 adapter targets with real Go; see the PR follow-ups'
-    [lint_test.sh]='fails on main: fixture repos do not stage scripts/rename18.sh; see the PR follow-ups'
     [scripts/sweep_registry_mut_test.sh]='fails on main: the r1090r2-ctlgap row exits 0 where it must exit 3; see the PR follow-ups'
   )
   local s r rc=0 nrun=0

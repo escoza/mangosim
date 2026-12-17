@@ -4,9 +4,12 @@ name: macos-daily
 # that no workflow runs on a schedule: it is free for the public
 # repository, tests the published main, and gates nothing (no pull_request or push trigger).
 # A missed day is fine. A red macOS JOB is a finding, not a CI fix: the job carries
-# continue-on-error: true, so its failure should leave the run green and send no failure email
-# about a hosted macOS machine that was never there. Read the macOS job's own conclusion, not the
-# run's. The steps carry no continue-on-error of their own: a failed download or a failed ci.sh
+# continue-on-error: true, so a macOS job that ran and failed leaves the run green. A day with no
+# hosted macOS machine does not: GitHub itself gives up on the job after about 15 minutes ("The job
+# was not acquired by Runner of type hosted even after multiple attempts"), marks it cancelled with
+# a failure annotation, and the run ends as failed, which emails the owner; continue-on-error does
+# not cover that (all 6 runs on 2026-12-17 ended so). Read the macOS job's own conclusion and its
+# annotation, not the run's. The steps carry no continue-on-error of their own: a failed download or a failed ci.sh
 # step still fails the JOB. The macOS job's time limit and the watchdog's wait are pinned by
 # internal/codecheck/macosdaily_test.go, which also reads this file through a YAML parser, so a
 # trigger or permission a line-wise check cannot see fails the test.
@@ -72,12 +75,11 @@ jobs:
     # jobs, and macOS runners are slower, so 120 is about twice that. A run that hits it is a
     # finding, not a limit to raise silently.
     timeout-minutes: 120
-    # Job level, so that a failed macOS job does not end the run as failed: GitHub emails the owner
-    # when a run ends as failed, and twice in December 2026 a missing hosted macOS machine failed
-    # the run while nothing in the repository could have fixed it. GitHub's documentation says this
-    # key covers a job that fails; it does not say whether that includes a job no runner ever
-    # acquired. The job's own conclusion stays the finding. The steps keep no continue-on-error of
-    # their own: a failed download or ci.sh step still fails this job.
+    # Job level, so that a macOS job that ran and failed does not end the run as failed: GitHub
+    # emails the owner when a run ends as failed. It does not cover a job no hosted runner ever
+    # acquired: GitHub cancels that job itself, with a failure annotation, and the run still ends as
+    # failed (6 of 6 runs on 2026-12-17). The job's own conclusion stays the finding. The steps keep
+    # no continue-on-error of their own: a failed download or ci.sh step still fails this job.
     continue-on-error: true
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -108,8 +110,10 @@ jobs:
         run: bash scripts/ci.sh portable-foreign ${{ runner.temp }}/portable-artifact
 
   watchdog:
-    # A runner that never picks the macOS job leaves the run queued all day. This job waits, then
-    # cancels the whole run (itself included) if the macOS job is still queued. Its first real run
+    # A runner that never picks the macOS job could leave the run queued all day. This job waits, then
+    # cancels the whole run (itself included) if the macOS job is still queued. On 2026-12-17 GitHub
+    # gave up on the job itself after about 15 minutes, before this wait ended, so the watchdog found
+    # it no longer queued and cancelled nothing; it stays for a queue that does not give up. Its first real run
     # is the release checklist's first push of public main, since GitHub runs only what is there.
     # needs: linux is the clock: the 1200 s window starts when the linux job finishes, the first
     # moment the macOS job can be queued (macos itself needs linux). Started at run start it would

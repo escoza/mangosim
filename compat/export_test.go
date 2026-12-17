@@ -19,6 +19,15 @@ func WithOverlayFiles(t testing.TB, extra fstest.MapFS) {
 	t.Cleanup(func() { overlayFiles = saved })
 }
 
+// WithPkgsList makes resolve read every build list the second way (from the
+// packages the build needs) until the test ends, where `go list -m all` would
+// read it, so a test can compare the two ways where both work.
+func WithPkgsList(t testing.TB) {
+	t.Helper()
+	forcePkgs = true
+	t.Cleanup(func() { forcePkgs = false })
+}
+
 type layered [2]fs.FS
 
 func (l layered) Open(name string) (fs.File, error) {

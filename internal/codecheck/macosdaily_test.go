@@ -7,9 +7,10 @@ package codecheck
 // one time limit, and has a ubuntu-latest watchdog that cancels the run if the macOS job is still
 // queued after its wait (it alone may write, to cancel). The watchdog needs the linux job, so
 // its wait starts when the macOS job can be queued, not at run start. The macOS job carries
-// job-level continue-on-error: true, so its failure — or a day with no hosted macOS runner at
-// all — leaves the run green (GitHub emails the owner when a run ends as failed): the job's own
-// conclusion is the finding. The steps carry no continue-on-error, so a failed download or ci.sh
+// job-level continue-on-error: true, so a macOS job that ran and failed leaves the run green
+// (GitHub emails the owner when a run ends as failed): the job's own conclusion is the finding. A
+// day with no hosted macOS runner still ends the run as failed: GitHub cancels the unacquired job
+// itself, with a failure annotation, which continue-on-error does not cover (2026-12-17). The steps carry no continue-on-error, so a failed download or ci.sh
 // step still fails the job. Every key the file may hold is a field
 // below (KnownFields), `on:` is a struct so an unknown trigger is a decode error, and the two
 // shell scripts are pinned byte for byte and also run against a fake gh. TestMacOSDailyMutants
@@ -350,12 +351,13 @@ func checkMacOSDailyMacOSJob(j macosDailyJob) (problems []string) {
 	if j.TimeoutMinutes != macosDailyTimeoutMinutes {
 		bad("job %s: timeout-minutes %d, want %d", macosDailyMacOSJob, j.TimeoutMinutes, macosDailyTimeoutMinutes)
 	}
-	// The job's failure must not fail the run: GitHub emails the owner when a run ends as failed,
-	// and a job no hosted runner ever acquired is not fixable in the repository. The job's own
+	// A macOS job that ran and failed must not fail the run: GitHub emails the owner when a run
+	// ends as failed. (A job no hosted runner acquired fails the run anyway: GitHub cancels it with
+	// a failure annotation, which this key does not cover.) The job's own
 	// conclusion stays the finding (the file's header comment), and the steps keep no
 	// continue-on-error, so a failed download or ci.sh step still fails this job.
 	if j.ContinueOnError == nil || !*j.ContinueOnError {
-		bad("job %s: continue-on-error %s, want exactly true (a failed job, or one no hosted runner acquired, must leave the run green)", macosDailyMacOSJob, macosDailyCoE(j.ContinueOnError))
+		bad("job %s: continue-on-error %s, want exactly true (a macOS job that ran and failed must leave the run green)", macosDailyMacOSJob, macosDailyCoE(j.ContinueOnError))
 	}
 	if len(j.Permissions) != 0 {
 		bad("job %s: permissions %v, want none (it inherits the read-only workflow token)", macosDailyMacOSJob, j.Permissions)
@@ -555,8 +557,8 @@ func TestMacOSDailyMutants(t *testing.T) {
 		{"unknown trigger key", "on:\n", "on:\n  repository_dispatch:\n", ""},
 		{"macOS time limit changed", "    timeout-minutes: 120\n", "    timeout-minutes: 60\n", ""},
 		{"macOS time limit removed", "    timeout-minutes: 120\n", "", ""},
-		// The macOS job's failure must leave the run green: GitHub emails the owner when a run ends
-		// as failed, and a job no hosted runner acquired is not fixable in the repository. The key
+		// A macOS job that ran and failed must leave the run green: GitHub emails the owner when a
+		// run ends as failed. The key
 		// is the job's alone: the steps keep none, and the other two jobs must report their own
 		// failures.
 		{"macOS job continue-on-error removed", "    continue-on-error: true\n", "", ""},

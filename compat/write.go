@@ -102,7 +102,7 @@ func WriteGuest(goCmd, dir, modfile, out string, tests bool) (Build, error) {
 }
 
 func write(goCmd, dir, modfile, out string, tests bool, l layout) (Build, error) {
-	found, _, dirs, err := resolve(goCmd, dir, modfile, true, Settings{})
+	found, _, dirs, _, err := resolve(goCmd, dir, modfile, true, Settings{}, Scope{})
 	if err != nil {
 		return Build{}, err
 	}

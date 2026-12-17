@@ -39,12 +39,18 @@ fail a build that works without it, and must say why a package still fails
   command builds it: a vendor tree only when the go command reads one (a
   `vendor/modules.txt`, no go.work in effect, and `-mod` unset or `vendor`,
   read as the go command reads GOFLAGS); with a go.work the workspace is set
-  aside only when that builds the same program (invariant 3a).
+  aside only when that builds the same program (invariant 3a). The build
+  list is read with `go list -m all`; when that command fails, resolve reads
+  the modules from the packages the build needs instead (invariant 11), and
+  `PkgsMods` reports which way that is and what the second one finds, for a
+  caller that keys a cache on it
+  (`PkgMod`: path, version, replacement path and version — no directory, a
+  module cache path being absolute).
 - `Write` / `WriteGuest` / `Prepare` / `PrepareAt` / `PrepareGuest`: write
   `mod/<module>@<version>/` (pristine copies), `files/` (our versions),
   `overlay.json` and `mangosim.mod`/`mangosim.sum` under `out`, and return a `Build`
   (`Overlay`, `Modfile`). `Prepare*` return a `Prep` (`Build`, `Applied`,
-  `Skipped`, `Note`, `MainOverlay`); `Prep.Flags()` gives the go build flags;
+  `Skipped`, `Note`, `List`, `MainOverlay`); `Prep.Flags()` gives the go build flags;
   `Prep.Explain(pkg)` explains a failing package. A `Scope` carries the
   build's `-tags` (and package patterns) into `Scope.Prepare`,
   `Scope.PrepareGuest`, `Scope.PrepareAt` and `Scope.CheckWorkspace` (which runs
@@ -53,7 +59,9 @@ fail a build that works without it, and must say why a package still fails
   of the caller's GOFLAGS are read, quoted and `--tags` alike (GOFLAGS is
   split as the go command splits it). A `-tags` value is split as the go
   command's `tagsFlag` splits it: at commas, or at white space when the value
-  has a space or a single quote (go 1.12's `-tags 'a b'` spelling).
+  has a space or a single quote (go 1.12's `-tags 'a b'` spelling). The
+  `Scope`'s patterns are also what the second way of reading a build list
+  takes the build's modules from (invariant 11).
 - The module under test: `MainOverlay` (`Path`, `Matched`, `Files`,
   `Pins`) and its `OverlayFile` (`Action`, `Path`) are plain records of the
   overlay applied in place to the main module through `-overlay` (in
@@ -361,6 +369,42 @@ fail a build that works without it, and must say why a package still fails
     `TestSourcesHashStable`, `TestSourcesHashTracksOverlay`,
     `TestSourcesHashTracksEntries`, `TestKeyFormat`.
 
+11. **The build list is read the second way only when the first cannot.**
+    `resolve` reads the build list with `go list -m all` (listAll). When that
+    fails, and only then, it reads the modules from the packages the build
+    needs instead (listPkgs): `go list -deps -test -e` over the `Scope`'s
+    patterns, for wasip1 and for the platform the go command picks itself,
+    with the build's `-modfile`, `-tags` and environment — offline, the cache
+    of a build and its tests holds no go.mod for the modules that only the
+    graph names, although the build needs none of them. A module that no
+    needed package comes from cannot matter to the build and is not overlaid
+    by the second way, where the first would overlay it: the ways differ
+    exactly there, and a cache keyed for one way must never serve the other
+    (`PkgsMods` tells a caller which way a build list is read; the second
+    way is refused when a package of the wasip1 listing does not read and its
+    module is not on disk — a module the cache lacks, or a module graph the
+    go command cannot read — and then the error names both failures, the
+    first line of each, and the way out; the native listing only adds
+    modules, and one it cannot place costs the wasip1 build nothing (a
+    package only a native file imports, from a module the cache lacks).
+    Where both ways work they resolve every module with an overlay
+    entry to the same version and the same directory, a replaced module as
+    the replacement. `Prep.List` and one `Prep.Warn` line say the second way
+    was used, and why. The way and what it found are cache-key inputs: the
+    second way's key covers the modules its listings found (`PkgsMods` —
+    path, version, replacement; which modules those are follows the build's
+    imports, which nothing else in the key covers, so an import added between
+    two evals is another key though go.mod did not change), and the first
+    way's key covers no listing; a caller that keeps the other way's
+    directory beside its own can know it only where the key covers no module
+    list. Tests: `TestOfflineOverlayApplied`,
+    `TestOfflineWaysAgree`, `TestOfflineUnusedEntry`, `TestOfflineModuleMissing`,
+    `TestOfflineWasip1OnlyImport`, `TestOfflineNativeOnlyMissingModule`,
+    `TestOfflineWaysNotUsed`, `TestOfflineVendorUnchanged`,
+    `TestOfflineWorkspaceUnchanged`, and in `cmd/mangosim`,
+    `TestEnvOfflineCompatOverlay`, `TestEnvOfflineImportChangesKey`,
+    `TestEnvOfflineModuleMissing`, `TestEnvOfflineVendored`.
+
 ## Determinism and trace obligations
 
 - Compat runs before the sim and draws from no stream; it has no trace line.
@@ -443,17 +487,19 @@ files and pins, the matching section in `X7.md`, and run
 ## Covers
 
 - `Modules`, `Module`, `Retag`, `Guard`, `Skipped`, `Build`, `Prep`, `Place`, `Scope`,
-  `Settings`, `MainOverlay`, `OverlayFile`, `DirOverlay`
+  `Settings`, `MainOverlay`, `OverlayFile`, `DirOverlay`, `PkgMod`
 - `Resolve`, `Write`, `WriteGuest`, `Prepare`, `PrepareAt`, `PrepareGuest`,
   `Scope.Prepare`, `Scope.PrepareGuest`, `Scope.PrepareAt`, `Scope.CheckWorkspace`
 - `Prep.Flags`, `Prep.Env`, `Prep.Explain`, `MergeOverlays`
 - `NoWasip1Files`, `VirtualRoot`, `KeyFormat`, `SourcesHash`, `WorkspaceFiles`,
-  `Known`, `MainFingerprint`, `FormatOverlayFiles`
-- `lookup`, `dirEnv`, `resolve`, `writeFound`, `writeEdits`, `retag`, `anyDir`, `replacedBy`,
+  `Known`, `MainFingerprint`, `FormatOverlayFiles`, `PkgsMods`
+- `lookup`, `dirEnv`, `resolve`, `listAll`, `listPkgs`, `readPkgs`, `sameListed`,
+  `firstLine`, `firstReason`, `bothWaysFail`, `pkgsNote`,
+  `writeFound`, `writeEdits`, `retag`, `anyDir`, `replacedBy`,
   `workOff`, `workspaceRefusal`, `sourceDir`, `sameSource`, `source`,
   `replaceWarnings`, `vendorReplace`, `mainMatch`, `replacedBy`, `dirReplaced`, `treeMatch`,
   `dirReplaceNote`, `inPlacePath`, `modModulePath`,
   `mainCheck`, `checkAddPackage`, `addPackageNames`, `checkAcrossTestness`,
   `collisions`, `parseDecls`, `overlayIdentity`,
   `mainOverlayFiles`, `mainOverlay`, `mainWarnings`, `mainVendor`,
-  `overlayImports`, `withoutUnmet`, `knownModule`, `vendorMode`
+  `overlayImports`, `withoutUnmet`, `knownModule`, `vendorMode`, `Scope.patterns`

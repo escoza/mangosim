@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tetratelabs/wazero/api"
 )
 
 func burn(d time.Duration) int {
@@ -305,5 +307,30 @@ func TestGuestProfDump(t *testing.T) {
 	}
 	if !strings.Contains(r.String(), "scheduler families (") || strings.Contains(r.String(), "P8") {
 		t.Errorf("Report's families header must say what the table is without the plan code P8:\n%s", r.String())
+	}
+}
+
+// fakeDef is a FunctionDefinition with only the two methods fnName reads; any
+// other method panics on the nil embedded interface.
+type fakeDef struct {
+	api.FunctionDefinition
+	name, debug string
+}
+
+func (d fakeDef) Name() string      { return d.name }
+func (d fakeDef) DebugName() string { return d.debug }
+
+// TestFnName pins fnName: the name section's name when there is one, else
+// DebugName as it is, the leading dot of the empty module name included (the
+// profile then still names the function, by its index).
+func TestFnName(t *testing.T) {
+	for _, c := range []struct{ name, debug, want string }{
+		{"runtime.schedule", ".runtime.schedule", "runtime.schedule"},
+		{"", ".$42", ".$42"},
+		{"", "", ""},
+	} {
+		if got := fnName(fakeDef{name: c.name, debug: c.debug}); got != c.want {
+			t.Errorf("fnName(name %q, debug %q) = %q, want %q", c.name, c.debug, got, c.want)
+		}
 	}
 }

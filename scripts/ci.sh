@@ -20,7 +20,7 @@
 # The job table is `jobs` below: one name there, one function job_<name> (`-` is `_`). The
 # functions run in the module root after that check, and the first command that exits non-zero
 # ends the job.
-#   lint        ./lint.sh: gofmt, go vet, the code checks and the text guards.
+#   lint        ./lint.sh: gofmt, go vet, the code checks, the text guards and the docs site's link check.
 #   test        go test -short over `go list ./...` minus host and cmd/mangosim. The list fails
 #               closed: a failed go list, a host or cmd/mangosim package that is not in it, or
 #               nothing left, fails the job before any test runs. It writes coverage.out (the

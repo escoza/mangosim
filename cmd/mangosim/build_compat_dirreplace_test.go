@@ -135,7 +135,7 @@ func TestEnvDirOverlayCacheInvalidation(t *testing.T) {
 // a directory without an entry keeps its key.
 func TestCompatKeyReplacedFiles(t *testing.T) {
 	key := func(r ...replacedDir) string {
-		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, r, "", nil)
+		return compatKey("go1.27.3", "go.mod", []byte("module m\n"), []byte("sum\n"), compat.Settings{}, nil, r, "", nil, nil)
 	}
 	lib := replacedDir{Path: "../lib", Dir: "/a/lib", ModSHA256: "m1"}
 	if key(lib) != key(lib) || key(replacedDir{Path: "../lib", ModSHA256: "m1", fp: "x"}) == key(lib) {

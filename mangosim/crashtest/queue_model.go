@@ -113,9 +113,10 @@ func (m *queueModel) check(c cut, drained [][]byte, durablePop bool) []violation
 // boundsLocked returns the numbers the check allows the image to hold: a,
 // the last acked push; s, the last started push; t, the pops that are
 // started and may have removed a message; pa, the pops that certainly
-// removed one. 0 means none. An acked pop counts in t also when it made no
-// disk operation: the workload had its message before the power went, so the
-// image may hold it or not, and its absence is no loss. h.mu is held.
+// removed one. 0 means none. An acked pop that returned a message counts in t
+// also when it made no disk operation: the workload had that message before the
+// power went, so the image may hold it or not, and its absence is no loss.
+// h.mu is held.
 func (m *queueModel) boundsLocked(c cut) (a, s, t, pa int) {
 	for i, o := range m.pushes {
 		if c.acked(o) {

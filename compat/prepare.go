@@ -41,6 +41,12 @@ type Prep struct {
 	// whose files are a version an entry covers (dirReplaced); nil = none.
 	// Sorted by Path.
 	DirOverlays []DirOverlay
+	// List is why the build list was read from the packages the build needs
+	// (`go list -m all` failed, so resolve took the modules from the listing
+	// of the build's own packages), as one line without the "compat: " prefix;
+	// "" = `go list -m all` read it, which is every build whose module cache
+	// has the go.mod of every module the graph names. The same line is in Warn.
+	List string
 }
 
 // Env is the environment the go command needs with Flags: GOWORK=off when
@@ -92,6 +98,16 @@ func Prepare(goCmd, dir, modfile, out string) Prep {
 type Scope struct {
 	Tags string   // the build's -tags value; "" = no -tags on its command line
 	Pkgs []string // the build's package patterns, relative to dir; nil = ./...
+}
+
+// patterns is the package patterns of the build s is: Pkgs, or ./... when it
+// has none. They are what workOff lists and what the second way of reading a
+// build list (listPkgs) takes the modules of the build from.
+func (s Scope) patterns() []string {
+	if len(s.Pkgs) == 0 {
+		return []string{"./..."}
+	}
+	return s.Pkgs
 }
 
 // Prepare is the package's Prepare for a build of s.
@@ -256,10 +272,14 @@ func prepare(goCmd, dir, modfile string, at Place, l layout, sc Scope) Prep {
 		}
 		env = []string{"GOWORK=off"}
 	}
-	found, skipped, dirs, err := resolve(goCmd, dir, base, false, settings, env...)
+	found, skipped, dirs, list, err := resolve(goCmd, dir, base, false, settings, sc, env...)
 	p.Skipped = skipped
 	p.Warn = append(p.Warn, replaceWarnings(skipped)...)
 	p.Warn = append(p.Warn, mainWarnings(p)...) // skipped here; the applied line follows writeFound
+	if list != "" {
+		p.List = list
+		p.Warn = append(p.Warn, "compat: "+list)
+	}
 	if err != nil {
 		p.Note = err.Error()
 		return p
