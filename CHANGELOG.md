@@ -4,6 +4,14 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-19
+
+The `v0.6.0` tag was never released: on macOS, four native tests of the `examples/boundary/fsgaps` fixture failed because they assumed Linux's `/dev/fd` and `/proc/self/fd` (the tests, not mangosim; fixed in this release). This release holds 0.6.0's changes, listed under 0.6.0 below.
+
+### Fixed
+
+- `TestFdCountFlat`, `TestDevFdReopen`, `TestDevFdReopenAccessMode` and `TestDevFdStdioReopen` in `examples/boundary/fsgaps` pin Linux's descriptor directories (proc(5): `/proc/self/fd` lists the descriptors open now, and an open of `/dev/fd/N` is a new open at offset 0 in the new open's access mode). macOS has no `/proc`, and its `/dev/fd/N` open duplicates the descriptor, so the four failed there under a native `go test ./...`. They now skip on any host other than Linux, with the reason; on Linux and under `mangosim exec` they run as before.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

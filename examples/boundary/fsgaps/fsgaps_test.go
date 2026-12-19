@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 	"testing"
@@ -31,6 +32,22 @@ import (
 
 // atimeOf lives in the two platform files: the Stat_t a FileInfo.Sys holds
 // names its access time Atim on Linux and Atime on wasip1.
+
+// needLinuxFDs skips the fd-directory tests on a host whose /dev/fd is not
+// Linux's: they pin proc(5)'s /proc/self/fd and the /dev/fd symlink to it
+// (a listing of the descriptors open now, a reopen that is a fresh open of
+// the file at offset 0 with its own access mode). darwin has no /proc and
+// its /dev/fd/N reopen dups the descriptor (shared offset, the old mode), so
+// these assertions are Linux's alone. linux runs them natively and wasip1
+// runs them under `mangosim exec`, which serves Linux's semantics.
+func needLinuxFDs(t *testing.T) {
+	t.Helper()
+	switch runtime.GOOS {
+	case "linux", "wasip1":
+		return
+	}
+	t.Skipf("GOOS=%s: the test pins Linux's /proc/self/fd and /dev/fd reopen semantics (proc(5)); it runs on linux and under mangosim exec", runtime.GOOS)
+}
 
 // write is the test's file: dir/f with s as its content.
 func write(t *testing.T, dir, name, s string) string {
@@ -344,6 +361,7 @@ func listFDs(t *testing.T, via string) ([]string, int) {
 // closed after the directory was opened is gone from that directory's
 // listing, and every name is an fd number in ascending order.
 func TestFdCountFlat(t *testing.T) {
+	needLinuxFDs(t)
 	dir := t.TempDir()
 	a := write(t, dir, "a", "1")
 	b := write(t, dir, "b", "2")
@@ -429,6 +447,7 @@ func TestFdCountFlat(t *testing.T) {
 // reopen reads the file from its start while the next read through the
 // original continues where it was.
 func TestDevFdReopen(t *testing.T) {
+	needLinuxFDs(t)
 	dir := t.TempDir()
 	f := write(t, dir, "f", "hello")
 	orig, err := os.Open(f)
@@ -476,6 +495,7 @@ func TestDevFdReopen(t *testing.T) {
 // writes the same pipe (the original read end reads it back) and its read
 // is EBADF; /dev/null reopened O_WRONLY from an O_RDONLY fd writes.
 func TestDevFdReopenAccessMode(t *testing.T) {
+	needLinuxFDs(t)
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -559,6 +579,7 @@ func TestDevFdReopenAccessMode(t *testing.T) {
 // leaves out, so there the child's exit code carries its write's answer and
 // host TestDevFdChildReopenTraced pins where the line lands.
 func TestDevFdStdioReopen(t *testing.T) {
+	needLinuxFDs(t)
 	if os.Getenv(devfdChildEnv) == "1" {
 		devfdChild()
 	}
