@@ -1,0 +1,11 @@
+id	file	old	new
+clockstep-add-removed	host/wasi.go	\t\tif s.cfg.ClockStep > 0 { // a fixed advance per read, both clock ids (runspec.go ClockStep)\n\t\t\ts.clk.compSkew[n.id] += int64(s.cfg.ClockStep)\n\t\t}\n	
+clockstep-wall-id-only	host/wasi.go	\t\tif s.cfg.ClockStep > 0 { // a fixed advance per read, both clock ids (runspec.go ClockStep)\n\t\t\ts.clk.compSkew[n.id] += int64(s.cfg.ClockStep)\n\t\t}\n	\t\tif s.cfg.ClockStep > 0 && id == 0 { // a fixed advance per read, both clock ids (runspec.go ClockStep)\n\t\t\ts.clk.compSkew[n.id] += int64(s.cfg.ClockStep)\n\t\t}\n
+clockstep-mono-id-only	host/wasi.go	\t\tif s.cfg.ClockStep > 0 { // a fixed advance per read, both clock ids (runspec.go ClockStep)\n\t\t\ts.clk.compSkew[n.id] += int64(s.cfg.ClockStep)\n\t\t}\n	\t\tif s.cfg.ClockStep > 0 && id != 0 { // a fixed advance per read, both clock ids (runspec.go ClockStep)\n\t\t\ts.clk.compSkew[n.id] += int64(s.cfg.ClockStep)\n\t\t}\n
+clockstep-filetime-dropped	host/fs.go	\tt := uint64(s.now + s.realBase())\n\tif s.cfg.ClockStep > 0 {\n\t\tt += uint64(s.clk.compSkew[n.id])\n\t}	\tt := uint64(s.now + s.realBase())
+clockstep-filetime-gate-dropped	host/fs.go	\tt := uint64(s.now + s.realBase())\n\tif s.cfg.ClockStep > 0 {\n\t\tt += uint64(s.clk.compSkew[n.id])\n\t}	\tt := uint64(s.now + s.realBase() + s.clk.compSkew[n.id])
+clockstep-filetime-node0	host/fs.go	\t\tt += uint64(s.clk.compSkew[n.id])	\t\tt += uint64(s.clk.compSkew[0])
+clockstep-step-charge-gated	host/wasi.go	\t\tif s.cfg.ClockStep > 0 { // a fixed advance per read, both clock ids (runspec.go ClockStep)	\t\tif s.cfg.ClockStep > 0 && s.clk.clockRng == nil { // a fixed advance per read, both clock ids (runspec.go ClockStep)
+clockstep-negative-accepted	host/config.go	\tif cfg.ClockStep < 0 {\n\t\treturn fmt.Errorf("host: Config.ClockStep %v: want >= 0", cfg.ClockStep)\n\t}	
+clockstep-check-inverted	host/config.go	\tif cfg.ClockStep < 0 {\n\t\treturn fmt.Errorf("host: Config.ClockStep %v: want >= 0", cfg.ClockStep)\n\t}	\tif cfg.ClockStep > 0 {\n\t\treturn fmt.Errorf("host: Config.ClockStep %v: want >= 0", cfg.ClockStep)\n\t}
+clockstep-filetime-charge-gated	host/fs.go	\tif s.cfg.ClockStep > 0 {\n\t\tt += uint64(s.clk.compSkew[n.id])\n\t}	\tif s.cfg.ClockStep > 0 && s.clk.clockRng == nil {\n\t\tt += uint64(s.clk.compSkew[n.id])\n\t}

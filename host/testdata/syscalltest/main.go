@@ -181,8 +181,8 @@ func rusage() {
 func rdev() {
 	must(os.WriteFile("/f", []byte("x"), 0o644))
 	must(os.Mkdir("/d", 0o755))
-	// The simulated disk has no symlinks (path_symlink is a host stub), so
-	// /l is never one: Symlink fails with ENOSYS and Lstat finds nothing.
+	// The simulated disk holds symlinks (fs-gaps PR 2), so the link is
+	// created: a Stat of /l follows it to /f, the Lstat reads the link.
 	err := os.Symlink("/f", "/l")
 	res("rdev symlink err=%v enosys=%v", err, errors.Is(err, syscall.ENOSYS))
 	for _, p := range []string{"/f", "/d", "/l"} {

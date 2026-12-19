@@ -1,14 +1,15 @@
 // Package falseclean is the PR #50 reviews' false-clean probes
 // (TestExecFalseClean): every test here fails natively and must never be
 // classified pass, unsupported or inconclusive, except the ones that call
-// os.Symlink, an unimplemented WASI call (path_symlink) that the host (in
-// mangosim exec's strict mode) ends the guest on. Built for wasip1 only.
+// syscall.Statfs, a host stub (syscall: statfs) that the host (in
+// mangosim exec's strict mode) ends the guest on. Built for wasip1 only;
+// the syscall set is in its build (statfs is undefined on stock wasip1).
 package falseclean
 
 import (
 	"net"
 	"os"
-	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -41,21 +42,21 @@ func TestPanicAfterPass(t *testing.T) {
 	}()
 }
 
-// TestSymlinkFatal: without strict mode the host returns ENOSYS and the
+// TestStatfsFatal: without strict mode the host returns ENOSYS and the
 // test reports --- FAIL (a fail); in strict mode the host ends the guest at
-// os.Symlink (unsupported).
-func TestSymlinkFatal(t *testing.T) {
-	d := t.TempDir()
-	if err := os.Symlink("x", filepath.Join(d, "l")); err != nil {
+// syscall.Statfs (unsupported).
+func TestStatfsFatal(t *testing.T) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs("/", &st); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// TestSymlinkExit: without strict mode the host returns ENOSYS and the test
+// TestStatfsExit: without strict mode the host returns ENOSYS and the test
 // exits 1 with no verdict (a fail); in strict mode it is unsupported.
-func TestSymlinkExit(t *testing.T) {
-	d := t.TempDir()
-	if err := os.Symlink("x", filepath.Join(d, "l")); err != nil {
+func TestStatfsExit(t *testing.T) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs("/", &st); err != nil {
 		os.Exit(1)
 	}
 }

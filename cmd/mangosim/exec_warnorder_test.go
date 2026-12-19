@@ -188,6 +188,10 @@ func TestExecWarnOrderAccepted(t *testing.T) {
 	if err := os.Symlink(plain, filepath.Join(link, "elsewhere")); err != nil {
 		t.Fatal(err)
 	}
+	// The link directory has no go.mod above it: the run is module-less and
+	// takes the package scope (moduleAt's no), so both the trimmed and the
+	// plain row mount the package directory at its own path and word the
+	// skip "package directory".
 	skipLine := fmt.Sprintf("mangosim exec: warning: skipped symlink elsewhere -> %s: it leads outside the package directory, so it is not on the simulated disk\n", plain)
 	plan := filepath.Join(copyLayout1(t), "faults-v1.json")
 	noteLine := "mangosim exec: warning: " + string(host.PlanNoteV1) + "\n"

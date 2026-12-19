@@ -7,10 +7,16 @@ package main
 // every binary before this change was — the removal takes an injected error
 // and fails the test after the fact. A test that never calls t.TempDir
 // traces identically either way. Every disk run sets MANGOSIM_FAULT_RATE=1:
-// the counts asserted here are the full rate's, whatever an unset rate means.
+// the counts asserted here are the full rate's, whatever an unset rate
+// means. MANGOSIM_J stays 8 on purpose: a same-box A/B (st2-ab-before vs
+// st2-ab-after-vm, vm) ran the 200-seed runs at J=16 and they were not
+// faster than at J=8 (21.97 s vs 18.92 s, 11.39 s vs 10.90 s) — the seed
+// wall is not J-bound past 8, so the tests keep J=8 and the fixture builds
+// are what this file's speedup memoizes (cleanholdWasm).
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,10 +32,45 @@ import (
 // the shared fixtures' mounts stay as pinned.
 const cleanholdDir = "testdata/exec/cleanhold"
 
+// cleanholdOverlayKey is the fixtureWasm key of this file's overlay build:
+// the fixture dir (abs, the spelling buildTestWasm's key uses), the sets
+// (the overlay's bytes are a function of the sets, H3: stdoverlay pins the
+// sources it patches per Go version), and the build env the overlay go
+// invocation gets (the process env, the overlay's own env, GOOS/GOARCH).
+// TestCleanholdOverlayKeyCoversSets pins the sets and the env parts.
+func cleanholdOverlayKey(dir string, bEnv []string, sets ...stdoverlay.Set) string {
+	return "overlay\x00" + dir + "\x00" + fmt.Sprint(sets) + "\x00" + fixtureEnvSum(append(append([]string{}, bEnv...), "GOOS=wasip1", "GOARCH=wasm")...)
+}
+
+// TestCleanholdOverlayKeyCoversSets: two sets make two keys (two builds —
+// the second set must not get the first set's bytes), one set makes one key
+// (one build), a second build env makes a second key. The mutant kill for a
+// key that drops the sets or the env. Key-level on purpose: a second real
+// overlay build would cost the seconds this file's memo exists to save; the
+// builds themselves are pinned by this file's run tests.
+func TestCleanholdOverlayKeyCoversSets(t *testing.T) {
+	dir := filepath.Join(testWd, cleanholdDir)
+	one := cleanholdOverlayKey(dir, nil, stdoverlay.Cleanup)
+	if one == cleanholdOverlayKey(dir, nil, stdoverlay.Exec) {
+		t.Fatal("two different sets share one overlay memo key: the second build would reuse the first set's bytes")
+	}
+	if one != cleanholdOverlayKey(dir, nil, stdoverlay.Cleanup) {
+		t.Fatal("the same set made two overlay keys: the memo would rebuild it")
+	}
+	if one == cleanholdOverlayKey(dir, []string{"MANGOSIM_TESTENV=1"}, stdoverlay.Cleanup) {
+		t.Fatal("two build envs share one overlay memo key")
+	}
+}
+
 // cleanholdWasm builds the fixture's test binary with sets (none: a plain
 // build — what every binary before the cleanup set was, origin/main
 // included). A toolchain no set pins refuses the overlay and the test skips
 // for exactly that refusal (skipNoOverlay), never for any other failure.
+// Both builds go through fixtureWasm, keyed by the abs dir and (for the
+// overlay build) the sets and the overlay's build env (cleanholdOverlayKey),
+// and the tests of this file build the same two binaries up to four times
+// between them. The overlay is still written per call, so a memo hit skips
+// only the build — the toolchain refusal skips on its own, as before.
 func cleanholdWasm(t *testing.T, sets ...stdoverlay.Set) string {
 	t.Helper()
 	dir := filepath.Join(testWd, cleanholdDir)
@@ -44,16 +85,17 @@ func cleanholdWasm(t *testing.T, sets ...stdoverlay.Set) string {
 	if err != nil {
 		skipNoOverlay(t, err) // skips only on the unknown-toolchain refusal, fails otherwise
 	}
-	out := filepath.Join(t.TempDir(), "pkg.test.wasm")
-	args := append([]string{"test", "-c", "-o", out}, b.Flags()...)
-	args = append(args, ".")
-	cmd := exec.Command(b.Go, args...)
-	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), b.Env...), "GOOS=wasip1", "GOARCH=wasm")
-	if o, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go test -c in %s: %v\n%s", dir, err, o)
-	}
-	return out
+	return fixtureWasm(t, cleanholdOverlayKey(dir, b.Env, sets...), func(out string) error {
+		args := append([]string{"test", "-c", "-o", out}, b.Flags()...)
+		args = append(args, ".")
+		cmd := exec.Command(b.Go, args...)
+		cmd.Dir = dir
+		cmd.Env = append(append(os.Environ(), b.Env...), "GOOS=wasip1", "GOARCH=wasm")
+		if o, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("go test -c in %s: %v\n%s", dir, err, o)
+		}
+		return nil
+	})
 }
 
 // TestExecCleanupHoldTempDirSurvives: with the cleanup set, the removal

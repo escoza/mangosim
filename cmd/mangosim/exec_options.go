@@ -18,10 +18,12 @@ Runs a wasip1 go test binary under the deterministic host. Meant for
 	GOOS=wasip1 GOARCH=wasm go test -exec 'mangosim exec' ./...
 Each test (from -test.list, less those -test.skip excludes) runs in its own
 guest instance once per seed: virtual time, seeded random_get and scheduling,
-the package directory copied onto the simulated disk at its real path
-(snapshot at start; a symlink inside it is copied as what it points to, and
-one is left out, with a warning, when it leads outside it, into its .git,
-mangosim-out or .mangosim, or is broken or loops),
+the module root around the package copied onto the simulated disk at its real
+path (snapshot at start; a symlink inside it is copied as what it points to,
+and one is left out, with a warning, when it leads outside the module root,
+into its .git, mangosim-out or .mangosim, or is broken or loops; node_modules
+is not copied; a module over 256 MiB falls back to the package directory
+alone, with a warning),
 TMPDIR=/tmp on the simulated disk, and the time zone database ($ZONEINFO if it
 names a readable zip file, else $GOROOT/lib/time/zoneinfo.zip, with a warning
 if $ZONEINFO was set; a readable file that time's zip reader cannot load
@@ -30,25 +32,30 @@ archive comment, compressed entries, or zip64 entries)
 mounted at <GOROOT>/lib/time/zoneinfo.zip, where
 the guest's runtime.GOROOT() fallback finds it (wasip1 Go has no system
 zoneinfo, so time.LoadLocation needs it). The guest's environment is exactly
-PWD=<the package directory> and TMPDIR=/tmp, plus ZONEINFO for a -trimpath
-binary that has a time zone database mounted (see below); nothing from the
-host's environment is passed through.
+PWD=<the package directory>, TMPDIR=/tmp and HOME=/tmp, plus ZONEINFO for a
+-trimpath binary that has a time zone database mounted (see below); nothing
+from the host's environment is passed through.
 
 Same seed, same trace, from any checkout or machine: that needs a test binary
 without the checkout's path in it, and go test builds the binary, so build it
 with -trimpath (eval "$(mangosim env)" sets it in GOFLAGS). For such a binary the
-package directory is at /mangosim/pkg (PWD and the disk), the time zone database
+module root is at /mangosim/mod (PWD is /mangosim/mod/<the package directory
+relative to the module root>), the time zone database
 at /mangosim/zoneinfo.zip (ZONEINFO is set; runtime.GOROOT() is empty), and the
 trace hashes of the same test and seed match across checkouts and hosts. Any
-other binary keeps the host paths, so it gets a warning and its traces depend
+other binary keeps the host paths (the module root at its real path, the
+package directory as PWD), so it gets a warning and its traces depend
 on them.
 mangosim replay of such a trace looks for the package in the current checkout (the
 module around the working directory), not at the recorded host path.
 Tests that locate fixtures with runtime.Caller(0) fail under mangosim env: with
--trimpath the file name is module-relative, not a directory on disk. Use a path
-relative to the package instead (os.ReadFile("testdata/x.json")); go test and
-mangosim exec run the test in its package directory. -trimpath=false in GOFLAGS
-turns trimming off (then the binary holds host paths, with the warning above).
+-trimpath the file name is module-relative, not a directory on disk. A file
+beside the package, though - the module root's testdata, a sibling package -
+is on the disk now; open any fixture by a path relative to the package
+(os.ReadFile("testdata/x.json"), os.ReadFile("../testdata/x.json")): go test
+and mangosim exec run the test in its package directory. -trimpath=false in
+GOFLAGS turns trimming off (then the binary holds host paths, with the
+warning above).
 go test passes no extra arguments, so options come from the environment.
 
 options:
@@ -171,6 +178,13 @@ experimental options (may change or be removed in any 0.x release):
   MANGOSIM_CLOCK_CHARGE=DUR  mean virtual time charged to the test per clock read, e.g. 1us:
                           guest time moves during compute (default 0 = off). Recorded in
                           the trace header, which replays use.
+  MANGOSIM_CLOCK_STEP=DUR    fixed virtual time added to every clock read (default 1ns,
+                          0 = off): one read is later than the one before, so a guest
+                          that compares two readings strictly (a time must be after the
+                          last) sees them ordered. A guest that spins on the clock
+                          still needs MANGOSIM_CLOCK_CHARGE. Recorded in the trace
+                          header, which replays use; a header without it replays with
+                          the step off, as it was recorded.
   MANGOSIM_CLOCK_PHASE=MODE  realtime clock start: none (default, %s in every
                           run) or seed (plus a per-seed phase in [0, %s); the monotonic
                           clock is unchanged). Recorded in the trace header, which replays use.
@@ -180,13 +194,18 @@ experimental options (may change or be removed in any 0.x release):
                           not yet valid on %s (x509: certificate ... is not yet valid).
                           MANGOSIM_CLOCK_PHASE adds on top; the monotonic clock is unchanged.
                           Recorded in the trace header, which replays use.
-  MANGOSIM_READ_LAT=DUR      mean virtual time of one disk read, e.g. 2ms (default 0 = off). Recorded
-                          in the trace header, which replays use.
-  MANGOSIM_WRITE_LAT=DUR     mean virtual time of one disk write, e.g. 2ms (default 0 = off). Recorded
-                          in the trace header, which replays use.
+  MANGOSIM_READ_LAT=DUR      mean virtual time of one disk read, e.g. 2ms (default 0 = off; reads
+                          stay free, so a store's hot path keeps its cost). Recorded in the
+                          trace header, which replays use.
+  MANGOSIM_WRITE_LAT=DUR     mean virtual time of one disk write, e.g. 2ms (default 8us, the
+                          measured p50 of the shape's 64 KiB write, 0 = off): one write of 2us
+                          or more moves the clock past the next microsecond, so a store that
+                          names files by the microsecond (examples/usname) no longer meets
+                          its own name. Recorded in the trace header, which replays use.
   MANGOSIM_OP_LAT=DUR        mean virtual time of one metadata disk call (open, stat, readdir,
-                          truncate, rename, unlink, mkdir), e.g. 2ms (default 0 = off). Recorded
-                          in the trace header, which replays use.
+                          truncate, rename, unlink, mkdir), e.g. 2ms (default 2us, 0 = off; the
+                          least value whose lowest draw is one microsecond, for the create that
+                          follows each name). Recorded in the trace header, which replays use.
   MANGOSIM_SPIN_YIELD=DUR    after every 1024 host calls without a real block, the test blocks
                           for DUR of virtual time (0 to 1s, default 0 = off), so a loop of
                           non-blocking syscalls cannot freeze virtual time. Recorded in the
@@ -337,11 +356,12 @@ type execOpts struct {
 	vlimit      time.Duration       // MANGOSIM_VIRTUAL_LIMIT: the run's virtual-time limit (default 1h)
 	watchdog    time.Duration       // MANGOSIM_WATCHDOG (the D4 watchdog), 0 = off; set into host.Config.Watchdog by hostConfig
 	clockCharge time.Duration       // MANGOSIM_CLOCK_CHARGE, 0 = off
+	clockStep   time.Duration       // MANGOSIM_CLOCK_STEP: virtual ns added per clock read; unset = execClockStepDefault, 0 = off
 	clockPhase  host.ClockPhaseMode // MANGOSIM_CLOCK_PHASE, host.ClockPhaseNone = off
 	epoch       time.Time           // MANGOSIM_CLOCK_EPOCH, the realtime start; zero time = unset (host.DefaultEpoch())
-	readLat     time.Duration       // MANGOSIM_READ_LAT, 0 = off
-	writeLat    time.Duration       // MANGOSIM_WRITE_LAT, 0 = off
-	opLat       time.Duration       // MANGOSIM_OP_LAT, 0 = off
+	readLat     time.Duration       // MANGOSIM_READ_LAT: mean virtual time of one disk read; 0 = off (no default)
+	writeLat    time.Duration       // MANGOSIM_WRITE_LAT: mean virtual time of one disk write; unset = execWriteLatDefault, 0 = off
+	opLat       time.Duration       // MANGOSIM_OP_LAT: mean virtual time of one metadata disk call; unset = execOpLatDefault, 0 = off
 	spinYield   time.Duration       // MANGOSIM_SPIN_YIELD, 0 = off
 	out         string              // MANGOSIM_OUT: the report root; "" = execOutDir's default
 	whole       bool                // MANGOSIM_WHOLE=1: run the whole binary per seed, not each test
@@ -366,6 +386,48 @@ type execOpts struct {
 // (review r1 BLOCKING 1); MANGOSIM_TIMEOUT stays the default bound.
 const execWatchdogDefault = 0
 
+// execClockStepDefault is MANGOSIM_CLOCK_STEP's default: a fixed advance of
+// 1ns per clock read, on — the clock-fidelity design's option (ii), as a
+// reading offset. It is the least step that makes one read later than the
+// one before, so a guest comparing two readings strictly (a block time must
+// be after the last) sees them ordered, and a ratio between two spans stays
+// a property of the code, not of a seed: no draw, no stream. 0 turns it off
+// (the frozen clock every release before this one recorded); the trace
+// header names the step only when it is on, and the replay reader reads an
+// absent key as 0, so a trace recorded before this default replays exactly
+// as it was recorded. The host's own default stays 0 (host.Config.ClockStep),
+// so raftsim, sweep and bench keep replaying their pins byte for byte.
+const execClockStepDefault = time.Nanosecond
+
+// execWriteLatDefault and execOpLatDefault are MANGOSIM_WRITE_LAT's and
+// MANGOSIM_OP_LAT's defaults. They fix the microsecond-name shape
+// (examples/usname, clock-fidelity design section 7): a store that names a
+// file by time.Now().UnixNano()/1000 and creates it with O_EXCL met its own
+// name again under exec, because the create and the write between two names
+// cost nothing; with one call whose lowest draw is a microsecond or more
+// between two reads (a latency draw is uniform in [x/2, 3x/2) of the value,
+// the host's callDelay) the next name is in a later microsecond on every
+// seed, where a 1us value leaves it a per-seed chance
+// (examples/usname/README.md's table). execOpLatDefault is that least value,
+// 2us. execWriteLatDefault is the bench's write p50 raised from it, 8us: the
+// shape's write (64 KiB, one write) measured 7.65-8.20us p50 across three
+// runs of the section 7.2 bench (box pg, AMD Ryzen 7 8845HS, the job dir on
+// btrfs over /dev/loop0; provisional until a bench box is named), and the
+// plan's rule raises a default to the bench's p50 when that is higher — the
+// pooled metadata calls' p50, 0.99-1.16us, stays under 2us, so the
+// metadata-call default keeps the least value. MANGOSIM_READ_LAT keeps no
+// default: the shape needs no read, and every read is on the store's hot
+// path. 0 turns either off (the frozen-disk run every release before this
+// one recorded); the trace header records a key only when the value is on,
+// and the replay reader reads an absent key as 0, so a trace recorded
+// before this default replays exactly as it was recorded. The host's own
+// defaults stay 0 (host.Config.Disk), so raftsim, sweep and bench keep
+// replaying their pins byte for byte.
+const (
+	execWriteLatDefault = 8 * time.Microsecond
+	execOpLatDefault    = 2 * time.Microsecond
+)
+
 // execListTimeout is the least wall-clock budget of the run that lists a
 // package's tests (-test.list, before any test runs). MANGOSIM_TIMEOUT is a
 // per-(test, seed) budget, often set short on purpose so that a spinning test
@@ -378,7 +440,7 @@ const execListTimeout = 5 * time.Minute
 func (o *execOpts) listTimeout() time.Duration { return max(o.timeout, execListTimeout) }
 
 func execOptions(getenv func(string) string) (*execOpts, error) {
-	o := &execOpts{lo: 1, hi: 5, faults: "none", timeout: 60 * time.Second, vlimit: time.Hour, watchdog: execWatchdogDefault, jobs: 1}
+	o := &execOpts{lo: 1, hi: 5, faults: "none", timeout: 60 * time.Second, vlimit: time.Hour, watchdog: execWatchdogDefault, clockStep: execClockStepDefault, writeLat: execWriteLatDefault, opLat: execOpLatDefault, jobs: 1}
 	if s := getenv("MANGOSIM_SEEDS"); s != "" {
 		lo, hi, err := parseExecSeeds(s)
 		if err != nil {
@@ -409,6 +471,13 @@ func execOptions(getenv func(string) string) (*execOpts, error) {
 			return nil, fmt.Errorf("MANGOSIM_CLOCK_CHARGE=%q: want a duration >= 0 (0 = off)", s)
 		}
 		o.clockCharge = v
+	}
+	if s := getenv("MANGOSIM_CLOCK_STEP"); s != "" {
+		v, err := time.ParseDuration(s)
+		if err != nil || v < 0 {
+			return nil, fmt.Errorf("MANGOSIM_CLOCK_STEP=%q: want a duration >= 0 (0 = off)", s)
+		}
+		o.clockStep = v
 	}
 	if s := getenv("MANGOSIM_CLOCK_PHASE"); s != "" {
 		v, err := host.ParseClockPhase(s)

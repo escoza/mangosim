@@ -241,7 +241,7 @@ On a planted bug (crashkv's `chunk-split`), drawing the read chunk took the fail
 
 ## Keep the disk and look at it
 
-`-keep-disk DIR` on the replay writes the files the run left to `DIR`. It must not exist, or be empty. The `fail-n0` capture, taken at the failing line, needs a test binary built with Go 1.27 or newer, and the run below used one; with an older Go you get the crash and end captures only ([`MANGOSIM_KEEP_DISK`](../exec.md#the-settings-you-will-use)).
+`-keep-disk DIR` on the replay writes the files the run left to `DIR`. It must not exist, or be empty, and it belongs outside the package directory (here the checkout root): a directory written inside it is a change to the package directory, and the next replay or shrink of the trace is refused. The `fail-n0` capture, taken at the failing line, needs a test binary built with Go 1.27 or newer, and the run below used one; with an older Go you get the crash and end captures only ([`MANGOSIM_KEEP_DISK`](../exec.md#the-settings-you-will-use)).
 
 <!-- doccheck: not run: reads the trace of the 50-seed run above, and writes a directory -->
 ```sh
@@ -253,7 +253,7 @@ mangosim replay: exec:TestStoreSurvivesPowerLoss seed 1: identical trace e29ba01
 mangosim replay: -keep-disk: kept 3 captures (14 files, 1238712 bytes) in /home/you/mangosim/keep1
 ```
 
-Exit code 1: the replay's own code, since the seed fails. Replay before you edit: once a file in the package directory has changed, also a new test, the replay is refused ([why](../troubleshooting.md#a-replay-is-refused)), and you run the seeds again. There is one directory per capture:
+Exit code 1: the replay's own code, since the seed fails. Replay before you edit: once any file in the package directory has changed, not only a Go file (a new test, a note, a kept disk), the replay is refused ([why](../troubleshooting.md#a-replay-is-refused)), and you run the seeds again. There is one directory per capture:
 
 - `crash-0001-n0` is the disk right after the power loss, as the disk model kept it. This is what `recover` was given.
 - `fail-n0` was taken at the first failing line of the test (`store_test.go:44`), before `testing` cleaned up.

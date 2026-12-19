@@ -112,7 +112,7 @@ Exit code 0. One failed write is enough: the other five faults had nothing to do
 
 To run the plan, copy the `replay:` line it printed. It fails again with exit code 1. A relative `MANGOSIM_PLAN=shrunk.json` with `go test` fails with `MANGOSIM_PLAN: open shrunk.json: no such file or directory`, because `go test` runs the test binary in the package directory. Give an absolute path instead: `MANGOSIM_PLAN=$PWD/shrunk.json go test -count=1 -exec 'mangosim exec' ./store`.
 
-A shrink refuses a trace whose package directory changed since the run (`the package directory or the time zone database changed since the run`), so the test sits in its own `store` directory, away from `mangosim-out`.
+A shrink refuses a trace whose package directory changed since the run (`the package directory or the time zone database changed since the run, or the simulator's own snapshot files did`), so the test sits in its own `store` directory, away from `mangosim-out`.
 
 An exec trace from a run with no fault plan has nothing to shrink. The flaky-test example runs with `MANGOSIM_FAULTS=none`:
 

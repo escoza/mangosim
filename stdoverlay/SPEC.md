@@ -262,6 +262,17 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
   guest that never sets the fields makes no new host call and its trace is
   unchanged. Tests: `host` `TestProcSysProcAttr`,
   `cmd/mangosim` `TestExecSysProcAttr`.
+- The Exec set's `os/executable_wasm.go` answers `os.Executable` with
+  `host.SelfExe`'s value (the literal `/mangosim/self.wasm` in the overlay; a
+  standard-library file cannot import the host) for a guest whose `argv[0]` is
+  one mangosim gives — `SelfExe`, what mangosim exec gives a test binary built
+  with the set, and `host.DefaultArgv0` (`guest`), what every other guest
+  gets — and keeps upstream's error for any other `argv[0]`, so a binary run
+  by anything else behaves as before. The answer is pure guest code: no host
+  call, no draw, no trace line, and a guest that never calls `os.Executable`
+  is unchanged. In a binary built without the set the call still fails on the
+  stock wasip1 error (`cmd/mangosim` `TestExecOsExecutable`,
+  `TestExecOsExeconly`, `host` `TestProcExecutable`).
 - The Syscall set's errno table (invariant 12) changes the text of every
   error a guest prints from a `syscall.Errno`, so a trace with such a line
   differs from the plain build's there, and only there (`host`
@@ -305,6 +316,68 @@ Callers: `cmd/mangosim` (`build.go:89`, `:190`; `env.go` `stdSets`, `stdEnvBuild
 - Some files under `_overlay/fastpath` mention `README.md` by name and are
   covered by hash pins and a golden file; do not edit them for documentation
   (the same applies to `compat/_overlay`, which cites `host/MMAP.md`).
+17. **The net set's fake network delivers as Linux does across wildcard
+    binds.** A bind of no IP, `0.0.0.0` or `[::]` is registered under the
+    port's wildcard slots a second time (`net_fake.go`'s
+    `mangosimWildcardRegister`; two slots per socket type, one per family:
+    a v4 socket holds the v4 slot, a `udp6`/`tcp6` socket the v6 slot, and
+    a dual-stack v6 socket — `udp`/`tcp`, `IPV6_V6ONLY=0` — both, as its
+    `[::]` bind receives for v4 addresses too), and a lookup of a loopback
+    destination (`mangosimSockLookup`) tries the exact key first and the
+    destination's family's slot second, so a specific bind shadows the
+    wildcard on its address and a wildcard-bound socket is reached by the
+    loopback addresses of its port — the `127.0.0.1:port` a wildcard dial
+    is rewritten to included. A datagram to any non-loopback address
+    (another node's, any foreign one) arrives nowhere, as before the rule
+    and as on main: the fake has no route to it. A datagram from a
+    wildcard-bound socket carries the loopback of the route to its
+    destination (`mangosimFromLoopback`), never the wildcard address, so a
+    reply to the source a peer read arrives; to a non-loopback destination
+    the source stays the sender's own (Linux answers there from another
+    route's source, which needs host data — the plan's interfaces step). A
+    bind whose family's wildcard slot is held — another wildcard bind of
+    that family, or a specific one of a family a dual-stack `[::]` holder
+    covers — is `EADDRINUSE`; binds of the other family do not conflict (a
+    v4 wildcard and a `udp6` `[::]` one bind side by side, the two-sockets
+    dual-stack server), and a wildcard bind beside specific binds of the
+    port is accepted, as with `SO_REUSEADDR`, the specific address the one
+    its packets reach (without `SO_REUSEADDR` on Linux that bind is
+    refused, which the fixture tolerates). Closing the socket takes the
+    slots back, so the port re-binds (UDP has no TIME_WAIT). The wildcard
+    keys live in upstream's `sockets` map, so no registry or draw changes;
+    the host's TCP path (`mangosimSocket`) is not on it — a tcp wildcard
+    listener's reachability is the host's. Tests: cmd/mangosim
+    `TestExecUDPWild` (the `udpwild` fixture under exec),
+    `TestUDPWildNative` (the same fixture on Linux).
+
+18. **The net set's interfaces are the node's two, as a Linux box lists
+    them.** `net.Interfaces`, `InterfaceAddrs`, `InterfaceByIndex`/
+    `InterfaceByName` and an interface's `Addrs` answer `lo` (index 1,
+    MTU 65536, up|loopback|running, `127.0.0.1/8` and `::1/128`) and
+    `eth0` (index 2, MTU 1500, up|broadcast|multicast|running, MAC
+    `02:0a:00:00:01:<ip[3]>`, the node's own IPv4 as a `/24`), where the
+    IPv4 is what `mangosim.sock_name(-1)` answers (host/loopback.go: the
+    node's own address, `10.0.0.(id+1)`), so two nodes of one run list
+    different `eth0` rows and a framework that walks the interfaces for a
+    non-loopback IPv4 finds one and dials it (`TestOwnAddressDials`). The
+    flags are Linux's as Go's `net` lists them: `lo` has no
+    `FlagMulticast` (the loopback device has none) and both rows have
+    `FlagRunning` (the carrier is up). An
+    interface the guest did not get from this table has no addresses, and
+    `MulticastAddrs` stays empty (the node joins no multicast groups).
+    Everything is a pure function of the node's address: no draw, no clock,
+    no trace line, so a guest that never calls these traces as before. The
+    replacement is upstream's `net/interface_stub.go` whole (one hash from
+    go1.24.4 to go1.27.3); it calls the set's existing `sock_name` import,
+    declared by `net_fake.go`, so `Imports` and `Identify` are unchanged.
+    Tests: cmd/mangosim `TestExecIFAddrs` (the `ifaddrs` fixture under
+    exec: the rows whole, the flags exact, `MulticastAddrs` of `lo` and
+    `eth0` empty, a foreign interface's `Addrs` empty),
+    `TestIFAddrsNative` (the same fixture on Linux, which asserts what
+    Linux guarantees: lo's flags and those of the first up interface with
+    a carrier (running) among the box's own, the two calls' errors), host
+    `TestInterfacesTwoNodes` (a two-node run: node 1 lists `10.0.0.2` and
+    a MAC that differs from node 0's).
 
 ## Non-goals
 

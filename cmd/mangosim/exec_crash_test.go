@@ -338,13 +338,15 @@ func TestCrashNote(t *testing.T) {
 // TestReplayEnvPrefixGuestEnv: a plan replay line repeats the recorded
 // value of each execGuestEnv variable, and no other variable of the
 // recorded environment. The header records no disk model, so the line's
-// one other assignment is the posix profile its replay runs.
+// other assignments are the knobs whose default is on (execReplayDefaultOn:
+// the step and the two disk-call latencies; each absent: the recorded off,
+// named 0s because the default is on) and the posix profile its replay runs.
 func TestReplayEnvPrefixGuestEnv(t *testing.T) {
 	h := host.Header{Env: []string{"PWD=/p", "TMPDIR=/tmp", "MANGOSIM_DEMO_BUG=1"}}
-	if got := replayEnvPrefix(h, nil); got != " MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1" {
+	if got := replayEnvPrefix(h, nil); got != " MANGOSIM_CLOCK_STEP=0s MANGOSIM_WRITE_LAT=0s MANGOSIM_OP_LAT=0s MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1" {
 		t.Errorf("replayEnvPrefix = %q", got)
 	}
-	if got := replayEnvPrefix(host.Header{Env: []string{"PWD=/p", "TMPDIR=/tmp"}}, nil); got != " MANGOSIM_FS=posix" {
+	if got := replayEnvPrefix(host.Header{Env: []string{"PWD=/p", "TMPDIR=/tmp"}}, nil); got != " MANGOSIM_CLOCK_STEP=0s MANGOSIM_WRITE_LAT=0s MANGOSIM_OP_LAT=0s MANGOSIM_FS=posix" {
 		t.Errorf("replayEnvPrefix without the switch = %q", got)
 	}
 }

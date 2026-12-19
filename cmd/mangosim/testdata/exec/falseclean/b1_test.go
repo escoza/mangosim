@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 	"unsafe"
 )
@@ -16,32 +17,34 @@ import (
 //go:wasmimport mangosim sock_dial
 func sockDial(addr unsafe.Pointer, addrLen int32, fd unsafe.Pointer) int32
 
-// publish is the publish-by-link pattern: symlink, else copy. (It was
-// os.Link until the host implemented path_link as a soft EXDEV failure;
-// path_symlink is still unimplemented, so the strict host ends the guest.)
+// publish is the publish-by-link pattern: link, else copy. The link is
+// syscall.Statfs, a host stub, because the probe needs a call the host
+// refuses: without strict mode it returns ENOSYS and the copy runs, and
+// the strict host ends the guest at it.
 func publish(t *testing.T) {
 	d := t.TempDir()
 	src, dst := filepath.Join(d, "a"), filepath.Join(d, "b")
 	if err := os.WriteFile(src, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(src, dst); err != nil {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs("/", &st); err != nil {
 		if err := os.WriteFile(dst, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 }
 
-// TestSymlinkFallbackThenLogFatal: os.Symlink falls back to a copy, then a real
+// TestStatfsFallbackThenLogFatal: the ENOSYS falls back to a copy, then a real
 // bug ends the binary with log.Fatal.
-func TestSymlinkFallbackThenLogFatal(t *testing.T) {
+func TestStatfsFallbackThenLogFatal(t *testing.T) {
 	publish(t)
 	log.Fatal("invariant broken")
 }
 
-// TestSymlinkFallbackThenThrow: os.Symlink falls back to a copy, then a runtime
+// TestStatfsFallbackThenThrow: the ENOSYS falls back to a copy, then a runtime
 // throw (fatal error: sync: unlock of unlocked mutex).
-func TestSymlinkFallbackThenThrow(t *testing.T) {
+func TestStatfsFallbackThenThrow(t *testing.T) {
 	publish(t)
 	var mu sync.Mutex
 	mu.Unlock()
@@ -69,9 +72,10 @@ func TestPrintMarker(t *testing.T) {
 	os.Exit(1)
 }
 
-// TestErrorThenSymlinkCleanup records a failure with t.Error, then the cleanup
-// calls os.Symlink, where the strict host ends the guest before --- FAIL.
-func TestErrorThenSymlinkCleanup(t *testing.T) {
+// TestErrorThenStatfsCleanup records a failure with t.Error, then the cleanup
+// calls publish, whose statfs the strict host ends the guest on before
+// --- FAIL.
+func TestErrorThenStatfsCleanup(t *testing.T) {
 	t.Cleanup(func() { publish(t) })
 	t.Error("recorded failure")
 }

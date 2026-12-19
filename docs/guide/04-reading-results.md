@@ -22,6 +22,8 @@ mangosim: results in mangosim-out
 
 The run exits with code 1 when any seed is violating, inconclusive or errored.
 
+The block details only the first five failing seeds of a test, the lowest seed numbers, and cuts its inconclusive and errored lists at five the same way; the rest are one line, `... and 17 more under mangosim-out/httpretry-buggy/fail/`. Every violating or inconclusive seed has its own directory there all the same (an errored seed has none; its detail is in `summary.jsonl`), so to see another seed open its `report.txt`, replay it ([the next chapter](05-replay.md)), or run it alone (`mangosim test . -run '^TestIdempotencyDemoBug$' -seeds 21:21`).
+
 ## The three counts
 
 - **Violating:** a check you wrote failed. The line under the seed says which check and what it saw.

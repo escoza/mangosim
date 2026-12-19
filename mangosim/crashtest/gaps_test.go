@@ -128,8 +128,10 @@ func TestGapBoundariesMaintainFirst(t *testing.T) {
 }
 
 // TestRunLogUnsetFieldsUnchanged: with neither gap feature on, the log
-// workload runs exactly the golden operation list, opens twice and makes
-// the calls the generator lists, for 50 seeds.
+// workload runs exactly the golden operation list, opens three times (the
+// write phase, the recovery, the reopen after the write-after-recovery
+// step) and makes the calls the generator lists plus the step's, for 50
+// seeds.
 func TestRunLogUnsetFieldsUnchanged(t *testing.T) {
 	for seed := uint64(1); seed <= 50; seed++ {
 		f := &fakeLog{k: -1, seed: seed}
@@ -139,12 +141,12 @@ func TestRunLogUnsetFieldsUnchanged(t *testing.T) {
 		if v := verdict(r); v != "" {
 			t.Fatalf("seed %d: verdict %q (%q), want a pass", seed, v, r.fatal)
 		}
-		want := len(logGenerate(logConfig{seed: seed, ops: 80, maxValue: 80}))
+		want := len(logGenerate(logConfig{seed: seed, ops: 80, maxValue: 80})) + afterCalls(false)
 		if f.calls != want {
-			t.Errorf("seed %d: %d store calls, want %d, the generated list's length", seed, f.calls, want)
+			t.Errorf("seed %d: %d store calls, want %d, the generated list's length plus the step's", seed, f.calls, want)
 		}
-		if len(f.opens) != 2 {
-			t.Errorf("seed %d: %d opens, want 2", seed, len(f.opens))
+		if len(f.opens) != 3 {
+			t.Errorf("seed %d: %d opens, want 3", seed, len(f.opens))
 		}
 		if f.maintains != 0 {
 			t.Errorf("seed %d: %d maintain passes, want 0: Maintain is not wired", seed, f.maintains)
@@ -153,8 +155,10 @@ func TestRunLogUnsetFieldsUnchanged(t *testing.T) {
 }
 
 // TestRunQueueUnsetFieldsUnchanged: with neither gap feature on, the queue
-// workload runs exactly the golden operation list, opens twice and makes
-// the calls the generator lists, for 50 seeds.
+// workload runs exactly the golden operation list, opens three times (the
+// write phase, the recovery, the reopen after the write-after-recovery
+// step) and makes the calls the generator lists plus the step's, for 50
+// seeds.
 func TestRunQueueUnsetFieldsUnchanged(t *testing.T) {
 	for seed := uint64(1); seed <= 50; seed++ {
 		f := &fakeQueue{k: -1, seed: seed}

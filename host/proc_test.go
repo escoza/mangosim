@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -122,6 +123,100 @@ func TestProcSelfExec(t *testing.T) {
 		if !bytes.Contains(r.Trace, []byte(want)) {
 			t.Errorf("trace has no %q", want)
 		}
+	}
+}
+
+// TestDevFdSpawnTraced: a traced reopen passed as a child's stdio keeps
+// traced (spawnProc's slot). The parent's reopen of /dev/fd/1 is a traced
+// end; the child's stdout is that end, and its vio line must land in the
+// child's own traced output (n0.0/<pid>), where the parent's RESULT rows
+// land beside it. A slot without traced is the null device: the write
+// answers its length and the line vanishes — the same class as a stdio
+// reopen that lost traced, one level down the spawn.
+func TestDevFdSpawnTraced(t *testing.T) {
+	r := both(t, procCfg(1, "devfdstdio"))
+	wantResults(t, r, `devfdstdio <nil>`)
+	re := regexp.MustCompile(`(?m)^\S+ n0\.0/p\d+ +\| vio$`)
+	if n := len(re.FindAllString(string(r.Trace), -1)); n != 1 {
+		t.Errorf("the child's vio row appears %d times, want 1 (the child's own traced output):\n%s", n, tail(r.Trace, 30))
+	}
+}
+
+// TestDevFdChildReopenTraced: a child reopens its own stdout through
+// /dev/fd/1, once where that stdout is the parent's traced reopen (a
+// traced slot, devfdstdio2) and once where it is the inherited stdio
+// (devfdinherit). Linux prints both lines; each must land once in the
+// child's traced output. A reopen of the traced slot that fell to the null
+// device answers the write's length and drops the line.
+func TestDevFdChildReopenTraced(t *testing.T) {
+	for _, tc := range []struct{ mode, line string }{{"devfdstdio2", "vio2"}, {"devfdinherit", "vio5"}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			r := both(t, procCfg(1, tc.mode))
+			wantResults(t, r, tc.mode+` <nil>`)
+			for _, l := range []string{tc.line, `vioreopen-wrote 5 <nil>`} {
+				re := regexp.MustCompile(`(?m)^\S+ n0\.0/p\d+ +\| ` + l + `$`)
+				if n := len(re.FindAllString(string(r.Trace), -1)); n != 1 {
+					t.Errorf("the child's %q row appears %d times, want 1:\n%s", l, n, tail(r.Trace, 30))
+				}
+			}
+		})
+	}
+}
+
+// TestDevFdReopenOfReopenTraced: the main process reopens its reopen of
+// /dev/fd/1 by number. Linux prints both lines; the second must land in
+// the traced output as the first does.
+func TestDevFdReopenOfReopenTraced(t *testing.T) {
+	r := both(t, procCfg(1, "devfdreopen2"))
+	wantResults(t, r, `devfdreopen2 first=5 second=5 <nil>`)
+	for _, l := range []string{"vio4", "vio3"} {
+		re := regexp.MustCompile(`(?m)^\S+ n0\.0 +\| ` + l + `$`)
+		if n := len(re.FindAllString(string(r.Trace), -1)); n != 1 {
+			t.Errorf("the %s row appears %d times, want 1:\n%s", l, n, tail(r.Trace, 30))
+		}
+	}
+}
+
+// TestDevFdTracedReopenChain walks the ways an fd that writes the traced
+// output arises on a bare node — the reopen of the main process's fd 1 and
+// fd 2, a child-style traced slot (spawnProc's copy), and a reopen of each
+// of those, three levels deep — and asks each reopen in the write-only, the
+// read-only and the read-write mode: every one is a traced end, as Linux's
+// reopen writes where the reopened fd writes. The null device and a pipe's
+// write end reopen as they did, untraced. A held traced reopen refuses the
+// branch-point snapshot as a pipe does (SPEC item 9).
+func TestDevFdTracedReopenChain(t *testing.T) {
+	n := &node{name: "n0.0", fds: map[int32]*fdEntry{}, flags: map[int32]uint16{}, nextFD: preopenFD + 1}
+	slot := n.alloc(&fdEntry{p: &pipeEnd{traced: true}}) // a child's traced stdio slot
+	for _, mode := range []uint64{rightFdWrite, rightFdRead, rightFdRead | rightFdWrite} {
+		for _, start := range []int32{1, 2, slot} {
+			fd := start
+			for depth := 1; depth <= 3; depth++ {
+				got, e := n.devfdReopen(fd, mode, 0)
+				if e != 0 {
+					t.Fatalf("mode %#x, reopen %d of fd %d (from %d): errno %d", mode, depth, fd, start, e)
+				}
+				if p := n.fds[got].p; p == nil || !p.traced || p.p != nil {
+					t.Fatalf("mode %#x, reopen %d of fd %d (from %d) is %+v, want a traced end", mode, depth, fd, start, n.fds[got])
+				}
+				fd = got
+			}
+		}
+	}
+	null := n.alloc(&fdEntry{p: &pipeEnd{}})
+	if got, e := n.devfdReopen(null, rightFdWrite, 0); e != 0 || n.fds[got].p.traced || n.fds[got].p.p != nil {
+		t.Errorf("the null device's reopen = %+v, errno %d; want the null device", n.fds[got], e)
+	}
+	pp := &pipe{readers: 1, writers: 1}
+	w := n.alloc(&fdEntry{p: &pipeEnd{p: pp, write: true}})
+	if got, e := n.devfdReopen(w, rightFdWrite, 0); e != 0 || n.fds[got].p.traced || n.fds[got].p.p != pp || !n.fds[got].p.write {
+		t.Errorf("the pipe write end's reopen = %+v, errno %d; want a write end of the same pipe", n.fds[got], e)
+	}
+	held := &node{name: "n0.0", fds: map[int32]*fdEntry{}, flags: map[int32]uint16{}, nextFD: preopenFD + 1}
+	held.devfdReopen(1, rightFdWrite, 0)
+	s := &Sim{nodes: []*node{held}}
+	if err := s.procSnapshotErr(); err == nil || !strings.Contains(err.Error(), "has a pipe open") {
+		t.Errorf("procSnapshotErr with a held /dev/fd/1 reopen = %v, want the pipe refusal", err)
 	}
 }
 
@@ -467,8 +562,35 @@ func TestProcNoChildNoChange(t *testing.T) {
 			t.Fatalf("kv trace contains %q", bad)
 		}
 	}
-	if (Config{}).argv0() != "guest" {
-		t.Fatal("default argv0 is not guest")
+	if (Config{}).argv0() != DefaultArgv0 {
+		t.Fatal("argv0 does not default to DefaultArgv0")
+	}
+}
+
+// TestProcExecutable: os.Executable in a guest built with the exec set
+// (stdoverlay/_overlay/exec/os/executable_wasm.go) answers host.SelfExe's
+// value for both argv[0] values mangosim gives a guest — Config.Argv0 set to
+// SelfExe, and the DefaultArgv0 default, which a binary that never spawns
+// keeps — and keeps the stock wasip1 error for any other argv[0].
+func TestProcExecutable(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		argv0 string
+		want  string
+	}{
+		{"selfexe", SelfExe, "exe " + SelfExe + ` "` + SelfExe + `" <nil>`},
+		{"default", "", "exe " + DefaultArgv0 + ` "` + SelfExe + `" <nil>`},
+		{"other", "other.wasm", `exe other.wasm "" Executable not implemented for wasip1`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := procCfg(1, "exe")
+			cfg.Argv0 = c.argv0
+			r, err := Run(execWasm(t), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantResults(t, r, c.want)
+		})
 	}
 }
 

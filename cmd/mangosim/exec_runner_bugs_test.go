@@ -72,7 +72,7 @@ func TestExecVirtualLimitFlakyOK(t *testing.T) {
 // the seed from Failing, skip the faults-off control and refuse
 // mangosim shrink.
 func TestExecVirtualLimitAfterFail(t *testing.T) {
-	wasm := buildTestWasm(t, falseCleanDir)
+	wasm := buildStdWasm(t, falseCleanDir, "syscall")
 	rc, out, rep := runExec(t, falseCleanDir, wasm, map[string]string{"MANGOSIM_WHOLE": "1", "MANGOSIM_SEEDS": "1:1", "MANGOSIM_VIRTUAL_LIMIT": "500ms"}, "-test.run=^TestLookupFail$")
 	if rc != 1 || len(rep.Tests) != 1 {
 		t.Fatalf("exit %d, %d tests, want exit 1 and one test\n%s", rc, len(rep.Tests), out)
@@ -121,7 +121,7 @@ const vlimitDir = "testdata/exec/vlimit"
 // falseclean's TestMain sleeps 1s of virtual time after m.Run, past a 500ms
 // MANGOSIM_VIRTUAL_LIMIT) is a runner error, exit 2.
 func TestExecUserListNoExit(t *testing.T) {
-	wasm := buildTestWasm(t, falseCleanDir)
+	wasm := buildStdWasm(t, falseCleanDir, "syscall")
 	rc, out, _ := runExec(t, falseCleanDir, wasm, map[string]string{"MANGOSIM_VIRTUAL_LIMIT": "500ms"}, "-test.list=.")
 	if rc != 2 {
 		t.Fatalf("-test.list with a guest that did not exit: exit %d, want 2\n%s", rc, out)

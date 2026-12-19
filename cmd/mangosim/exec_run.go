@@ -58,31 +58,63 @@ func execPrepare(args []string, getenv func(string) string, held *heldWarn, comp
 	if o.planNote != "" {
 		fmt.Fprintf(held, "mangosim exec: warning: %s\n", o.planNote)
 	}
-	if o.out, err = execOutDir(o.out, modRoot, dir, pkg); err != nil {
+	// A binary built with -trimpath carries no checkout or GOROOT path, so
+	// the guest must not see them either: the module root is mounted at
+	// execModuleDir and the working directory is execModuleDir/<pkgRel>, so
+	// the same seed gives the same trace from any checkout or machine, and a
+	// test that reads a file beside its package or in a sibling one finds
+	// it. Any other binary mounts the module root at its real path modRoot,
+	// with the package directory as PWD. A run whose package has no go.mod
+	// above it (moduleAt's no) has no module root to mount, whatever the
+	// binary: the package scope at the package guest root, exactly as every
+	// run before the module mount did. A module over execMountMax falls back
+	// to the package snapshot (execMountFor): execVirtualDir and PWD
+	// execVirtualDir for a trimmed binary, the package directory at its real
+	// path for any other, with one warning. The scope decides execOutDir's
+	// refusal before the mount is taken: the snapshot it guards is the
+	// module root's when there is one.
+	x.trimmed = wasmTrimpath(x.wasm)
+	_, _, haveModule := moduleAt(dir)
+	if o.out, err = execOutDir(o.out, modRoot, dir, pkg, haveModule); err != nil {
 		return nil, err
 	}
 	zoneinfo, zoneGuest, zoneWarn, err := execZoneinfo(getenv)
 	if err != nil {
 		return nil, err
 	}
+	x.zoneinfo = zoneinfo
 	if zoneWarn != "" {
 		fmt.Fprintf(held, "mangosim exec: warning: %s\n", zoneWarn)
 	}
-	// A binary built with -trimpath carries no checkout or GOROOT path, so
-	// the guest must not see them either: its working directory and time
-	// zone database are at fixed virtual paths, and the same seed gives the
-	// same trace from any checkout or machine. Any other binary keeps the
-	// host paths (its traces hold them anyway, and are as they always were).
-	x.trimmed, x.guestDir, x.zoneinfo = wasmTrimpath(x.wasm), dir, zoneinfo
+	scope := execMountPackage
+	root, guestRoot, pkgGuest := dir, dir, dir
+	pkgFallback := dir
 	if x.trimmed {
-		x.guestDir = execVirtualDir
-		if zoneinfo != "" {
-			zoneGuest = execVirtualZoneinfo
+		// A trimmed binary keeps its path-independent guest paths whatever
+		// the scope: the package snapshot is at execVirtualDir.
+		pkgFallback = execVirtualDir
+		guestRoot = execVirtualDir
+	}
+	if haveModule {
+		scope = execMountModule
+		root, guestRoot = modRoot, modRoot
+		if x.trimmed {
+			guestRoot = execModuleDir
+			pkgGuest = filepath.Join(execModuleDir, filepath.FromSlash(pkgRel))
 		}
 	}
-	mount, err := snapshotDir(dir, x.guestDir, zoneinfo, zoneGuest)
+	if x.trimmed && zoneinfo != "" {
+		zoneGuest = execVirtualZoneinfo
+	}
+	mount, scope, err := execMountFor(scope, root, guestRoot, dir, pkgFallback, zoneinfo, zoneGuest)
 	if err != nil {
 		return nil, err
+	}
+	x.guestDir = pkgGuest
+	if scope == execMountPackage {
+		// The module was over the limit and the run mounts the package
+		// directory alone, at its own guest path.
+		x.guestDir = pkgFallback
 	}
 	for _, w := range mount.warns {
 		fmt.Fprintf(held, "mangosim exec: warning: %s\n", w)
@@ -93,7 +125,7 @@ func execPrepare(args []string, getenv func(string) string, held *heldWarn, comp
 	// executable when the build carries no vcs stamp; TestExecHostVersionOnce),
 	// which every trace header then takes from the report (writeExecTrace).
 	mh := host.NewModuleHeader(x.mod, 0, nil, disk.Strict) // build identity only
-	x.rep = &execReport{Package: pkg, pkgRel: pkgRel, Dir: dir, GuestSHA256: mh.GuestSHA256, MountSHA256: mount.sha, ZoneinfoSHA: mount.zoneSHA, zoneSrc: zoneinfo, zoneGuest: zoneGuest, Host: mh.Host,
+	x.rep = &execReport{Package: pkg, pkgRel: pkgRel, Dir: dir, GuestSHA256: mh.GuestSHA256, MountSHA256: mount.sha, ZoneinfoSHA: mount.zoneSHA, zoneSrc: zoneinfo, zoneGuest: zoneGuest, Host: mh.Host, mountScope: scope,
 		Seeds: fmt.Sprintf("%d:%d", o.lo, o.hi), Faults: o.faultsLabel(), Timeout: o.timeout.String()}
 	x.userGOFLAGS = getenv(envUserGoflagsVar) // the reader's own GOFLAGS (mangosim env recorded them); the native command keeps them
 	x.nativeUndo = nativeUndoEnv(getenv)      // the shell's shadow GOROOT and GOWORK=off, while in force; the native build and command undo them
@@ -128,7 +160,12 @@ func (x *execPlan) planGuest(testArgs []string, mount []host.File, getenv func(s
 			return err
 		}
 	}
-	x.env = []string{"PWD=" + x.guestDir, "TMPDIR=/tmp"}
+	// HOME is /tmp, a directory that exists and is writable, so
+	// os.UserHomeDir, os.UserCacheDir and os.UserConfigDir answer as on a
+	// machine (a test that keeps a cache under $HOME runs). Not the host's:
+	// nothing of the caller's environment reaches the guest. A trace keeps
+	// the environment it ran with, so a replay of an older one is unchanged.
+	x.env = []string{"PWD=" + x.guestDir, "TMPDIR=/tmp", "HOME=/tmp"}
 	for _, k := range execGuestEnv {
 		v := getenv(k)
 		if k == knobsEnv {
@@ -264,6 +301,10 @@ type execHostSpec struct {
 	closeMode host.CloseMode
 	// clockCharge is MANGOSIM_CLOCK_CHARGE, 0 = off.
 	clockCharge time.Duration
+	// clockStep is MANGOSIM_CLOCK_STEP (or the header's clock_step): virtual
+	// ns added per clock read; 0 = off (a header without the key, the
+	// recorded frozen clock).
+	clockStep time.Duration
 	// readLat is MANGOSIM_READ_LAT (or the header's read_lat), 0 = off.
 	readLat time.Duration
 	// writeLat is MANGOSIM_WRITE_LAT (or the header's write_lat), 0 = off.
@@ -402,6 +443,7 @@ func execHostConfig(ctx context.Context, comp *host.Compiler, fast bool, spec ex
 	cfg.Disk.WriteLat = spec.writeLat
 	cfg.Disk.OpLat = spec.opLat
 	cfg.ClockCharge = spec.clockCharge
+	cfg.ClockStep = spec.clockStep
 	cfg.ClockPhase = spec.clockPhase
 	cfg.Epoch = spec.epoch
 	cfg.SpinYield = spec.spinYield
@@ -421,7 +463,7 @@ func execHostConfig(ctx context.Context, comp *host.Compiler, fast bool, spec ex
 func (x *execPlan) spec(crash host.CrashMode) execHostSpec {
 	o := x.o
 	return execHostSpec{vlimit: o.vlimit, fs: execModel(o.profile, o.fs).FS, sched: o.sched, closeMode: o.tune.Close,
-		clockCharge: o.clockCharge, clockPhase: o.clockPhase, epoch: o.epoch, readLat: o.readLat, writeLat: o.writeLat, opLat: o.opLat,
+		clockCharge: o.clockCharge, clockStep: o.clockStep, clockPhase: o.clockPhase, epoch: o.epoch, readLat: o.readLat, writeLat: o.writeLat, opLat: o.opLat,
 		spinYield: o.spinYield, watchdog: o.watchdog, crash: crash}
 }
 

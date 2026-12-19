@@ -27,6 +27,13 @@ import (
 //     child's exit through the poller (mangosim.proc_waitfd), so Wait4 never
 //     parks the whole single-threaded guest in the host while other
 //     goroutines still have the child's pipes to drain.
+//   - os/executable_wasm.go: executable answers host.SelfExe's value (the
+//     literal "/mangosim/self.wasm"; a standard-library file cannot import
+//     the host) for both argv[0] values mangosim gives a guest — SelfExe, and
+//     host.DefaultArgv0 ("guest") — so os.Executable works in any binary
+//     mangosim exec runs, as the process-name readers of a native suite
+//     (OpenTelemetry's process detector, traefik) expect, whether or not the
+//     binary ever reaches os/exec. Any other argv[0] keeps upstream's error.
 //   - os/exec/lp_wasm.go: lookPath searches the simulated disk as
 //     lp_unix.go does (upstream finds nothing). go1.24.4's file names the
 //     function LookPath (go1.27 moved LookPath to lookpath.go), so Fix
@@ -58,6 +65,7 @@ var Exec = Set{
 		}},
 		{Rel: "os/pipe_wasm.go", Pins: []Pin{pin("489f8474573b072f95ca0522dd9cc8c92a5e9e9e6eff97f892d49b8f4b7a4d7b", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
 		{Rel: "os/wait_unimp.go", Pins: []Pin{pin("1aaefda3a61a0d20f5f374f6181c1eced43612df07a8e82948c6124f4a46abcc", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
+		{Rel: "os/executable_wasm.go", Pins: []Pin{pin("f63828c80a46c8b05895aaee425d5a766c112c2a02904b60a2d0868abed531d4", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
 		{Rel: "os/exec/lp_wasm.go", Pins: []Pin{
 			pin("68e9883164587f40fb239609cbd64b921e672d37e5fc993e59572dbf3ed0f52e", "go1.24.4", "go1.25.0"),
 			pin("0f96273c2fe46bce8a32d1c2d7d371cd08a6368dcafb6f00803c2c5c5b3b72db", "go1.26.10", "go1.27.0", "go1.27.3"),

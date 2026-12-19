@@ -1,0 +1,15 @@
+id	file	old	new
+fsgaps-atime-reports-mtime	host/fs.go	\t\tat = uint64(sa)	\t\t_, at = uint64(sa), uint64(sm)
+fsgaps-mtim-now-as-zero	host/fs.go	\t\tmt, setMt = now, true	\t\tmt, setMt = 0, true
+fsgaps-lstat-follows	host/fs.go	\t// link itself (go/syscall/fs_wasip1.go Stat, Lstat).\n\tvar in *disk.Inode\n\tvar de disk.Errno\n\tif st[1]&lookupSymlinkFollow != 0 {\n\t\tin, de = n.fs.Lookup(dir, p)\n\t} else {\n\t\tin, de = n.fs.LookupNoFollow(dir, p)\n\t}	\t// link itself (go/syscall/fs_wasip1.go Stat, Lstat).\n\tvar in *disk.Inode\n\tvar de disk.Errno\n\tif st[1]&lookupSymlinkFollow != 0 {\n\t\tin, de = n.fs.Lookup(dir, p)\n\t} else {\n\t\tin, de = n.fs.Lookup(dir, p)\n\t}
+fsgaps-readlink-regular-empty	disk/name.go	\t\treturn "", EINVAL	\t\treturn "", OK
+fsgaps-eexist-dropped	disk/name.go	\tif _, ok := p.ents[name]; ok {\n\t\treturn EEXIST\n\t}\n\t// A symlink always takes the space gate	\tif _, ok := p.ents[name]; ok {\n\t\treturn OK\n\t}\n\t// A symlink always takes the space gate
+fsgaps-open-nofollow-ignored	host/fs.go	\t\tNoFollow: st[1]&lookupSymlinkFollow == 0}	\t\tNoFollow: false}
+fsgaps-open-nofollow-dropped	disk/name.go	\t\t\tif fl.NoFollow {\n\t\t\t\treturn nil, ELOOP\n\t\t\t}	\t\t\tif false {\n\t\t\t\treturn nil, ELOOP\n\t\t\t}
+fsgaps-write-does-not-clear	disk/persist.go	\tin.atime, in.atimeSet, in.mtime, in.mtimeSet = 0, false, 0, false\n	
+fsgaps-readlink-trunc-dropped	host/fs.go	\tif uint32(len(b)) > bl {\n\t\tb = b[:bl]\n\t}	\tif false {\n\t\tb = b[:bl]\n\t}
+fsgaps-readlink-len-reported	host/fs.go	\tm.Memory().WriteUint32Le(uint32(st[5]), uint32(len(b)))	\tm.Memory().WriteUint32Le(uint32(st[5]), uint32(len(t)))
+fsgaps-mtime-pair-allowed	host/fs.go	\tif fst&setAtimFlag != 0 && fst&setAtimNowFlag != 0 || fst&setMtimFlag != 0 && fst&setMtimNowFlag != 0 {	\tif fst&setAtimFlag != 0 && fst&setAtimNowFlag != 0 {
+fsgaps-open-nofollow-create-allowed	disk/name.go	\t\t\tif fl.NoFollow {\n\t\t\t\treturn nil, ELOOP\n\t\t\t}	\t\t\tif fl.NoFollow && !fl.Create {\n\t\t\t\treturn nil, ELOOP\n\t\t\t}
+fsgaps-readdir-type-regular	host/fs.go	\t\t} else if ents[i].Symlink {\n\t\t\th[20] = filetypeSYMLINK // a dirent of a link reads as ModeSymlink (go/os/dirent_wasip1.go)\n\t\t}	\t\t} else if ents[i].Symlink {\n\t\t\th[20] = filetypeREG // a dirent of a link reads as ModeSymlink (go/os/dirent_wasip1.go)\n\t\t}
+fsgaps-symlink-no-crash-candidate	host/fs.go	\tst[0] = n.derr("symlink "+guestStr(link)+" -> "+guestStr(target), n.fs.Symlink(dir, link, target))\n\ts.crashCandidateIf(n, st[0])	\tst[0] = n.derr("symlink "+guestStr(link)+" -> "+guestStr(target), n.fs.Symlink(dir, link, target))

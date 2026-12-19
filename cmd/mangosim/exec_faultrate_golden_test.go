@@ -39,8 +39,11 @@ func collectProfileRecs(t *testing.T, wasm string) map[string]string {
 	m := map[string]string{}
 	for _, profile := range []string{"none", "disk", "net", "all"} {
 		// Rate 1 pins the pre-draw run for the profiles that arm; a rate is
-		// refused with none, which armed nothing anyway.
-		env := map[string]string{"MANGOSIM_FAULTS": profile, "MANGOSIM_SEEDS": "1:6", "MANGOSIM_J": "4"}
+		// refused with none, which armed nothing anyway. The disk-call
+		// latencies are off (MANGOSIM_WRITE_LAT, MANGOSIM_OP_LAT): the pin is
+		// the fault-rate hashes, origin/main's, where the latencies did not
+		// exist (TestNoIO's frozen-disk run).
+		env := map[string]string{"MANGOSIM_FAULTS": profile, "MANGOSIM_SEEDS": "1:6", "MANGOSIM_J": "4", "MANGOSIM_WRITE_LAT": "0", "MANGOSIM_OP_LAT": "0"}
 		if profile != "none" {
 			env["MANGOSIM_FAULT_RATE"] = "1"
 		}

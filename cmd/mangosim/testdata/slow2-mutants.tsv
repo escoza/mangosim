@@ -1,0 +1,7 @@
+id	file	old	new
+memo-no-cache	cmd/mangosim/exec_test.go	\tmaster := fixtureWasmMemo.master[key]	\tmaster := ""
+hold-note-empty	cmd/mangosim/exec_report.go	\tt.SetupNote = setupNote(&t, x.o.arm != nil)	\tt.SetupNote = ""
+rate-unset	cmd/mangosim/exec_options.go	getenv("MANGOSIM_FAULT_RATE")	""
+synccost-zero	disk/fault.go	\t\td = fs.prof().syncCost // syncDelay drew nothing and gave 0 here	\t\td = 0 // syncDelay drew nothing and gave 0 here
+nextseed-short	cmd/mangosim/nightly.go	\t\tn.state.NextSeed = next	\t\tn.state.NextSeed = next - 1
+key-drops-sets	cmd/mangosim/exec_cleanuphold_test.go	\treturn "overlay\x00" + dir + "\x00" + fmt.Sprint(sets) + "\x00" + fixtureEnvSum(	\treturn "overlay\x00" + dir + "\x00" + "" + "\x00" + fixtureEnvSum(

@@ -41,9 +41,213 @@ func fakeAddr(sa sockaddr) fakeSockAddr {
 	}
 }
 
+// mangosim: (begin) wildcard keys. A bind of no IP or an unspecified one
+// (nil, 0.0.0.0, ::) is registered under the wildcard slots of its port a
+// second time — one per family, as Linux's v4 and v6 wildcards of one port
+// do not overlap — and a lookup of a loopback destination falls back to its
+// family's slot, because a wildcard socket on Linux receives for every
+// local address of its protocol — Go rewrites a dial to 0.0.0.0:p or
+// [::]:p to loopback before this overlay runs, so the packet's exact key is
+// never the wildcard listener's own. A datagram to a non-loopback address
+// (another node's, any foreign one) is not a local one: it arrives nowhere,
+// as before, and a wildcard sender's source is left as it is.
+
+// mangosimWildcardKey is the registry key of sotype's wildcard slot for
+// family fam (syscall.AF_INET or syscall.AF_INET6) on port: two slots per
+// socket type, because a v4 wildcard and a v6 one of one port do not
+// overlap — Linux's two-sockets dual-stack server binds both — while UDP
+// and TCP still hold their ports apart (a DNS server binds udp :53 and
+// tcp :53). The family in the key is -(fam+sotype): negative, so no exact
+// key (Unix 1, IPv4 2, IPv6 10) collides with it, and the four (fam,
+// sotype) pairs are distinct.
+func mangosimWildcardKey(sotype, fam, port int) fakeSockAddr {
+	return fakeSockAddr{family: -(fam + sotype), address: "*:" + mangosimItoa(port)}
+}
+
+// mangosimIPPort is the port of an IP address (wildcard or specific); a
+// Unix name has no port and ok is false.
+func mangosimIPPort(addr Addr) (port int, ok bool) {
+	switch a := addr.(type) {
+	case *TCPAddr:
+		if a != nil {
+			return a.Port, true
+		}
+	case *UDPAddr:
+		if a != nil {
+			return a.Port, true
+		}
+	}
+	return 0, false
+}
+
+// mangosimWildcardPort is the port of an address bound to no IP or an
+// unspecified one (isWildcard's nil address, 0.0.0.0, ::); ok is false for
+// a specific IP address and for a Unix name.
+func mangosimWildcardPort(addr Addr) (port int, ok bool) {
+	if a, isSa := addr.(sockaddr); isSa && a.isWildcard() {
+		if port, ok = mangosimIPPort(addr); ok {
+			return port, true
+		}
+	}
+	return 0, false
+}
+
+// mangosimWildcardHeld reports whether a wildcard socket of sotype holds
+// fam's slot on port: its key is in the registry exactly while its bind is
+// (Close takes it back), so a held slot refuses a bind of that family, as
+// bind(2) without SO_REUSEADDR refuses a wildcard-occupied one.
+func mangosimWildcardHeld(port, sotype, fam int) bool {
+	_, held := sockets.Load(mangosimWildcardKey(sotype, fam, port))
+	return held
+}
+
+// mangosimWildcardSlots is the pair of wildcard keys a wildcard bind of fd
+// holds on port: the slot of fd.family, and — for a dual-stack v6 socket
+// (family AF_INET6 with a net of no 4/6 suffix, IPV6_V6ONLY=0) — the v4
+// slot too, because its [::] bind receives for v4 addresses as well. A
+// udp4/tcp4 socket holds the v4 slot only, a udp6/tcp6 one the v6 slot
+// only; extra is {} when there is no second slot.
+func mangosimWildcardSlots(fd *netFD, port int) (own, extra fakeSockAddr) {
+	own = mangosimWildcardKey(fd.sotype, fd.family, port)
+	if fd.family == syscall.AF_INET6 && (len(fd.net) == 0 || fd.net[len(fd.net)-1] != '6') {
+		extra = mangosimWildcardKey(fd.sotype, syscall.AF_INET, port)
+	}
+	return own, extra
+}
+
+// mangosimWildcardRegister is a bind's second registration, after the exact
+// one (the caller's LoadOrStore of the exact key has succeeded). A wildcard
+// bind holds the wildcard slots of its family (mangosimWildcardSlots); a
+// bind whose family's slot is held — another wildcard bind of that family
+// (0.0.0.0:p then 0.0.0.0:p), or a specific one of a family a dual-stack
+// [::] holder covers (0.0.0.0:p then 127.0.0.1:p) — is refused, as bind(2)
+// without SO_REUSEADDR refuses both. A bind of the other family does not
+// conflict (udp4 :p then udp6 [::]:p, the two-sockets dual-stack server),
+// and a wildcard bind beside specific binds of the port is accepted, as
+// with SO_REUSEADDR, the specific address the one its packets reach
+// (mangosimSockLookup tries the exact key first) — without SO_REUSEADDR on
+// Linux that bind is EADDRINUSE, which the tests tolerate. A Unix bind has
+// no port and registers none. ffd keeps the keys; Close takes them back.
+func mangosimWildcardRegister(ffd *fakeNetFD, fd *netFD, bind sockaddr) error {
+	if bind == nil || bind.isWildcard() {
+		port, ok := mangosimIPPort(fd.laddr)
+		if !ok {
+			return nil
+		}
+		own, extra := mangosimWildcardSlots(fd, port)
+		ffd.mangosimWild[0] = own
+		if _, dup := sockets.LoadOrStore(own, fd); dup {
+			return syscall.EADDRINUSE
+		}
+		if extra != (fakeSockAddr{}) {
+			ffd.mangosimWild[1] = extra
+			if _, dup := sockets.LoadOrStore(extra, fd); dup {
+				return syscall.EADDRINUSE
+			}
+		}
+		return nil
+	}
+	port, ok := mangosimIPPort(fd.laddr)
+	if ok && mangosimWildcardHeld(port, fd.sotype, fd.family) {
+		return syscall.EADDRINUSE
+	}
+	return nil
+}
+
+// mangosimDestLoopback reports whether dest is a loopback IP address —
+// 127/8, ::1, a v4-mapped loopback: the destinations whose route's source
+// is the node's own loopback, so the wildcard fallback applies to them
+// (mangosimSockLookup) and a wildcard sender's datagram carries a loopback
+// source (mangosimFromLoopback). A datagram to any other address is not a
+// local one: the fake delivers nothing to it (its exact key misses), and
+// Linux would answer it from the route's other source, which needs host
+// data (the interfaces, the plan's §6).
+func mangosimDestLoopback(dest Addr) bool {
+	switch a := dest.(type) {
+	case *TCPAddr:
+		return a != nil && a.IP.IsLoopback()
+	case *UDPAddr:
+		return a != nil && a.IP.IsLoopback()
+	}
+	return false
+}
+
+// mangosimSockLookup loads raddr's exact key, then — only for a loopback
+// destination (mangosimDestLoopback) — the wildcard slot of raddr's family,
+// port and sotype: a specific bind wins (the exact key first), and a
+// wildcard-bound socket is reached by a loopback address of its port, the
+// 127.0.0.1:port that Go's dial path rewrites a wildcard dial to included.
+// A datagram to any other address — another node's, any foreign one —
+// arrives nowhere, as before: its exact key misses, and the fallback is not
+// for it (Linux hands it to the peer's node, which this fake does not
+// model). A Unix name has no port and no fallback.
+func mangosimSockLookup(raddr sockaddr, sotype int) (*netFD, bool) {
+	if v, ok := sockets.Load(fakeAddr(raddr)); ok {
+		ln, _ := v.(*netFD)
+		return ln, ln != nil
+	}
+	port, ok := mangosimIPPort(raddr)
+	if !ok || !mangosimDestLoopback(raddr) {
+		return nil, false
+	}
+	v, ok := sockets.Load(mangosimWildcardKey(sotype, raddr.family(), port))
+	if !ok {
+		return nil, false
+	}
+	ln, _ := v.(*netFD)
+	return ln, ln != nil
+}
+
+// mangosimLoopbackIP is the IP a datagram to dest carries as its source
+// when the sender is wildcard-bound: Linux's kernel picks the sender's
+// source from the route, and the simulation's only routes are the node's
+// loopbacks — 127.0.0.1 for an IPv4 or v4-mapped destination (the address
+// Go's dial path rewrites a wildcard one to), ::1 for an IPv6 one.
+func mangosimLoopbackIP(dest Addr) IP {
+	switch a := dest.(type) {
+	case *TCPAddr:
+		if a != nil && a.IP != nil && a.IP.To4() == nil {
+			return IPv6loopback
+		}
+	case *UDPAddr:
+		if a != nil && a.IP != nil && a.IP.To4() == nil {
+			return IPv6loopback
+		}
+	}
+	return IPv4(127, 0, 0, 1)
+}
+
+// mangosimFromLoopback is the source a datagram from a wildcard-bound
+// socket carries to a loopback destination (mangosimDestLoopback): the
+// loopback of the route to its destination (mangosimLoopbackIP) with the
+// sender's port, instead of the wildcard address the fake would carry and
+// no reply could answer. A specific source is kept as it is, and so is a
+// wildcard one to a non-loopback destination — Linux's source there comes
+// from another route, which the fake does not have.
+func mangosimFromLoopback(dest Addr, from sockaddr) sockaddr {
+	if !mangosimDestLoopback(dest) {
+		return from
+	}
+	port, wild := mangosimWildcardPort(from)
+	if !wild {
+		return from
+	}
+	ip := mangosimLoopbackIP(dest)
+	switch a := from.(type) {
+	case *TCPAddr:
+		return &TCPAddr{IP: ip, Port: port, Zone: a.Zone}
+	case *UDPAddr:
+		return &UDPAddr{IP: ip, Port: port, Zone: a.Zone}
+	}
+	return from
+}
+
+// mangosim: (end) wildcard keys.
+
 // mangosim: (begin) TCP sockets come from the mangosim host (stdoverlay set
 // "net"). Everything else (UDP, Unix sockets) keeps the
-// upstream fake network: fakeSocket below is upstream's socket, unchanged.
+// upstream fake network: fakeSocket below is upstream's socket, unchanged,
+// and fakeListen's one addition is the file of a Unix bind (mangosimBindFile).
 
 //go:wasmimport mangosim sock_listen
 func mangosimSockListen(port int32, fd unsafe.Pointer) int32
@@ -53,6 +257,29 @@ func mangosimSockDial(addr unsafe.Pointer, addrLen int32, fd unsafe.Pointer) int
 
 //go:wasmimport mangosim sock_name
 func mangosimSockName(fd int32, out unsafe.Pointer) int32
+
+//go:wasmimport mangosim udp_nomatch
+func mangosimUdpNomatch(port int32, addr unsafe.Pointer, addrLen int32)
+
+// mangosimUdpMiss tells the host about a datagram fd's UDP send could not
+// deliver: dest is the address it was sent to and no socket held it (the
+// send's lookup missed, or the socket it found had no queue). The host counts
+// the misses, traces one line per distinct address and its exec verdict names
+// the cause of the stall such a send stalls in, which Linux surfaces with an
+// ICMP port unreachable (the net-gaps plan, PR B). Only a send that found no
+// socket calls it: the send paths stand, and so does every other socket —
+// a Unix address has no port to name (mangosimIPPort) and no UDP send.
+func mangosimUdpMiss(fd *netFD, dest Addr) {
+	if len(fd.net) < 3 || fd.net[:3] != "udp" {
+		return
+	}
+	port, ok := mangosimIPPort(dest)
+	if !ok {
+		return
+	}
+	addr := []byte(dest.String())
+	mangosimUdpNomatch(int32(port), unsafe.Pointer(&addr[0]), int32(len(addr)))
+}
 
 // socket returns a network file descriptor that is ready for I/O: a host
 // socket for TCP, the fake network otherwise.
@@ -335,6 +562,27 @@ func validateResolvedAddr(net string, family int, sa sockaddr) error {
 				i--
 			}
 			if i <= 0 {
+				// mangosim: (begin) a name with no directory component
+				// ("name:1") is relative to the working directory, which
+				// bind(2) accepts: its file is the name in the working
+				// directory, which mangosimBindFile makes, relative to the
+				// working directory too. An abstract name ("@name") has no
+				// file at all, as on Linux (mangosimBindFile makes none for
+				// it). Upstream refuses both because its fake network binds
+				// nothing to a file, so such a name would bind to nothing
+				// there. A name with a separator ("/name:1", "./name:1")
+				// keeps the refusal, as upstream's.
+				sep := false
+				for j := 0; j < len(sa.Name); j++ {
+					if os.IsPathSeparator(sa.Name[j]) {
+						sep = true
+						break
+					}
+				}
+				if !sep {
+					return nil
+				}
+				// mangosim: (end)
 				return &AddrError{
 					Err:  "unix socket name missing path component",
 					Addr: sa.Name,
@@ -398,6 +646,10 @@ type fakeNetFD struct {
 
 	fakeAddr fakeSockAddr // cached fakeSockAddr equivalent of fd.laddr
 
+	// mangosim: the port's wildcard keys of a wildcard bind ({} for a
+	// specific or Unix one), its second registration, taken back by Close.
+	mangosimWild [2]fakeSockAddr
+
 	// The incoming channels hold incoming connections that have not yet been accepted.
 	// All of these channels are 1-buffered.
 	incoming      chan []*netFD // holds the queue when it has >0 but <SOMAXCONN pending connections; closed when the Listener is closed
@@ -423,12 +675,24 @@ func (ffd *fakeNetFD) Write(p []byte) (nn int, err error) {
 		if ffd.fd.raddr == nil {
 			return 0, os.NewSyscallError("write", syscall.ENOTCONN)
 		}
-		peeri, _ := sockets.Load(fakeAddr(ffd.fd.raddr.(sockaddr)))
-		if peeri == nil {
+		// mangosim: (begin) the exact key first, then the wildcard key of
+		// the port (mangosimSockLookup), so a write to a specific address
+		// reaches a wildcard-bound peer.
+		if ln, ok := mangosimSockLookup(ffd.fd.raddr.(sockaddr), ffd.fd.sotype); ok {
+			peer = ln
+		}
+		// mangosim: (end)
+		if peer == nil {
+			// mangosim: the connected write found no socket: the host counts
+			// it (mangosimUdpMiss) and upstream's ECONNRESET stands.
+			mangosimUdpMiss(ffd.fd, ffd.fd.raddr)
 			return 0, os.NewSyscallError("write", syscall.ECONNRESET)
 		}
-		peer = peeri.(*netFD)
 		if peer.queue == nil {
+			// mangosim: the connected write found a socket that holds no
+			// queue: the host counts it (mangosimUdpMiss) and upstream's
+			// ECONNRESET stands, as writeTo's same guard below does.
+			mangosimUdpMiss(ffd.fd, ffd.fd.raddr)
 			return 0, os.NewSyscallError("write", syscall.ECONNRESET)
 		}
 	}
@@ -436,13 +700,26 @@ func (ffd *fakeNetFD) Write(p []byte) (nn int, err error) {
 	if peer.fakeNetFD == nil {
 		return 0, os.NewSyscallError("write", syscall.EINVAL)
 	}
-	return peer.queue.write(ffd.writeDeadline.Load(), p, ffd.fd.laddr.(sockaddr))
+	// mangosim: (begin) a wildcard source carries the loopback of the
+	// route to the packet's destination (mangosimFromLoopback), on the
+	// connected write path as writeTo's send below.
+	return peer.queue.write(ffd.writeDeadline.Load(), p, mangosimFromLoopback(ffd.fd.raddr, ffd.fd.laddr.(sockaddr)))
+	// mangosim: (end)
 }
 
 func (ffd *fakeNetFD) Close() (err error) {
 	if ffd.fakeAddr != (fakeSockAddr{}) {
 		sockets.CompareAndDelete(ffd.fakeAddr, ffd.fd)
 	}
+	// mangosim: (begin) the wildcard keys are this socket's registration
+	// too, held exactly while the bind is: the port re-binds after the
+	// Close (UDP has no TIME_WAIT).
+	for _, key := range ffd.mangosimWild {
+		if key.address != "" {
+			sockets.CompareAndDelete(key, ffd.fd)
+		}
+	}
+	// mangosim: (end)
 
 	if ffd.queue != nil {
 		if closeErr := ffd.queue.closeRead(); err == nil {
@@ -912,14 +1189,69 @@ func fakeListen(fd *netFD, laddr sockaddr) (err error) {
 		return wrapErr(syscall.EINVAL)
 	}
 
+	// mangosim: (begin) a Unix socket bound to a path makes a file there.
+	made, err := mangosimBindFile(fd.laddr)
+	if err != nil {
+		return wrapErr(err)
+	}
+	// mangosim: (end)
+
 	fd.fakeNetFD = ffd
 	if _, dup := sockets.LoadOrStore(ffd.fakeAddr, fd); dup {
 		fd.fakeNetFD = nil
+		// mangosim: (begin) the file is not this socket's.
+		if made != "" {
+			os.Remove(made)
+		}
+		// mangosim: (end)
 		return wrapErr(syscall.EADDRINUSE)
 	}
 
+	// mangosim: (begin) a wildcard bind holds the port's wildcard key too,
+	// and an overlap refuses (mangosimWildcardRegister; laddr is the bind
+	// before the nil IP became 127.0.0.1). On a refusal the exact
+	// registration is undone by the deferred Close (fd.fakeNetFD nil).
+	if err := mangosimWildcardRegister(ffd, fd, laddr); err != nil {
+		fd.fakeNetFD = nil
+		if made != "" {
+			os.Remove(made)
+		}
+		return wrapErr(err)
+	}
+	// mangosim: (end)
+
 	return nil
 }
+
+// mangosim: (begin) mangosimBindFile creates the file a Unix socket bound to
+// a path has on Linux, so a test that waits for it to appear, or checks it,
+// sees it as it would natively; it returns the path it created, "" for an
+// address that has none (no name, or an abstract "@" name, or not Unix). A
+// path that exists already is EADDRINUSE, as bind(2) answers. The file is an
+// empty regular file on the simulated disk (a stat reports no socket mode);
+// UnixListener.Close unlinks it as it unlinks a real one (SetUnlinkOnClose),
+// and a unixgram socket leaves it behind, as on Linux. Other errors of the
+// create (a fault on the disk) are the bind's, as Linux's would be.
+func mangosimBindFile(laddr Addr) (string, error) {
+	ua, ok := laddr.(*UnixAddr)
+	if !ok || ua == nil || ua.Name == "" || ua.Name[0] == '@' {
+		return "", nil
+	}
+	f, err := os.OpenFile(ua.Name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o777)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return "", syscall.EADDRINUSE
+		}
+		if pe, ok := err.(*os.PathError); ok {
+			return "", pe.Err
+		}
+		return "", err
+	}
+	f.Close()
+	return ua.Name, nil
+}
+
+// mangosim: (end)
 
 func fakeConnect(ctx context.Context, fd *netFD, laddr, raddr sockaddr) error {
 	wrapErr := func(err error) error {
@@ -969,6 +1301,14 @@ func fakeConnect(ctx context.Context, fd *netFD, laddr, raddr sockaddr) error {
 			if _, dup := sockets.LoadOrStore(fd.fakeNetFD.fakeAddr, fd); dup {
 				return wrapErr(syscall.EADDRINUSE)
 			}
+			// mangosim: (begin) the port's wildcard key of a wildcard
+			// bind, as fakeListen's (laddr is the bind before the nil IP
+			// became 127.0.0.1). On a refusal the exact registration is
+			// undone by the fd.Close in fakeSocket.
+			if err := mangosimWildcardRegister(fd.fakeNetFD, fd, laddr); err != nil {
+				return wrapErr(err)
+			}
+			// mangosim: (end)
 		}
 		fd.isConnected = true
 		return nil
@@ -978,6 +1318,12 @@ func fakeConnect(ctx context.Context, fd *netFD, laddr, raddr sockaddr) error {
 		return wrapErr(syscall.EINVAL)
 	}
 
+	// mangosim: the exact key only: a stream socket here is a unixpacket
+	// one (a tcp stream goes to the mangosim host, socket above), whose
+	// name has no port and no wildcard. A tcp wildcard listener's
+	// reachability is the host's (a 0.0.0.0 listen receives for every local
+	// address of its family there); the fixture's TestStreamWildcard holds
+	// it, and passed on main before the wildcard rule existed.
 	fa := fakeAddr(raddr)
 	lni, ok := sockets.Load(fa)
 	if !ok {
@@ -1292,15 +1638,24 @@ func (ffd *fakeNetFD) writeTo(p []byte, sa syscall.Sockaddr) (n int, err error) 
 		return 0, os.NewSyscallError("writeTo", syscall.EINVAL)
 	}
 
-	peeri, _ := sockets.Load(fakeAddr(raddr.(sockaddr)))
-	if peeri == nil {
+	// mangosim: (begin) the exact key first, then the wildcard key of the
+	// port (mangosimSockLookup), so a send to a specific address reaches a
+	// wildcard-bound peer.
+	peer, _ := mangosimSockLookup(raddr.(sockaddr), ffd.fd.sotype)
+	// mangosim: (end)
+	if peer == nil {
+		// mangosim: the send found no socket: the host counts it
+		// (mangosimUdpMiss) before upstream's silent UDP drop stands.
+		mangosimUdpMiss(ffd.fd, raddr)
 		if len(ffd.fd.net) >= 3 && ffd.fd.net[:3] == "udp" {
 			return len(p), nil
 		}
 		return 0, os.NewSyscallError("writeTo", syscall.ECONNRESET)
 	}
-	peer := peeri.(*netFD)
 	if peer.queue == nil {
+		// mangosim: the socket the send found is gone: counted as the miss
+		// it is (mangosimUdpMiss) before upstream's drop stands.
+		mangosimUdpMiss(ffd.fd, raddr)
 		if len(ffd.fd.net) >= 3 && ffd.fd.net[:3] == "udp" {
 			return len(p), nil
 		}
@@ -1311,7 +1666,11 @@ func (ffd *fakeNetFD) writeTo(p []byte, sa syscall.Sockaddr) (n int, err error) 
 	if len(ffd.fd.net) >= 3 && ffd.fd.net[:3] == "udp" {
 		block = false
 	}
-	return peer.queue.send(ffd.writeDeadline.Load(), p, ffd.fd.laddr.(sockaddr), block)
+	// mangosim: (begin) a wildcard source carries the loopback of the
+	// route to the packet's destination (mangosimFromLoopback), on the
+	// unconnected send path as Write's send above.
+	return peer.queue.send(ffd.writeDeadline.Load(), p, mangosimFromLoopback(raddr, ffd.fd.laddr.(sockaddr)), block)
+	// mangosim: (end)
 }
 
 func (ffd *fakeNetFD) writeToInet4(p []byte, sa *syscall.SockaddrInet4) (n int, err error) {
@@ -1334,9 +1693,17 @@ func (ffd *fakeNetFD) setReadBuffer(bytes int) error {
 	return nil
 }
 
+// mangosim: (begin) a socket's SO_SNDBUF is accepted, as Linux accepts it
+// (it clamps the value, never errors): the simulated network has no send
+// buffer to size, so the value is ignored. Upstream answered ENOTSUP, and
+// servers that set the buffer then failed (libp2p's webrtc transport:
+// "set udp 127.0.0.1:2: setWriteBuffer: operation not supported"). The send
+// path keeps upstream's behaviour: there is nothing to size, and a packet a
+// full queue cannot take still answers ENOBUFS.
 func (ffd *fakeNetFD) setWriteBuffer(bytes int) error {
-	return os.NewSyscallError("setWriteBuffer", syscall.ENOTSUP)
+	return nil
 }
+// mangosim: (end)
 
 func (ffd *fakeNetFD) setLinger(sec int) error {
 	if sec < 0 || ffd.peer == nil {

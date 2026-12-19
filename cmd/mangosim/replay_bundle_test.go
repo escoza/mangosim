@@ -45,6 +45,23 @@ func reportBundle(t *testing.T, trace string) string {
 	return dir
 }
 
+// reportBundleIn is reportBundle run from dir: report replays the bundle's
+// own scrubbed trace.txt from there, so a trace recorded in a copy of the
+// fixture's module (TestReplayTraceInsidePackageDir) bundles from that copy,
+// whose module root is the copy's, not the checkout's.
+func reportBundleIn(t *testing.T, dir, trace string) string {
+	t.Helper()
+	e := newReportEnv(t, trace, reproduceBundle)
+	e.deps.tool = func() viewer.ReportTool {
+		return viewer.ReportTool{ModuleVersion: "v0.1.0", OS: runtime.GOOS, Arch: runtime.GOARCH}
+	}
+	out := filepath.Join(t.TempDir(), "bundle")
+	if rc, so, se := e.runIn(t, dir, "-o", out, trace); rc != 0 {
+		t.Fatalf("report exited %d\n%s%s", rc, so, se)
+	}
+	return out
+}
+
 // copyDir copies the directory src into a new temporary directory.
 func copyDir(t *testing.T, src string) string {
 	t.Helper()

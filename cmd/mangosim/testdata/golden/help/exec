@@ -6,10 +6,12 @@ Runs a wasip1 go test binary under the deterministic host. Meant for
 	GOOS=wasip1 GOARCH=wasm go test -exec 'mangosim exec' ./...
 Each test (from -test.list, less those -test.skip excludes) runs in its own
 guest instance once per seed: virtual time, seeded random_get and scheduling,
-the package directory copied onto the simulated disk at its real path
-(snapshot at start; a symlink inside it is copied as what it points to, and
-one is left out, with a warning, when it leads outside it, into its .git,
-mangosim-out or .mangosim, or is broken or loops),
+the module root around the package copied onto the simulated disk at its real
+path (snapshot at start; a symlink inside it is copied as what it points to,
+and one is left out, with a warning, when it leads outside the module root,
+into its .git, mangosim-out or .mangosim, or is broken or loops; node_modules
+is not copied; a module over 256 MiB falls back to the package directory
+alone, with a warning),
 TMPDIR=/tmp on the simulated disk, and the time zone database ($ZONEINFO if it
 names a readable zip file, else $GOROOT/lib/time/zoneinfo.zip, with a warning
 if $ZONEINFO was set; a readable file that time's zip reader cannot load
@@ -18,25 +20,30 @@ archive comment, compressed entries, or zip64 entries)
 mounted at <GOROOT>/lib/time/zoneinfo.zip, where
 the guest's runtime.GOROOT() fallback finds it (wasip1 Go has no system
 zoneinfo, so time.LoadLocation needs it). The guest's environment is exactly
-PWD=<the package directory> and TMPDIR=/tmp, plus ZONEINFO for a -trimpath
-binary that has a time zone database mounted (see below); nothing from the
-host's environment is passed through.
+PWD=<the package directory>, TMPDIR=/tmp and HOME=/tmp, plus ZONEINFO for a
+-trimpath binary that has a time zone database mounted (see below); nothing
+from the host's environment is passed through.
 
 Same seed, same trace, from any checkout or machine: that needs a test binary
 without the checkout's path in it, and go test builds the binary, so build it
 with -trimpath (eval "$(mangosim env)" sets it in GOFLAGS). For such a binary the
-package directory is at /mangosim/pkg (PWD and the disk), the time zone database
+module root is at /mangosim/mod (PWD is /mangosim/mod/<the package directory
+relative to the module root>), the time zone database
 at /mangosim/zoneinfo.zip (ZONEINFO is set; runtime.GOROOT() is empty), and the
 trace hashes of the same test and seed match across checkouts and hosts. Any
-other binary keeps the host paths, so it gets a warning and its traces depend
+other binary keeps the host paths (the module root at its real path, the
+package directory as PWD), so it gets a warning and its traces depend
 on them.
 mangosim replay of such a trace looks for the package in the current checkout (the
 module around the working directory), not at the recorded host path.
 Tests that locate fixtures with runtime.Caller(0) fail under mangosim env: with
--trimpath the file name is module-relative, not a directory on disk. Use a path
-relative to the package instead (os.ReadFile("testdata/x.json")); go test and
-mangosim exec run the test in its package directory. -trimpath=false in GOFLAGS
-turns trimming off (then the binary holds host paths, with the warning above).
+-trimpath the file name is module-relative, not a directory on disk. A file
+beside the package, though - the module root's testdata, a sibling package -
+is on the disk now; open any fixture by a path relative to the package
+(os.ReadFile("testdata/x.json"), os.ReadFile("../testdata/x.json")): go test
+and mangosim exec run the test in its package directory. -trimpath=false in
+GOFLAGS turns trimming off (then the binary holds host paths, with the
+warning above).
 go test passes no extra arguments, so options come from the environment.
 
 options:
@@ -208,6 +215,13 @@ experimental options (may change or be removed in any 0.x release):
   MANGOSIM_CLOCK_CHARGE=DUR  mean virtual time charged to the test per clock read, e.g. 1us:
                           guest time moves during compute (default 0 = off). Recorded in
                           the trace header, which replays use.
+  MANGOSIM_CLOCK_STEP=DUR    fixed virtual time added to every clock read (default 1ns,
+                          0 = off): one read is later than the one before, so a guest
+                          that compares two readings strictly (a time must be after the
+                          last) sees them ordered. A guest that spins on the clock
+                          still needs MANGOSIM_CLOCK_CHARGE. Recorded in the trace
+                          header, which replays use; a header without it replays with
+                          the step off, as it was recorded.
   MANGOSIM_CLOCK_PHASE=MODE  realtime clock start: none (default, 2026-01-01T00:00:00Z in every
                           run) or seed (plus a per-seed phase in [0, 180 days); the monotonic
                           clock is unchanged). Recorded in the trace header, which replays use.
@@ -217,13 +231,18 @@ experimental options (may change or be removed in any 0.x release):
                           not yet valid on 2026-01-01 (x509: certificate ... is not yet valid).
                           MANGOSIM_CLOCK_PHASE adds on top; the monotonic clock is unchanged.
                           Recorded in the trace header, which replays use.
-  MANGOSIM_READ_LAT=DUR      mean virtual time of one disk read, e.g. 2ms (default 0 = off). Recorded
-                          in the trace header, which replays use.
-  MANGOSIM_WRITE_LAT=DUR     mean virtual time of one disk write, e.g. 2ms (default 0 = off). Recorded
-                          in the trace header, which replays use.
+  MANGOSIM_READ_LAT=DUR      mean virtual time of one disk read, e.g. 2ms (default 0 = off; reads
+                          stay free, so a store's hot path keeps its cost). Recorded in the
+                          trace header, which replays use.
+  MANGOSIM_WRITE_LAT=DUR     mean virtual time of one disk write, e.g. 2ms (default 8us, the
+                          measured p50 of the shape's 64 KiB write, 0 = off): one write of 2us
+                          or more moves the clock past the next microsecond, so a store that
+                          names files by the microsecond (examples/usname) no longer meets
+                          its own name. Recorded in the trace header, which replays use.
   MANGOSIM_OP_LAT=DUR        mean virtual time of one metadata disk call (open, stat, readdir,
-                          truncate, rename, unlink, mkdir), e.g. 2ms (default 0 = off). Recorded
-                          in the trace header, which replays use.
+                          truncate, rename, unlink, mkdir), e.g. 2ms (default 2us, 0 = off; the
+                          least value whose lowest draw is one microsecond, for the create that
+                          follows each name). Recorded in the trace header, which replays use.
   MANGOSIM_SPIN_YIELD=DUR    after every 1024 host calls without a real block, the test blocks
                           for DUR of virtual time (0 to 1s, default 0 = off), so a loop of
                           non-blocking syscalls cannot freeze virtual time. Recorded in the

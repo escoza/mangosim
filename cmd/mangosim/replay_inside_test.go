@@ -63,11 +63,16 @@ func TestReplayTraceInsidePackageDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle := reportBundle(t, trace)
-	if !snapshotSkips(snapshotOut) {
+	// Bundled from the copy's package: the bundle's scrubbed trace.txt has
+	// no recorded directory, so report resolves its mount from the working
+	// directory, and that must be the copy's module, not the checkout's.
+	bundle := reportBundleIn(t, pkg, trace)
+	if !snapshotSkips(snapshotOut, false) {
 		t.Fatalf("%s is not skipped by the snapshot", snapshotOut)
 	}
-	const move, changed = "is inside the package directory", "changed since the run"
+	// The traces are module-scope recordings (mount=module), so the
+	// inside-the-mount refusal names the module root the mount covered.
+	const move, changed = "is inside the module root", "changed since the run"
 	place := func(t *testing.T, rel string) string {
 		p := filepath.Join(pkg, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

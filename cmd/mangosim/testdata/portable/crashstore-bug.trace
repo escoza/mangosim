@@ -1,17 +1,17 @@
 0.000000000 n0.0  spawn
 0.000000000 n0.0  | === RUN   TestStoreSurvivesPowerLoss
-0.000000000 n0.0  crash scope: armed dir=/tmp/TestStoreSurvivesPowerLoss297565152/001/crash3618072660 mode=seeded
-0.000000000 n0.0  crash scope: power loss after disk op 7 of 21
-0.000000000 n0.0  disk crash: sectors kept 0/1, journal ops kept 1/1, files 5 profile=ordered fs=ext4
-0.000000000 n0.0  crash scope: 1 files, 0 bytes survive in /tmp/TestStoreSurvivesPowerLoss297565152/001/crash3618072660
-0.000000000 n0.0  |     store_test.go:44: lost acked key key-00 (crashed: true)
-0.000000000 n0.0  |     store_test.go:44: lost acked key key-01 (crashed: true)
-0.000000000 n0.0  |     store_test.go:44: lost acked key key-02 (crashed: true)
-0.000000000 n0.0  |     store_test.go:44: lost acked key key-03 (crashed: true)
-0.000000000 n0.0  |     store_test.go:44: lost acked key key-04 (crashed: true)
-0.000000000 n0.0  |     store_test.go:44: lost acked key key-05 (crashed: true)
-0.000000000 n0.0  | --- FAIL: TestStoreSurvivesPowerLoss (0.00s)
-0.000000000 n0.0  | === NAME  
-0.000000000 n0.0  | FAIL
-0.000000000 n0.0  exit 1
-0.000000000 sim   quiescent: nothing left to do
+0.000006865 n0.0  crash scope: armed dir=/tmp/TestStoreSurvivesPowerLoss297565152/001/crash3618072660 mode=seeded
+0.000162494 n0.0  crash scope: power loss after disk op 7 of 21
+0.000162494 n0.0  disk crash: sectors kept 0/1, journal ops kept 1/1, files 2731 profile=ordered fs=ext4
+0.000162494 n0.0  crash scope: 1 files, 0 bytes survive in /tmp/TestStoreSurvivesPowerLoss297565152/001/crash3618072660
+0.000165135 n0.0  |     store_test.go:44: lost acked key key-00 (crashed: true)
+0.000165135 n0.0  |     store_test.go:44: lost acked key key-01 (crashed: true)
+0.000165135 n0.0  |     store_test.go:44: lost acked key key-02 (crashed: true)
+0.000165135 n0.0  |     store_test.go:44: lost acked key key-03 (crashed: true)
+0.000165135 n0.0  |     store_test.go:44: lost acked key key-04 (crashed: true)
+0.000165135 n0.0  |     store_test.go:44: lost acked key key-05 (crashed: true)
+0.000196099 n0.0  | --- FAIL: TestStoreSurvivesPowerLoss (0.00s)
+0.000196099 n0.0  | === NAME  
+0.000196099 n0.0  | FAIL
+0.000196099 n0.0  exit 1
+0.000196099 sim   quiescent: nothing left to do

@@ -364,12 +364,14 @@ func TestExecClockEpochHeaderReader(t *testing.T) {
 // TestExecHeaderKnobSplit is the mutant-class sweep over the readers of
 // Header.Exec in loadExecRunZone (the plan's "every other reader, the same
 // absent-versus-bad split"): on one real recorded trace, whose header holds
-// none of the optional knob keys, a replay is the identical trace (absent is
-// each knob's default, as recorded), and a header that adds one of them with
-// a value the writer never records is refused, naming the knob: the net-close
-// mode, the clock charge, the three disk-call latencies, the clock phase
-// (a mode other than seed), the clock epoch (another spelling of an instant),
-// the spin yield, the watchdog, the scheduler and the fault profile.
+// only the two latency keys the defaults themselves record (write_lat,
+// op_lat), a replay is the identical trace (each recorded value read back,
+// an absent key read as the recorded off), and a header that adds one of
+// them with a value the writer never records is refused, naming the knob:
+// the net-close mode, the clock charge, the three disk-call latencies, the
+// clock phase (a mode other than seed), the clock epoch (another spelling
+// of an instant), the spin yield, the watchdog, the scheduler and the fault
+// profile.
 func TestExecHeaderKnobSplit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a test binary")
@@ -386,9 +388,19 @@ func TestExecHeaderKnobSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 	hdr, _, _ := bytes.Cut(b, []byte("\n"))
-	for _, key := range []string{"net_close", "clock_charge", "read_lat", "write_lat", "op_lat", "clock_phase", "clock_epoch", "spinyield", "sched"} {
+	for _, key := range []string{"net_close", "clock_charge", "read_lat", "clock_phase", "clock_epoch", "spinyield", "sched"} {
 		if strings.Contains(string(hdr), `"`+key+`":`) {
 			t.Errorf("a run with no knob records %s in its header:\n%s", key, hdr)
+		}
+	}
+	// The two latencies with a default are what the run records without
+	// being asked (execWriteLatDefault, execOpLatDefault): with them on,
+	// "no knob" records them. Their absent case — a trace recorded before
+	// the default, or with the variable at 0 — is
+	// TestExecCallLatHeaderReadback's, not this run's.
+	for _, key := range []string{"write_lat", "op_lat"} {
+		if !strings.Contains(string(hdr), `"`+key+`":`) {
+			t.Errorf("a run with no knob does not record %s in its header:\n%s", key, hdr)
 		}
 	}
 	var so, se bytes.Buffer
@@ -398,8 +410,11 @@ func TestExecHeaderKnobSplit(t *testing.T) {
 	if !bytes.Contains(b, []byte(`"exec":{`)) {
 		t.Fatalf("no exec section to add a knob to:\n%s", hdr)
 	}
-	// watchdog is the one knob key every run records (here "0s"): its absent
-	// case is the same header without it, which replays as the identical trace
+	// watchdog is the one knob key every run records unconditionally (here
+	// "0s"); the clock step records too, by its default (1ns), and its absent
+	// case is a trace recorded before the default, which the step test
+	// covers (the two latencies' absent case is TestExecCallLatHeaderReadback's).
+	// The absent watchdog replays as the identical trace
 	noWd := filepath.Join(t.TempDir(), "nowatchdog.trace")
 	if err := os.WriteFile(noWd, setExecKey(t, b, "watchdog", ""), 0o644); err != nil {
 		t.Fatal(err)
@@ -412,6 +427,9 @@ func TestExecHeaderKnobSplit(t *testing.T) {
 	for _, row := range []struct{ key, bad, want string }{
 		{"net_close", "bogus", "MANGOSIM_NETCLOSE"},
 		{"clock_charge", "0s", "clock_charge"}, // a duration, not a positive one
+		{"clock_step", "0s", "clock_step"},     // present and 0: the writer records the key only when the step is on
+		{"clock_step", "-1ns", "clock_step"},
+		{"clock_step", "bogus", "clock_step"},
 		{"read_lat", "0s", "read_lat"},
 		{"write_lat", "-1s", "write_lat"},
 		{"op_lat", "bogus", "op_lat"},

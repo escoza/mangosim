@@ -365,6 +365,42 @@ type Inode struct {
 	// inode while it stays open; "" = live or never unlinked. Set by remove
 	// and Rename, cleared by Crash, copied by Clone; no draws.
 	unlinkedPath string
+	// Symlink: the inode is a symbolic link, its data is target (the target
+	// text as stored, absolute or relative), and Dir and data are unused.
+	// Set by Symlink, never cleared; false = a directory (Dir) or a regular
+	// file. No draws.
+	Symlink bool
+	// target is a symlink's target text, as the guest gave it (Symlink
+	// refuses ""); "" when Symlink is false. Read through Readlink, copied
+	// by Clone; no draws.
+	target string
+	// atime, mtime are the stored access and modification times the guest
+	// set (SetTimes), ns since the epoch. A write or truncate clears them
+	// (clearedTimes). Folded into the durable pair by the next fsync of the
+	// file or a journal commit (persistFile, commitTimes); no draws.
+	atime, mtime int64
+	// atimeSet, mtimeSet say the time is stored, apart from its value: a
+	// guest can store exactly 0 (os.Chtimes(f, time.Unix(0,0),
+	// time.Unix(0,0)), the epoch pin of reproducible builds) and Linux
+	// reads it back as 0, so a 0 value must not stand for "not set" (the
+	// clock). Set by SetTimes, cleared by clearedTimes (a write or
+	// truncate); the host reports the clock for an unset time. No draws.
+	atimeSet, mtimeSet bool
+	// atimeDur, mtimeDur are the durable twins of atime, mtime, ns. The
+	// pair folds only with an fsync of the file (Sync) or a journal commit
+	// (commitTimes), never at a writeback landing (persistFile persists
+	// data alone); a crash before a fold gives them back as the live pair
+	// (Crash). No draws.
+	atimeDur, mtimeDur int64
+	// atimeDurSet, mtimeDurSet are the durable twins of atimeSet, mtimeSet,
+	// folded and restored with the pair (Sync, commitTimes, Crash). No
+	// draws.
+	atimeDurSet, mtimeDurSet bool
+	// timesPending: the live stored pair may differ from the durable one, so
+	// the inode is in FS.timesPend for the next commit's fold (markTimes,
+	// commitTimes). false = the pairs agree, or no time was ever set.
+	// Cleared by persistFile, commitTimes and Crash; no draws.
+	timesPending bool
 }
 
 type Stats struct {
@@ -454,6 +490,13 @@ type FS struct {
 	// whose sizePending is false is skipped, so an inode listed again after
 	// a clear is applied once.
 	sizePend []*Inode
+	// timesPend: the inodes with a stored time not yet durable
+	// (Inode.timesPending), each listed once, so a commit folds their live
+	// pair into the durable one (commitTimes) without visiting every inode;
+	// nil = none. An entry whose timesPending is false is skipped, so an
+	// inode listed again after a fold is applied once. Emptied by Crash
+	// (the durable pair is the truth there).
+	timesPend []*Inode
 	// loose: a superset of the regular files in inodes whose size is not
 	// durable (Inode.sizeLoose), each listed once (Inode.looseListed), so a
 	// file fsync's pull-in (pullLoose) and a commit's commitSize and

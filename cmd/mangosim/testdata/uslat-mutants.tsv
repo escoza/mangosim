@@ -1,0 +1,17 @@
+id	file	old	new
+uslat-default-write-dropped	cmd/mangosim/exec_options.go	watchdog: execWatchdogDefault, clockStep: execClockStepDefault, writeLat: execWriteLatDefault, opLat: execOpLatDefault, jobs: 1}	watchdog: execWatchdogDefault, clockStep: execClockStepDefault, opLat: execOpLatDefault, jobs: 1}
+uslat-default-op-dropped	cmd/mangosim/exec_options.go	watchdog: execWatchdogDefault, clockStep: execClockStepDefault, writeLat: execWriteLatDefault, opLat: execOpLatDefault, jobs: 1}	watchdog: execWatchdogDefault, clockStep: execClockStepDefault, writeLat: execWriteLatDefault, jobs: 1}
+uslat-default-on-readlat	cmd/mangosim/exec_options.go	watchdog: execWatchdogDefault, clockStep: execClockStepDefault, writeLat: execWriteLatDefault, opLat: execOpLatDefault, jobs: 1}	watchdog: execWatchdogDefault, clockStep: execClockStepDefault, readLat: execWriteLatDefault, opLat: execOpLatDefault, jobs: 1}
+uslat-zero-reads-default	cmd/mangosim/exec_options.go	\t\t\tif err != nil || v < 0 {\n\t\t\t\treturn nil, fmt.Errorf("%s=%q: want a duration >= 0 (0 = off)", d.env, s)\n\t\t\t}\n\t\t\t*d.v = v	\t\t\tif err != nil || v < 0 {\n\t\t\t\treturn nil, fmt.Errorf("%s=%q: want a duration >= 0 (0 = off)", d.env, s)\n\t\t\t}\n\t\t\tif v == 0 {\n\t\t\t\t*d.v = execWriteLatDefault\n\t\t\t} else {\n\t\t\t\t*d.v = v\n\t\t\t}
+uslat-negative-accepted	cmd/mangosim/exec_options.go	\t\t\tif err != nil || v < 0 {\n\t\t\t\treturn nil, fmt.Errorf("%s=%q: want a duration >= 0 (0 = off)", d.env, s)\n\t\t\t}	\t\t\tif err != nil {\n\t\t\t\treturn nil, fmt.Errorf("%s=%q: want a duration >= 0 (0 = off)", d.env, s)\n\t\t\t}
+uslat-header-write-dropped	cmd/mangosim/exec_report.go	\tif o.writeLat > 0 {\n\t\th.Exec["write_lat"] = o.writeLat.String()\n\t}\n	
+uslat-header-off-written	cmd/mangosim/exec_report.go	\tif o.writeLat > 0 {	\tif o.writeLat >= 0 {
+uslat-absent-reads-default	cmd/mangosim/exec_shrink.go	\treturn read, write, op, nil	\tif read == 0 && write == 0 && op == 0 {\n\t\treturn execWriteLatDefault, execWriteLatDefault, execOpLatDefault, nil\n\t}\n\treturn read, write, op, nil
+uslat-replay-default-skip-dropped	cmd/mangosim/exec_report.go	\t\t\t\tcontinue // the default: a pasted command runs it without the setting\n	\t\t\t\t_ = v // the default: a pasted command runs it without the setting\n
+uslat-replay-off-dropped	cmd/mangosim/exec_report.go	\t\t\tif v == "" { // absent is the recorded off (writeExecTrace records the key only when on)\n\t\t\t\tv = "0s"\n\t\t\t}\n	
+uslat-host-config-dropped	cmd/mangosim/exec_run.go	\tcfg.Disk.WriteLat = spec.writeLat\n\tcfg.Disk.OpLat = spec.opLat\n	
+uslat-spec-dropped	cmd/mangosim/exec_run.go	, readLat: o.readLat, writeLat: o.writeLat, opLat: o.opLat,	, readLat: o.readLat,
+uslat-header-read-off-written	cmd/mangosim/exec_report.go	\tif o.readLat > 0 {	\tif o.readLat >= 0 {
+uslat-header-op-off-written	cmd/mangosim/exec_report.go	\tif o.opLat > 0 {	\tif o.opLat >= 0 {
+uslat-replay-oplat-default-swapped	cmd/mangosim/exec_report.go	\t"op_lat":     execOpLatDefault,	\t"op_lat":     execWriteLatDefault,
+uslat-options-lat-target-swap	cmd/mangosim/exec_options.go	}{{"MANGOSIM_READ_LAT", &o.readLat}, {"MANGOSIM_WRITE_LAT", &o.writeLat}, {"MANGOSIM_OP_LAT", &o.opLat}} {	}{{"MANGOSIM_READ_LAT", &o.readLat}, {"MANGOSIM_WRITE_LAT", &o.opLat}, {"MANGOSIM_OP_LAT", &o.writeLat}} {

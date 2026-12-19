@@ -17,11 +17,11 @@ import (
 // TestCrashLog runs crashtest.RunLog's seeded append and Sync workload
 // against the log. It passes natively (no crash is injected) and, with the
 // correct log, on every seed under mangosim exec. MANGOSIM_DEMO_BUG names a
-// planted bug (nosync, roll-early, nocrc, strict-open), which still passes
+// planted bug (nosync, roll-early, nocrc, strict-open, keep-torn-tail), which still passes
 // natively and fails under mangosim exec on the seeds that exercise the
 // broken rule.
 //
-// nocrc and strict-open need MANGOSIM_FS=posix, which tears an unsynced
+// nocrc, strict-open and keep-torn-tail need MANGOSIM_FS=posix, which tears an unsynced
 // append at any instant: a run this short ends before ext4, the default,
 // writes anything back, so there a lost append is gone whole. The workload's
 // MaxValue is 16 KiB, so that most appends are long enough to tear. The 64 KiB
@@ -90,10 +90,10 @@ func TestCrashLogReopens(t *testing.T) {
 	}})
 }
 
-// TestParseBug checks the seven accepted names and that anything else is
+// TestParseBug checks the eight accepted names and that anything else is
 // refused with the whole expected message, which names all six bugs.
 func TestParseBug(t *testing.T) {
-	for _, s := range []string{"", "nosync", "roll-early", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last"} {
+	for _, s := range []string{"", "nosync", "roll-early", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last", "keep-torn-tail"} {
 		b, err := ParseBug(s)
 		if err != nil {
 			t.Fatalf("ParseBug(%q): %v", s, err)
@@ -102,7 +102,7 @@ func TestParseBug(t *testing.T) {
 			t.Fatalf("ParseBug(%q) = %q", s, b)
 		}
 	}
-	const want = `crashlog: unknown bug %q: want one of "", "nosync", "roll-early", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last"`
+	const want = `crashlog: unknown bug %q: want one of "", "nosync", "roll-early", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last", "keep-torn-tail"`
 	for _, s := range []string{"1", "NoSync", "nosync "} {
 		_, err := ParseBug(s)
 		if err == nil {
@@ -186,7 +186,9 @@ func TestRoundTripAcrossRoll(t *testing.T) {
 
 // TestCutTail checks a last segment whose final record is short: the correct
 // log drops it and keeps the clean prefix, a later append follows the
-// truncated file, and strict-open refuses the same tail.
+// truncated file, strict-open refuses the same tail, and keep-torn-tail
+// opens on it but leaves the torn bytes, so an append lands behind them and
+// the next Open does not see it.
 func TestCutTail(t *testing.T) {
 	build := func(t *testing.T) (dir, path string, recs [][]byte) {
 		t.Helper()
@@ -232,6 +234,36 @@ func TestCutTail(t *testing.T) {
 		}
 		defer s.Close()
 		wantRecords(t, s, append(recs[:2], extra))
+	})
+	t.Run("keep-torn-tail", func(t *testing.T) {
+		dir, path, recs := build(t)
+		s, err := Open(dir, BugKeepTornTail, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantRecords(t, s, recs[:2])
+		if err := s.Append([]byte("after-cut")); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Sync(); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cut := int64(recordLen(recs[0]) + recordLen(recs[1]) + recordLen(recs[2]) - 3); fi.Size() != cut+int64(recordLen([]byte("after-cut"))) {
+			t.Fatalf("segment is %d bytes after the append; want the torn tail kept and the record behind it", fi.Size())
+		}
+		s, err = Open(dir, BugKeepTornTail, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		wantRecords(t, s, recs[:2]) // the append behind the torn bytes is lost
 	})
 	t.Run("strict-open", func(t *testing.T) {
 		dir, path, recs := build(t)

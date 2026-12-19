@@ -52,6 +52,18 @@ const (
 	//
 	// Experimental: may change in any 0.x release.
 	RuleAtomicBatch = "atomic-batch"
+
+	// RuleWritesAfterRecovery: after a recovery read-back that broke no
+	// other rule, RunKV, RunLog and RunQueue write three new items through
+	// the recovered store value, Sync it when it has Sync, close it and
+	// open it again cleanly; a call of that step returned an error, or the
+	// read after the reopen lost or changed a recovered item, lost or
+	// changed a new one, or holds one no call wrote. Checked with and
+	// without a crash: a store that loses a write at a clean reopen is
+	// wrong too.
+	//
+	// Experimental: may change in any 0.x release.
+	RuleWritesAfterRecovery = "writes-after-recovery"
 )
 
 // ruleOrder is the order the rules are evaluated in: the first one with a
@@ -59,9 +71,11 @@ const (
 // store that opens but returns read errors makes every other verdict
 // meaningless; a read of bytes never written makes its loss and
 // resurrection verdicts meaningless; a lost write is checked before an
-// undone removal; a split batch is judged last, so a run whose lost or
-// resurrected key is one of the batch's keeps its earlier verdict.
-var ruleOrder = [...]string{RuleOpensAfterCrash, RuleReadableAfterCrash, RulePrefixConsistency, RuleAckedSurvives, RuleNoResurrection, RuleAtomicBatch}
+// undone removal; a split batch is judged after them, so a run whose lost
+// or resurrected key is one of the batch's keeps its earlier verdict; the
+// writes after the recovery come last, as they run only when the
+// read-back broke no other rule.
+var ruleOrder = [...]string{RuleOpensAfterCrash, RuleReadableAfterCrash, RulePrefixConsistency, RuleAckedSurvives, RuleNoResurrection, RuleAtomicBatch, RuleWritesAfterRecovery}
 
 // maxLoggedViolations is how many violations a report lists before it
 // counts the rest.
@@ -149,6 +163,8 @@ func reportViolation(t TB, v violation, seed uint64) {
 		failNoResurrection(t, msg)
 	case RuleAtomicBatch:
 		failAtomicBatch(t, msg)
+	case RuleWritesAfterRecovery:
+		failWritesAfterRecovery(t, msg)
 	default:
 		t.Fatalf("crashtest: unknown rule: %s", msg)
 	}
@@ -171,3 +187,6 @@ func failNoResurrection(t TB, msg string) { t.Fatalf("%s", msg) }
 
 // failAtomicBatch is RuleAtomicBatch's reporting site.
 func failAtomicBatch(t TB, msg string) { t.Fatalf("%s", msg) }
+
+// failWritesAfterRecovery is RuleWritesAfterRecovery's reporting site.
+func failWritesAfterRecovery(t TB, msg string) { t.Fatalf("%s", msg) }

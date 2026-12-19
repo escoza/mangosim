@@ -78,6 +78,13 @@ func guideDocPage(g Guide) docPage {
 // row that matches no block is itself a failure (see Check), so a removed
 // or reworded block must retire its row in the same change.
 var docAllowList = []Rule{
+	// README.md: the crash path's run shows the example store's planted
+	// missing fsync being caught, so it exits 1 by design; the replay after
+	// it reads that run's output and fails again by design.
+	{"README.md", `MANGOSIM_DEMO_BUG=nosync MANGOSIM_SEEDS=1:50 go test -count=1 -timeout 0 -exec "mangosim exec" ./examples/crashkv`,
+		"exits 1 by design: it catches the planted missing fsync of examples/crashkv"},
+	{"README.md", "mangosim replay mangosim-out/exec/go.escoza.com/mangosim/examples/crashkv/TestCrashKV/1/trace.txt",
+		"replays the trace of the allow-listed run above, which alone produces it, and fails again by design"},
 	// quickstart.md: the demo-bug run shows the planted bug being found, so
 	// it exits 1 by design; the blocks after it read that run's output.
 	{"docs/quickstart.md", "MANGOSIM_DEMO_BUG=1 mangosim test ./examples/httpretry -seeds 1:50 -j 2",
@@ -148,6 +155,51 @@ func TestDocCheckPages(t *testing.T) {
 	for _, problem := range Check(pages, docAllowList) {
 		t.Error(problem)
 	}
+}
+
+// TestDocCheckOverlayCheckLine pins the README install block's overlay
+// check. The block evals `mangosim env`, and under `bash -euo pipefail` a
+// failed command substitution inside `eval ""` is lost: eval of the empty
+// string exits 0, so a broken eval (`mangosim envx`, a renamed subcommand)
+// would pass the block and the page would go on without the overlay. A line
+// of the same block after the eval therefore asserts the overlay, and fails
+// the block when it is off. This test fails closed on every way to lose
+// that line: no tagged block evals mangosim env, the check moved above the
+// eval, dropped, or reworded. (That a check line present and correct also
+// fails a broken eval is TestDocCheckRunExamples's README run, the mutant
+// `eval "$(mangosim envx)"` in the PR's table.)
+func TestDocCheckOverlayCheckLine(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(moduleRoot(t), "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks, err := Parse("README.md", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eval, evalAt := -1, -1
+	for i, b := range blocks {
+		if !b.Tagged() {
+			continue
+		}
+		for j, l := range b.Lines {
+			if strings.HasPrefix(l, `eval "$(mangosim env`) {
+				eval, evalAt = i, j
+				break
+			}
+		}
+	}
+	if eval < 0 {
+		t.Fatalf("README.md: no tagged block evals %q: the page's overlay line is gone or unchecked by this pin", `eval "$(mangosim env)"`)
+	}
+	b := blocks[eval]
+	const check = `test "$(go env GOOS) $(go env GOARCH)" = "wasip1 wasm"`
+	for _, l := range b.Lines[evalAt+1:] {
+		if l == check {
+			return
+		}
+	}
+	t.Errorf("README.md:%d: the block that evals %q has no overlay check after it: add %q, so a broken eval fails the block instead of eval'ing the empty string", b.Start, `eval "$(mangosim env)"`, check)
 }
 
 // TestDocCheckParse is the malformed-shape table for the fence parser.

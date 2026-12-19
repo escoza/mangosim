@@ -12,7 +12,9 @@ import (
 // returns, a power loss at a seeded disk operation, a reopen of what survived
 // it, and a check against the model of every acked call. A failure line starts
 // with the rule the store broke: opens-after-crash, readable-after-crash,
-// prefix-consistency or acked-survives.
+// prefix-consistency, acked-survives or writes-after-recovery (after a
+// read-back that passed, 3 new appends, Sync, Close and a clean reopen must
+// keep both sets).
 //
 // Run it natively first, then under the host on many seeds:
 //

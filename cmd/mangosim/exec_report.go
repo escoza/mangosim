@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"go.escoza.com/mangosim/compat"
@@ -700,6 +701,9 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 		h.Exec["pkg"], h.Exec["pkg_rel"] = rep.Package, rep.pkgRel // where to find the package in another checkout
 		h.Exec["guest_dir"] = rep.GuestDir                         // only for a -trimpath build, so older headers stay as they were
 	}
+	if v := rep.mountScope.headerVal(); v != "" {
+		h.Exec["mount"] = v // only when the module root was mounted, so older headers stay as they were
+	}
 	if rep.Sched != "none" {
 		h.Sched = rep.Sched // metadata; absent for a default build
 	}
@@ -723,6 +727,9 @@ func writeExecTrace(o *execOpts, rep *execReport, wasmCopy, test string, seed ui
 	}
 	if o.clockCharge > 0 {
 		h.Exec["clock_charge"] = o.clockCharge.String()
+	}
+	if o.clockStep > 0 {
+		h.Exec["clock_step"] = o.clockStep.String() // only when on: a header without the key is the recorded off (the frozen clock), so an old trace replays as it was recorded
 	}
 	if o.readLat > 0 {
 		h.Exec["read_lat"] = o.readLat.String() // only when on, so older headers stay as they were
@@ -800,12 +807,26 @@ var execReplayKnobs = []struct {
 	{"virtual_limit", "MANGOSIM_VIRTUAL_LIMIT"},
 	{"watchdog", "MANGOSIM_WATCHDOG"},
 	{"clock_charge", "MANGOSIM_CLOCK_CHARGE"},
+	{"clock_step", "MANGOSIM_CLOCK_STEP"},
 	{"clock_phase", "MANGOSIM_CLOCK_PHASE"},
 	{"clock_epoch", "MANGOSIM_CLOCK_EPOCH"},
 	{"read_lat", "MANGOSIM_READ_LAT"},
 	{"write_lat", "MANGOSIM_WRITE_LAT"},
 	{"op_lat", "MANGOSIM_OP_LAT"},
 	{"spinyield", "MANGOSIM_SPIN_YIELD"},
+}
+
+// execReplayDefaultOn holds the header key of every exec knob whose default
+// is on, with that default: the clock step (execClockStepDefault) and the
+// two disk-call latencies (execWriteLatDefault, execOpLatDefault;
+// MANGOSIM_READ_LAT keeps no default). replayEnvPrefix gives these a
+// recorded value only when it was not the default, and turns an absent key
+// (the recorded off) into an explicit =0s; every other knob is printed
+// whatever its value.
+var execReplayDefaultOn = map[string]time.Duration{
+	"clock_step": execClockStepDefault,
+	"write_lat":  execWriteLatDefault,
+	"op_lat":     execOpLatDefault,
 }
 
 // replayEnvPrefix is the environment a plan replay line sets before
@@ -820,8 +841,17 @@ var execReplayKnobs = []struct {
 // printers of a plan replay line (writeExecTrace, shrinkExecCmd) take it from
 // the header they name. A recorded knob is printed whatever its value,
 // default or not: the helper then holds no default that could drift from
-// execOptions, and the line shows the limits the recorded run had. A
-// duration's µs (time.Duration.String) is printed as us, which
+// execOptions, and the line shows the limits the recorded run had. The
+// exception is a knob whose default is on (execReplayDefaultOn: clock_step,
+// and the disk-call latencies write_lat and op_lat, whose exec defaults are
+// execWriteLatDefault and execOpLatDefault): the line names a recorded value
+// only when it was not that default, which a pasted command runs anyway; the
+// writer records the key only when the value is on, so a header without it
+// (a trace recorded before the default, or with the variable at 0) was
+// recorded with the knob off, and the line turns it off explicitly with
+// =0s. Both spellings come from the one constant the option parse reads, so
+// they cannot drift apart.
+// A duration's µs (time.Duration.String) is printed as us, which
 // time.ParseDuration reads the same, so the line stays ASCII; then the value
 // goes through shellQuote. MANGOSIM_KNOBS is left out when p, the plan the
 // line names, carries its own pins (planKnobsArg): the plan file sets them,
@@ -831,8 +861,23 @@ func replayEnvPrefix(h host.Header, p *host.Plan) string {
 	if t, ok := h.Exec["test"]; ok && t == "" {
 		b.WriteString(" MANGOSIM_WHOLE=1")
 	}
+	// A header whose disk model this release cannot read is refused before any
+	// line is printed (loadExecRunZone, report): the helper prints nothing for
+	// one, whatever its knobs (TestExecReplayLineFS).
+	if _, err := execReplayModel(h); err != nil {
+		return ""
+	}
 	for _, k := range execReplayKnobs {
-		if v := h.Exec[k.key]; v != "" {
+		v := h.Exec[k.key]
+		if def, on := execReplayDefaultOn[k.key]; on {
+			if v == "" { // absent is the recorded off (writeExecTrace records the key only when on)
+				v = "0s"
+			}
+			if v == def.String() {
+				continue // the default: a pasted command runs it without the setting
+			}
+		}
+		if v != "" {
 			b.WriteString(" " + k.env + "=" + shellQuote(strings.ReplaceAll(v, "µs", "us")))
 		}
 	}

@@ -32,13 +32,92 @@ type execMount struct {
 
 const execMountMax = 256 << 20
 
-// A -trimpath test binary (what mangosim env builds) runs with its package
-// directory at execVirtualDir and its time zone database at
-// execVirtualZoneinfo, whatever the host paths are.
+// A -trimpath test binary (what mangosim env builds) runs with its module
+// root at execModuleDir and its time zone database at execVirtualZoneinfo,
+// whatever the host paths are; the package directory is
+// execModuleDir/<pkgRel> and PWD is that (execMountModule). A -trimpath
+// binary whose module is over execMountMax, and every other binary, runs
+// with its package directory at execVirtualDir instead (execMountPackage).
 const (
 	execVirtualDir      = "/mangosim/pkg"
 	execVirtualZoneinfo = "/mangosim/zoneinfo.zip"
+	execModuleDir       = "/mangosim/mod"
 )
+
+// execMountScope is what one mount covered: the whole module root around the
+// package, or the package directory alone. A -trimpath binary gets the
+// module root (execModuleDir, PWD execModuleDir/<pkgRel>); a module over
+// execMountMax falls back to the package snapshot (execVirtualDir, the
+// package directory as PWD) with one warning, and any binary without
+// -trimpath always gets the package at its real path.
+type execMountScope int
+
+const (
+	execMountPackage execMountScope = iota // the package directory alone, at its real path or execVirtualDir; no mount key in the trace header
+	execMountModule                        // the whole module root, at execModuleDir for a -trimpath binary; header mount=module
+)
+
+// headerVal is the value the trace header's mount key holds for the scope:
+// "" for the package scope, so a header without the key is a package
+// snapshot and headers recorded before the module mount replay as before,
+// "module" for the module scope.
+func (s execMountScope) headerVal() string {
+	if s == execMountModule {
+		return "module"
+	}
+	return ""
+}
+
+// parseMountScope is the header's mount key as a scope (R3: the one parse,
+// at the edge): "" is the package scope and "module" the module scope; any
+// other value is refused by name, so a later mangosim's new value is never
+// replayed as if it were a package snapshot.
+func parseMountScope(v string) (execMountScope, error) {
+	switch v {
+	case "":
+		return execMountPackage, nil
+	case execMountModule.headerVal():
+		return execMountModule, nil
+	}
+	return execMountPackage, fmt.Errorf("unknown mount %q in the trace header", v)
+}
+
+// execMountTooBig is snapshotDir's refusal of a tree over execMountMax: what
+// it walks does not fit on the simulated disk. A package snapshot hands it to
+// the caller (exit 2, as before); a module snapshot's caller falls back to
+// the package directory with a warning (execMountFor).
+type execMountTooBig struct {
+	root string // the tree that went over the limit, named in the message
+	kind string // "package directory" or "module root": what root is
+}
+
+func (e *execMountTooBig) Error() string {
+	return fmt.Sprintf("%s %s is over %d MiB; mangosim exec copies it onto the simulated disk", e.kind, e.root, execMountMax>>20)
+}
+
+// execMountFor is the mount a run starts from: the tree at root placed at
+// guestRoot, at scope. A module tree over execMountMax falls back to the
+// package directory at pkgDir, placed at pkgGuest (the virtual package
+// directory for a -trimpath binary, its real path for any other), with one
+// warning in the mount's warns (what the snapshot left out: the rest of the
+// module); a package tree over it is the caller's error, as before. scope
+// comes back: the caller's, or execMountPackage after a fallback.
+func execMountFor(scope execMountScope, root, guestRoot, pkgDir, pkgGuest, zoneinfo, zoneGuest string) (*execMount, execMountScope, error) {
+	m, err := snapshotDir(root, guestRoot, scope == execMountModule, pkgDir, zoneinfo, zoneGuest)
+	if err == nil || scope == execMountPackage {
+		return m, scope, err
+	}
+	var big *execMountTooBig
+	if !errors.As(err, &big) {
+		return nil, scope, err
+	}
+	pkg, ferr := snapshotDir(pkgDir, pkgGuest, false, pkgDir, zoneinfo, zoneGuest)
+	if ferr != nil {
+		return nil, execMountPackage, ferr
+	}
+	pkg.warns = append(pkg.warns, fmt.Sprintf("the module root %s is over %d MiB; mounting the package directory %s alone, so a file the test reads outside it is still not on the simulated disk", root, execMountMax>>20, pkgDir))
+	return pkg, execMountPackage, nil
+}
 
 const execNoTrimpathWarning = `mangosim exec: warning: the test binary was not built with -trimpath, so its bytes,
   stack traces and working directory hold this checkout's path and GOROOT, and
@@ -91,16 +170,37 @@ func wasmTrimpath(wasm []byte) bool {
 }
 
 // snapshotDir copies dir (recursively, lexical order, regular files and
-// directories, and what a symlink inside dir points to, no .git, mangosim-out or
-// .mangosim; other symlinks are left out with a warning in warns) plus an empty /tmp, a
-// localhost-only /etc/hosts and, if zoneinfo is not "", that file (read from
-// zoneinfo, placed at zoneGuest, last) into a preload list. Directory order and
-// contents are
-// canonical, so the same checkout gives the same runs on any machine.
+// directories, and what a symlink inside dir points to; other symlinks are
+// left out with a warning in warns) plus an empty /tmp, an /etc/hosts that
+// names the guest (wasip1 at the node's 10.0.0.1, so its own hostname
+// resolves to a non-loopback address) and an /etc/nsswitch.conf with
+// `hosts: files` (the resolver answers from files alone, so an unknown name
+// is `no such host` without a DNS query), and, if zoneinfo is not "", that
+// file (read from zoneinfo, placed at zoneGuest, last) into a preload
+// list. Directory order and contents are canonical, so the same checkout
+// gives the same runs on any machine.
 //
 // The files are placed at their host paths, or, when guestDir is not dir,
-// under guestDir (a path-independent build, see wasmTrimpath).
-func snapshotDir(dir, guestDir, zoneinfo, zoneGuest string) (*execMount, error) {
+// under guestDir (a path-independent build, see wasmTrimpath). pkgDir is the
+// package directory the walk is for: when it is not dir itself, dir is the
+// module root around it (execMountModule, whatever path the files land at),
+// module says the walk root is the module root around the package
+// (execMountModule): node_modules directories are skipped with the rest of
+// snapshotSkips' set, a symlink's "outside" is the module root, and over
+// execMountMax the walk fails with execMountTooBig for execMountFor to fall
+// back on (a package snapshot's over-limit is the caller's error). pkgDir is
+// the package directory the walk is for: a skipped symlink is warned about
+// only when it is below pkgDir, the tree this run's test reads — a warning
+// for every link of a whole checkout would name other packages' fixtures on
+// every run.
+func snapshotDir(dir, guestDir string, module bool, pkgDir, zoneinfo, zoneGuest string) (*execMount, error) {
+	outsideKind := "the package directory"
+	if module {
+		outsideKind = "the module root"
+	}
+	if pkgDir == "" {
+		pkgDir = dir
+	}
 	m := &execMount{}
 	h := sha256.New()
 	add := func(f host.File) {
@@ -110,15 +210,35 @@ func snapshotDir(dir, guestDir, zoneinfo, zoneGuest string) (*execMount, error) 
 	}
 	add(host.File{Path: "/tmp", Dir: true})
 	// Go's resolver on wasip1 reads /etc/hosts; without it "localhost" does
-	// not resolve and Listen("tcp", "localhost:0") fails.
-	add(host.File{Path: "/etc/hosts", Data: []byte("127.0.0.1 localhost\n::1 localhost\n")})
-	addFile := func(src, gp string) error {
+	// not resolve and Listen("tcp", "localhost:0") fails. The wasip1 lines
+	// give os.Hostname() (= "wasip1") the node's own address, 10.0.0.1 first
+	// (a framework advertising its address takes the first non-loopback one),
+	// and the nsswitch file keeps the resolver files-only: no DNS query is
+	// ever opened, so an unknown name is "no such host" (IsNotFound), not the
+	// "write udp ...: connection reset by peer" the fallback server answered.
+	add(host.File{Path: "/etc/hosts", Data: []byte("127.0.0.1 localhost\n::1 localhost\n10.0.0.1 wasip1\n127.0.0.1 wasip1\n")})
+	add(host.File{Path: "/etc/nsswitch.conf", Data: []byte("hosts: files\n")})
+	tooBig := func() *execMountTooBig {
+		kind := "package directory"
+		if module {
+			kind = "module root"
+		}
+		return &execMountTooBig{root: dir, kind: kind}
+	}
+	addFile := func(src, gp string, size int64) error {
+		// The size first (the walk's Stat already has it): a module holding
+		// one multi-GiB file must not be read whole to be refused, and go
+		// test ./... runs packages in parallel. A file that grows past the
+		// limit between the Stat and the read is caught by the check below.
+		if m.bytes+size > execMountMax {
+			return tooBig()
+		}
 		b, err := os.ReadFile(src)
 		if err != nil {
 			return err
 		}
 		if m.bytes += int64(len(b)); m.bytes > execMountMax {
-			return fmt.Errorf("package directory %s is over %d MiB; mangosim exec copies it onto the simulated disk", dir, execMountMax>>20)
+			return tooBig()
 		}
 		add(host.File{Path: gp, Data: b})
 		return nil
@@ -144,27 +264,33 @@ func snapshotDir(dir, guestDir, zoneinfo, zoneGuest string) (*execMount, error) 
 				gp = path.Join(gsrc, filepath.ToSlash(rel))
 			}
 			if d.IsDir() {
-				if p != src && snapshotSkips(d.Name()) {
+				if p != src && snapshotSkips(d.Name(), module) {
 					return filepath.SkipDir
 				}
 				add(host.File{Path: gp, Dir: true})
 				return nil
 			}
 			if d.Type()&fs.ModeSymlink != 0 {
-				// A symlink inside the package directory is copied as what it
+				// A symlink inside the tree being copied is copied as what it
 				// points to (natively the test reads through it); one that
-				// leads outside it, leads into .git, mangosim-out or .mangosim, is
-				// broken, points at something that is neither a regular file
-				// nor a directory, loops back into the tree being copied, or
-				// whose target or the directory holding it cannot be read
-				// when the walk reaches it is left out, with a warning (BH9).
+				// leads outside it (the package directory, or the module root in
+				// a module snapshot), leads into .git, mangosim-out or
+				// .mangosim, is broken, points at something that is neither a
+				// regular file nor a directory, loops back into the tree being
+				// copied, or whose target or the directory holding it cannot be
+				// read when the walk reaches it is left out, with a warning (BH9).
 				name := strings.TrimPrefix(gp, gsrc+"/")
 				if rel, rerr := filepath.Rel(guestDir, gp); rerr == nil && !strings.HasPrefix(rel, "..") {
 					name = filepath.ToSlash(rel)
 				}
 				dest, _ := os.Readlink(p)
 				skip := func(why string) error {
-					m.warns = append(m.warns, fmt.Sprintf("skipped symlink %s -> %s: %s, so it is not on the simulated disk", name, dest, why))
+					// A link the package under test could read is warned
+					// about (BH9); one elsewhere in the module is not this
+					// run's business.
+					if pathWithin(pkgDir, p) {
+						m.warns = append(m.warns, fmt.Sprintf("skipped symlink %s -> %s: %s, so it is not on the simulated disk", name, dest, why))
+					}
 					return nil
 				}
 				t, terr := filepath.EvalSymlinks(p)
@@ -172,9 +298,9 @@ func snapshotDir(dir, guestDir, zoneinfo, zoneGuest string) (*execMount, error) 
 					return skip("broken (" + terr.Error() + ")")
 				}
 				if !pathWithin(realDir, t) {
-					return skip("it leads outside the package directory")
+					return skip("it leads outside " + outsideKind)
 				}
-				if !execInSnapshot(realDir, t) {
+				if !execInSnapshot(realDir, t, module) {
 					// .git, mangosim-out and .mangosim are not copied; a link into
 					// them would copy files that change from run to run, and
 					// the run's own replay would be refused.
@@ -185,7 +311,7 @@ func snapshotDir(dir, guestDir, zoneinfo, zoneGuest string) (*execMount, error) 
 				case serr != nil:
 					return skip(serr.Error())
 				case fi.Mode().IsRegular():
-					return addFile(t, gp)
+					return addFile(t, gp, fi.Size())
 				case !fi.IsDir():
 					return skip("not a regular file or a directory")
 				}
@@ -202,7 +328,11 @@ func snapshotDir(dir, guestDir, zoneinfo, zoneGuest string) (*execMount, error) 
 			if !d.Type().IsRegular() {
 				return nil
 			}
-			return addFile(p, gp)
+			info, ierr := d.Info()
+			if ierr != nil {
+				return ierr
+			}
+			return addFile(p, gp, info.Size())
 		})
 	}
 	err := walk(dir, guestDir, nil)
@@ -224,21 +354,27 @@ func snapshotDir(dir, guestDir, zoneinfo, zoneGuest string) (*execMount, error) 
 // go test ./... run with one MANGOSIM_OUT never share a trace or report path.
 // root must be absolute, since go test runs mangosim exec in the package
 // directory dir, not where the user ran go test (and sets PWD to dir too, so
-// that directory is unknown here), and it must not be in dir's snapshot: a
-// trace written there would change the next snapshot, and the replay of the
-// run's own trace would be refused.
-func execOutDir(root, modRoot, dir, pkg string) (string, error) {
+// that directory is unknown here), and it must not be in the run's snapshot:
+// a trace written there would change the next snapshot, and the replay of
+// the run's own trace would be refused. module says the run mounts the whole
+// module root (execMountModule), so the snapshot the refusal guards is the
+// module root's, not the package directory's.
+func execOutDir(root, modRoot, dir, pkg string, module bool) (string, error) {
 	if root == "" {
 		root = filepath.Join(modRoot, "mangosim-out", "exec")
 	} else if !filepath.IsAbs(root) {
 		return "", fmt.Errorf("MANGOSIM_OUT=%q is a relative path: go test runs mangosim exec in the package directory %s, so it would resolve there, not where you ran go test; use an absolute path (MANGOSIM_OUT=\"$PWD/%s\")", root, dir, root)
 	}
 	root = filepath.Clean(root)
-	if execInSnapshot(dir, root) {
+	hold, kind := dir, "the package directory"
+	if module {
+		hold, kind = modRoot, "the module root"
+	}
+	if execInSnapshot(hold, root, module) {
 		// The default root is accepted from every package directory of the
 		// module: a mangosim-out directory is not copied onto the disk
 		// (snapshotSkips), and from a subpackage the path leaves dir.
-		return "", fmt.Errorf("MANGOSIM_OUT=%q is inside the package directory %s, which mangosim exec copies onto the simulated disk: its traces would change the next run's disk and their replays would be refused; use a directory outside it, or under a mangosim-out directory; MANGOSIM_OUT=%s, the default, would do", root, dir, filepath.Join(modRoot, "mangosim-out", "exec"))
+		return "", fmt.Errorf("MANGOSIM_OUT=%q is inside %s %s, which mangosim exec copies onto the simulated disk: its traces would change the next run's disk and their replays would be refused; use a directory outside it, or under a mangosim-out directory; MANGOSIM_OUT=%s, the default, would do", root, kind, hold, filepath.Join(modRoot, "mangosim-out", "exec"))
 	}
 	return filepath.Join(root, filepath.FromSlash(pkg)), nil
 }
@@ -292,27 +428,28 @@ func linkLoops(t string, locs []string) bool {
 	return false
 }
 
-// execInSnapshot reports whether snapshotDir(dir, ...) would copy path p: p is
-// dir or below it, and not under a directory the snapshot skips.
-func execInSnapshot(dir, p string) bool {
+// execInSnapshot reports whether snapshotDir(dir, ..., module) would copy
+// path p: p is dir or below it, and not under a directory the snapshot
+// skips.
+func execInSnapshot(dir, p string, module bool) bool {
 	rel, err := filepath.Rel(dir, p)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return false
 	}
 	for _, c := range strings.Split(rel, string(filepath.Separator)) {
-		if snapshotSkips(c) {
+		if snapshotSkips(c, module) {
 			return false
 		}
 	}
 	return true
 }
 
-// snapshotHolds reports whether snapshotDir(dir, ...) would copy the existing
-// path p, with the symlinks of both resolved (execInSnapshot over
+// snapshotHolds reports whether snapshotDir(dir, ..., module) would copy the
+// existing path p, with the symlinks of both resolved (execInSnapshot over
 // filepath.EvalSymlinks of their absolute forms; an unresolvable path is used
 // as given).
-func snapshotHolds(dir, p string) bool {
-	return execInSnapshot(realPath(dir), realPath(p))
+func snapshotHolds(dir, p string, module bool) bool {
+	return execInSnapshot(realPath(dir), realPath(p), module)
 }
 
 // realPath is p made absolute with its symlinks resolved, or p as given when
@@ -329,9 +466,11 @@ func realPath(p string) string {
 }
 
 // snapshotSkips reports whether snapshotDir skips a directory named name
-// (below the package directory itself).
-func snapshotSkips(name string) bool {
+// (below the walk root itself). module adds node_modules to the set: only a
+// module snapshot walks far enough to meet one, a Go test never reads it,
+// and it is often hundreds of MiB.
+func snapshotSkips(name string, module bool) bool {
 	// .mangosim holds mangosim env's module copies (compatSubdir), which the guest
 	// does not need, and which may change under the walk.
-	return name == ".git" || name == "mangosim-out" || name == compatSubdir
+	return name == ".git" || name == "mangosim-out" || name == compatSubdir || (module && name == "node_modules")
 }

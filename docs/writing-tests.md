@@ -16,7 +16,7 @@ Install `mangosim` as in the [quickstart](quickstart.md#1-install). Your test mo
 mkdir mine && cd mine
 ```
 
-Run `go mod init example.com/mine` and `go get go.escoza.com/mangosim@latest` there. After you have written the two files below, run `go mod tidy` once; without it `go test` stops with `go: updates to go.mod needed`, or `go test` and `mangosim test` print `[setup failed]` for a missing `go.sum` entry (wazero, for one).
+Run `go mod init example.com/mine` and `go get go.escoza.com/mangosim@latest` there. After you have written the two files below, run `go mod tidy` once, and only then: tidy before them drops the mangosim requirement again, because nothing in the module imports a mangosim package yet. Without the tidy `go test` stops with `go: updates to go.mod needed`, or `go test` and `mangosim test` print `[setup failed]` for a missing `go.sum` entry (wazero, for one).
 
 To test against a local checkout instead, add `replace go.escoza.com/mangosim => /path/to/checkout` to `go.mod`: the right-hand side is the repository root, the directory that holds mangosim's `go.mod`.
 

@@ -91,7 +91,7 @@ func recordByClass(t *testing.T, dir, pkgDir string, env map[string]string) (str
 		return "", fmt.Errorf("pkgDir %s is not absolute", pkgDir)
 	}
 	modRoot, pkg, _ := execPackage(pkgDir)
-	d, err := execOutDir(out, modRoot, pkgDir, pkg)
+	d, err := execOutDir(out, modRoot, pkgDir, pkg, false)
 	if err != nil {
 		return "", err
 	}

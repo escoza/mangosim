@@ -18,22 +18,41 @@ import (
 // ("net", "fastpath,net", ...) applied, as eval "$(mangosim env -std ...)" does.
 func buildStdWasm(t *testing.T, dir, std string) string {
 	t.Helper()
+	kvs := stdOverlayEnv(t, std, t.TempDir())
+	out := filepath.Join(t.TempDir(), "pkg.test.wasm")
+	if err := buildStdWasmFile(dir, std, kvs, out); err != nil {
+		t.Fatalf("%v", err)
+	}
+	return out
+}
+
+// stdOverlayEnv resolves std's overlay sets into the go env pairs a build
+// needs, making the overlay's files under dir. It runs on the test
+// goroutine (skipNoOverlay skips there), so a caller may hand kvs to a build
+// in another goroutine.
+func stdOverlayEnv(t *testing.T, std, dir string) []string {
+	t.Helper()
 	sets, err := stdSets(std)
 	if err != nil {
 		t.Fatal(err)
 	}
-	kvs, err := stdEnvPairs(sets, t.TempDir(), os.Getenv("GOFLAGS"), os.Getenv("PATH"))
+	kvs, err := stdEnvPairs(sets, dir, os.Getenv("GOFLAGS"), os.Getenv("PATH"))
 	if err != nil {
 		skipNoOverlay(t, err)
 	}
-	out := filepath.Join(t.TempDir(), "pkg.test.wasm")
+	return kvs
+}
+
+// buildStdWasmFile builds dir's test binary for wasip1 into out with the
+// stdlib overlay env kvs (stdOverlayEnv) applied.
+func buildStdWasmFile(dir, std string, kvs []string, out string) error {
 	cmd := exec.Command("go", "test", "-c", "-o", out, ".")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), kvs...)
 	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go test -c in %s (-std %s): %v\n%s", dir, std, err, b)
+		return fmt.Errorf("go test -c in %s (-std %s): %v\n%s", dir, std, err, b)
 	}
-	return out
+	return nil
 }
 
 // ciGomaxprocs is the GOMAXPROCS value that marks a gate run: CI's mangosim
@@ -233,8 +252,9 @@ func skipViolations(f, src string) []string {
 	// skipAllow: skips inside overlay-error functions that handle no overlay
 	// or env-build error, each with the reason.
 	skipAllow := []string{
-		`t.Skip("writes the standard library overlay")`, // short mode: the test would write the overlay, no error handled
-		`t.Skip("builds a guest")`,                      // short mode: the test builds a guest, no error handled
+		`t.Skip("writes the standard library overlay")`,    // short mode: the test would write the overlay, no error handled
+		`t.Skip("builds a guest")`,                         // short mode: the test builds a guest, no error handled
+		`t.Skip("builds mangosim and runs go test twice")`, // short mode: the test builds a guest, no error handled
 	}
 	skipRe := regexp.MustCompile(`t\.SkipNow\(|t\.Skipf?\(`)
 	producers := []string{"stdEnvPairs(", "stdEnvBuild(", "stdoverlay.Write(", "stdoverlay.Check(", "envCmd(", "computeEnv(", "checkCmd(", "planCheck(", "checkRun("}
@@ -511,6 +531,297 @@ func TestExecWildcardListen(t *testing.T) {
 			}
 			t.Errorf("%s %q, want %q:\n%s", name, tt.Rollup, rollStablePass, strings.Join(why, "\n"))
 		}
+	}
+}
+
+const unixsockfileDir = "testdata/exec/unixsockfile"
+
+// TestExecUnixSocketFile: under the net set a Unix socket bound to a path
+// has a file there while it is bound, as on Linux (the net overlay's
+// mangosimBindFile): a listen on an existing path is EADDRINUSE, Close
+// unlinks it unless SetUnlinkOnClose(false), a unixgram socket leaves it,
+// and a test that polls for the file before dialing passes instead of
+// running into its own deadline. A listen refused after the file was made
+// removes it, a create error other than EEXIST is not EADDRINUSE, and an
+// empty name (autobind) makes no file. Before the overlay made the file,
+// every test of the fixture but TestAutobind failed on every seed.
+func TestExecUnixSocketFile(t *testing.T) {
+	wasm := buildStdWasm(t, filepath.Join(testWd, unixsockfileDir), "net")
+	rc, out, rep := runExec(t, unixsockfileDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2"})
+	if rc != 0 {
+		t.Errorf("exit %d\n%s", rc, out)
+	}
+	for _, name := range []string{"TestBindMakesFile", "TestBindExistingPath", "TestKeepOnClose", "TestWaitForSocket", "TestUnixgramLeavesFile", "TestRebindAfterRemove", "TestBindUnderFile", "TestAutobind"} {
+		tt := testByName(rep, name)
+		if tt == nil || len(tt.Seeds) == 0 {
+			t.Errorf("%s: not in the report\n%s", name, out)
+			continue
+		}
+		if tt.Rollup != rollStablePass {
+			tr, _ := os.ReadFile(tt.Seeds[0].Trace)
+			var why []string
+			for _, l := range strings.Split(string(tr), "\n") {
+				if strings.Contains(l, "unixsockfile_test.go:") {
+					why = append(why, l)
+				}
+			}
+			t.Errorf("%s %q, want %q:\n%s", name, tt.Rollup, rollStablePass, strings.Join(why, "\n"))
+		}
+	}
+}
+
+const udpnativeDir = "testdata/exec/udpnative"
+
+// TestExecUDPNative: under the net set stock-net UDP behaves as it does on
+// Linux inside one guest: a server's reply reaches a connected client
+// (net.Dial, the coredns pattern) and an unconnected one (ListenPacket, via
+// the UDP-specific ListenUDP/DialUDP/WriteToUDP/ReadFromUDP), and the buffer
+// sizes of a UDP socket are accepted. A Unix socket bound to a bare
+// (relative) name binds in the working directory, as bind(2) does, an
+// abstract "@name" binds no file and is reachable by dial, and a name with a
+// directory keeps the fake's refusal. The buffer test and the bare Unix name
+// failed on every seed before the overlay's fixes (TestUDPBuffers: ENOTSUP;
+// TestUnixRelativeName: "unix socket name missing path component"); the
+// reply tests pass on both the old and the fixed overlay — in the shapes the
+// fixture covers the fake network delivers a UDP reply between sockets of
+// one guest (a server bound to 0.0.0.0/[::] is not reached by a 127.0.0.1
+// dial in it), so a recorded "reply never arrives" for a suite can be its
+// setWriteBuffer refusal rather than a lost packet. All pass natively.
+func TestExecUDPNative(t *testing.T) {
+	wasm := buildStdWasm(t, filepath.Join(testWd, udpnativeDir), "net")
+	rc, out, rep := runExec(t, udpnativeDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2"})
+	if rc != 0 {
+		t.Errorf("exit %d\n%s", rc, out)
+	}
+	for _, name := range []string{"TestDialReply", "TestDialReplyGoroutine", "TestListenUDPReply", "TestUDPBuffers", "TestUnixRelativeName", "TestUnixAbstractName", "TestUnixSeparatorNames"} {
+		tt := testByName(rep, name)
+		if tt == nil || len(tt.Seeds) == 0 {
+			t.Errorf("%s: not in the report\n%s", name, out)
+			continue
+		}
+		if tt.Rollup != rollStablePass {
+			tr, _ := os.ReadFile(tt.Seeds[0].Trace)
+			var why []string
+			for _, l := range strings.Split(string(tr), "\n") {
+				if strings.Contains(l, "udpnative_test.go:") {
+					why = append(why, l)
+				}
+			}
+			t.Errorf("%s %q, want %q:\n%s", name, tt.Rollup, rollStablePass, strings.Join(why, "\n"))
+		}
+	}
+}
+
+const udpwildDir = "testdata/exec/udpwild"
+
+// fixtureSrc reads a testdata fixture's .go files for nativeFixture: the
+// native run and the exec run build the same test source, in a module of
+// their own (nativeGoMod) that imports nothing outside the standard
+// library.
+func fixtureSrc(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	ents, err := os.ReadDir(filepath.Join(testWd, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"go.mod": nativeGoMod}
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(testWd, dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[e.Name()] = string(b)
+	}
+	if len(files) == 1 {
+		t.Fatalf("%s: no .go fixture files", dir)
+	}
+	return files
+}
+
+// TestExecUDPWild: under the net set a wildcard-bound socket behaves as it
+// does on Linux inside one guest: a UDP listener on no IP, 0.0.0.0 or [::]
+// answers a client that dials the address it reports and one that sends to
+// 127.0.0.1:port, a specific bind of the address is the one such a send
+// reaches, binds that overlap a wildcard holder are EADDRINUSE, the
+// wildcard slots are per family (a v4 wildcard and a udp6 [::] one bind
+// side by side; a v6-only listener hears no v4 send), a datagram to a
+// non-loopback address arrives nowhere and carries no loopback source, a
+// closed wildcard socket's port re-binds, a wildcard-bound client's
+// datagrams carry a loopback source so the reply comes back, and a wildcard
+// TCP listener answers a loopback dial. Before the overlay's wildcard
+// registry keys the 0.0.0.0 and [::] listeners were reached by nothing (a
+// dial to the "[::]:port" they registered under was rewritten to 127.0.0.1
+// and missed the key) and a reply to a wildcard source found no socket.
+// Every test passes natively (TestUDPWildNative) and at every seed.
+func TestExecUDPWild(t *testing.T) {
+	wasm := buildStdWasm(t, filepath.Join(testWd, udpwildDir), "net")
+	rc, out, rep := runExec(t, udpwildDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2"})
+	if rc != 0 {
+		t.Errorf("exit %d\n%s", rc, out)
+	}
+	for _, name := range []string{"TestWildcardListenReached", "TestSpecificBindWins", "TestBindOverlapRefused", "TestWildcardClientGetsReply", "TestSourceIsLoopback", "TestFamilySplitBinds", "TestV6OnlyWildcardHearsNoV4", "TestNoDeliveryToNonLocal", "TestNoLoopbackSourceToNonLocal", "TestRebindAfterClose", "TestStreamWildcard"} {
+		tt := testByName(rep, name)
+		if tt == nil || len(tt.Seeds) == 0 {
+			t.Errorf("%s: not in the report\n%s", name, out)
+			continue
+		}
+		if tt.Rollup != rollStablePass {
+			tr, _ := os.ReadFile(tt.Seeds[0].Trace)
+			var why []string
+			for _, l := range strings.Split(string(tr), "\n") {
+				if strings.Contains(l, "udpwild_test.go:") {
+					why = append(why, l)
+				}
+			}
+			t.Errorf("%s %q, want %q:\n%s", name, tt.Rollup, rollStablePass, strings.Join(why, "\n"))
+		}
+	}
+}
+
+// TestUDPWildNative: the udpwild fixture passes on the host's own stack, in
+// nativeFixture's fresh copy of its source (so the run cannot inherit the
+// overlay environment a caller's GOFLAGS may hold): a fixture test that
+// fails natively cannot blame the simulated network. The bind overlaps the
+// fixture refuses (TestBindOverlapRefused) are EADDRINUSE both ways, and the
+// send to the specific address reaches the specific listener both ways; a
+// wildcard bind beside a specific one of the same port is refused by Linux
+// without SO_REUSEADDR and tolerated under the overlay, which
+// TestSpecificBindWins records on both sides.
+func TestUDPWildNative(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs the fixture")
+	}
+	dir := nativeFixture(t, fixtureSrc(t, udpwildDir))
+	cmd := exec.Command("go", "test", "-count=1", "-timeout", "3m", ".")
+	cmd.Dir = dir
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("native go test of %s: %v\n%s", udpwildDir, err, b)
+	}
+}
+
+const dnsnamesDir = "testdata/exec/dnsnames"
+
+// TestExecDNSNames: on the simulated disk the guest's own hostname resolves
+// to exactly the snapshot's two hosts lines — the node's 10.0.0.1 first
+// (the wasip1 hostname's first answer is what a framework advertising its
+// address takes), and the node's own address listens — and an unknown name
+// is a *net.DNSError with IsNotFound and no "udp" in Err (the snapshot's
+// /etc/nsswitch.conf makes the resolver files-only, so no DNS query leaves
+// the guest). Before both, every lookup failed in 0 s with "write udp ...:
+// connection reset by peer" and IsNotFound false. The same tests pass
+// natively (nativeFixture with this very file), where the hostname is the
+// box's own and no-such-host.invalid is NXDOMAIN; each test passes at every
+// seed.
+func TestExecDNSNames(t *testing.T) {
+	t.Run("natively", func(t *testing.T) {
+		// The committed fixture's own source, built by the host's go in a
+		// temp module: the fixture is not exec-only.
+		src, err := os.ReadFile(filepath.Join(testWd, dnsnamesDir, "dnsnames_test.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := nativeFixture(t, map[string]string{"go.mod": nativeGoMod, "dnsnames_test.go": string(src)})
+		goCmd := nativeGo(nil)
+		if goCmd == "" {
+			t.Skip("no go tool on PATH")
+		}
+		cmd := exec.Command(goCmd, "test", "-count=1", "-v", ".")
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("native go test: %v\n%s", err, out)
+		}
+		for _, name := range []string{"TestHostnameResolves", "TestUnknownName"} {
+			// A box without a working resolver skips TestUnknownName natively (R25).
+			if !strings.Contains(string(out), "--- PASS: "+name+" ") && !(name == "TestUnknownName" && strings.Contains(string(out), "--- SKIP: "+name+" ")) {
+				t.Errorf("native run has neither --- PASS nor an allowed --- SKIP: %s:\n%s", name, out)
+			}
+		}
+	})
+	wasm := buildStdWasm(t, filepath.Join(testWd, dnsnamesDir), "net")
+	rc, out, rep := runExec(t, dnsnamesDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2"})
+	if rc != 0 {
+		t.Errorf("exit %d\n%s", rc, out)
+	}
+	for _, name := range []string{"TestHostnameResolves", "TestUnknownName"} {
+		tt := testByName(rep, name)
+		if tt == nil || len(tt.Seeds) == 0 {
+			t.Errorf("%s: not in the report\n%s", name, out)
+			continue
+		}
+		if tt.Rollup != rollStablePass {
+			// The guest's own failure lines, from the first seed's trace.
+			tr, _ := os.ReadFile(tt.Seeds[0].Trace)
+			var why []string
+			for _, l := range strings.Split(string(tr), "\n") {
+				if strings.Contains(l, "dnsnames_test.go:") {
+					why = append(why, l)
+				}
+			}
+			t.Errorf("%s %q, want %q:\n%s", name, tt.Rollup, rollStablePass, strings.Join(why, "\n"))
+		}
+	}
+}
+
+const ifaddrsDir = "testdata/exec/ifaddrs"
+
+// TestExecIFAddrs: under the net set the guest's interfaces are the node's
+// two — lo (127.0.0.1/8, ::1/128) and eth0, whose IPv4 is the node's own
+// (sock_name(-1), 10.0.0.1 for the one exec node) with Linux's MTU, flags
+// and a MAC derived from it — InterfaceAddrs agrees with them, index 1 is
+// lo, an unknown index and an unknown name are "no such network interface",
+// and the first non-loopback IPv4 the walk finds (10.0.0.1, what an RPC
+// framework advertises) dials: a wildcard listener on 0.0.0.0 answers at
+// it. Before the overlay's interface table Interfaces() was empty and the
+// walk failed "no non-loopback IPv4 address among 0 interfaces". The same
+// tests pass natively (TestIFAddrsNative), where only what Linux guarantees
+// is asserted, and at every seed.
+func TestExecIFAddrs(t *testing.T) {
+	wasm := buildStdWasm(t, filepath.Join(testWd, ifaddrsDir), "net")
+	rc, out, rep := runExec(t, ifaddrsDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2"})
+	if rc != 0 {
+		t.Errorf("exit %d\n%s", rc, out)
+	}
+	for _, name := range []string{"TestInterfacesListed", "TestOwnAddressDials", "TestInterfaceByIndex"} {
+		tt := testByName(rep, name)
+		if tt == nil || len(tt.Seeds) == 0 {
+			t.Errorf("%s: not in the report\n%s", name, out)
+			continue
+		}
+		if tt.Rollup != rollStablePass {
+			tr, _ := os.ReadFile(tt.Seeds[0].Trace)
+			var why []string
+			for _, l := range strings.Split(string(tr), "\n") {
+				if strings.Contains(l, "ifaddrs_test.go:") {
+					why = append(why, l)
+				}
+			}
+			t.Errorf("%s %q, want %q:\n%s", name, tt.Rollup, rollStablePass, strings.Join(why, "\n"))
+		}
+	}
+}
+
+// TestIFAddrsNative: the ifaddrs fixture passes on the host's own stack, in
+// nativeFixture's fresh copy of its source, as a suite that walks the
+// interfaces passes on Linux: the walk finds the box's non-loopback IPv4
+// and dials it on a wildcard listener. A box with no non-loopback IPv4
+// skips the walk shapes (the exec guest always has its 10.0.0.1).
+func TestIFAddrsNative(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs the fixture")
+	}
+	dir := nativeFixture(t, fixtureSrc(t, ifaddrsDir))
+	goCmd := nativeGo(nil)
+	if goCmd == "" {
+		t.Skip("no go tool on PATH")
+	}
+	cmd := exec.Command(goCmd, "test", "-count=1", "-timeout", "3m", ".")
+	cmd.Dir = dir
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("native go test of %s: %v\n%s", ifaddrsDir, err, b)
 	}
 }
 

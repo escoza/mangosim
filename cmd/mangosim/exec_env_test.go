@@ -121,11 +121,12 @@ func TestHelpEnvNames(t *testing.T) {
 }
 
 // TestExecGuestEnv: the guest's environment is exactly the one mangosim exec
-// -h names (exec_options.go, "The guest's environment is exactly"): PWD and
-// TMPDIR always, ZONEINFO as well for a -trimpath binary with a time zone
-// database mounted, and nothing of the host's. The guest reports it itself
-// (testdata/exec/guestenv), through the real run. The env map is the whole
-// host environment mangosim exec is told of: HOME and GUESTENV_HOST_ONLY
+// -h names (exec_options.go, "The guest's environment is exactly"): PWD,
+// TMPDIR and HOME=/tmp always, ZONEINFO as well for a -trimpath binary with
+// a time zone database mounted, and nothing of the host's. The guest reports
+// it itself (testdata/exec/guestenv), through the real run, and fails unless
+// its home and cache directories can be made. The env map is the whole host
+// environment mangosim exec is told of: its HOME and GUESTENV_HOST_ONLY
 // reach the guest only by being passed through, which the exact list forbids
 // (as would the real process's PATH, HOME, ...). Over the rows, the variables
 // the guests got are exactly those the help's sentence names, each way: a
@@ -152,9 +153,9 @@ func TestExecGuestEnv(t *testing.T) {
 		goroot string   // the GOROOT mangosim exec is told: a real one mounts its zone database
 		want   []string // the guest's environment, sorted; pwdHostPaths stands for a binary that keeps the host paths
 	}{
-		{"no-trimpath", nil, goroot, []string{pwdHostPaths, "TMPDIR=/tmp"}},
-		{"trimpath", []string{"-trimpath"}, goroot, []string{"PWD=/mangosim/pkg", "TMPDIR=/tmp", zoneinfoEnv}},
-		{"trimpath, no time zone database", []string{"-trimpath"}, "/nonexistent", []string{"PWD=/mangosim/pkg", "TMPDIR=/tmp"}},
+		{"no-trimpath", nil, goroot, []string{"HOME=/tmp", pwdHostPaths, "TMPDIR=/tmp"}},
+		{"trimpath", []string{"-trimpath"}, goroot, []string{"HOME=/tmp", "PWD=" + execModuleGuestPath("cmd/mangosim/"+guestenvDir), "TMPDIR=/tmp", zoneinfoEnv}},
+		{"trimpath, no time zone database", []string{"-trimpath"}, "/nonexistent", []string{"HOME=/tmp", "PWD=" + execModuleGuestPath("cmd/mangosim/"+guestenvDir), "TMPDIR=/tmp"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if slices.Contains(c.want, zoneinfoEnv) && !regularFile(filepath.Join(goroot, "lib", "time", "zoneinfo.zip")) {
@@ -165,8 +166,9 @@ func TestExecGuestEnv(t *testing.T) {
 			// to it); runExec then runs mangosim exec in guestenvDir, as go test
 			// -exec does, and leaves the working directory there.
 			wasm := buildTestWasm(t, guestenvDir, c.flags...)
-			// HOME is a decoy the guest must not get; its value is no /home path,
-			// which lint.sh's export scrub refuses in the tree.
+			// HOME is a decoy the guest must not get (it gets HOME=/tmp); its
+			// value is no /home path, which lint.sh's export scrub refuses in
+			// the tree.
 			env := map[string]string{"MANGOSIM_SEEDS": "1:1", "GOROOT": c.goroot, "HOME": "/nowhere", "GUESTENV_HOST_ONLY": "1"}
 			rc, so, rep := runExec(t, guestenvDir, wasm, env, "-test.v")
 			if rc != 0 || len(rep.Tests) != 1 || rep.Tests[0].Name != "TestEnv" {

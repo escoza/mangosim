@@ -85,6 +85,9 @@
 0.005000000 net   udp DROP 3B to n0:9001 (no socket)
 0.005000000 net   udp DROP 3B to n0:9000 (partition)
 0.005000000 net   udp DROP 3B to n0:9000 (queue full)
+== udp nomatch
+0.000000000 n0.0  udp to 127.0.0.1:9: no socket
+0.000000000 n0.0  udp to [::1]:9: no socket
 == pctcp change point
 0.533804663 net   pctcp change j=1 seg=2 at=533.804663ms demote n0->n1
 == process limit

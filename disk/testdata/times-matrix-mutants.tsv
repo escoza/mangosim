@@ -1,0 +1,7 @@
+id	file	old	new
+T01-crash-restores-atimeset-true	disk/crash.go	in.atime, in.atimeSet, in.mtime, in.mtimeSet = in.atimeDur, in.atimeDurSet, in.mtimeDur, in.mtimeDurSet	in.atime, in.atimeSet, in.mtime, in.mtimeSet = in.atimeDur, true, in.mtimeDur, in.mtimeDurSet
+T02-crash-restores-mtimedurset-false	disk/crash.go	in.atime, in.atimeSet, in.mtime, in.mtimeSet = in.atimeDur, in.atimeDurSet, in.mtimeDur, in.mtimeDurSet	in.atime, in.atimeSet, in.mtime, in.mtimeSet = in.atimeDur, in.atimeDurSet, in.mtimeDur, false
+T03-commit-fold-drops-atimeset	disk/persist.go	in.atimeDur, in.atimeDurSet, in.mtimeDur, in.mtimeDurSet = in.atime, in.atimeSet, in.mtime, in.mtimeSet	in.atimeDur, in.atimeDurSet, in.mtimeDur, in.mtimeDurSet = in.atime, false, in.mtime, in.mtimeSet
+T04-sync-fold-drops-mtimedurset	disk/persist.go	in.atimeDur, in.atimeDurSet, in.mtimeDur, in.mtimeDurSet, in.timesPending = in.atime, in.atimeSet, in.mtime, in.mtimeSet, false	in.atimeDur, in.atimeDurSet, in.mtimeDur, in.mtimeDurSet, in.timesPending = in.atime, in.atimeSet, in.mtime, false, false
+T05-cleared-keeps-atimeset	disk/persist.go	in.atime, in.atimeSet, in.mtime, in.mtimeSet = 0, false, 0, false	in.atime, in.atimeSet, in.mtime, in.mtimeSet = 0, true, 0, false
+T06-clone-drops-mtimeset	disk/clone.go	mtimeSet: in.mtimeSet,	mtimeSet: false,

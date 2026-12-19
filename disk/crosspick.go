@@ -160,7 +160,8 @@ func (fs *FS) crossPlan(torn bool, drawn int) (*crossRun, string) {
 		bin = nil
 	}
 	j := -1 // the latest journal op on b's name
-	if dir, name, e := fs.walk(fs.Root(), p.b); e == OK && name != "" {
+	left := maxFollows
+	if dir, name, e := fs.walk(fs.Root(), p.b, &left); e == OK && name != "" {
 		for i, op := range fs.journal {
 			if op.dir == dir.Ino && op.name == name || op.kind == opRename && op.dir2 == dir.Ino && op.name2 == name {
 				j = i

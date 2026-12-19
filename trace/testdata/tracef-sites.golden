@@ -129,6 +129,7 @@
 (*Sim).udpArrive	2	"net"	"udp DROP %dB to %s (queue full)"	len(e.buf) - udpHdr, e.addr
 (*Sim).udpArrive	3	"net"	"udp deliver %dB %08x to %s"	len(e.buf) - udpHdr, e.h, u.owner.name
 (*Sim).udpBind	0	n.name	"udp bind %s fd=%d"	key, fd
+(*Sim).udpNomatch	0	n.name	"udp to %s: no socket"	addr
 (*Sim).udpWrite	0	n.name	"udp %s -> %d.%d.%d.%d:%d unreachable"	u.key, dip[0], dip[1], dip[2], dip[3], dport
 (*Sim).udpWrite	1	"net"	"udp DROP %dB n%d:%d->n%d:%d (partition)"	len(payload), n.id, u.port, dst, dport
 (*Sim).udpWrite	2	"net"	"udp LOST %dB n%d:%d->n%d:%d"	len(payload), n.id, u.port, dst, dport

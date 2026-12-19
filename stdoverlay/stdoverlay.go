@@ -184,17 +184,52 @@ var Fastpath = Set{
 //   - net/net_fake.go: socket() sends SOCK_STREAM tcp/tcp4/tcp6 to
 //     mangosim.sock_listen / mangosim.sock_dial and reads the addresses back with
 //     mangosim.sock_name; every other socket (UDP, Unix) goes to upstream's
-//     socket, kept verbatim as fakeSocket. (go1.24.4's upstream file differs
-//     only in writeMsgInet4/6, where go1.27 fixed a nil-interface bug.)
+//     socket, kept verbatim as fakeSocket. fakeListen makes the file a
+//     Unix socket bound to a path has (mangosimBindFile; EADDRINUSE when the
+//     path exists, as bind(2)), which upstream's UnixListener.close unlinks,
+//     and a Unix bind of a bare name (no directory component) is accepted,
+//     as bind(2) accepts it: it binds in the working directory (its file is
+//     the name there), and an abstract "@name" binds no file, as on Linux.
+//     A fake socket's SO_SNDBUF (UDP and Unix) is accepted too
+//     (setWriteBuffer, as Linux's, which never errors), so servers that set
+//     the buffer run. A wildcard bind (no IP, 0.0.0.0, [::]) registers
+//     under its family's wildcard slot a second time (a dual-stack [::]
+//     bind holds the v4 slot too), and a lookup of a loopback destination
+//     falls back to it, so a wildcard-bound socket receives what another
+//     socket of the same guest sends to a loopback address of its port (a
+//     wildcard dial's 127.0.0.1:port included; a datagram to a non-loopback
+//     address arrives nowhere, as before) and sends with a loopback source
+//     (127.0.0.1, or ::1 to a v6-only receiver), so its replies arrive, as
+//     on Linux; a bind whose family's slot is held is EADDRINUSE, as
+//     bind(2) without SO_REUSEADDR refuses it, and a closed socket frees
+//     the port again.
+//     (go1.24.4's upstream file differs only in writeMsgInet4/6, where
+//     go1.27 fixed a nil-interface bug.) A UDP send that finds no socket — a
+//     connected write's ECONNRESET, an unconnected send's silent drop, the
+//     drop when the socket it found has no queue — calls mangosim.udp_nomatch
+//     first, so the host counts the misses and exec's timeout verdict names
+//     their addresses (host/udpnomatch.go); a send that reaches a socket
+//     never calls it.
 //   - net/fd_fake.go: accept() gives an accepted connection the addresses
 //     the host reports (upstream leaves them empty), so http.Request's
 //     RemoteAddr is a real address. (go1.24.4's differs only in comments.)
+//   - net/interface_stub.go: net.Interfaces, InterfaceAddrs,
+//     InterfaceByIndex/InterfaceByName and an interface's Addrs report the
+//     node's interfaces instead of upstream's empty answer: lo (127.0.0.1/8,
+//     ::1/128, up|loopback|running) and eth0 (up|broadcast|multicast|running),
+//     whose IPv4 is the node's own (mangosim.sock_name(-1),
+//     so two nodes of one run list different rows) with Linux's MTU, flags
+//     and a MAC derived from the node's address; MulticastAddrs stays empty
+//     (the node joins no multicast groups). Everything is a pure function of
+//     the node's address: no draw and no trace line. (Upstream's file is the
+//     same from go1.24.4 to go1.27.3.)
 //   - net/sockopt_fake.go, net/tcpsockopt_stub.go: SetKeepAlive,
 //     SetKeepAlivePeriod, SetNoDelay, SetLinger and the buffer sizes of a
 //     host TCP socket return nil and set nothing (the simulated network has
 //     none of them), as Linux accepts them; upstream's ENOPROTOOPT made
 //     servers that check the error (etcd's keepalive listener) close every
-//     accepted connection. UDP and Unix sockets keep upstream's answers.
+//     accepted connection. UDP and Unix sockets keep upstream's answers,
+//     but net_fake.go's setWriteBuffer answers nil for them all.
 //     (Upstream's two files are the same from go1.24.4 to go1.27.3.)
 //
 // Deps:
@@ -215,6 +250,7 @@ var Net = Set{
 			pin("934c7aceb105fbf346cf6c4343fb8aeae49b3d47161198fa7cdc2ee2a468ad86", "go1.24.4"),
 			pin("544bc4bdded58ee13ea2db8f5b11631afc647df8bac13f6693d692dd290f57b3", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3"),
 		}},
+		{Rel: "net/interface_stub.go", Pins: []Pin{pin("da6e430fd555e2c2acaec31f241e7d3ae5265e6f543bc20652481a6ae066c920", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
 		{Rel: "net/sockopt_fake.go", Pins: []Pin{pin("bdba169556903d963cbd678e8ed6b70bbdd87257b4e658f94c2d9ccbc374d64b", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
 		{Rel: "net/tcpsockopt_stub.go", Pins: []Pin{pin("95fae3835bd80bbefbded9bf91eae9c0988ed93c69d996a4c453979fa6a05650", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
 	},
@@ -222,7 +258,7 @@ var Net = Set{
 		{Rel: "net/fd_wasip1.go", Pins: []Pin{pin("629fc5dc83f12fbe23737bff209b1598554220bfb45d834cf56806c8d1191571", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
 		{Rel: "net/file_wasip1.go", Pins: []Pin{pin("d913f74b21cb6d1efafe5c79834d45c00a151ac5ec32679e977f779b0bbe0993", "go1.24.4", "go1.25.0", "go1.26.10", "go1.27.0", "go1.27.3")}},
 	},
-	Imports: []string{"mangosim.sock_listen", "mangosim.sock_dial", "mangosim.sock_name"},
+	Imports: []string{"mangosim.sock_listen", "mangosim.sock_dial", "mangosim.sock_name", "mangosim.udp_nomatch"},
 	Detect:  []string{"mangosim.sock_name"}, // sock_listen and sock_dial are also imported by simnet
 }
 

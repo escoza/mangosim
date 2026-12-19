@@ -41,6 +41,7 @@ differ, so each has its own directory.
 | File | Upstream module and version | Licence (SPDX) | Directory |
 |---|---|---|---|
 | `stdoverlay/_overlay/exec/os/exec/lp_wasm.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/exec/os/executable_wasm.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.0, go1.27.3 | BSD-3-Clause | `go-stdlib` |
 | `stdoverlay/_overlay/exec/os/pipe_wasm.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
 | `stdoverlay/_overlay/exec/os/wait_unimp.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
 | `stdoverlay/_overlay/exec/syscall/syscall_wasip1.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
@@ -48,6 +49,7 @@ differ, so each has its own directory.
 | `stdoverlay/_overlay/fastpath/hash/crc32/crc32_otherarch.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
 | `stdoverlay/_overlay/leak/os/proc.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.0 and go1.27.3 (one file in all five, plus the leak set's os.Exit hook) | BSD-3-Clause | `go-stdlib` |
 | `stdoverlay/_overlay/net/net/fd_fake.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
+| `stdoverlay/_overlay/net/net/interface_stub.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
 | `stdoverlay/_overlay/net/net/net_fake.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
 | `stdoverlay/_overlay/net/net/sockopt_fake.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |
 | `stdoverlay/_overlay/net/net/tcpsockopt_stub.go` | Go standard library go1.24.4, go1.25.0, go1.26.10, go1.27.3 | BSD-3-Clause | `go-stdlib` |

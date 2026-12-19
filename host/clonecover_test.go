@@ -1743,6 +1743,7 @@ var deepUnseen = map[string]string{
 	// the whole FS whatever each field holds):
 	"nodes[*].fs.cross":            "set only by SetCrashPick, and no leg's guest arms a crash pick before its branch point",
 	"nodes[*].fs.sizePend":         "a size change pending the next commit; no leg's guest leaves one pending at its branch point",
+	"nodes[*].fs.timesPend":        "a stored file time pending the next commit; no guest can set one before the host wires the setter (the symlink-and-times disk PR)",
 	"nodes[*].fs.bad":              "set by AddBadRange (a fault plan's bad ranges); the legs' DiskFault windows use readonly and injected EIO, not bad ranges",
 	"nodes[*].fs.journal":          "directory ops pending a directory fsync; no leg's guest has an un-fsynced rename at its branch point",
 	"nodes[*].fs.lost":             "fsyncs lost under the FsyncErr models; no leg's fault window turns one on before its branch point",
@@ -1757,6 +1758,11 @@ var deepUnseen = map[string]string{
 	"nodes[*].kids":           "only unreaped children; the exec leg's child is reaped before its branch point, and procSnapshotErr refuses a snapshot with a live child",
 	"nodes[*].fds[*].p":       "a pipe end or the null device; procSnapshotErr refuses a snapshot with children or pipes, and no leg's guest opens the null device",
 	"nodes[*].fds[*].l.queue": "the accept queue holds a connection only between a SYN's arrival and the listening guest's Accept; the netsyn leg's branch point holds its SYN still in flight, and the other legs' guests have accepted by theirs",
+	// the fake's no-socket send report (udpnomatch.go): the legs' guests use
+	// simnet, whose datagrams never reach the fake's miss report, so no leg's
+	// branch point holds one; the cloner copies the set beside the node's
+	// other state (a branch traces the misses it takes).
+	"nodes[*].udpMissSeen": "set only by a stock-net UDP send that found no socket (mangosim.udp_nomatch); the legs' guests send none",
 }
 
 // recTB is a testing.TB that records Errorf calls instead of failing, so a

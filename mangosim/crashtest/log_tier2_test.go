@@ -97,8 +97,8 @@ func TestRunLogReopens(t *testing.T) {
 		if v := verdict(r); v != "" {
 			t.Fatalf("verdict %q (%q), want a pass", v, r.fatal)
 		}
-		if len(f.opens) != 4 { // write's, the two reopens', the recovery's
-			t.Errorf("%d opens, want 4", len(f.opens))
+		if len(f.opens) != 5 { // write's, the two reopens', the recovery's, the step's
+			t.Errorf("%d opens, want 5", len(f.opens))
 		}
 		if n := strings.Count(strings.Join(f.events, ","), "close"); n < 2 {
 			t.Errorf("events %q hold %d closes, want at least the two reopens'", f.events, n)
@@ -229,15 +229,16 @@ func TestRunLogBoundaryOrder(t *testing.T) {
 		t.Errorf("events around the first clean reopen = %q, want %q (all events %q)", got, want, f.events)
 	}
 	// The reopen Syncs before it closes: one Sync more than the operation
-	// list draws, and the reopened store serves the check's Records.
+	// list draws (and the write-after-recovery step one more), and the
+	// reopened store serves the check's Records.
 	syncs := 0
 	for _, g := range logGenerate(logConfig{seed: uint64(shared), ops: 80, maxValue: 80, sync: true}) {
 		if g.kind == opSync {
 			syncs++
 		}
 	}
-	if got := strings.Count(strings.Join(f.events, ","), "sync"); got != syncs+1 {
-		t.Errorf("%d sync calls, want %d from the operation list plus the reopen's own", got, syncs+1)
+	if got := strings.Count(strings.Join(f.events, ","), "sync"); got != syncs+2 {
+		t.Errorf("%d sync calls, want %d from the operation list plus the reopen's own and the write-after-recovery step's", got, syncs+2)
 	}
 }
 

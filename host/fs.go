@@ -8,7 +8,11 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"path"
+	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tetratelabs/wazero/api"
@@ -28,8 +32,23 @@ const (
 	errnoNOTDIR = 54
 	errnoXDEV   = 75 // WASI EXDEV
 
-	filetypeDIR = 3
-	filetypeREG = 4
+	filetypeDIR     = 3
+	filetypeREG     = 4
+	filetypeSYMLINK = 7
+
+	// lookupSymlinkFollow is WASI's LOOKUP_SYMLINK_FOLLOW: a path call's
+	// dirflags bit that says a symlink naming the file itself is followed.
+	// Stat and an open without O_NOFOLLOW set it, Lstat and an open with
+	// O_NOFOLLOW pass 0 (go/syscall/fs_wasip1.go).
+	lookupSymlinkFollow = 1 << 0
+
+	// the fstflags of a set-times call (WASI): store the value passed, or
+	// store the node's clock; both of a pair at once, or a bit outside the
+	// four, is EINVAL (setTimesFlags).
+	setAtimFlag    = 1 << 0
+	setAtimNowFlag = 1 << 1
+	setMtimFlag    = 1 << 2
+	setMtimNowFlag = 1 << 3
 
 	rightFdRead  = 1 << 1
 	rightFdWrite = 1 << 6
@@ -77,8 +96,8 @@ func (s *Sim) installFS(def func(string, []api.ValueType, fn)) {
 	def("path_rename", []api.ValueType{i32, i32, i32, i32, i32, i32}, s.pathRename)
 	def("path_filestat_get", []api.ValueType{i32, i32, i32, i32, i32}, s.pathFilestatGet)
 	def("path_filestat_set_times", []api.ValueType{i32, i32, i32, i32, i64, i64, i32}, s.pathFilestatSetTimes)
-	def("path_readlink", []api.ValueType{i32, i32, i32, i32, i32, i32}, func(ctx context.Context, m api.Module, st []uint64) { st[0] = errnoINVAL })
-	def("path_symlink", []api.ValueType{i32, i32, i32, i32, i32}, s.nosys("fs: ", "path_symlink"))
+	def("path_readlink", []api.ValueType{i32, i32, i32, i32, i32, i32}, s.pathReadlink)
+	def("path_symlink", []api.ValueType{i32, i32, i32, i32, i32}, s.pathSymlink)
 	def("path_link", []api.ValueType{i32, i32, i32, i32, i32, i32, i32}, s.pathLink)
 	def("fd_readdir", []api.ValueType{i32, i32, i32, i64, i32}, s.fdReaddir)
 	def("fd_seek", []api.ValueType{i32, i64, i32, i32}, s.fdSeek)
@@ -163,7 +182,7 @@ func (s *Sim) fdPrestatDirName(ctx context.Context, m api.Module, st []uint64) {
 		st[0] = errnoBADF
 		return
 	}
-	if st[2] < 1 {
+	if uint32(st[2]) < 1 { // i32 param: mask the undefined upper bits (wazero)
 		st[0] = errnoINVAL
 		return
 	}
@@ -182,12 +201,50 @@ func (s *Sim) pathOpen(ctx context.Context, m api.Module, st []uint64) {
 	of := uint32(st[4])
 	rights := st[5]
 	fdflags := uint32(st[7])
-	fl := disk.OpenFlags{Create: of&1 != 0, Directory: of&2 != 0, Excl: of&4 != 0, Trunc: of&8 != 0, Write: rights&rightFdWrite != 0}
+	// The lookup flags (st[1]): an open without O_NOFOLLOW passes
+	// LOOKUP_SYMLINK_FOLLOW and follows a link that names the file itself,
+	// one with it passes 0 and a link there is ELOOP (go/syscall/
+	// fs_wasip1.go Open; the disk's NoFollow).
+	fl := disk.OpenFlags{Create: of&1 != 0, Directory: of&2 != 0, Excl: of&4 != 0, Trunc: of&8 != 0, Write: rights&rightFdWrite != 0,
+		NoFollow: st[1]&lookupSymlinkFollow == 0}
 	if path == "dev/null" && dir == n.fs.Root() && !fl.Directory {
 		if _, err := n.fs.Lookup(dir, path); err != disk.OK { // the disk has none: the null device (proc.go)
 			m.Memory().WriteUint32Le(uint32(st[8]), uint32(n.devNull()))
 			st[0] = 0
 			return
+		}
+	}
+	// The two fd directories and their per-fd entries (/dev/fd,
+	// /proc/self/fd, /dev/fd/N, /proc/self/fd/N), served only where the disk
+	// has no such name, as dev/null is: the node's descriptor table is
+	// process state, listed and reopened like Linux's /proc/self/fd
+	// (devfdReopen, devfdNames). No draw and no latency in any of them:
+	// procfs is memory, not the disk, so a guest that opens these paths
+	// keeps its callers' draw counts (R11).
+	if dir == n.fs.Root() {
+		if path == "dev/fd" || path == "proc/self/fd" {
+			if _, le := n.fs.Lookup(dir, path); le != disk.OK {
+				if rights&rightFdWrite != 0 {
+					st[0] = errnoISDIR // open(2) of a directory for writing
+					return
+				}
+				m.Memory().WriteUint32Le(uint32(st[8]), uint32(n.alloc(&fdEntry{d: true})))
+				st[0] = 0
+				return
+			}
+		}
+		if fdN, ok := devfdEntryPath(path); ok {
+			if _, le := n.fs.Lookup(dir, path); le != disk.OK {
+				nf, eo := n.devfdReopen(fdN, rights, fdflags)
+				if eo != 0 {
+					st[0] = eo
+					return
+				}
+				n.flags[nf] = uint16(fdflags)
+				m.Memory().WriteUint32Le(uint32(st[8]), uint32(nf))
+				st[0] = 0
+				return
+			}
 		}
 	}
 	if ex, err := n.fs.Lookup(dir, path); err == disk.OK && ex.Dir && (fl.Create || fl.Trunc || rights&rightFdWrite != 0) && !fl.Directory {
@@ -229,6 +286,131 @@ func (s *Sim) pathOpen(ctx context.Context, m api.Module, st []uint64) {
 func newFileFD(n *node, in *disk.Inode, fdflags uint32) *fileFD {
 	_, seen := n.fs.ErrSeq(in)
 	return &fileFD{in: in, append: fdflags&fdflagAPPEND != 0, sync: fdflags&(fdflagSYNC|fdflagDSYNC) != 0, errCursor: seen}
+}
+
+// devfdEntryPath is the fd number when p names one descriptor of the
+// synthetic fd directories, "dev/fd/N" or "proc/self/fd/N" (Linux's
+// /dev/fd is a symlink to /proc/self/fd, a directory whose names are the
+// open descriptors, proc(5)), and ok=false for every other path. Not
+// matched: the directories themselves, "dev/fd" and "proc/self/fd",
+// which pathOpen and pathFilestatGet name literally.
+func devfdEntryPath(p string) (int32, bool) {
+	rest, ok := strings.CutPrefix(p, "dev/fd/")
+	if !ok {
+		rest, ok = strings.CutPrefix(p, "proc/self/fd/")
+		if !ok {
+			return 0, false
+		}
+	}
+	v, err := strconv.Atoi(rest)
+	if err != nil || v < 0 || v > math.MaxInt32 {
+		return 0, false
+	}
+	return int32(v), true
+}
+
+// devfdReopen is path_open of "dev/fd/N" (proc/self/fd/N): the open of
+// Linux's magic link, which answers for fd N. A file — the preopen's
+// directory included — reopens: a new open file description on the same
+// inode whose offset starts at 0. It does not dup: the two descriptors
+// share no offset, as on Linux, where opening /proc/self/fd/N reopens the
+// file rather than copying the description (proc(5)). A pipe takes the
+// access mode of the NEW open, not the old fd's direction: O_RDONLY of the
+// write end is a read end of the same pipe (it reads what was written, its
+// write is EBADF), O_WRONLY of a read end writes it (kernel 6.18 probe,
+// 2026-12-18); a read-write ask is ENOTSUP, the model keeps one direction
+// per end where Linux answers both. The null device reopens either way: it
+// reads EOF and discards writes in any access mode, so an O_WRONLY reopen
+// of an O_RDONLY fd writes. The main process's 0, 1 and 2 — named by the
+// listing, held by no table entry — reopen as the stdio they are: 0 reads
+// EOF, 1 and 2 write the node's traced output, and so does any reopen of an
+// fd that writes it (a child's stdio slot that is such a reopen, a reopen of
+// a reopen), however deep. A directory fd reopens
+// read-only; a write ask is EISDIR, as open(2) of a directory for writing
+// is. A socket is ENOTSUP: the model keeps one description per endpoint,
+// and two fds naming one endpoint would close it twice. A number that is
+// not open is ENOENT: the name is not in the directory. The create and
+// trunc oflags are not read: the name is not on the disk to create, and a
+// caller that truncs through the magic link is nobody's test.
+func (n *node) devfdReopen(fd int32, rights uint64, fdflags uint32) (int32, uint64) {
+	e := n.fds[fd]
+	if e == nil {
+		if fd >= 0 && fd <= 2 {
+			// the main process's own stdio (a child's table holds its
+			// stdio entries, so this answers only where the guest's 0-2
+			// are the inherited EOF-stdin and traced output)
+			if fd == 0 {
+				return n.alloc(&fdEntry{p: &pipeEnd{}}), 0
+			}
+			return n.alloc(&fdEntry{p: &pipeEnd{traced: true}}), 0
+		}
+		return 0, errnoNOENT
+	}
+	switch {
+	case e.f != nil:
+		ff := newFileFD(n, e.f.in, fdflags)
+		if !e.f.in.Dir {
+			ff.noRead, ff.noWrite = rights&rightFdRead == 0, rights&rightFdWrite == 0
+		}
+		return n.alloc(&fdEntry{f: ff}), 0
+	case e.p != nil && e.p.traced:
+		// the traced output again, whichever way the fd came to write it
+		// (a reopen of the main process's 1 or 2, a child's stdio slot
+		// that is one, a reopen of either): on Linux a reopen of an fd
+		// writes where that fd writes, so a null device here would drop
+		// the line Linux prints while the write still answers its length
+		return n.alloc(&fdEntry{p: &pipeEnd{traced: true}}), 0
+	case e.p != nil:
+		if e.p.p != nil {
+			switch {
+			case rights&rightFdRead != 0 && rights&rightFdWrite != 0:
+				return 0, errnoNOTSUP
+			case rights&rightFdWrite != 0:
+				e.p.p.writers++
+				return n.alloc(&fdEntry{p: &pipeEnd{p: e.p.p, write: true}}), 0
+			default:
+				e.p.p.readers++
+				return n.alloc(&fdEntry{p: &pipeEnd{p: e.p.p}}), 0
+			}
+		}
+		return n.alloc(&fdEntry{p: &pipeEnd{}}), 0 // the null device
+	case e.d:
+		if rights&rightFdWrite != 0 {
+			return 0, errnoISDIR // open(2) of a directory for writing
+		}
+		return n.alloc(&fdEntry{d: true}), 0
+	default:
+		return 0, errnoNOTSUP // a socket: one description per endpoint
+	}
+}
+
+// devfdNames is the listing of the synthetic fd directory: one name per
+// open descriptor of the process, "0", "1" and "2" first, then the table's
+// numbers in fd order (the guest's stdio holds table entries only in a
+// child process, so the two sources are one set), the listing's own fd
+// included. Computed at each fd_readdir, not captured at the open: a
+// descriptor closed since the directory was opened is gone from it, and
+// every entry reads as a link, as /proc/self/fd's dirents do natively
+// (d_type DT_LNK). The dirent inode is the fd number plus one, as DirEnt's
+// never-0 rule asks; Go's os package never reads it (DirEntry.Info stats
+// the name, which answers for fd N).
+func (n *node) devfdNames() []disk.DirEnt {
+	names := make([]int, 0, len(n.fds)+preopenFD)
+	for fd := range n.fds {
+		if fd >= 0 && fd <= 2 {
+			continue // "0", "1" and "2" are added below
+		}
+		names = append(names, int(fd))
+	}
+	for fd := 0; fd < preopenFD; fd++ {
+		names = append(names, fd)
+	}
+	sort.Ints(names)
+	ents := make([]disk.DirEnt, 0, len(names))
+	for _, fd := range names {
+		ents = append(ents, disk.DirEnt{Name: strconv.Itoa(fd), Ino: uint64(fd) + 1, Symlink: true})
+	}
+	return ents
 }
 
 func (s *Sim) pathCreateDirectory(ctx context.Context, m api.Module, st []uint64) {
@@ -334,22 +516,152 @@ func (s *Sim) pathLink(ctx context.Context, m api.Module, st []uint64) {
 	st[0] = errnoXDEV
 }
 
+// pathSymlink is symlink(target, link): WASI's path_symlink takes the
+// target first, then the link and its dirfd, the order Go's wasip1 syscall
+// passes. It is disk.Symlink: the target is stored as given and never
+// checked (a dangling link is one; an empty one is ENOENT), an existing
+// name is EEXIST, and the mkdir's fault gates run, so an injected EIO or a
+// full disk can fail it and a directory fsync or a crash's journal prefix
+// keeps the link. One draw per call (R11), like the other metadata calls.
+func (s *Sim) pathSymlink(ctx context.Context, m api.Module, st []uint64) {
+	n := s.node(m)
+	dir, e := n.dirAt(int32(st[2]))
+	if e != 0 {
+		st[0] = uint64(e)
+		return
+	}
+	target, link := readStr(m, st[0], st[1]), readStr(m, st[3], st[4])
+	s.callWait(n, n.fs.CallDelay(n.fs.Mode().OpLat, s.slowIOFactor(n.id))) // one draw per symlink (R11)
+	st[0] = n.derr("symlink "+guestStr(link)+" -> "+guestStr(target), n.fs.Symlink(dir, link, target))
+	s.crashCandidateIf(n, st[0])
+}
+
+// pathReadlink is readlink(2): the link itself is looked up
+// (disk.Readlink), so a link to a link gives the first link's target, a
+// path that is not a symlink is EINVAL and a missing one ENOENT; a
+// shut-down filesystem fails the walk itself with EIO, checked before it
+// (StatErr, as pathFilestatGet does). The answer is truncated to the buffer
+// and the written length returned, as readlink(2) does, so Go's
+// os.Readlink, which retries while the answer fills the buffer, grows it
+// until the whole target fits. No draw: the readlink of main returned
+// EINVAL without one, so a guest whose only readlink calls fail keeps its
+// draw count (set-times' "as before", below).
+func (s *Sim) pathReadlink(ctx context.Context, m api.Module, st []uint64) {
+	n := s.node(m)
+	dir, e := n.dirAt(int32(st[0]))
+	if e != 0 {
+		st[0] = uint64(e)
+		return
+	}
+	p := readStr(m, st[1], st[2])
+	if de := n.fs.StatErr(); de != disk.OK {
+		st[0] = n.derr("readlink "+guestStr(p), de)
+		return
+	}
+	t, de := n.fs.Readlink(dir, p)
+	if de != disk.OK {
+		st[0] = uint64(de)
+		return
+	}
+	// The buffer length arrives as an i32: its upper bits are undefined
+	// (wazero), so it is masked before the compare, as every other i32
+	// param is (uint32(st[i])).
+	bl := uint32(st[4])
+	b := []byte(t)
+	if uint32(len(b)) > bl {
+		b = b[:bl]
+	}
+	m.Memory().Write(uint32(st[3]), b)
+	m.Memory().WriteUint32Le(uint32(st[5]), uint32(len(b)))
+	st[0] = 0
+}
+
+// nodeNow is the node's realtime clock in ns: what a stat reports for a
+// time it does not hold, and what an ATIM_NOW or MTIM_NOW stores. The
+// compute skew joins it only with the step on: a ClockCharge-only run keeps
+// the stat times of the runs recorded before this knob (runspec.go
+// ClockStep).
+func (s *Sim) nodeNow(n *node) uint64 {
+	t := uint64(s.now + s.realBase())
+	if s.cfg.ClockStep > 0 {
+		t += uint64(s.clk.compSkew[n.id])
+	}
+	return t
+}
+
+// writeFilestat is the filestat of in: the node's realtime clock for every
+// time it does not hold, as every trace before stored times read, and the
+// stored pair (disk.SetTimes) where the guest set one. ctime is always the
+// clock: the model keeps no ctime. A link reports type 7 and its target's
+// length as the size (Linux's st_size of a link), and only Lstat reaches
+// it: an open follows the link to its target (pathOpen).
 func (s *Sim) writeFilestat(m api.Module, ptr uint32, n *node, in *disk.Inode) {
 	b := make([]byte, 64)
 	binary.LittleEndian.PutUint64(b[0:], 1)
 	binary.LittleEndian.PutUint64(b[8:], in.Ino)
 	if in.Dir {
 		b[16] = filetypeDIR
+	} else if in.Symlink {
+		b[16] = filetypeSYMLINK
+		binary.LittleEndian.PutUint64(b[32:], uint64(in.LinkLen()))
 	} else {
 		b[16] = filetypeREG
 		binary.LittleEndian.PutUint64(b[32:], uint64(n.fs.Size(in)))
 	}
 	binary.LittleEndian.PutUint64(b[24:], 1)
-	t := uint64(s.now + s.realBase())
-	binary.LittleEndian.PutUint64(b[40:], t)
-	binary.LittleEndian.PutUint64(b[48:], t)
+	// The node's realtime clock, realOff left out: a file written after a
+	// reading stats no earlier than it, unless a realtime clock-step fault
+	// moved the reading (nodeNow).
+	t := s.nodeNow(n)
+	at, mt := t, t
+	// The set bits, not the values, say the time is stored: a guest can
+	// store exactly 0 (os.Chtimes(f, time.Unix(0,0), time.Unix(0,0)), the
+	// epoch pin of reproducible builds) and Linux reads it back as 0.
+	sa, sm, saSet, smSet := in.StoredTimes()
+	if saSet {
+		at = uint64(sa)
+	}
+	if smSet {
+		mt = uint64(sm)
+	}
+	binary.LittleEndian.PutUint64(b[40:], at)
+	binary.LittleEndian.PutUint64(b[48:], mt)
 	binary.LittleEndian.PutUint64(b[56:], t)
 	m.Memory().Write(ptr, b)
+}
+
+// statByFD is the filestat of an fd: what fd_filestat_get answers, and what
+// path_filestat_get of /dev/fd/N answers for fd N (the magic link). A file
+// (the preopen's directory included) stats as its inode, with the disk's
+// errors under op; a pipe reads as WASI's unknown type, the null device as
+// a character device, the synthetic fd directory as a directory, a socket
+// as type 6 — each with zeroed fields, as fd_filestat_get answered for
+// them before the fd directories existed. ok=false: fd is not open
+// (EBADF).
+func (s *Sim) statByFD(m api.Module, ptr uint32, n *node, fd int32, op string) (uint64, bool) {
+	b := make([]byte, 64)
+	ft, isPipe := n.pipeFiletype(fd)
+	switch {
+	case isPipe:
+		b[16] = ft
+	case fd >= 0 && fd <= 2:
+		b[16] = filetypeCHAR
+	case n.file(fd) != nil:
+		f := n.file(fd)
+		if de := n.fs.StatErr(); de != disk.OK {
+			return n.derr(fmt.Sprintf("%s ino=%d path=%s", op, f.in.Ino, trace.FormatPath(n.fs.Path(f.in))), de), true
+		}
+		s.writeFilestat(m, ptr, n, f.in)
+		return 0, true
+	case n.fds[fd] != nil && n.fds[fd].d:
+		b[16] = filetypeDIR
+	case n.fds[fd] != nil:
+		b[16] = filetypeSOCKET
+	default:
+		return 0, false
+	}
+	m.Memory().Write(ptr, b)
+	return 0, true
 }
 
 func (s *Sim) pathFilestatGet(ctx context.Context, m api.Module, st []uint64) {
@@ -360,12 +672,47 @@ func (s *Sim) pathFilestatGet(ctx context.Context, m api.Module, st []uint64) {
 		return
 	}
 	p := readStr(m, st[2], st[3])
+	// The two fd directories (dev/fd, proc/self/fd) and their per-fd
+	// entries, where the disk has no such name: the directory answers as
+	// the root's stat (a directory; the model keeps no procfs inode), and
+	// /dev/fd/N answers for fd N, both flag values, as Linux's magic link
+	// does (proc(5) — an lstat of it reads the link, which the model does
+	// not keep). No draw, and the reopened file's own stat keeps the
+	// disk's errors (statByFD).
+	if dir == n.fs.Root() {
+		if fd, ok := devfdEntryPath(p); ok {
+			if _, le := n.fs.Lookup(dir, p); le != disk.OK {
+				e, ok2 := s.statByFD(m, uint32(st[4]), n, fd, "stat "+guestStr(p))
+				if !ok2 {
+					st[0] = errnoBADF
+				} else {
+					st[0] = e
+				}
+				return
+			}
+		} else if p == "dev/fd" || p == "proc/self/fd" {
+			if _, le := n.fs.Lookup(dir, p); le != disk.OK {
+				s.writeFilestat(m, uint32(st[4]), n, n.fs.Root())
+				st[0] = 0
+				return
+			}
+		}
+	}
 	if de := n.fs.StatErr(); de != disk.OK {
 		st[0] = n.derr("stat "+guestStr(p), de)
 		return
 	}
 	s.callWait(n, n.fs.CallDelay(n.fs.Mode().OpLat, s.slowIOFactor(n.id))) // one draw per stat (R11)
-	in, de := n.fs.Lookup(dir, p)
+	// The lookup flags (st[1]): Stat passes LOOKUP_SYMLINK_FOLLOW and
+	// follows a link that names the file, Lstat passes 0 and acts on the
+	// link itself (go/syscall/fs_wasip1.go Stat, Lstat).
+	var in *disk.Inode
+	var de disk.Errno
+	if st[1]&lookupSymlinkFollow != 0 {
+		in, de = n.fs.Lookup(dir, p)
+	} else {
+		in, de = n.fs.LookupNoFollow(dir, p)
+	}
 	if de != disk.OK {
 		st[0] = uint64(de)
 		return
@@ -376,18 +723,26 @@ func (s *Sim) pathFilestatGet(ctx context.Context, m api.Module, st []uint64) {
 
 func (s *Sim) fdReaddir(ctx context.Context, m api.Module, st []uint64) {
 	n := s.node(m)
-	dir, e := n.dirAt(int32(st[0]))
-	if e != 0 {
-		st[0] = uint64(e)
-		return
+	var ents []disk.DirEnt
+	if e := n.fds[int32(st[0])]; e != nil && e.d {
+		// The synthetic fd directory: the listing is the node's fd table
+		// (devfdNames), process state rather than the disk — no draw, no
+		// latency and no filesystem error, in any filesystem state (SPEC).
+		ents = n.devfdNames()
+	} else {
+		dir, de := n.dirAt(int32(st[0]))
+		if de != 0 {
+			st[0] = uint64(de)
+			return
+		}
+		if se := n.fs.StatErr(); se != disk.OK {
+			st[0] = n.derr(fmt.Sprintf("readdir ino=%d path=%s", dir.Ino, trace.FormatPath(n.fs.Path(dir))), se)
+			return
+		}
+		s.callWait(n, n.fs.CallDelay(n.fs.Mode().OpLat, s.slowIOFactor(n.id))) // one draw per readdir (R11)
+		ents = n.fs.List(dir)
 	}
-	if de := n.fs.StatErr(); de != disk.OK {
-		st[0] = n.derr(fmt.Sprintf("readdir ino=%d path=%s", dir.Ino, trace.FormatPath(n.fs.Path(dir))), de)
-		return
-	}
-	s.callWait(n, n.fs.CallDelay(n.fs.Mode().OpLat, s.slowIOFactor(n.id))) // one draw per readdir (R11)
 	buf, blen, cookie := uint32(st[1]), uint32(st[2]), st[3]
-	ents := n.fs.List(dir)
 	var out []byte
 	for i := int(cookie); i < len(ents) && uint32(len(out)) < blen; i++ {
 		h := make([]byte, 24)
@@ -397,6 +752,8 @@ func (s *Sim) fdReaddir(ctx context.Context, m api.Module, st []uint64) {
 		h[20] = filetypeREG
 		if ents[i].Dir {
 			h[20] = filetypeDIR
+		} else if ents[i].Symlink {
+			h[20] = filetypeSYMLINK // a dirent of a link reads as ModeSymlink (go/os/dirent_wasip1.go)
 		}
 		out = append(out, h...)
 		out = append(out, ents[i].Name...)
@@ -780,15 +1137,23 @@ func (s *Sim) fdFilestatSetSize(ctx context.Context, m api.Module, st []uint64) 
 }
 
 // pathFilestatSetTimes is utimensat(dirfd, path, times, 0) and
-// fdFilestatSetTimes is futimens(fd, times). Neither stores a time:
-// writeFilestat reports the node's clock for all three. Each returns what
-// Linux does: its target first (the dirfd, then, on a filesystem that is
-// not shut down, the path's errno; an fd that is not open is EBADF), then
-// the error the write paths return for the filesystem's state, since
-// do_utimes takes the mount's write count (EROFS on a read-only mount)
-// before notify_change sets the times. A shut-down filesystem fails every
-// op with EIO (C34), the path walk included, so the path form checks it
-// before the walk. Neither draws nor waits, as before.
+// fdFilestatSetTimes is futimens(fd, times): what the fstflags name is
+// stored on the inode (disk.SetTimes), and a later Stat reads it back until
+// a write or truncate clears it. A _NOW flag stores the node's clock
+// (utimensat's UTIME_NOW), a flag absent keeps the inode's stored time
+// (UTIME_OMIT). The walk's lookup flags (st[1]) are read too: a set-times
+// without LOOKUP_SYMLINK_FOLLOW acts on the link itself, as utimensat's
+// AT_SYMLINK_NOFOLLOW does. Each returns what Linux does: its target first
+// (the dirfd, then, on a filesystem that is not shut down, the path's
+// errno; an fd that is not open is EBADF), then the error the write paths
+// return for the filesystem's state, since do_utimes takes the mount's
+// write count (EROFS on a read-only mount) before notify_change sets the
+// times. A shut-down filesystem fails every op with EIO (C34), the path
+// walk included, so the path form checks it before the walk. Malformed
+// flags are EINVAL once the target is found and the state checked (the
+// order wasmtime's toTimes uses: the flags are WASI's layer, above the
+// filesystem's). Neither draws nor waits, as before: os.Chtimes reached
+// them on main, and its callers' draw count is theirs to keep.
 func (s *Sim) pathFilestatSetTimes(ctx context.Context, m api.Module, st []uint64) {
 	n := s.node(m)
 	dir, e := n.dirAt(int32(st[0]))
@@ -808,7 +1173,14 @@ func (s *Sim) pathFilestatSetTimes(ctx context.Context, m api.Module, st []uint6
 		st[0] = n.derr("utimes "+guestStr(p), de)
 		return
 	}
-	if _, de := n.fs.Lookup(dir, p); de != disk.OK {
+	var in *disk.Inode
+	var de disk.Errno
+	if st[1]&lookupSymlinkFollow != 0 {
+		in, de = n.fs.Lookup(dir, p)
+	} else {
+		in, de = n.fs.LookupNoFollow(dir, p)
+	}
+	if de != disk.OK {
 		st[0] = uint64(de)
 		return
 	}
@@ -816,6 +1188,12 @@ func (s *Sim) pathFilestatSetTimes(ctx context.Context, m api.Module, st []uint6
 		st[0] = n.derr("utimes "+guestStr(p), de)
 		return
 	}
+	at, mt, setAt, setMt, ok := s.setTimesFlags(n, uint32(st[6]), int64(st[4]), int64(st[5]))
+	if !ok {
+		st[0] = errnoINVAL
+		return
+	}
+	n.fs.SetTimes(in, at, mt, setAt, setMt)
 	st[0] = 0
 }
 
@@ -831,7 +1209,41 @@ func (s *Sim) fdFilestatSetTimes(ctx context.Context, m api.Module, st []uint64)
 		st[0] = n.derr(fmt.Sprintf("futimes ino=%d path=%s", f.in.Ino, trace.FormatPath(n.fs.Path(f.in))), de)
 		return
 	}
+	at, mt, setAt, setMt, ok := s.setTimesFlags(n, uint32(st[3]), int64(st[1]), int64(st[2]))
+	if !ok {
+		st[0] = errnoINVAL
+		return
+	}
+	n.fs.SetTimes(f.in, at, mt, setAt, setMt)
 	st[0] = 0
+}
+
+// setTimesFlags decodes a set-times call's fstflags against the values it
+// passes: the pair to store and which of the two (disk.SetTimes' arguments),
+// and ok=false when both flags of a pair are set at once or a bit outside
+// the four is set (EINVAL; the pairs are SET_ATIM/SET_ATIM_NOW and
+// SET_MTIM/SET_MTIM_NOW). _NOW stores the node's clock, as utimensat's
+// UTIME_NOW takes the current time; a flag absent leaves that time alone,
+// as UTIME_OMIT does.
+func (s *Sim) setTimesFlags(n *node, fst uint32, atim, mtim int64) (at, mt int64, setAt, setMt, ok bool) {
+	if fst&^(setAtimFlag|setAtimNowFlag|setMtimFlag|setMtimNowFlag) != 0 {
+		return 0, 0, false, false, false
+	}
+	if fst&setAtimFlag != 0 && fst&setAtimNowFlag != 0 || fst&setMtimFlag != 0 && fst&setMtimNowFlag != 0 {
+		return 0, 0, false, false, false
+	}
+	now := int64(s.nodeNow(n))
+	if fst&setAtimFlag != 0 {
+		at, setAt = atim, true
+	} else if fst&setAtimNowFlag != 0 {
+		at, setAt = now, true
+	}
+	if fst&setMtimFlag != 0 {
+		mt, setMt = mtim, true
+	} else if fst&setMtimNowFlag != 0 {
+		mt, setMt = now, true
+	}
+	return at, mt, setAt, setMt, true
 }
 
 // setTimesErrno is a set-times call's error once its target is found: the

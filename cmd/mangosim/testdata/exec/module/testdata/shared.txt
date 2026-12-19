@@ -1,0 +1,1 @@
+shared fixture, in the module root's testdata, outside the package a

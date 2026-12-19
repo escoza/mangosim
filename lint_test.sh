@@ -655,13 +655,13 @@ rowf() {
 			printf '%s\n' '# comment'
 			printf 'scripts/raftsim16.sh\t%s\n' "$R16WIT"
 		} >"$d/scripts/raftsim16-allow.tsv"
-		fx_gomod_scrub "$d"
 		cp "$PWD/scripts/export_test.sh" "$PWD/scripts/export_lib.sh" "$PWD/scripts/export.sh" "$PWD"/scripts/export_fx_*.md "$d/scripts/"
 		printf '*\tfixture: every path\n' >"$d/scripts/export-allow.txt"
 		printf '# comment\n' >"$d/scripts/export-deny.txt"
 		# the quickstart-docs fixture (row above), in the flat layout
 		cp "$PWD/scripts/ci.sh" "$PWD/scripts/quickstart_docs.sh" "$PWD/scripts/quickstart_docs_lib.sh" "$d/scripts/"
 		mkdir -p "$d/docs" && cp "$PWD/docs/quickstart.md" "$PWD/docs/exec.md" "$d/docs/"
+		fx_gomod_scrub "$d" # after the docs copy: it keeps the baseline rows of files the fixture holds byte-equal (docs/exec.md has one)
 		site_fx "$d"
 		printf 'safe help text\n' >"$d/cmd/mangosim/testdata/golden/help/a.txt"
 		printf 'package main\n' >"$d/sample.go"
@@ -743,7 +743,7 @@ qd_exec_eval_changed() { qd_edit "$1" docs/exec.md 's|^eval "\$(mangosim env)"$|
 qd_exec_gotest_gone() { qd_edit "$1" docs/exec.md '/^```sh doccheck$/{N;N;/\ngo test .*\n```$/d}'; }
 qd_exec_gotest_unquoted() { qd_edit "$1" docs/exec.md "s|-exec 'mangosim exec' ./examples/flaky|-exec mangosim exec ./examples/flaky|"; } # the exec tool no longer quoted
 qd_exec_gotest_not_job_line() { qd_edit "$1" docs/exec.md "s|-exec 'mangosim exec' ./examples/flaky|-exec 'mangosim exec' ./examples/other|"; } # quoted, but not a line of the job
-qd_exec_empty() { : >"$1/$M/docs/exec.md" && stage_all "$1"; }
+qd_exec_empty() { : >"$1/$M/docs/exec.md" && sed -i '/^docs\/exec\.md\t/d' "$1/$M/scripts/scrub-baseline.tsv" && stage_all "$1"; } # the emptied file has no scrub hits left, so its baseline row goes too
 qd_exec_missing() { rm -- "$1/$M/docs/exec.md" && stage_all "$1"; }
 qd_exec_dir() { rm -- "$1/$M/docs/exec.md" && mkdir "$1/$M/docs/exec.md" && stage_all "$1"; } # a directory in the file's place
 qd_qs_install_changed() { qd_edit "$1" docs/quickstart.md 's|^go install ./cmd/mangosim$|go install go.escoza.com/mangosim/cmd/mangosim@latest|'; }

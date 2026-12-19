@@ -2,9 +2,10 @@
 # build.sh: build the docs site (escoza.com/mangosim/) from the repo's Markdown.
 #   site/build.sh [OUT]     OUT defaults to site/out; the result is OUT/mangosim/, OUT/_redirects and
 #   the home page (site/root/ copied into OUT/).
-# Steps: fetch Hugo extended and FlexSearch (each checked against the sha256 below) and Hextra (a
-# git clone of the pinned tag, checked against the commit below) into a tool cache; run gen.py to
-# write the content tree; run `hugo --minify`; check the output with `gen.py --check-built`.
+# Steps: fetch Hugo extended, FlexSearch and the Fontsource WOFF2 fonts (each checked against the
+# sha256 below) and Hextra (a git clone of the pinned tag, checked against the commit below) into a
+# tool cache; run gen.py to write the content tree; run `hugo --minify`; check the output with
+# `gen.py --check-built`.
 # Nothing third-party is committed: the tools live in SITE_WORK (default site/.work, git-ignored),
 # and Hextra's licence stays in its own clone. Linux amd64 or arm64; needs curl, git, python3, tar.
 # In a copy with no git, SITE_PATHS (the export listing), SITE_LASTMOD (gen.py --lastmod lines) and
@@ -18,6 +19,20 @@ HEXTRA_TAG=v0.13.0
 HEXTRA_COMMIT=adf732f8d97cb8e149d4aba232a449d41cd9e38c
 FLEXSEARCH_VERSION=0.8.143 # the version Hextra v0.13.0 loads by default
 FLEXSEARCH_SHA256=433e941a8a573ebb9931fc16fc75266ab6b93f569ac2fb4f3dc66882e0416f4c
+# The company's two type faces, self-hosted (no request to a font CDN at view time): the
+# latin-subset WOFF2 files of the Fontsource packages, weights 400/500/600 only, plus each
+# package's OFL licence. Published at /mangosim/fonts/; the docs pages and the home page load
+# them from there.
+SPLINE_SANS_VERSION=5.3.1
+SPLINE_SANS_SHA256_400=4f9f1a773e1b44822f0eb5b2e870675f234c68ae6ee35c5b1f29a284461b8afe
+SPLINE_SANS_SHA256_500=ace8e18dc4a84780edb6b4274fdfa60066857f8ac20e94ca774e68e62217be53
+SPLINE_SANS_SHA256_600=21680686efe75a23a960d33a5061999875c9178bec8e3e46310979dd22ba506a
+SPLINE_SANS_LICENSE_SHA256=23d0548889ea56b456bd088b26a31a8c8d4a404ae0c4f2a098530b26b730c063
+SPLINE_SANS_MONO_VERSION=5.3.1
+SPLINE_SANS_MONO_SHA256_400=af7360e11effa088510c57bd6c327cacd1e53ce8b0f3ef1e2445284df777e5d6
+SPLINE_SANS_MONO_SHA256_500=9179bba9265604145aefeea0ae786db5190893e0862c4b8236d90fa3fc2a4bcc
+SPLINE_SANS_MONO_SHA256_600=86f91899eceb884d7faa8d175813ff28de090b218c3a627e9630f5aa953bd3e6
+SPLINE_SANS_MONO_LICENSE_SHA256=3127290ccd196ec0c4ffa60296845224a034b92c81de8231b0916278ed7607e1
 
 site=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(dirname -- "$site")
@@ -59,6 +74,30 @@ flex=$work/tools/flexsearch-$FLEXSEARCH_VERSION.bundle.min.js
 	"https://cdn.jsdelivr.net/npm/flexsearch@$FLEXSEARCH_VERSION/dist/flexsearch.bundle.min.js"
 sha_ok "$flex" "$FLEXSEARCH_SHA256"
 
+# Fonts: one file per weight per family, cached in a directory named for both versions (a bump
+# fetches fresh files instead of dying on a stale cached one) and sha-checked like every other
+# fetched artifact.
+fonts=$work/tools/fonts-$SPLINE_SANS_VERSION-$SPLINE_SANS_MONO_VERSION
+mkdir -p "$fonts"
+fetch_font() { # fetch_font <file> <url> <sha256>
+	[ -f "$fonts/$1" ] || curl -sSfL -o "$fonts/$1" "$2"
+	sha_ok "$fonts/$1" "$3"
+}
+for w in 400 500 600; do
+	fam_var="SPLINE_SANS_SHA256_$w"
+	fetch_font "spline-sans-latin-$w-normal.woff2" \
+		"https://cdn.jsdelivr.net/npm/@fontsource/spline-sans@$SPLINE_SANS_VERSION/files/spline-sans-latin-$w-normal.woff2" \
+		"${!fam_var}"
+	fam_var="SPLINE_SANS_MONO_SHA256_$w"
+	fetch_font "spline-sans-mono-latin-$w-normal.woff2" \
+		"https://cdn.jsdelivr.net/npm/@fontsource/spline-sans-mono@$SPLINE_SANS_MONO_VERSION/files/spline-sans-mono-latin-$w-normal.woff2" \
+		"${!fam_var}"
+done
+fetch_font LICENSE-spline-sans \
+	"https://cdn.jsdelivr.net/npm/@fontsource/spline-sans@$SPLINE_SANS_VERSION/LICENSE" "$SPLINE_SANS_LICENSE_SHA256"
+fetch_font LICENSE-spline-sans-mono \
+	"https://cdn.jsdelivr.net/npm/@fontsource/spline-sans-mono@$SPLINE_SANS_MONO_VERSION/LICENSE" "$SPLINE_SANS_MONO_LICENSE_SHA256"
+
 # The paths the published repository has: the export listing in the private tree, git's in the
 # public one. A link to anything else is dead on GitHub, so gen.py fails it.
 # The footer links the public commit the site was built from. Only a checkout of the public repo
@@ -94,6 +133,12 @@ rm -rf "$src"
 mkdir -p "$src/assets/lib"
 cp -R "$site/hugo.yaml" "$site/layouts" "$site/assets" "$site/static" "$src/"
 cp "$flex" "$src/assets/lib/flexsearch.bundle.min.js"
+mkdir -p "$src/static/fonts"
+# The eight pinned files only, by name: nothing else in the cache reaches the build.
+cp "$fonts"/spline-sans-latin-{400,500,600}-normal.woff2 \
+	"$fonts"/spline-sans-mono-latin-{400,500,600}-normal.woff2 \
+	"$fonts"/LICENSE-spline-sans "$fonts"/LICENSE-spline-sans-mono \
+	"$src/static/fonts/"
 python3 "$site/gen.py" --root "$root" --out "$src" --lastmod "$lastmod" ${paths:+--paths "$paths"}
 
 rm -rf "$out/mangosim"

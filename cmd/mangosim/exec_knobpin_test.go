@@ -270,12 +270,13 @@ func TestReplayEnvPrefixKnobs(t *testing.T) {
 		p    *host.Plan
 		want string
 	}{
-		// The header records no disk model, so the line sets MANGOSIM_FS to
-		// the posix profile its replay runs (TestExecReplayLineFS) before the
-		// guest's variables.
-		{"no plan", nil, " MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1 MANGOSIM_KNOBS=draw"},
-		{"plan without the argument", &host.Plan{Args: []string{"MANGOSIM_FAULTS=disk"}}, " MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1 MANGOSIM_KNOBS=draw"},
-		{"plan with the argument", &host.Plan{Args: []string{"MANGOSIM_FAULTS=disk", "MANGOSIM_KNOBS=a=7,b=20"}}, " MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1"},
+		// The header records no disk model and none of the knobs whose
+		// default is on (the clock step and the two disk-call latencies; the
+		// recorded off, named 0s because the default is on), so the line sets
+		// those (TestExecReplayLineFS) before the guest's variables.
+		{"no plan", nil, " MANGOSIM_CLOCK_STEP=0s MANGOSIM_WRITE_LAT=0s MANGOSIM_OP_LAT=0s MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1 MANGOSIM_KNOBS=draw"},
+		{"plan without the argument", &host.Plan{Args: []string{"MANGOSIM_FAULTS=disk"}}, " MANGOSIM_CLOCK_STEP=0s MANGOSIM_WRITE_LAT=0s MANGOSIM_OP_LAT=0s MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1 MANGOSIM_KNOBS=draw"},
+		{"plan with the argument", &host.Plan{Args: []string{"MANGOSIM_FAULTS=disk", "MANGOSIM_KNOBS=a=7,b=20"}}, " MANGOSIM_CLOCK_STEP=0s MANGOSIM_WRITE_LAT=0s MANGOSIM_OP_LAT=0s MANGOSIM_FS=posix MANGOSIM_DEMO_BUG=1"},
 	} {
 		if got := replayEnvPrefix(h, c.p); got != c.want {
 			t.Errorf("%s: prefix %q, want %q", c.name, got, c.want)

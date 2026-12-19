@@ -9,6 +9,7 @@ defaults Arm=nil
 defaults Branch=nil
 defaults ClockCharge=0s
 defaults ClockPhase=none
+defaults ClockStep=0s
 defaults ClockSteps=nil
 defaults Compiler=nil
 defaults Crash=off

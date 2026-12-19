@@ -672,13 +672,13 @@ func (s *Sim) crashSnapshotErr() error {
 // (crashCandidate is called at its success), false when it reads, fails
 // by design (path_link: no hard links), or changes nothing the model
 // keeps. Every name in diskCalls has a row (TestCrashCandidateOps), and
-// fd_write, the mmap calls and the time setters too. fd_write is a
-// candidate only on a file (a pipe or stdout write is not a disk call);
-// path_open only when it creates or truncates; munmap only of a writable
-// mapping.
+// fd_write, path_symlink, the mmap calls and the time setters too. fd_write
+// is a candidate only on a file (a pipe or stdout write is not a disk
+// call); path_open only when it creates or truncates; munmap only of a
+// writable mapping.
 var crashCalls = map[string]bool{
 	"path_open": true, "path_create_directory": true, "path_remove_directory": true, "path_unlink_file": true,
-	"path_rename": true, "fd_write": true, "fd_pwrite": true, "fd_sync": true, "fd_datasync": true,
+	"path_rename": true, "path_symlink": true, "fd_write": true, "fd_pwrite": true, "fd_sync": true, "fd_datasync": true,
 	"fd_filestat_set_size": true, "fd_allocate": true, "msync": true, "munmap": true,
 
 	"path_filestat_get": false, "fd_readdir": false, "fd_seek": false, "fd_tell": false, "fd_pread": false,

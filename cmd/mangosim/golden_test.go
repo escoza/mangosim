@@ -96,6 +96,7 @@ var goldenRules = []goldenRule{
 	{"bench-rate", "a seeds/s column of the bench table", "bench/", regexp.MustCompile(`( {2,})\d+\.\d+`), `${1}RATE`},
 	{"bench-verdict", "a measured S1/S2 bench target: its rate and whether it is met", "bench/", regexp.MustCompile(`(?m)(: )\d+(?:\.\d+)?x?  (?:MET|NOT MET)$`), `${1}RATE  VERDICT`},
 	{"bench-columns", "tabwriter padding, which follows the masked widths (applied last)", "bench/", regexp.MustCompile(` {2,}`), `  `},
+	{"exec-mount-sha", "the mount hash of a -trimpath run covers the module root around the fixture, this checkout's whole module, so it moves with every checkout edit; the fixture-local pin is TestExecModuleMountHash", "exec/", regexp.MustCompile(`("mount_sha256": ?")[0-9a-f]{64}`), `${1}$$MOUNTSHA`},
 }
 
 // goldenRuleNames lists every normalisation, the per-run ones included, for
@@ -231,6 +232,29 @@ func goldenTrimpathWasm(t *testing.T, dir string) string {
 	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOFLAGS=")
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go test -c -trimpath: %v\n%s", err, b)
+	}
+	return out
+}
+
+// goldenTrimpathStdWasm is goldenTrimpathWasm with the std sets of std
+// applied (stdEnvPairs): the noverdict fixture's unsupported test calls
+// syscall.Statfs, which compiles only with the syscall set.
+func goldenTrimpathStdWasm(t *testing.T, dir, std string) string {
+	t.Helper()
+	sets, err := stdSets(std)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kvs, err := stdEnvPairs(sets, t.TempDir(), "", os.Getenv("PATH"))
+	if err != nil {
+		skipNoOverlay(t, err)
+	}
+	out := filepath.Join(t.TempDir(), filepath.Base(dir)+".test.wasm")
+	cmd := exec.Command("go", "test", "-c", "-trimpath", "-o", out, ".")
+	cmd.Dir = filepath.Join(testWd, dir)
+	cmd.Env = append(os.Environ(), kvs...)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go test -c -trimpath in %s (-std %s): %v\n%s", dir, std, err, b)
 	}
 	return out
 }
@@ -373,7 +397,7 @@ func TestGoldenCLI(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds two guests and runs exec, shrink, sweep and replay twice")
 	}
-	fx := goldenFixtures{execWasm: goldenTrimpathWasm(t, goldenFixtureDir), nvWasm: goldenTrimpathWasm(t, noVerdictDir), kvWasm: goldenKVWasm(t), bin: goldenBuildMangosim(t)}
+	fx := goldenFixtures{execWasm: goldenTrimpathWasm(t, goldenFixtureDir), nvWasm: goldenTrimpathStdWasm(t, noVerdictDir, "syscall"), kvWasm: goldenKVWasm(t), bin: goldenBuildMangosim(t)}
 	raftWasm, _ := buildRaft(t)
 	fx.raftWasm = raftWasm
 	// Warm the shared compile cache (nightlyCache, process-global), so the

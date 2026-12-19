@@ -6,16 +6,18 @@ package noverdict
 
 import (
 	"os"
-	"path/filepath"
+	"syscall"
 	"testing"
 )
 
 func TestPass(t *testing.T) {}
 
-// TestSymlink calls os.Symlink (path_symlink), which the host does not
-// implement: mangosim exec ends the guest there, so the test is unsupported.
-func TestSymlink(t *testing.T) {
-	if err := os.Symlink("x", filepath.Join(t.TempDir(), "l")); err != nil {
+// TestStatfs calls syscall.Statfs, a host stub through the syscall set
+// ("syscall: statfs"): mangosim exec ends the guest there, so the test is
+// unsupported. (It was os.Symlink until the host served path_symlink.)
+func TestStatfs(t *testing.T) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs("/", &st); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -637,7 +637,7 @@ func initPackage(dir string) (string, error) {
 		}
 	}
 	if pkg == "" {
-		return "", fmt.Errorf("%s: no Go package (no non-test .go file)", dir)
+		return "", fmt.Errorf("%s: no Go package (no non-test .go file): run it in your store's package, or start one with a file that holds only `package <name>`", dir)
 	}
 	return pkg, nil
 }

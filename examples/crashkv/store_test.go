@@ -67,7 +67,7 @@ func TestCrashKVClients(t *testing.T) {
 // TestParseBug checks the eight accepted names and that anything else is
 // refused with a message that names all of them.
 func TestParseBug(t *testing.T) {
-	for _, s := range []string{"", "nosync", "delete-nosync", "nocrc", "strict-open", "chunk-split", "batch-split", "import-no-sync", "group-ack"} {
+	for _, s := range []string{"", "nosync", "delete-nosync", "nocrc", "strict-open", "chunk-split", "batch-split", "import-no-sync", "group-ack", "keep-torn-tail"} {
 		b, err := ParseBug(s)
 		if err != nil {
 			t.Fatalf("ParseBug(%q): %v", s, err)
@@ -81,7 +81,7 @@ func TestParseBug(t *testing.T) {
 		if err == nil {
 			t.Fatalf("ParseBug(%q) accepted it", s)
 		}
-		want := `crashkv: unknown bug "` + s + `": want one of "", "nosync", "delete-nosync", "nocrc", "strict-open", "chunk-split", "batch-split", "import-no-sync", "group-ack"`
+		want := `crashkv: unknown bug "` + s + `": want one of "", "nosync", "delete-nosync", "nocrc", "strict-open", "chunk-split", "batch-split", "import-no-sync", "group-ack", "keep-torn-tail"`
 		if got := err.Error(); got != want {
 			t.Errorf("ParseBug(%q) error = %q; want %q", s, got, want)
 		}

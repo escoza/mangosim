@@ -1,4 +1,10 @@
 <!doctype html>
+<!-- escoza.com's home page. Standalone (no Hugo): the theme is applied before first paint by the
+     inline script below and stored in localStorage["ds-theme"] as light, dark or system
+     (DESIGN_SYSTEM.md 3.3). The default is System: a first visit (nothing stored) writes no
+     data-theme attribute, and tokens.css follows the OS setting. tokens.css and the component
+     layer are in assets/css/. The fonts load from /mangosim/fonts/, the same files the docs
+     pages load. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -6,38 +12,92 @@
 <title>escoza</title>
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="escoza: tools for testing hard systems. mangosim runs Go tests under a deterministic simulator.">
+<script>
+(function () {
+  var t = null; try { t = localStorage.getItem('ds-theme'); } catch (e) {}
+  if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  // nothing stored (a first visit) and a stored 'system' leave the attribute off: the OS decides
+})();
+</script>
 <link rel="icon" href="/mangosim/favicon.svg" type="image/svg+xml">
-<style>
-:root { --bg: #FFFFFF; --text: #1A1D21; --muted: #57606A; --accent: #1D5FA6; --mango: #F2A01F; --border: #DDE1E6; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --bg: #0F1317; --text: #D8DEE5; --muted: #9099A4; --accent: #6CB0F2; --mango: #F2A01F; --border: #2A323C; }
-}
-:root[data-theme="dark"] { --bg: #0F1317; --text: #D8DEE5; --muted: #9099A4; --accent: #6CB0F2; --mango: #F2A01F; --border: #2A323C; }
-:root[data-theme="light"] { --bg: #FFFFFF; --text: #1A1D21; --muted: #57606A; --accent: #1D5FA6; --mango: #F2A01F; --border: #DDE1E6; }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; line-height: 1.6; }
-main { max-width: 40rem; margin: 0 auto; padding: 18vh 1.5rem 4rem; }
-.mark { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; font-size: 1.6rem; letter-spacing: -.01em; }
-.mark .dot { display: inline-block; width: .42em; height: .42em; border-radius: 50%; background: var(--mango); margin: 0 .1em .12em 0; }
-.rule { width: 3rem; height: 3px; background: var(--mango); margin: 1.2rem 0 1.6rem; }
-p { color: var(--muted); margin: 0 0 1.2rem; }
-a.project { display: block; border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.2rem; color: var(--text); text-decoration: none; }
-a.project:hover { border-color: var(--accent); }
-a.project strong { color: var(--accent); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-a.project span { display: block; color: var(--muted); font-size: .95rem; margin-top: .2rem; }
-footer { margin-top: 3rem; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
-footer a { color: var(--accent); }
-footer .sep { margin: 0 .35em; }
-</style>
+<link rel="stylesheet" href="/assets/css/tokens.css">
+<link rel="stylesheet" href="/assets/css/site.css">
 </head>
 <body>
-<main>
-  <div class="mark"><span class="dot" aria-hidden="true"></span>escoza</div>
-  <div class="rule" aria-hidden="true"></div>
-  <p>Open-source tools for testing hard systems.</p>
-  <a class="project" href="/mangosim/"><strong>mangosim</strong><span>Run your Go tests under a deterministic simulator: a failing seed leaves a trace that replays to the same trace.</span></a>
-  <footer><a href="mailto:team@escoza.com">Email</a><span class="sep" aria-hidden="true">&middot;</span><a href="https://github.com/escoza/mangosim">GitHub</a><span class="sep" aria-hidden="true">&middot;</span><a href="/mangosim/docs/">Docs</a><span class="sep" aria-hidden="true">&middot;</span>Apache-2.0<span class="sep" aria-hidden="true">&middot;</span>&copy; 2026 Andrey Petrov</footer>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="nav">
+  <div class="container nav-inner">
+    <a class="nav-brand" href="/"><img class="nav-mark" src="/mangosim/mango.svg" width="16" height="16" alt="" aria-hidden="true">escoza</a>
+    <nav class="nav-links" aria-label="Site">
+      <a class="nav-link" href="/mangosim/docs/">Docs</a>
+    </nav>
+    <div class="nav-actions">
+      <div class="seg" role="group" aria-label="Color theme">
+        <button class="seg-btn" type="button" data-theme-set="light" aria-pressed="false">Light</button>
+        <button class="seg-btn" type="button" data-theme-set="dark" aria-pressed="false">Dark</button>
+        <button class="seg-btn" type="button" data-theme-set="system" aria-pressed="true">System</button>
+      </div>
+      <button class="theme-cycle" type="button" data-theme-cycle aria-label="Color theme">System</button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="container section section--first" aria-labelledby="projects-title">
+    <div class="section-head">
+      <p class="section-index" aria-hidden="true">01 /</p>
+      <div>
+        <h1 class="section-title" id="projects-title">Projects</h1>
+      </div>
+      <p class="section-sub">Open-source tools for testing hard systems.</p>
+    </div>
+    <a class="project" href="/mangosim/">
+      <span class="project-name">mangosim</span>
+      <span class="project-arrow" aria-hidden="true">&rarr;</span>
+      <span class="project-desc">Run your Go tests under a deterministic simulator: a failing seed leaves a trace that replays to the same trace.</span>
+    </a>
+  </section>
 </main>
+
+<footer class="footer">
+  <div class="container footer-bottom">
+    <a href="mailto:team@escoza.com">Email</a><span class="sep" aria-hidden="true">/</span>
+    <a href="https://github.com/escoza/mangosim">GitHub</a><span class="sep" aria-hidden="true">/</span>
+    <a href="/mangosim/docs/">Docs</a><span class="sep" aria-hidden="true">/</span>
+    <span>Apache-2.0</span><span class="sep" aria-hidden="true">/</span>
+    <span>&copy; 2026 Andrey Petrov</span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var order = ['light', 'dark', 'system'];
+  var cycleBtn = document.querySelector('[data-theme-cycle]');
+
+  function current() {
+    var t = document.documentElement.getAttribute('data-theme');
+    return t === 'dark' || t === 'light' ? t : 'system';
+  }
+
+  function applyTheme(mode, persist) {
+    var root = document.documentElement;
+    if (mode === 'system') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', mode);
+    if (persist !== false) try { localStorage.setItem('ds-theme', mode); } catch (e) {}
+    document.querySelectorAll('[data-theme-set]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-theme-set') === mode));
+    });
+    cycleBtn.textContent = mode.charAt(0).toUpperCase() + mode.slice(1);
+  }
+
+  document.querySelectorAll('[data-theme-set]').forEach(function (b) {
+    b.addEventListener('click', function () { applyTheme(b.getAttribute('data-theme-set')); });
+  });
+  cycleBtn.addEventListener('click', function () {
+    applyTheme(order[(order.indexOf(current()) + 1) % order.length]);
+  });
+  applyTheme(current(), false); // sync the buttons with what the pre-paint applied; a first visit stores nothing
+})();
+</script>
 </body>
 </html>

@@ -1,0 +1,609 @@
+/* escoza design tokens: the tokens.css of the design system in the web repository (design/tokens.css), unchanged below this comment. */
+
+/* -----------------------------------------------------------------------------
+   01 · COLOR PRIMITIVES  (reference only — do not use in components)
+   Neutrals: cool alabaster → ink.  Accent: one technical cobalt.
+   -------------------------------------------------------------------------- */
+:root {
+  /* Neutrals */
+  --n-0:   #FBFBFC;
+  --n-50:  #F2F3F5;
+  --n-100: #E8EAEE;
+  --n-200: #D3D7DD;
+  --n-500: #7C828F;
+  --n-600: #59606B;
+  --n-700: #383E48;
+  --n-800: #3A404B;
+  --n-850: #2B3039;
+  --n-900: #14161A;
+
+  /* Accent (cobalt) */
+  --cobalt-200: #94B6FF;
+  --cobalt-300: #7FA5FF;
+  --cobalt-400: #6A93EE;
+  --cobalt-500: #1E4FC4;
+  --cobalt-600: #1942A8;
+  --cobalt-700: #14378F;
+
+  /* Status */
+  --ok-300:    #56C28C;
+  --ok-600:    #1A7548;
+  --warn-300:  #E0B050;
+  --warn-600:  #866100;
+  --error-300: #F37C76;
+  --error-600: #B3261E;
+}
+
+/* -----------------------------------------------------------------------------
+   02 · SEMANTIC COLOR — LIGHT (default)
+   The theme is applied by selector — this is a required part of the system:
+     <html data-theme="light">    pins the whole page to light (default)
+     <html data-theme="dark">     pins the whole page to dark
+     <html> with no attribute     follows the OS preference (see section 09)
+     .theme-light / .theme-dark   force a theme inside any container, so both
+                                  themes can be shown at once on one page
+   -------------------------------------------------------------------------- */
+:root,
+[data-theme="light"],
+.theme-light {
+  color-scheme: light;
+
+  /* Surfaces. canvas = page, panel = raised sheet, subtle = recessed well. */
+  --surface-canvas:         var(--n-50);
+  --surface-panel:          var(--n-0);
+  --surface-subtle:         var(--n-100);
+  /* Inverse = terminal / log surfaces. Dark in light mode. */
+  --surface-inverse:        var(--n-900);
+  /* Primary fill (neutral solid buttons, selected markers). */
+  --surface-primary:        var(--n-900);
+  --surface-primary-hover:  var(--n-850);
+  --surface-primary-active: var(--n-800);
+
+  /* Borders */
+  --border-hairline:        var(--n-200);   /* separators, decorative frames   */
+  --border-strong:          var(--n-500);   /* interactive boundaries (3.5:1)  */
+  /* Rules and focus are derived here, per theme, so a scoped theme resolves them. */
+  --rule-hairline:         var(--stroke-1) solid var(--border-hairline);
+  --rule-strong:           var(--stroke-1) solid var(--border-strong);
+  --rule-ink:              var(--stroke-1) solid var(--text-primary);
+  --focus-ring:            var(--stroke-2) solid var(--text-primary);
+  --inverse-hairline:       #2E323A;        /* hairline on the inverse surface */
+
+  /* Text */
+  --text-primary:           var(--n-900);   /* 16.3:1 on canvas */
+  --text-secondary:         var(--n-700);   /*  9.7:1 on canvas */
+  --text-muted:             var(--n-600);   /*  5.7:1 on canvas */
+  --text-on-primary:        var(--n-0);
+  --text-disabled:          var(--n-600);
+  --text-on-inverse:        #E6E8EC;        /* 14.8:1 on inverse */
+  --inverse-muted:          #949BA6;        /*  6.5:1 on inverse */
+
+  /* Accent — the color of action: sign-up, run, active step. */
+  --accent-primary:         var(--cobalt-500);  /* 6.4:1 on canvas, 6.8:1 under paper text */
+  --accent-hover:           var(--cobalt-600);
+  --accent-active:          var(--cobalt-700);
+  --accent-strong:          var(--cobalt-600);  /* accent text on subtle/tinted surfaces */
+  --accent-surface:         #E9EDF8;            /*  8% accent over panel — selected rows  */
+  --text-on-accent:         var(--n-0);
+
+  /* Status — always paired with a text label, never color alone. */
+  --status-ok:              var(--ok-600);
+  --status-warn:            var(--warn-600);
+  --status-error:           var(--error-600);
+  --status-neutral:         var(--n-600);
+  --status-running:         var(--accent-primary);
+  --status-ok-surface:      #EDF3F1;            /*  6% status over panel */
+  --status-warn-surface:    #F4F2ED;
+  --status-error-surface:   #F7EEEF;
+  --status-error-strong:    #8F1D17;            /* pressed danger fill */
+
+  /* Inverse-surface accents (terminal prompt, log levels) */
+  --inverse-accent:         var(--cobalt-300);
+  --inverse-ok:             var(--ok-300);
+  --inverse-warn:           var(--warn-300);
+  --inverse-error:          var(--error-300);
+
+  /* Code highlighting — muted, syntax-neutral. */
+  --code-comment:           var(--text-muted);
+  --code-keyword:           var(--text-primary);
+  --code-string:            var(--status-ok);
+  --code-literal:           var(--accent-primary);
+  --code-function:          var(--text-secondary);
+
+  /* Diagram */
+  --diagram-stroke:         var(--text-primary);
+  --diagram-stroke-muted:   var(--border-strong);
+  --diagram-accent:         var(--accent-primary);
+
+  /* Scrim behind modal dialogs (flat, no blur) */
+  --scrim:                  rgba(20, 22, 26, 0.48);
+
+  /* Selection */
+  --selection-bg:           var(--n-900);
+  --selection-fg:           var(--n-0);
+}
+
+/* -----------------------------------------------------------------------------
+   03 · TYPOGRAPHY
+   Scale: ×1.25 above body, ×8/7 below body. mono-code (13px) is an optical
+   step: monospace runs visually larger than sans at the same size.
+   -------------------------------------------------------------------------- */
+:root {
+  --font-sans: "Spline Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: "Spline Sans Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas,
+    "Liberation Mono", monospace;
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  /*                 size        line-height  tracking    weight  */
+  --type-display-size: 3rem;        --type-display-lh: 1.02;  --type-display-ls: -0.022em;  --type-display-weight: 600;  /* 48px */
+  --type-h1-size: 2rem;             --type-h1-lh: 1.10;       --type-h1-ls: -0.016em;       --type-h1-weight: 600;       /* 32px */
+  --type-h2-size: 1.5625rem;        --type-h2-lh: 1.20;       --type-h2-ls: -0.010em;       --type-h2-weight: 600;       /* 25px */
+  --type-h3-size: 1.25rem;          --type-h3-lh: 1.30;       --type-h3-ls: -0.006em;       --type-h3-weight: 600;       /* 20px */
+  --type-body-lg-size: 1.25rem;     --type-body-lg-lh: 1.55;  --type-body-lg-ls: -0.004em;  --type-body-lg-weight: 400;  /* 20px */
+  --type-body-size: 1rem;           --type-body-lh: 1.60;     --type-body-ls: 0;            --type-body-weight: 400;     /* 16px */
+  --type-body-sm-size: 0.875rem;    --type-body-sm-lh: 1.50;  --type-body-sm-ls: 0;         --type-body-sm-weight: 400;  /* 14px */
+  --type-mono-label-size: 0.75rem;  --type-mono-label-lh: 1.40; --type-mono-label-ls: 0.06em; --type-mono-label-weight: 500; /* 12px, uppercase */
+  --type-mono-code-size: 0.8125rem; --type-mono-code-lh: 1.65; --type-mono-code-ls: 0;      --type-mono-code-weight: 400; /* 13px */
+
+  /* Compact scale below 768px: the top three levels step down one step. */
+  --measure-body: 68ch;
+}
+
+/* -----------------------------------------------------------------------------
+   04 · SPACING — 4px base unit. Layout uses even steps (8px multiples);
+   odd steps are for icon padding and inline adjustments only.
+   -------------------------------------------------------------------------- */
+:root {
+  --space-0: 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-11: 44px;
+  --space-12: 48px;
+  --space-13: 52px;
+  --space-14: 56px;
+  --space-15: 60px;
+  --space-16: 64px;
+  --space-17: 68px;
+  --space-18: 72px;
+  --space-19: 76px;
+  --space-20: 80px;
+  --space-21: 84px;
+  --space-22: 88px;
+  --space-23: 92px;
+  --space-24: 96px;
+}
+
+/* -----------------------------------------------------------------------------
+   05 · GRID & BREAKPOINTS
+   Custom properties cannot be used inside @media — --bp-* are reference
+   values; write the literals in media queries.
+   -------------------------------------------------------------------------- */
+:root {
+  --grid-columns: 12;
+  --grid-gutter: 24px;
+  --grid-margin: 32px;
+  --grid-max: 1200px;
+  --bp-sm: 640px;
+  --bp-md: 768px;
+  --bp-lg: 1024px;
+  --bp-xl: 1280px;
+}
+
+@media (max-width: 1023px) {
+  :root {
+    --grid-columns: 8;
+    --grid-gutter: 20px;
+    --grid-margin: 24px;
+  }
+}
+
+@media (max-width: 767px) {
+  :root {
+    --grid-columns: 4;
+    --grid-gutter: 16px;
+    --grid-margin: 20px;
+    --type-display-size: 2rem;        /* 32px */
+    --type-h1-size: 1.5625rem;        /* 25px */
+    --type-h2-size: 1.25rem;          /* 20px */
+  }
+}
+
+/* -----------------------------------------------------------------------------
+   06 · BORDERS, RADII, FOCUS
+   There are no shadow or elevation tokens on purpose: depth is expressed
+   with surfaces and hairlines only.
+   -------------------------------------------------------------------------- */
+:root {
+  --stroke-1: 1px;
+  --stroke-2: 2px;
+  --stroke-3: 3px;
+
+  /* --rule-* and --focus-ring are derived per theme: see sections 02 and 09. */
+
+  --radius-0: 0;
+  --radius-sm: 2px;     /* controls: buttons, inputs, tags, chips   */
+  --radius-md: 4px;     /* containers: tables, code blocks, panels  */
+  --radius-round: 50%;  /* radio indicators only                    */
+
+  --focus-offset: 2px;
+}
+
+/* -----------------------------------------------------------------------------
+   07 · MOTION — fast, utilitarian. Motion confirms a state change; it never
+   performs. One easing curve for everything.
+   -------------------------------------------------------------------------- */
+:root {
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 100ms;   /* color, border, opacity            */
+  --dur-base: 140ms;   /* backgrounds, underlines, icons    */
+  --dur-slow: 180ms;   /* position (max allowed duration)   */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+    --dur-slow: 0ms;
+  }
+}
+
+/* -----------------------------------------------------------------------------
+   08 · STACKING
+   -------------------------------------------------------------------------- */
+:root {
+  --z-sticky: 10;
+  --z-nav: 100;
+  --z-overlay: 1000;
+  --z-toast: 1100;
+  --z-dialog: 1200;
+}
+
+/* -----------------------------------------------------------------------------
+   09 · SEMANTIC COLOR — DARK
+   Equally disciplined: no pure black, no neon.
+     data-theme="dark" on <html>  pins the page to dark
+     .theme-dark on any element   scopes dark to that container
+     no data-theme attribute      the OS preference decides (first block);
+                                  data-theme="light" or .theme-light pins light
+   The values are written twice on purpose (media query + selector) so this
+   file works without a build step. Keep both blocks identical. Both apply on
+   screen only: print, PDF export and other media always get the light theme.
+   -------------------------------------------------------------------------- */
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --surface-canvas:         #121316;
+    --surface-panel:          #191B1F;
+    --surface-subtle:         #0D0E10;
+    --surface-inverse:        #0D0E10;
+    --surface-primary:        #ECEEF1;
+    --surface-primary-hover:  #D9DBDF;
+    --surface-primary-active: #C5C8CD;
+
+    --border-hairline:        #272A30;
+    --border-strong:          #69707B;
+    --inverse-hairline:       #272A30;
+
+    --text-primary:           #ECEEF1;   /* 16.0:1 on canvas */
+    --text-secondary:         #B4B9C2;   /*  9.4:1 on canvas */
+    --text-muted:             #8B929D;   /*  5.9:1 on canvas */
+    --text-on-primary:        #121316;
+    --text-disabled:          #8B929D;
+    --text-on-inverse:        #ECEEF1;
+    --inverse-muted:          #8B929D;
+
+    --accent-primary:         var(--cobalt-300);  /* 7.7:1 on canvas */
+    --accent-hover:           var(--cobalt-200);
+    --accent-active:          var(--cobalt-400);
+    --accent-strong:          var(--cobalt-300);
+    --accent-surface:         #232935;            /* 10% accent over panel */
+    --text-on-accent:         #121316;
+
+    --status-ok:              var(--ok-300);
+    --status-warn:            var(--warn-300);
+    --status-error:           var(--error-300);
+    --status-neutral:         #8B929D;
+    --status-running:         var(--cobalt-300);
+    --status-ok-surface:      #1E2828;            /*  8% status over panel */
+    --status-warn-surface:    #292723;
+    --status-error-surface:   #2A2326;
+    --status-error-strong:    #F9A29C;            /* pressed danger fill */
+
+    --inverse-accent:         var(--cobalt-300);
+    --inverse-ok:             var(--ok-300);
+    --inverse-warn:           var(--warn-300);
+    --inverse-error:          var(--error-300);
+
+    /* Derived tokens: re-declared per theme so a scoped theme resolves them. */
+    --rule-hairline:         var(--stroke-1) solid var(--border-hairline);
+    --rule-strong:           var(--stroke-1) solid var(--border-strong);
+    --rule-ink:              var(--stroke-1) solid var(--text-primary);
+    --focus-ring:            var(--stroke-2) solid var(--text-primary);
+    --code-comment:          var(--text-muted);
+    --code-keyword:          var(--text-primary);
+    --code-string:           var(--status-ok);
+    --code-literal:          var(--accent-strong);
+    --code-function:         var(--text-secondary);
+    --diagram-stroke:        var(--text-primary);
+    --diagram-stroke-muted:  var(--border-strong);
+    --diagram-accent:        var(--accent-primary);
+
+    --scrim:                  rgba(0, 0, 0, 0.64);
+
+    --selection-bg:           #ECEEF1;
+    --selection-fg:           #121316;
+  }
+}
+
+@media screen {
+  [data-theme="dark"],
+  .theme-dark {
+    color-scheme: dark;
+
+    --surface-canvas:         #121316;
+    --surface-panel:          #191B1F;
+    --surface-subtle:         #0D0E10;
+    --surface-inverse:        #0D0E10;
+    --surface-primary:        #ECEEF1;
+    --surface-primary-hover:  #D9DBDF;
+    --surface-primary-active: #C5C8CD;
+
+    --border-hairline:        #272A30;
+    --border-strong:          #69707B;
+    --inverse-hairline:       #272A30;
+
+    --text-primary:           #ECEEF1;   /* 16.0:1 on canvas */
+    --text-secondary:         #B4B9C2;   /*  9.4:1 on canvas */
+    --text-muted:             #8B929D;   /*  5.9:1 on canvas */
+    --text-on-primary:        #121316;
+    --text-disabled:          #8B929D;
+    --text-on-inverse:        #ECEEF1;
+    --inverse-muted:          #8B929D;
+
+    --accent-primary:         var(--cobalt-300);  /* 7.7:1 on canvas */
+    --accent-hover:           var(--cobalt-200);
+    --accent-active:          var(--cobalt-400);
+    --accent-strong:          var(--cobalt-300);
+    --accent-surface:         #232935;            /* 10% accent over panel */
+    --text-on-accent:         #121316;
+
+    --status-ok:              var(--ok-300);
+    --status-warn:            var(--warn-300);
+    --status-error:           var(--error-300);
+    --status-neutral:         #8B929D;
+    --status-running:         var(--cobalt-300);
+    --status-ok-surface:      #1E2828;            /*  8% status over panel */
+    --status-warn-surface:    #292723;
+    --status-error-surface:   #2A2326;
+    --status-error-strong:    #F9A29C;            /* pressed danger fill */
+
+    --inverse-accent:         var(--cobalt-300);
+    --inverse-ok:             var(--ok-300);
+    --inverse-warn:           var(--warn-300);
+    --inverse-error:          var(--error-300);
+
+    /* Derived tokens: re-declared per theme so a scoped theme resolves them. */
+    --rule-hairline:         var(--stroke-1) solid var(--border-hairline);
+    --rule-strong:           var(--stroke-1) solid var(--border-strong);
+    --rule-ink:              var(--stroke-1) solid var(--text-primary);
+    --focus-ring:            var(--stroke-2) solid var(--text-primary);
+    --code-comment:          var(--text-muted);
+    --code-keyword:          var(--text-primary);
+    --code-string:           var(--status-ok);
+    --code-literal:          var(--accent-strong);
+    --code-function:         var(--text-secondary);
+    --diagram-stroke:        var(--text-primary);
+    --diagram-stroke-muted:  var(--border-strong);
+    --diagram-accent:        var(--accent-primary);
+
+    --scrim:                  rgba(0, 0, 0, 0.64);
+
+    --selection-bg:           #ECEEF1;
+    --selection-fg:           #121316;
+  }
+}
+
+/* -----------------------------------------------------------------------------
+   10 · RESET & BASE
+   -------------------------------------------------------------------------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+* {
+  margin: 0;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  min-height: 100vh;
+  background-color: var(--surface-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  letter-spacing: var(--type-body-ls);
+  font-weight: var(--type-body-weight);
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+img,
+picture,
+video,
+canvas,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+input,
+button,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: inherit;
+}
+
+a {
+  color: inherit;
+}
+
+ul,
+ol {
+  list-style: none;
+  padding: 0;
+}
+
+table {
+  border-collapse: collapse;
+  border-spacing: 0;
+  caption-side: top;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+figure,
+blockquote,
+dl,
+dd {
+  margin: 0;
+}
+
+h1 {
+  font-size: var(--type-h1-size);
+  line-height: var(--type-h1-lh);
+  letter-spacing: var(--type-h1-ls);
+  font-weight: var(--type-h1-weight);
+}
+
+h2 {
+  font-size: var(--type-h2-size);
+  line-height: var(--type-h2-lh);
+  letter-spacing: var(--type-h2-ls);
+  font-weight: var(--type-h2-weight);
+}
+
+h3 {
+  font-size: var(--type-h3-size);
+  line-height: var(--type-h3-lh);
+  letter-spacing: var(--type-h3-ls);
+  font-weight: var(--type-h3-weight);
+}
+
+strong {
+  font-weight: var(--font-weight-semibold);
+}
+
+hr {
+  border: 0;
+  border-top: var(--rule-hairline);
+  margin: var(--space-6) 0;
+}
+
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--font-mono);
+}
+
+/* Numerical precision: every number that is read in a column is tabular. */
+table,
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+::selection {
+  background-color: var(--selection-bg);
+  color: var(--selection-fg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* -----------------------------------------------------------------------------
+   11 · PRINT
+   Dark themes apply on screen only (section 09), so paper is always light.
+   The component layer hides chrome; these are the rules every page shares.
+   -------------------------------------------------------------------------- */
+@page {
+  margin: 16mm 14mm;
+}
+
+@media print {
+  :root,
+  [data-theme],
+  .theme-light,
+  .theme-dark {
+    --border-hairline: #B9BDC4;   /* darker than on screen so 1px rules survive */
+    --border-strong: #6B7078;
+  }
+
+  a[href^="http"]::after {
+    content: " (" attr(href) ")";
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  tr,
+  img,
+  figure,
+  pre,
+  blockquote,
+  svg {
+    break-inside: avoid;
+  }
+
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+}

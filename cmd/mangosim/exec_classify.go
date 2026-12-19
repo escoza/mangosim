@@ -420,6 +420,20 @@ func isDiskFaultText(text string) bool { return disk.IsFaultTrace(text) }
 // starved box is told apart from a watchdog that was never armed.
 const watchdogStarvedNote = " (step starved: thread cpu/wall="
 
+// udpNomatchNote is the note classify appends to a timeout reason when the
+// run's guests sent UDP datagrams to addresses no socket held
+// (host.Result.UdpNomatch, host/udpnomatch.go): the net set's fake network
+// refused or silently dropped them where Linux's ICMP port unreachable would
+// fail a later call, so a stall whose sends went nowhere names its cause (the
+// net-gaps plan, PR B). It belongs to a timeout only: a pass and a fail keep
+// today's reasons.
+func udpNomatchNote(n int, last string) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; %d UDP datagrams to addresses with no socket (last %s)", n, last)
+}
+
 // classify maps one run of test (or of the whole binary, test == "") to its
 // class. marks is guestErrMarks of the test binary; runErr is host.Run's
 // error; watchdog is the armed MANGOSIM_WATCHDOG ("0s" = off).
@@ -434,14 +448,14 @@ func classify(marks errMarks, test string, r *host.Result, runErr error, timeout
 	o.Verdict, o.FailedEarly = verdict, failedEarly
 	switch {
 	case goTimeoutPanic(out):
-		o.Class, o.Reason = clsTimeout, "-test.timeout fired in virtual time"
+		o.Class, o.Reason = clsTimeout, "-test.timeout fired in virtual time"+udpNomatchNote(r.UdpNomatch, r.UdpNomatchLast)
 		o.virtTimeout = true
 		return o
 	case exit < 0 && stopped && verdict != "FAIL":
 		// exec-runner.md: a timeout is the limit reached with the test still
 		// running. A test that already printed --- FAIL has finished: its
 		// verdict stands (below), even if the binary then outlives the limit.
-		o.Class, o.Reason = clsTimeout, fmt.Sprintf("virtual time reached MANGOSIM_VIRTUAL_LIMIT (%v) with the test still running", r.VirtEnd)
+		o.Class, o.Reason = clsTimeout, fmt.Sprintf("virtual time reached MANGOSIM_VIRTUAL_LIMIT (%v) with the test still running", r.VirtEnd)+udpNomatchNote(r.UdpNomatch, r.UdpNomatchLast)
 		o.virtTimeout = true
 		return o
 	case exit < 0 && !(stopped && verdict == "FAIL"):
@@ -501,7 +515,15 @@ func classify(marks errMarks, test string, r *host.Result, runErr error, timeout
 		o.Reason = fmt.Sprintf("failure output before the host ended the guest on unsupported %s: %s", r.Unsupported.Call, failureOutput(out))
 		return o
 	case r.Unsupported != nil:
-		o.Class, o.Reason = clsUnsupported, r.Unsupported.Call+" is not implemented (the host ended the guest)"
+		// A dial the node owns never reaches the host: ipNode (host/udp.go)
+		// maps 127/8 and 10.0.0.(id+1) to a node, so a "net: dial" call named
+		// a literal address outside the simulation, and the reason says so
+		// (the net-gaps plan, gap 1).
+		reason := r.Unsupported.Call + " is not implemented (the host ended the guest)"
+		if strings.HasPrefix(r.Unsupported.Call, "net: dial ") {
+			reason += ": outside the simulation; the node owns 127/8 and 10.0.0.1"
+		}
+		o.Class, o.Reason = clsUnsupported, reason
 		return o
 	case exit != 0:
 		o.Class = clsFail
@@ -587,6 +609,12 @@ func wallTimeoutReason(runErr error, timeout, watchdog string) string {
 		reason = "wall timeout " + timeout + " (MANGOSIM_TIMEOUT): " +
 			fmt.Sprintf("virtual time %s over the last %d steps (%v of wall): a spin-wait, or work that never waits on a timer; the most-run node was %s",
 				advanced, st.SpinSteps, st.SpinWall.Round(time.Microsecond), st.SpinNode)
+	}
+	if st != nil {
+		// A wall timeout is a timeout verdict too: its reason carries the
+		// same no-socket note (StoppedError.UdpNomatch, where no Result is
+		// built), before the box caveat.
+		reason += udpNomatchNote(st.UdpNomatch, st.UdpNomatchLast)
 	}
 	if strings.Contains(runErr.Error(), watchdogStarvedNote) {
 		reason += "; MANGOSIM_WATCHDOG=" + watchdog + " was armed and saw the step starved, so it did not trip"

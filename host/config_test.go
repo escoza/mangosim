@@ -17,7 +17,7 @@ var configFieldHome = map[string]string{
 	"SlowIOs": "RunSpec", "Disk": "RunSpec", "DiskPicks": "RunSpec", "Servers": "RunSpec",
 	"RandFaults": "RunSpec", "FaultFrom": "RunSpec", "FaultTo": "RunSpec", "FaultMix": "RunSpec",
 	"Plan": "RunSpec", "TraceSched": "RunSpec", "Sched": "RunSpec", "NetSched": "RunSpec",
-	"Yield": "RunSpec", "ClockCharge": "RunSpec", "ClockPhase": "RunSpec", "Epoch": "RunSpec", "SpinYield": "RunSpec",
+	"Yield": "RunSpec", "ClockCharge": "RunSpec", "ClockStep": "RunSpec", "ClockPhase": "RunSpec", "Epoch": "RunSpec", "SpinYield": "RunSpec",
 	"Liveness": "RunSpec", "Supervisor": "RunSpec", "Branch": "RunSpec", "Env": "RunSpec",
 	"MemPages": "RunSpec", "Files": "RunSpec", "StrictUnsupported": "RunSpec", "Arm": "RunSpec",
 	"Argv0": "RunSpec", "Crash": "RunSpec",
@@ -71,7 +71,7 @@ func TestConfigSplit(t *testing.T) {
 				"classify it", name, got)
 		}
 	}
-	if len(homes) != 53 {
-		t.Errorf("RunSpec and Harness hold %d fields together, want 53", len(homes))
+	if len(homes) != 54 {
+		t.Errorf("RunSpec and Harness hold %d fields together, want 54", len(homes))
 	}
 }

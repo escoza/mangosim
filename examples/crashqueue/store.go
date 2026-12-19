@@ -14,7 +14,10 @@
 // Correct by default. MANGOSIM_DEMO_BUG=<name> plants one bug: nosync skips
 // data fsync (acked-survives); pop-nosync skips head fsync (no-resurrection);
 // nocrc accepts a short or bad-CRC record (prefix-consistency); strict-open
-// fails Open on a torn or bad record (opens-after-crash).
+// fails Open on a torn or bad record (opens-after-crash); keep-torn-tail
+// skips Open's truncate of a torn or bad tail, so what is pushed after the
+// recovery lands behind it and the next Open loses it
+// (writes-after-recovery, MANGOSIM_FS=posix).
 //
 // Maintain compacts the data file: it rewrites every push record it holds
 // into a temporary file, fsyncs it, and renames it over the data file, so the
@@ -71,15 +74,16 @@ const (
 	BugStrictOpen      Bug = "strict-open"       // Open fails on a torn or bad record
 	BugMaintainNoSync  Bug = "maintain-no-sync"  // Maintain renames the rewritten data without the fsync
 	BugReopenDropsLast Bug = "reopen-drops-last" // Open ignores the last whole record
+	BugKeepTornTail    Bug = "keep-torn-tail"    // Open keeps a torn last record, so later pushes land behind it
 )
 
-// ParseBug parses s: "" is BugNone, and the six bug names are the other valid values.
+// ParseBug parses s: "" is BugNone, and the seven bug names are the other valid values.
 func ParseBug(s string) (Bug, error) {
 	switch Bug(s) {
-	case BugNone, BugNoSync, BugPopNoSync, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast:
+	case BugNone, BugNoSync, BugPopNoSync, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast, BugKeepTornTail:
 		return Bug(s), nil
 	}
-	return "", fmt.Errorf("crashqueue: unknown bug %q: want one of %q, %q, %q, %q, %q, %q, %q", s, BugNone, BugNoSync, BugPopNoSync, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast)
+	return "", fmt.Errorf("crashqueue: unknown bug %q: want one of %q, %q, %q, %q, %q, %q, %q, %q", s, BugNone, BugNoSync, BugPopNoSync, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast, BugKeepTornTail)
 }
 
 // Store is a durable FIFO queue backed by data and head files in its directory.
@@ -148,7 +152,10 @@ func Open(dir string, bug Bug) (s *Store, err error) {
 		// pushed; its bytes stay, so a later push follows them.
 		recs = recs[:len(recs)-1]
 	}
-	if off < len(raw) { // drop torn or bad tail so later appends follow good bytes
+	// Drop a torn or bad tail so later appends follow good bytes; the
+	// keep-torn-tail bug leaves it, so the next Open stops at it and loses
+	// what was pushed behind it.
+	if off < len(raw) && bug != BugKeepTornTail {
 		if err = dataFile.Truncate(int64(off)); err == nil {
 			err = dataFile.Sync()
 		}

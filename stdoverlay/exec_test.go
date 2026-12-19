@@ -45,6 +45,12 @@ func init() {
 	fmt.Println(err)
 	c, err := net.Dial("tcp", l.Addr().String())
 	fmt.Println(c, err)
+	// One UDP send to a port with no socket, so the miss report
+	// (mangosim.udp_nomatch) is in the import section TestExecBuilds checks;
+	// the send is never reached: this probe is built, not run.
+	c2, err := net.ListenPacket("udp", "127.0.0.1:0")
+	fmt.Println(c2, err)
+	fmt.Println(c2.WriteTo([]byte("ping"), &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9}))
 }
 `
 

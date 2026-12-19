@@ -9,7 +9,7 @@ The outputs below are copied from recorded runs with Go 1.27.3, with the checkou
 
 A workload is a seeded sequence of store calls. Every value it writes describes itself: a header that names the workload seed, the key or position and the version, a body filled from a seeded stream, and a CRC32. So the check can tell from the bytes alone the acked value from an older one, and both from torn or foreign bytes. The workload runs inside `crashtest.CrashRecover`, so under `mangosim exec` the power goes at one disk operation the seed picks ([chapter 10](10-crash-recovery.md#the-problem) has the disk model); then the kit opens the store again on what survived and reads everything back.
 
-The check has six rules. A failure message starts with the rule's id, so a script, a report and an agent can match it:
+The check has seven rules. A failure message starts with the rule's id, so a script, a report and an agent can match it:
 
 | rule | key-value store | append-only log | queue |
 |---|---|---|---|
@@ -19,8 +19,9 @@ The check has six rules. A failure message starts with the rule's id, so a scrip
 | `acked-survives` | the last acked call on a key was a put, and the key is absent or holds an older value | fewer records than the last acked append | an acked push that no started pop could have taken is missing |
 | `no-resurrection` | the last acked call on a key was a delete, and the key holds an older value | not checked: the log shape has no remove | with `DurablePop`, a message whose pop was acked comes back |
 | `atomic-batch` | the store split a batch: one key of the batch holds the batch's write and another holds what it held before the batch | not checked: the log shape has no batch | not checked: the queue shape has no batch |
+| `writes-after-recovery` | after the read-back passed, 3 puts on new keys, `Sync`, `Close` and a clean reopen: a call returns an error, a key read back changed, or a new key is absent or holds other bytes | after the read-back passed, 3 appends, `Sync`, `Close` and a clean reopen: a call returns an error, or the records are not the recovered ones followed by the 3 new ones | after the drain passed, 3 pushes, `Sync`, `Close` and a clean reopen: a call returns an error, or a drain does not return the 3 new messages in push order after (without `DurablePop`) a re-delivered tail of the drained run, with no gap, duplicate or foreign message |
 
-The rules are checked in that order, and the first one broken fails the test, after every violation (at most 10, then a count) is logged; `atomic-batch` is last, so a run whose split batch also lost an acked write keeps its earlier verdict. A call is acked when it returned nil or, when the store value sets `Sync`, when the next `Sync` after it returned nil. The whole of a `Batch` call's writes ack by the same event, and the batch rule judges a batch that was not acked or returned an error too: all of its writes or none is the contract even then. A run in which no call was acked fails with `crashtest: vacuous run` instead of passing, and so does a store that wrote nothing in the directory it was opened on. Under plain `go test` there is no crash, and the same check compares the reopened store with the model exactly.
+The rules are checked in that order, and the first one broken fails the test, after every violation (at most 10, then a count) is logged; `atomic-batch` comes after the first five, so a run whose split batch also lost an acked write keeps its earlier verdict. `writes-after-recovery` runs only in a run that broke none of the others and is not vacuous: the kit writes 3 new items through the store value it recovered (so a stale position or a torn tail left in the file shows), syncs, closes, opens the store again with no crash, and checks the read. It is checked with and without a crash, since a store that loses a write at a clean reopen is wrong too, and it logs nothing when it passes. Under a fault profile, an error from one of these calls is logged and judges nothing. A call is acked when it returned nil or, when the store value sets `Sync`, when the next `Sync` after it returned nil. The whole of a `Batch` call's writes ack by the same event, and the batch rule judges a batch that was not acked or returned an error too: all of its writes or none is the contract even then. A run in which no call was acked fails with `crashtest: vacuous run` instead of passing, and so does a store that wrote nothing in the directory it was opened on. Under plain `go test` there is no crash, and the same check compares the reopened store with the model exactly.
 
 `readable-after-crash` needs a crash. With no crash — a native run, or a seed whose crash point was not reached — the same read error keeps the plain `crashtest:` line with no rule, because there it is the glue or the store's ordinary behaviour, not a defect the power loss found. Under a fault profile (`MANGOSIM_FAULTS=disk`), a read after the crash can also fail because of an injected disk error, not a torn one. `mangosim exec` tells them apart by class: it runs the seed again with faults off, calls the seed `fault-fail` when that run passes, and tags the test `fault-surfaced` when the failure's every error block names an injected error (`I/O error`, `input/output error` for a disk error), which `MANGOSIM_FAULT_SURFACED_OK=1` excuses from the exit code ([faults](../exec.md#faults)).
 
@@ -166,7 +167,7 @@ Exit code 0. It wrote two files:
 
 It then prints the two commands to run once the blanks are filled: the native run with the race detector, then the seeds under the simulator. Above them it prints what the module still needs, if anything:
 
-- `go get go.escoza.com/mangosim@<version>`, when `go.mod` doesn't require mangosim yet. The version is your `mangosim`'s own release, or `latest` if you built it yourself.
+- `go get go.escoza.com/mangosim@<version>`, when `go.mod` doesn't require mangosim yet. The version is your `mangosim`'s own release, or `latest` if you built it yourself. Run `go mod tidy` only after it: the `crash_test.go` `init` wrote is what imports the kit, and tidy drops the requirement while nothing in the module imports it.
 - `go mod vendor`, when the module has a `vendor` directory without the kit in it. In a vendored workspace it is `go work vendor`.
 
 When you run `init` from outside the module, as here, these lines carry `-C <dir>`, so they run in the right module. `init` never runs them and never edits `go.mod`.
@@ -193,13 +194,11 @@ its open and write calls), not its code, and pick the shape of those calls:
   `mangosim init crash -shape kv` calls `crashtest.RunKV`.
 - **log**: append records, read them all back in order. `-shape log` writes a
   test that calls `crashtest.RunLog`.
-- **queue**: push at the tail, pop from the head. `init` has no queue template:
-  write the test by hand: it calls `crashtest.RunQueue` with a
-  `crashtest.QueueWorkload` whose `Open` returns a `crashtest.QueueStore`
-  (`Push`, `Pop`, `Close`, optional `Sync` and `Maintain`), as mangosim's
-  `examples/crashqueue/store_test.go` does. `Pop` returns ok false and a nil
-  error on an empty queue. Set `DurablePop: true` only when the docs promise a
-  returned message is gone for good.
+- **queue**: push at the tail, pop from the head. `init` has no queue template: write the test by
+  hand: it calls `crashtest.RunQueue` with a `crashtest.QueueWorkload` whose `Open` returns a
+  `crashtest.QueueStore` (`Push`, `Pop`, `Close`, optional `Sync` and `Maintain`), as mangosim's
+  `examples/crashqueue/store_test.go` does. `Pop` returns ok false and a nil error on an empty
+  queue. Set `DurablePop: true` only when the docs promise a returned message is gone for good.
 - **none of these** (calls a workload cannot drive): drive the store yourself
   inside `crashtest.CrashRecover`, recording each call in `crashtest.NewKVModel`
   and checking with `KVModel.Check` (`examples/crashkv/model_test.go`).
@@ -225,12 +224,12 @@ delete the `todo` error:
 - Keep the default `Ops` and `Keys`. Raise `MaxValue` when only larger records
   reach a code path (a segment roll, a page split).
 - Your own environment variables do not reach the test; `MANGOSIM_DEMO_BUG` and `MANGOSIM_KNOBS` do.
-- Off by default; set one only when the docs say the store compacts on its own
-  (the store's `Maintain`: one pass; "nothing to do" is a nil error), survives
-  a reopen mid-run (`Reopens`, at most 64; a queue needs `DurablePop`), serves
-  reads while it closes (`CloseDuringReads`), writes batches atomically
-  (`KVStore.Batch`), or has writes of its own (`KVStore.Writes`). With one
-  on, set the store's segment, memtable or file size low, so rotation happens.
+- Off by default; set one only when the docs say the store compacts or checkpoints,
+  on its own or when you call it (the store's `Maintain`: one pass; "nothing to do"
+  is a nil error), survives a reopen mid-run (`Reopens`, at most 64; a queue needs
+  `DurablePop`), serves reads while it closes (`CloseDuringReads`), writes batches
+  atomically (`KVStore.Batch`), or has writes of its own (`KVStore.Writes`). With
+  one on, set the store's segment, memtable or file size low, so rotation happens.
 
 ### 3. Cite the durability promise and set Sync
 
@@ -255,45 +254,45 @@ eval "$(mangosim env)"
 MANGOSIM_SEEDS=1:200 go test -count=1 -timeout 0 -exec "mangosim exec" -run '^TestCrash' ./...
 ```
 
-The first runs natively with no crash (`-race` needs a C compiler), so the
-reopened store must match the model exactly; it must pass before the second.
-(`env -u` is for a shell where the `eval` has run. Use a new shell for another
-module, or with a `go.work`.) The second runs 200 seeds under the simulator.
-When they pass, run it again with `MANGOSIM_FS=posix` in front: on the default
-disk (`ext4`) so short a run can pass every seed with a batch written as
-several records with one sync, an open that mishandles a torn record, or a file
-renamed over another without its fsync.
+The first runs natively with no crash (`-race` needs a C compiler), so the reopened store must
+match the model exactly; it must pass before the second. (`env -u` is for a shell where the `eval`
+has run. Use a new shell for another module, or with a `go.work`.) The second runs 200 seeds under
+the simulator. Its clock is virtual: it moves when the guest blocks, and a disk write waits 8us and
+a metadata call 2us of virtual time by default (`MANGOSIM_WRITE_LAT`, `MANGOSIM_OP_LAT`; `0` turns
+them off). A kill inside a call's wait is deferred to its end, and a write caught mid-wait tears
+under the torn-crash rules, as a real kill inside a write can.
+When they pass, run it again with `MANGOSIM_FS=posix` in front: on the default disk (`ext4`) so
+short a run can pass every seed with a batch written as several records with one sync, an open
+that mishandles a torn record, or a file renamed over another without its fsync.
 
-The kit writes no new data after a recovery, so it passes a store that then
-loses new writes. Cover that with a `crashtest.CrashRecover` test whose second
-half writes and reopens (`docs/guide/10-crash-recovery.md`), run the same way.
+After a read-back that passed, the kit writes 3 new items, syncs, closes and
+reopens (rule `writes-after-recovery`). It makes no delete, batch or write of
+your own after the recovery, and no second power cut: cover those with a
+`crashtest.CrashRecover` test whose second half writes and reopens
+(`docs/guide/10-crash-recovery.md`), run the same way.
 
 ### 5. On a failure, decide what it is
 
-A kit failure line starts with the rule the store broke, `opens-after-crash`,
-`readable-after-crash`, `prefix-consistency`, `acked-survives`,
-`no-resurrection` or `atomic-batch`, and ends with `(seed=<n>)`. A `crashtest:`
-line with no rule names a nil field, a `vacuous run`, or a store call that
-returned an error: look at what the native run says before you blame the test.
+A kit failure line starts with the rule the store broke, `opens-after-crash`, `readable-after-crash`,
+`prefix-consistency`, `acked-survives`, `no-resurrection`, `atomic-batch` or `writes-after-recovery`, and ends with
+`(seed=<n>)`. A `crashtest:` line with no rule names a nil field, a `vacuous run`, or a store call
+that returned an error: look at what the native run says before you blame the test.
 
 - **Glue mistake**: a field calls the wrong thing or changes the bytes, a
   `crashtest:` line names a `TODO` or a nil field, the run is vacuous, or `Sync`,
   `Clients` or `DurablePop` disagree with what you cited. Fix it and run again.
-- **Simulator limit**: the summary says `unsupported`, `inconclusive`, `timeout`
-  or `watchdog`, the failure needs a disk behaviour mangosim lists as a limit
-  (`docs/guide/10-crash-recovery.md`, "What the helper does not do", and
-  `docs/compatibility.md`), or the store or a library it uses opens or syncs
-  files through a file built only for `wasip1`. Report a limit, not a store bug.
-- **Suspected defect**, once the glue is checked and the promise cited: a rule
-  id in the native run (the store loses data with no power cut; report the
-  command that shows it), `fault-fail` or `flaky` with a rule id, or a store
-  call's error that the native run does not show. Confirm the last two:
-  `mangosim replay <trace>` prints `identical trace` and fails again; `mangosim
-  shrink -exec <trace>` keeps the failure; `mangosim replay -keep-disk <new
-  dir> <trace>` writes out the disk the crash left. Report the rule line, the
-  seed, the cited sentence and the replay command. Say so when it fails only
-  with `MANGOSIM_FS=posix`, which allows more than the file systems measured
-  showed.
+- **Simulator limit**: the summary says `unsupported`, `inconclusive`, `timeout` or `watchdog`,
+  the failure needs a disk behaviour mangosim lists as a limit (`docs/guide/10-crash-recovery.md`,
+  "What the helper does not do", and `docs/compatibility.md`), or the store or a library it uses
+  opens or syncs files through a file built only for `wasip1`. Report a limit, not a store bug.
+- **Suspected defect**, once the glue is checked and the promise cited: a rule id in the native run
+  (the store loses data with no power cut; report the command that shows it), `fault-fail` or
+  `flaky` with a rule id, or a store call's error that the native run does not show. Confirm the
+  last two: `mangosim replay <trace>` prints `identical trace` and fails again; `mangosim shrink
+  -exec <trace>` keeps the failure; `mangosim replay -keep-disk <new dir> <trace>` writes out the
+  disk the crash left. Report the rule line, the seed, the cited sentence and the replay command.
+  Say so when it fails only with `MANGOSIM_FS=posix`, which allows more than the file systems
+  measured showed.
 
 Never weaken a check to make it pass: do not lower `Ops`, set `Sync` or
 `DurablePop` against the docs, swallow an error or skip a seed.
@@ -311,6 +310,28 @@ must be a nil error. A pass must not change what the store serves: for a
 key-value store, what `Get` returns for the workload's keys; for a log,
 what `Records` returns; for a queue, which messages it holds and in what
 order.
+
+`Maintain` is the field for the store's maintenance whatever starts it, not
+only a pass the store runs by itself: a store whose compaction or checkpoint
+happens only when you call it — a documented `Compact` or `Checkpoint`
+method — wires that call here, and the kit runs it at the same seeded points
+as the store's own pass, so the power can go in the middle of its writes.
+A call you want at a moment of your own choosing, or one that writes after
+the recovery, does not fit: put it in the write or recover half of a
+[`CrashRecover`](10-crash-recovery.md) test of your own.
+
+```go
+crashtest.RunKV(t, crashtest.KVWorkload{MaxValue: 16 << 10, Open: func(dir string) (crashtest.KVStore, error) {
+	db, err := mystore.Open(dir, mystore.Options{SyncWrites: true})
+	if err != nil {
+		return crashtest.KVStore{}, err
+	}
+	return crashtest.KVStore{
+		Put: db.Put, Delete: db.Delete, Get: db.Get, Close: db.Close,
+		Maintain: db.Compact, // the store compacts only when Compact is called
+	}, nil
+}})
+```
 
 `Reopens` on the workload (`KVWorkload.Reopens`, `LogWorkload.Reopens`,
 `QueueWorkload.Reopens`; 0, at most 64) reopens the store cleanly at
@@ -524,7 +545,7 @@ but `Do`, or hold a nil `Do`. With no `Writes` set, a run is what it was before.
 - **Everything chapter 10's helper does not do.** No process restart, one power loss per `CrashRecover` call, one kind of disk, and only the workload's directory is cut ([what the helper does not do](10-crash-recovery.md#what-the-helper-does-not-do)).
 - **One writer for a log or a queue.** The log has one appender, and the queue one pusher and one popper, because the model needs the order of the calls. A bug that needs two appenders at once is out of reach. A key-value workload with `Clients` above 1 runs one goroutine per client, each on its own keys.
 - **Almost no torn writes on the default disk.** Under the default `ext4` profile a run this short ends before the disk writes anything back on its own, so a power loss usually drops an unsynced append whole; only a sync of another file can push part of it out. A batch written as several records with one fsync at its end passed 500 of 500 seeds there, and an open that accepts or chokes on a torn last record passed 200 of 200. A file renamed over another without an fsync of its own keeps its data there once the rename is durable, as on ext4, so a store that forgets that fsync can pass. `MANGOSIM_FS=posix` tears an unsynced append at any instant and caught them on 160 of 500 and 41 of 200, so run the seeds under it too ([the recipe](#crash-tests-mangosim)). It also allows more than the file systems mangosim was measured against showed ([experimental settings](../exec.md#experimental-settings)), so compare a failure found only there with what the store promises before you call it a bug.
-- **No writes after the recovery.** The kit opens the store on what survived, reads (or pops) everything back and closes it. A store that recovers but leaves a torn tail in its file, so that what it writes next is lost at the following open, passes. To cover it, write a few keys and reopen in the recover half of a [`CrashRecover`](10-crash-recovery.md) test of your own.
+- **Only 3 plain writes after the recovery.** `writes-after-recovery` makes 3 puts, appends or pushes and one clean reopen: no delete, batch, write of your own (`Writes`) or maintenance pass after the recovery, and no power cut after them. A test driven with `crashtest.NewKVModel` or with `CrashRecover` and your own calls gets no such step. To cover those, write and reopen in the recover half of a [`CrashRecover`](10-crash-recovery.md) test of your own, as `examples/crashkv/model_test.go` does.
 - **Not what a library does on Linux when it has another file for `wasip1`.** mangosim builds your test for `GOOS=wasip1`, and a library may have another file for it than for Linux, one that opens without `O_DSYNC`, say, or skips a sync. A loss that comes from such a file does not happen on Linux. Before you report a library's bug, check the build tags of the files that open and sync its data.
 - **No second crash.** A store can run a maintenance pass (`Maintain` on the store value) and clean reopens (`Reopens` on the workload) at seeded points [between the operations](#maintenance-reopens-and-closing-under-reads), but the log shape has no remove, and the power is lost once: a crash during recovery is not tested.
 - **A plan names an operation by its number.** A fault plan's crash point is the n-th disk operation, and it names the same store call only if the workload is the same. The `gen=` of the first log line is the generator's version: a later mangosim with another version runs other calls at the same seed, so re-run the seeds rather than an old plan ([file formats](../compatibility.md#file-formats)).

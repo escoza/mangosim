@@ -144,7 +144,12 @@ type QueueWorkload struct {
 // failure. With Sync, the calls the workload's early end left waiting for a
 // Sync are not required, as after a failed Sync. The first log line names the
 // shape, the generator version, the workload seed and durable-pop; every
-// failure repeats the seed.
+// failure repeats the seed. A run that broke no rule and is not vacuous
+// then writes after the recovery: three pushes through the recovered store
+// value, its Sync, Close and a clean reopen, after which a drain must
+// return the three in push order, after (without DurablePop) a re-delivered
+// tail of the recovery's drained run, else the test fails with
+// RuleWritesAfterRecovery (a call's error under a fault is only logged).
 //
 // Experimental: may change in any 0.x release.
 func RunQueue(t TB, w QueueWorkload) {
@@ -566,7 +571,10 @@ func queueDo(m *queueModel, s QueueStore, g queueGenOp) error {
 // acked, or (under mangosim exec) a store that wrote nothing, so no crash could
 // be injected; ce is the store call's error that ended the workload, nil when
 // it ran to its end. A no-fault error fails after all of that found nothing, as
-// a native run's does.
+// a native run's does. A run that passed all of that, and whose drain
+// reached the empty queue, then takes the write-after-recovery step
+// (after.go): three pushes before the Close, and a clean reopen after it,
+// judged under RuleWritesAfterRecovery.
 func queueRecover(t TB, open func(string) (QueueStore, error), h kitHost, c *queueConfig, m *queueModel, ce *callErr, cr *Crash) {
 	cu := cutOf(cr)
 	s, err := openQueue(open, cr.Dir)
@@ -577,6 +585,7 @@ func queueRecover(t TB, open func(string) (QueueStore, error), h kitHost, c *que
 		t.Fatalf("crashtest: the reopen returned a QueueStore with no %s (seed=%d)", f, c.seed)
 	}
 	var drained [][]byte
+	emptied := false // the drain reached the empty queue, not the bound
 	for {
 		msg, ok, err := s.Pop()
 		if err != nil {
@@ -589,6 +598,7 @@ func queueRecover(t TB, open func(string) (QueueStore, error), h kitHost, c *que
 			reportViolation(t, violation{rule: RuleReadableAfterCrash, subject: "Pop", detail: scrub(err, cr.Dir) + "; " + cu.String()}, c.seed)
 		}
 		if !ok {
+			emptied = true
 			break
 		}
 		drained = append(drained, slices.Clone(msg))
@@ -597,6 +607,10 @@ func queueRecover(t TB, open func(string) (QueueStore, error), h kitHost, c *que
 		}
 	}
 	vs := m.check(cu, drained, c.durablePop)
+	var after *afterRun // the write-after-recovery step, nil when it does not run; a drain cut by its bound left messages it cannot account for
+	if afterDue(vs, ackedPush(m) && emptied, cr, ce) {
+		after = writeAfterRecovery(t, h, &queueAfter{open: open, dir: cr.Dir, s: s, drained: drained, seed: c.seed, maxValue: c.maxValue, durablePop: c.durablePop}, cu, cr.Dir, c.seed)
+	}
 	cerr := s.Close()
 	for _, l := range violationLines(vs) {
 		t.Logf("crashtest: %s", l)
@@ -627,6 +641,7 @@ func queueRecover(t TB, open func(string) (QueueStore, error), h kitHost, c *que
 			failCallErr(t, callErr{msg: "Close after the check: " + scrub(cerr, cr.Dir), faulted: false}, c.seed)
 		}
 	}
+	after.verify(cerr == nil)
 }
 
 // ackedPush reports whether any Push of m was acked by the store's contract: a

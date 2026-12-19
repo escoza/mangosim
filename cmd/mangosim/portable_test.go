@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -260,10 +261,25 @@ func comparePortableRow(row portableRow, committed []byte, rec portableRecorded)
 	if rec.body == nil {
 		return fmt.Errorf("row %s: class %s but no trace body was recorded", row.Name, row.WantClass)
 	}
-	if !bytes.Equal(rec.body, committed) {
+	if !bytes.Equal(maskDiskCrashFiles(rec.body), maskDiskCrashFiles(committed)) {
 		return fmt.Errorf("row %s: trace body differs from the committed one (%d bytes recorded, %d committed)", row.Name, len(rec.body), len(committed))
 	}
 	return nil
+}
+
+// diskCrashFilesRE matches the host's "disk crash:" line (disk.CrashReport.String after the
+// timestamp and node columns) up to and including its "files <N>" field. Only a line of exactly
+// that shape matches; a malformed one is left as it is and so compares unmasked.
+var diskCrashFilesRE = regexp.MustCompile(`(?m)^(\S+ +\S+ +disk crash: sectors kept [0-9]+/[0-9]+, journal ops kept [0-9]+/[0-9]+, files )[0-9]+( |$)`)
+
+// maskDiskCrashFiles replaces the files count of each "disk crash:" line with "N" and keeps
+// every other byte. Since #189 exec mounts the module root on the guest disk, so the count
+// includes every file of the tree the corpus was recorded in (an export, a dev checkout, a
+// dispatch tree) and moves whenever a gosim2 file is added or removed. The rest of the line
+// (sectors, journal ops, profile, fs) is still compared byte for byte. Follow-up: the host
+// should count only the files the guest wrote, and then this mask goes.
+func maskDiskCrashFiles(body []byte) []byte {
+	return diskCrashFilesRE.ReplaceAll(body, []byte("${1}N${2}"))
 }
 
 // readPortableCommitted reads a row's committed trace body. A passing row commits no body:
@@ -559,6 +575,53 @@ func TestPortableCompare(t *testing.T) {
 				t.Errorf("%s planted and the comparison passed", c.name)
 			}
 		})
+	}
+}
+
+// TestPortableDiskCrashFiles checks that the exec body comparison ignores only the files count
+// of a "disk crash:" line (maskDiskCrashFiles): bodies that differ only there pass, and bodies
+// that differ in any other field of that line, or in a "files" field of another line, fail.
+func TestPortableDiskCrashFiles(t *testing.T) {
+	row := portableRow{Name: "c", Kind: "exec", Faults: "none", Package: "./examples/crashstore", Test: "TestStore", Seed: 1, WantExit: 1, WantClass: clsFail}
+	rec := func(body string) portableRecorded {
+		return portableRecorded{rc: 1, body: []byte(body), report: &execReport{Exit: 1, Tests: []execTest{{Name: "TestStore", Seeds: []execRecord{{Seed: 1, Class: clsFail, Trace: "trace.txt"}}}}}}
+	}
+	const pre = "0.000000000 n0.0  spawn\n"
+	const post = "0.000162494 n0.0  crash scope: 1 files, 0 bytes survive in /tmp/x\n"
+	line := func(sec, ops, files, tail string) string {
+		return "0.000162494 n0.0  disk crash: sectors kept " + sec + ", journal ops kept " + ops + ", files " + files + tail + "\n"
+	}
+	committed := pre + line("0/1", "1/1", "2731", " profile=ordered fs=ext4") + post
+	pass := []struct{ name, body string }{
+		{"same body", committed},
+		{"files differs", pre + line("0/1", "1/1", "3182", " profile=ordered fs=ext4") + post},
+	}
+	for _, c := range pass {
+		if err := comparePortableRow(row, []byte(committed), rec(c.body)); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	// The posix default ends the line at the files field.
+	posix := pre + line("0/1", "1/1", "5", "") + post
+	if err := comparePortableRow(row, []byte(posix), rec(pre+line("0/1", "1/1", "3182", "")+post)); err != nil {
+		t.Errorf("files differs at the end of the line: %v", err)
+	}
+	fail := []struct{ name, committed, body string }{
+		{"sectors differ", committed, pre + line("1/1", "1/1", "3182", " profile=ordered fs=ext4") + post},
+		{"journal ops differ", committed, pre + line("0/1", "0/1", "2731", " profile=ordered fs=ext4") + post},
+		{"profile differs", committed, pre + line("0/1", "1/1", "3182", " profile=writeback fs=ext4") + post},
+		{"fs differs", committed, pre + line("0/1", "1/1", "2731", " profile=ordered fs=xfs") + post},
+		{"timestamp differs", committed, pre + strings.Replace(line("0/1", "1/1", "3182", " profile=ordered fs=ext4"), "0.000162494", "0.000162495", 1) + post},
+		{"files in another line", pre + "0.1 n0.0  | crash scope: kept, files 9\n", pre + "0.1 n0.0  | crash scope: kept, files 8\n"},
+		{"files in another line's text", pre + "0.1 n0.0  | disk crash: sectors kept 0/1, journal ops kept 1/1, files 9\n", pre + "0.1 n0.0  | disk crash: sectors kept 0/1, journal ops kept 1/1, files 8\n"},
+		{"malformed disk crash line", pre + "0.1 n0.0  disk crash: files 9\n", pre + "0.1 n0.0  disk crash: files 8\n"},
+		{"files followed by more digits text", committed, pre + line("0/1", "1/1", "2731x", " profile=ordered fs=ext4") + post},
+		{"next line differs", committed, pre + line("0/1", "1/1", "3182", " profile=ordered fs=ext4") + strings.Replace(post, "1 files", "2 files", 1)},
+	}
+	for _, c := range fail {
+		if err := comparePortableRow(row, []byte(c.committed), rec(c.body)); err == nil {
+			t.Errorf("%s: the comparison passed", c.name)
+		}
 	}
 }
 

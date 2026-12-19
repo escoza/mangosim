@@ -892,8 +892,10 @@ func TestDiskErrorTracePathsNoPathWorkOnOK(t *testing.T) {
 		})
 	}
 
-	// utimes takes a path, not an fd: its own read of the path and the lookup
-	// are all it may allocate on a non-error call.
+	// utimes takes a path, not an fd: its own read of the path and the
+	// lookup are all it may allocate on a non-error call. The frame is the
+	// call's seven arguments (fd, lookup flags, path, length, atim, mtim,
+	// fstflags), which the served call stores through.
 	t.Run("utimes", func(t *testing.T) {
 		const ptr = 64
 		read := allocs(func() { readStr(hs.mod, ptr, uint64(len(name))) })
@@ -902,9 +904,10 @@ func TestDiskErrorTracePathsNoPathWorkOnOK(t *testing.T) {
 				t.Fatalf("Lookup: %v", e)
 			}
 		})
-		st := []uint64{preopenFD, 0, ptr, uint64(len(name))}
+		st := []uint64{preopenFD, 0, ptr, uint64(len(name)), 0, 0, setAtimFlag | setMtimFlag}
 		call := allocs(func() {
 			st[0], st[1], st[2], st[3] = preopenFD, 0, ptr, uint64(len(name))
+			st[4], st[5], st[6] = 100, 200, setAtimFlag|setMtimFlag
 			hs.sim.pathFilestatSetTimes(ctx, hs.mod, st)
 			if st[0] != 0 {
 				t.Fatalf("utimes errno = %d, want 0", st[0])

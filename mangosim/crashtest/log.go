@@ -101,7 +101,10 @@ type LogWorkload struct {
 // CrashRecover, opens it again on what survived the power loss and reads
 // back every record it appended. The test fails with a message that starts
 // with the rule the store broke (RuleOpensAfterCrash, then
-// RuleReadableAfterCrash, RulePrefixConsistency, RuleAckedSurvives), or
+// RuleReadableAfterCrash, RulePrefixConsistency, RuleAckedSurvives, and,
+// after a read-back that broke none, RuleWritesAfterRecovery: three
+// appends on the recovered store, a Sync, Close and a clean reopen must
+// keep the recovered records and add the three), or
 // with "crashtest: vacuous run" when the workload acked no operation, or
 // when under mangosim exec the store wrote nothing to the directory, so no
 // crash could be injected. A store call that returns an error ends the
@@ -493,7 +496,10 @@ func logDo(m *logModel, s LogStore, g logGenOp) error {
 // acked, or (under mangosim exec) a store that wrote nothing, so no crash
 // could be injected; ce is the store call's error that ended the workload,
 // nil when it ran to its end. A no-fault error fails after all of that
-// found nothing, as a native run's does.
+// found nothing, as a native run's does. A run that passed all of that
+// then takes the write-after-recovery step (after.go): three appends on the
+// recovered store value before its Close, and a clean reopen after, judged
+// under RuleWritesAfterRecovery.
 func logRecover(t TB, open func(string) (LogStore, error), h kitHost, c *logConfig, m *logModel, ce *callErr, cr *Crash) {
 	cu := cutOf(cr)
 	s, err := openLog(open, cr.Dir)
@@ -513,6 +519,10 @@ func logRecover(t TB, open func(string) (LogStore, error), h kitHost, c *logConf
 		reportViolation(t, violation{rule: RuleReadableAfterCrash, subject: "Records", detail: scrub(err, cr.Dir) + "; " + cu.String()}, c.seed)
 	}
 	vs := m.check(cu, records)
+	var after *afterRun // the write-after-recovery step, nil when it does not run
+	if afterDue(vs, ackedAny(m.h), cr, ce) {
+		after = writeAfterRecovery(t, h, newLogAfter(open, cr.Dir, s, records, c), cu, cr.Dir, c.seed)
+	}
 	cerr := s.Close()
 	for _, l := range violationLines(vs) {
 		t.Logf("crashtest: %s", l)
@@ -543,6 +553,7 @@ func logRecover(t TB, open func(string) (LogStore, error), h kitHost, c *logConf
 			failCallErr(t, callErr{msg: "Close after the check: " + scrub(cerr, cr.Dir), faulted: false}, c.seed)
 		}
 	}
+	after.verify(cerr == nil)
 }
 
 // openLog calls open on dir, turning a panic into an error.

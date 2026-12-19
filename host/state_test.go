@@ -41,6 +41,8 @@ var simFlat = map[string]bool{
 	"setupHolds": true, "setupNext": true, "setupHeld": true, "setupCalls": true, "setupBreak": true,
 	// the TempDir-cleanup holds (arm.go): the open holds, which clone copies, and the id counter
 	"cleanupHolds": true, "cleanupNext": true,
+	// the fake's no-socket send record (udpnomatch.go): the run's count and last address, which result() reads
+	"udpMissN": true, "udpMissLast": true,
 }
 
 // TestSimStateShape pins the grouping of Sim's fields: every field is cfg,

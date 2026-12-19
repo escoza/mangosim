@@ -191,7 +191,15 @@ func newReportEnv(t *testing.T, trace string, check func(string, io.Writer, io.W
 // finds the package) and returns its exit code, stdout and stderr.
 func (e *reportEnv) run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	t.Chdir(filepath.Join(testWd, classifyDir))
+	return e.runIn(t, filepath.Join(testWd, classifyDir), args...)
+}
+
+// runIn is run from the directory dir: report replays the trace (or the
+// bundle's own scrubbed trace.txt) from there, so dir decides which checkout
+// the mount is resolved from.
+func (e *reportEnv) runIn(t *testing.T, dir string, args ...string) (int, string, string) {
+	t.Helper()
+	t.Chdir(dir)
 	var so, se bytes.Buffer
 	rc := reportRun(args, e.deps, &so, &se)
 	return rc, so.String(), se.String()
@@ -282,7 +290,15 @@ func TestReportDocGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := strings.NewReplacer(doc.Hashes.Guest, "$EXEC_GUEST", host.HostVersion(), "$HOSTREV", hex.EncodeToString(zs[:]), "$ZONEINFO_SHA256").Replace(string(raw))
+	mask := []string{doc.Hashes.Guest, "$EXEC_GUEST", host.HostVersion(), "$HOSTREV", hex.EncodeToString(zs[:]), "$ZONEINFO_SHA256"}
+	if doc.Hashes.Mount != "" {
+		// hashes.mount covers the module root around the fixture (this
+		// checkout's whole module for a package of it), so it moves with
+		// every checkout edit; the fixture-local pin is
+		// TestExecModuleMountHash.
+		mask = append(mask, doc.Hashes.Mount, "$MOUNT_SHA256")
+	}
+	got := strings.NewReplacer(mask...).Replace(string(raw))
 	golden := filepath.Join(testWd, "testdata", "report", "run.json.golden")
 	if *updateGolden {
 		if err := os.MkdirAll(filepath.Dir(golden), 0o755); err != nil {
@@ -1633,7 +1649,11 @@ func TestReportOutInsidePackageDir(t *testing.T) {
 				}
 				return
 			}
-			want := "mangosim report: -o " + filepath.Clean(c.o) + " is inside the package directory "
+			// The run's mount is the module root around the fixture (a
+			// package of the checkout), so the refusal names the module
+			// root; the package directory is inside it, and every row's -o
+			// is too.
+			want := "mangosim report: -o " + filepath.Clean(c.o) + " is inside the module root "
 			// The refusal names the default -o (beside the trace, out of the
 			// package directory here), a directory that would be accepted.
 			defaults := "-o " + filepath.Join(filepath.Dir(trace), "report") + ", the default, would do"

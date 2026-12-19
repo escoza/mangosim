@@ -75,7 +75,7 @@ func TestSnapshotSymlinkIntoSkippedDir(t *testing.T) {
 		"sub/inout":       "../mangosim-out/exec",
 		"sub/mangosimfil": "../" + compatSubdir + "/m.txt",
 	})
-	m1, err := snapshotDir(dir, "/pkg", "", "")
+	m1, err := snapshotDir(dir, "/pkg", false, dir, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestSnapshotSymlinkIntoSkippedDir(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m2, err := snapshotDir(dir, "/pkg", "", "")
+	m2, err := snapshotDir(dir, "/pkg", false, dir, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestSnapshotLoopToStrictAncestor(t *testing.T) {
 				c.link:        c.target,
 				"sub/sibling": "../other",
 			})
-			m, err := snapshotDir(dir, "/pkg", "", "")
+			m, err := snapshotDir(dir, "/pkg", false, dir, "", "")
 			if err != nil {
 				t.Fatal(err)
 			}

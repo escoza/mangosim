@@ -782,7 +782,7 @@ func TestInitCrashIgnoredFiles(t *testing.T) {
 		{
 			name:  "I6 only an ignored file is no package",
 			files: []file{{"gen.go", "//go:build ignore\n\npackage main\n"}},
-			err:   "%s: no Go package (no non-test .go file)",
+			err:   "%s: no Go package (no non-test .go file): run it in your store's package, or start one with a file that holds only `package <name>`",
 		},
 	}
 	for _, row := range rows {

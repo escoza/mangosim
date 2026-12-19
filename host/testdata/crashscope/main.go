@@ -483,6 +483,7 @@ func ops() {
 	op("path_filestat_get", func() { _, err = os.Stat("/tmp/s/a"); must(err) })
 	op("fd_readdir", func() { _, err = os.ReadDir("/tmp/s"); must(err) })
 	op("path_create_directory", func() { must(os.Mkdir("/tmp/s/sub", 0o755)) })
+	op("path_symlink", func() { must(os.Symlink("a", "/tmp/s/l")) })
 	op("path_rename", func() { must(os.Rename("/tmp/s/a", "/tmp/s/b")) })
 	op("path_link", func() { _ = os.Link("/tmp/s/b", "/tmp/s/c") })
 	op("path_unlink_file", func() { must(os.Remove("/tmp/s/b")) })

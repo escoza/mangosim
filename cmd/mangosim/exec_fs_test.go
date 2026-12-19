@@ -475,7 +475,10 @@ func TestExecReplayLineFS(t *testing.T) {
 		for _, prof := range []string{"none", "disk-linux"} {
 			m := disk.Model{FS: fs, FsyncErr: execProfiles[prof].Disk.FsyncErr}
 			h := host.Header{Disk: m.String(), Exec: map[string]string{"faults": prof, "timeout": "1m0s"}}
-			want := " MANGOSIM_TIMEOUT=1m0s " + execFSEnv + "=" + fs.String()
+			// no clock_step, write_lat or op_lat key: the recorded off, named
+			// 0s because each default is on (a pasted command would run the
+			// defaults)
+			want := " MANGOSIM_TIMEOUT=1m0s MANGOSIM_CLOCK_STEP=0s MANGOSIM_WRITE_LAT=0s MANGOSIM_OP_LAT=0s " + execFSEnv + "=" + fs.String()
 			if got := replayEnvPrefix(h, nil); got != want {
 				t.Errorf("disk %s: prefix %q, want %q", h.Disk, got, want)
 			}
@@ -483,8 +486,8 @@ func TestExecReplayLineFS(t *testing.T) {
 	}
 	for name := range execProfiles {
 		h := host.Header{Exec: map[string]string{"faults": name}}
-		if got := replayEnvPrefix(h, nil); got != " "+execFSEnv+"=posix" {
-			t.Errorf("a header recording no disk model (profile %s): prefix %q, want %q: its replay is the posix legacy model", name, got, " "+execFSEnv+"=posix")
+		if got := replayEnvPrefix(h, nil); got != " MANGOSIM_CLOCK_STEP=0s MANGOSIM_WRITE_LAT=0s MANGOSIM_OP_LAT=0s "+execFSEnv+"=posix" {
+			t.Errorf("a header recording no disk model (profile %s): prefix %q, want %q: its replay is the posix legacy model", name, got, " MANGOSIM_CLOCK_STEP=0s MANGOSIM_WRITE_LAT=0s MANGOSIM_OP_LAT=0s "+execFSEnv+"=posix")
 		}
 	}
 	if got := replayEnvPrefix(host.Header{Disk: "zfs+linux"}, nil); got != "" {
@@ -770,10 +773,13 @@ func TestExecFSNonCrashKeepsPosix(t *testing.T) {
 	if hasCrashHelper(imp) {
 		t.Fatalf("setup: %s imports mangosim.crash_arm; need a non-crash fixture", faultsDir)
 	}
-	runOne := func(prof, test, fs string) (int, string, *execRecord) {
+	runOne := func(prof, test, fs string, extra map[string]string) (int, string, *execRecord) {
 		env := map[string]string{"MANGOSIM_FAULTS": prof, "MANGOSIM_SEEDS": "1:1", "MANGOSIM_OUT": t.TempDir()}
 		if fs != "" {
 			env[execFSEnv] = fs
+		}
+		for k, v := range extra {
+			env[k] = v
 		}
 		rc, out, rep := runExec(t, faultsDir, wasm, env, "-test.run=^"+test+"$")
 		tt := testByName(rep, test)
@@ -790,8 +796,8 @@ func TestExecFSNonCrashKeepsPosix(t *testing.T) {
 		{"disk", "TestWriteFsyncRead", 0},
 		{"net", "TestTCPEcho", 1},
 	} {
-		rcDef, outDef, recDef := runOne(tc.prof, tc.test, "")
-		rcPos, outPos, recPos := runOne(tc.prof, tc.test, "posix")
+		rcDef, outDef, recDef := runOne(tc.prof, tc.test, "", nil)
+		rcPos, outPos, recPos := runOne(tc.prof, tc.test, "posix", nil)
 		if rcDef != tc.wantRC || rcPos != tc.wantRC {
 			t.Fatalf("%s/%s: unset rc=%d posix rc=%d, want %d\nunset:\n%s\nposix:\n%s", tc.prof, tc.test, rcDef, rcPos, tc.wantRC, outDef, outPos)
 		}
@@ -831,9 +837,20 @@ func TestExecFSNonCrashKeepsPosix(t *testing.T) {
 	}
 	// Non-vacuity: explicit MANGOSIM_FS=ext4 on the same non-crash fixture
 	// charges init()'s 100 fsyncs (+100 ms), moves the trace hash, and labels
-	// [MANGOSIM_FS=ext4] in the summary.
-	rcDef, _, recDef := runOne("none", "TestNoIO", "")
-	rcExt, outExt, recExt := runOne("none", "TestNoIO", "ext4")
+	// [MANGOSIM_FS=ext4] in the summary. Both runs turn the disk-call
+	// latencies off (MANGOSIM_WRITE_LAT, MANGOSIM_OP_LAT; the default call
+	// draws nothing at 0), so the diff is exactly the ext4 fsync's device
+	// time (the profile's syncCost, 1 ms, drawn for none of the 100 fsyncs;
+	// posix charges none): with the defaults on, the ext4 run's writeback
+	// timers arm per dirtied file (armWriteback's delay pick among early,
+	// data and late, plus the flusher phase draw when the pick is late) and
+	// consume the seeded stream the write and metadata-call latencies draw
+	// from, so every later draw takes another value and the diff is +100 ms
+	// plus up to ~1 ms of shifted draws (+16878 ns at seed 1); the calls
+	// themselves are the same set under both profiles.
+	latOff := map[string]string{"MANGOSIM_WRITE_LAT": "0", "MANGOSIM_OP_LAT": "0"}
+	rcDef, _, recDef := runOne("none", "TestNoIO", "", latOff)
+	rcExt, outExt, recExt := runOne("none", "TestNoIO", "ext4", latOff)
 	if rcDef != 0 || rcExt != 0 {
 		t.Fatalf("TestNoIO: unset rc=%d ext4 rc=%d, want 0", rcDef, rcExt)
 	}

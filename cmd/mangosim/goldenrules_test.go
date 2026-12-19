@@ -6,6 +6,10 @@ import (
 	"testing"
 )
 
+// hex64 is one sha256 value as the exec goldens hold it before the
+// exec-mount-sha rule masks it.
+const hex64 = "3ededa01460ff7471b08de6193b07d343a2e76b020f0c5b21a19a5f4e63a8b91"
+
 // goldenRuleCase is one case of TestGoldenRules. It names one goldenRules row
 // by its name, a golden-file key and a text; want is what that one row makes
 // of the text: re.ReplaceAllString(in, repl) when the key has the row's keys
@@ -123,6 +127,14 @@ var goldenRuleCases = []goldenRuleCase{
 	{"bench-columns", "bench/kv", "a\t\tb", "a\t\tb", "tabs are not padding"},
 	{"bench-columns", "help/bench", `a    b`, `a    b`, "outside bench"},
 	{"bench-columns", "bench", `a   b`, `a   b`, "key is bench without the slash: outside the prefix"},
+
+	// exec-mount-sha: the mount hash of a -trimpath run (exec/trace-header's
+	// JSON field, exec/report.json's and view/report's plain field).
+	{"exec-mount-sha", "exec/trace-header", `"mount_sha256":"` + hex64 + `"`, `"mount_sha256":"$MOUNTSHA"`, "the trace header's field"},
+	{"exec-mount-sha", "exec/report.json", `"mount_sha256": "` + hex64 + `"`, `"mount_sha256": "$MOUNTSHA"`, "report.json's field, with the space"},
+	{"exec-mount-sha", "exec/report.json", `"mount_sha256": "$MOUNTSHA"`, `"mount_sha256": "$MOUNTSHA"`, "the masked form is left alone"},
+	{"exec-mount-sha", "exec/report.json", `"guest_sha256": "` + hex64 + `"`, `"guest_sha256": "` + hex64 + `"`, "another hash field keeps its value"},
+	{"exec-mount-sha", "exec", `"mount_sha256": "` + hex64 + `"`, `"mount_sha256": "` + hex64 + `"`, "key is exec without the slash: outside the prefix"},
 }
 
 // TestGoldenRules checks each row of goldenRules against goldenRuleCases on

@@ -24,7 +24,7 @@
   },
   "hashes": {
     "guest": "$EXEC_GUEST",
-    "mount": "f24adb42478ab667a592321810c408a825d4b0b33a18bf9866204b07c963f8a4",
+    "mount": "$MOUNT_SHA256",
     "trace": "0f696b214ce559e31ccb71eecadbb6eaa5b09287daa7d5ea871e2cf9abbb6505"
   },
   "args": [
@@ -47,6 +47,10 @@
   ],
   "exec": [
     {
+      "key": "clock_step",
+      "value": "1ns"
+    },
+    {
       "key": "compat",
       "value": "none"
     },
@@ -60,11 +64,19 @@
     },
     {
       "key": "guest_dir",
-      "value": "/mangosim/pkg"
+      "value": "/mangosim/mod/cmd/mangosim/testdata/exec/classify"
+    },
+    {
+      "key": "mount",
+      "value": "module"
     },
     {
       "key": "mount_sha256",
-      "value": "f24adb42478ab667a592321810c408a825d4b0b33a18bf9866204b07c963f8a4"
+      "value": "$MOUNT_SHA256"
+    },
+    {
+      "key": "op_lat",
+      "value": "2µs"
     },
     {
       "key": "pkg",
@@ -95,6 +107,10 @@
       "value": "0s"
     },
     {
+      "key": "write_lat",
+      "value": "8µs"
+    },
+    {
       "key": "zoneinfo_guest",
       "value": "/mangosim/zoneinfo.zip"
     },
@@ -110,10 +126,14 @@
   "env": [
     {
       "key": "PWD",
-      "value": "/mangosim/pkg"
+      "value": "/mangosim/mod/cmd/mangosim/testdata/exec/classify"
     },
     {
       "key": "TMPDIR",
+      "value": "/tmp"
+    },
+    {
+      "key": "HOME",
       "value": "/tmp"
     },
     {
@@ -139,9 +159,9 @@
     }
   ],
   "trace": {
-    "bytes": "1297",
+    "bytes": "1452",
     "lines": "9",
-    "head_bytes": "1297",
+    "head_bytes": "1452",
     "tail_bytes": "0",
     "omitted_lines": "0"
   }

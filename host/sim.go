@@ -144,6 +144,19 @@ type Result struct {
 	// (review pr77-gemini-r3 claim 2). 0 = no such read. Metadata, never
 	// traced (H1, R15).
 	PeakMonoReads int64
+	// UdpNomatch is the count of UDP datagrams the run's guests sent to an
+	// address no socket held (mangosim.udp_nomatch, udpnomatch.go), across
+	// every node and child process. The fake refuses or drops such a
+	// datagram where Linux's ICMP port unreachable would fail a later call,
+	// so a nonzero count is the cause a stalled UDP client names: exec
+	// appends it to a timeout reason (exec_classify.go). Each miss traces
+	// its address once (the trace line); the count itself is metadata, never
+	// traced (H1, R15). 0 = no send missed a socket.
+	UdpNomatch int
+	// UdpNomatchLast is the last datagram's address ("127.0.0.1:9"), the
+	// address of the latest miss the run made (its stop or end, whichever
+	// read the record); "" = none. Metadata, never traced (H1, R15).
+	UdpNomatchLast string
 }
 
 // ---- tracing ----
@@ -495,6 +508,7 @@ func (s *Sim) result(wall time.Time, compile time.Duration) (*Result, error) {
 	pend := s.maxPendWait()
 	spins := s.maxMonoReads()
 	capSpins := s.maxCapMonoReads()
+	missN, missLast := s.udpMiss()
 	spinSteps, spinWall, spinVirt, spinNode := 0, time.Duration(0), time.Duration(0), ""
 	virtFlat := false
 	if s.wch.sw.on {
@@ -508,7 +522,8 @@ func (s *Sim) result(wall time.Time, compile time.Duration) (*Result, error) {
 		}
 		return nil, &StoppedError{err: fmt.Errorf("%w after %v of wall time (virtual %v, %d steps): %w%s", ErrStopped, time.Since(wall).Round(time.Millisecond), time.Duration(s.now), s.steps, cause, starved), MaxPendWait: pend, VirtNow: time.Duration(s.now), MaxMonoReads: spins, CapMonoReads: capSpins,
 			VirtFlat: virtFlat, SpinSteps: spinSteps, SpinWall: spinWall, SpinVirt: spinVirt, SpinNode: spinNode,
-			SetupCalls: s.setupCalls, SetupHeld: s.setupHeld || len(s.setupHolds) > 0, SetupBreak: s.setupBreak}
+			SetupCalls: s.setupCalls, SetupHeld: s.setupHeld || len(s.setupHolds) > 0, SetupBreak: s.setupBreak,
+			UdpNomatch: missN, UdpNomatchLast: missLast}
 	}
 	// Here, not in finish: a stopped run also runs finish, and its disks are
 	// cut at an arbitrary point, so it gets no end capture.
@@ -518,6 +533,7 @@ func (s *Sim) result(wall time.Time, compile time.Duration) (*Result, error) {
 	r.MaxPendWait = pend
 	r.MaxMonoReads = spins
 	r.CapMonoReads = capSpins
+	r.UdpNomatch, r.UdpNomatchLast = missN, missLast
 	return r, nil
 }
 
@@ -667,6 +683,12 @@ type StoppedError struct {
 	SetupCalls int  // the crashtest.Setup entries the run made before the stop; 0 = it never called Setup
 	SetupHeld  bool // true when a Setup hold was open at the stop, or the verdict had dropped one
 	SetupBreak bool // true when a Setup's function had left by panic or Goexit before the stop
+	// UdpNomatch and UdpNomatchLast are Result's same-named fields at the
+	// stop (udpnomatch.go): a wall timeout is a timeout verdict too, so its
+	// reason carries the same no-socket note. Metadata, never traced
+	// (H1, R15).
+	UdpNomatch     int    // the datagrams the run sent to an address with no socket; 0 = none
+	UdpNomatchLast string // the last such address; "" = none
 }
 
 func (e *StoppedError) Error() string { return e.err.Error() }
@@ -921,8 +943,8 @@ func (s *Sim) subReady(n *node, sb sub) bool {
 		if e == nil {
 			return true
 		}
-		if e.f != nil {
-			return true
+		if e.f != nil || e.d {
+			return true // a file, and the synthetic fd directory, are always ready (Linux poll of a directory fd answers at once)
 		}
 		if e.p != nil {
 			return e.p.readable()

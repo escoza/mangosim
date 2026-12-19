@@ -116,6 +116,9 @@ func TestMain(m *testing.M) {
 	if raftWasmDirPath != "" {
 		os.RemoveAll(raftWasmDirPath)
 	}
+	if fixtureWasmDirPath != "" {
+		os.RemoveAll(fixtureWasmDirPath)
+	}
 	removeGuideGuest()
 	removeReportFixture()
 	removeByClassFixture()
@@ -194,7 +197,12 @@ func TestNightlyEndToEnd(t *testing.T) {
 	wasmPath, _ := buildRaft(t)
 	dir, out := t.TempDir(), t.TempDir()
 	cfg := nightlyConfigFrom(t, dir, goodCases, nightFrom)
-	common := []string{"-config", cfg, "-root", "../..", "-out", out, "-wasm", wasmPath, "-j", "2", "-cache", nightlyCache()}
+	// -j 4: the six seeds are independent runs and the nightly sorts the
+	// failing seeds by seed (failingSeeds) before it files hits, so the
+	// stats, the filed hits and their order below do not move with the
+	// parallelism; it only shortens the wall (R25, R27: not t.Parallel —
+	// the night's own knob).
+	common := []string{"-config", cfg, "-root", "../..", "-out", out, "-wasm", wasmPath, "-j", "4", "-cache", nightlyCache()}
 
 	rc, so, se := runNightly(append(common, "-run-id", "n1")...)
 	if rc != 0 {

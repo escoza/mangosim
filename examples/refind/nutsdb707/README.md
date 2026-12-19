@@ -27,7 +27,53 @@ to switch between the after build and the bug build.
 
 ## Run
 
-Install `mangosim` from the repository root (`go install ./cmd/mangosim`), then
+One command, from this directory:
+
+```sh
+./demo.sh
+```
+
+The script finds `mangosim` on `PATH` — `go install ./cmd/mangosim` puts it in
+`$(go env GOPATH)/bin`, which must be on `PATH` — or, when it is not, builds
+it from the checkout into a temporary `GOBIN`. Each build runs in its own
+subshell with the caller's `GOFLAGS` cleared, in its own temporary copy of
+this directory with the `go.mod` replace lines edited only there, so no
+tracked file changes; the copies are removed on exit, except the bug arm's
+when it fails as expected, which is kept (see below); the script also
+runs in a shell that has already evaluated the manual steps'
+`eval "$(mangosim env)"`. It exits 0 only when the bug build fails with the
+lost write and the fixed build passes. On stdout (the two `=== … ===`
+headers, the `mangosim not on PATH; building it from …` line and each arm's
+log go to stderr):
+
+```text
+bug build: FAIL, as expected (nutsdb v1.1.1-0.20261003025722-a74d70d521f7)
+nutsdb707_test.go:33: acked key post/0 lost after recovery (crashed=true, 34 acked)
+mangosim exec:     replay: mangosim replay /tmp/nutsdb707-bug.XXXXXX/nutsdb707/mangosim-out/exec/nutsdb707/TestNutsDB707/1/trace.txt
+replay: cd /tmp/nutsdb707-bug.XXXXXX/nutsdb707 && mangosim replay /tmp/nutsdb707-bug.XXXXXX/nutsdb707/mangosim-out/exec/nutsdb707/TestNutsDB707/1/trace.txt
+fixed build: PASS
+```
+
+(the `replay: cd …` line is pasteable after the demo exits. The bug arm runs
+in `${TMPDIR:-/tmp}/nutsdb707-bug.XXXXXX/nutsdb707`, outside the demo's
+temporary directory, because a replay refuses a package directory that moved
+or changed since the run; when the arm fails as expected that directory stays
+(its `mangosim-out` capture is inside it), and when the script built
+`mangosim` itself a copy stays beside it in `bin/` and the line names that
+copy. Pasted, it prints `identical trace <sha256>; class fail` and exits 1:
+the same lost write, replayed. Delete `nutsdb707-bug.XXXXXX` when you are done
+with it. Every other file of the run is removed on exit; on any other outcome
+nothing is kept and no such line is printed). Measured at 9-16 s with a warm build cache and 21-25 s
+with a cold one on an idle 16-core box (load below 6; module cache warm,
+`mangosim` built by the script each time; 3 runs of each, all exiting 0).
+The same box under load stretched it to 27-50 s — expect more on a loaded or
+slower machine. `./demo.sh bug` and `./demo.sh fixed` run one build each
+(6.4 s and 4.7 s warm).
+
+### Manual steps
+
+Install `mangosim` from the repository root (`go install ./cmd/mangosim`; it
+lands in `$(go env GOPATH)/bin`, so that directory must be on `PATH`), then
 inside this directory:
 
 ```sh

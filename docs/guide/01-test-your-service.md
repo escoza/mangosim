@@ -17,7 +17,7 @@ go mod init example.com/mine
 go get go.escoza.com/mangosim@latest
 ```
 
-After you have written the two files below, run `go mod tidy` once. Until then `go test` stops with `missing go.sum entry for module providing package github.com/anishathalye/porcupine`.
+After you have written the two files below, run `go mod tidy` once — after them, not before: until a file of the module imports a mangosim package, `go mod tidy` drops the requirement `go get` added. Without the tidy, `go test` stops with `missing go.sum entry for module providing package github.com/anishathalye/porcupine`.
 
 To test against a local checkout instead, add `replace go.escoza.com/mangosim => /path/to/checkout` to `go.mod`: the right-hand side is the repository root, the directory that holds mangosim's `go.mod`.
 

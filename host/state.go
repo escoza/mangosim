@@ -94,6 +94,12 @@ type Sim struct {
 	// metadata: no trace, no draw). It is setupNext's twin, not shared with
 	// it: a release names its own list's ids.
 	cleanupNext uint32
+	// udpMissN counts the UDP datagrams the run's guests sent to an address
+	// no socket held (mangosim.udp_nomatch, udpnomatch.go); 0 = none.
+	udpMissN int
+	// udpMissLast is the last such datagram's address ("127.0.0.1:9"), the
+	// address of the latest miss; "" = none (udpMissN 0).
+	udpMissLast string
 	stopped     bool     // the loop saw done and abandoned the run
 	wk          *wakeRun // Config.Wakes accumulator for this run
 	// powerLoss is set while kill releases a powered-off node's fds (and
@@ -108,7 +114,7 @@ type Sim struct {
 	live     *livenessState // the liveness phase (liveness.go); nil = none
 
 	// The nine groups hold the per-concern state; see their types below.
-	clk   simClock     // clock offsets: ClockStep (faults.go fireClock, applied to the guest's clocks in wasi.go), ClockCharge, ClockPhase (clockcharge.go, clockphase.go)
+	clk   simClock     // clock offsets: ClockStep faults (faults.go fireClock, applied to the guest's clocks in wasi.go), ClockCharge, ClockPhase (clockcharge.go, clockphase.go)
 	dfw   simFaultWins // slow-disk, slow-io and disk-fault window state (faults.go)
 	prof  simProf      // wall profiling (prof.go)
 	sup   simSup       // supervisor: resolved policy, exit counts, windows (supervisor.go)
@@ -124,9 +130,9 @@ type Sim struct {
 type simClock struct {
 	monoOff []int64 // per node, the ns ClockStep faults added to its monotonic clock
 	realOff []int64 // per node, the ns ClockStep faults added to its realtime clock
-	// compSkew is each node's accumulated Config.ClockCharge, a third term
-	// next to monoOff/realOff. clockRng is stream (Seed, clockChargeStream);
-	// nil unless ClockCharge > 0.
+	// compSkew is each node's accumulated Config.ClockCharge draws and
+	// Config.ClockStep advances, a third term next to monoOff/realOff.
+	// clockRng is stream (Seed, clockChargeStream); nil unless ClockCharge > 0.
 	compSkew []int64
 	clockRng *rand.Rand // stream (Seed, clockChargeStream): the compSkew draws; nil unless ClockCharge > 0
 	// realEpoch is the realtime clock's base at s.now == 0 in ns since the
@@ -355,6 +361,11 @@ type node struct {
 	// the block, and a refusal counts reads from the block (monoReads 0).
 	// Metadata only, nothing traces it (H1, R15).
 	growMonoSeen bool
+	// udpMissSeen is the addresses ("127.0.0.1:9") this incarnation already
+	// traced a no-socket send to (mangosim.udp_nomatch, udpnomatch.go), so
+	// one line traces per distinct address and a retry storm traces once.
+	// nil = it traced none. Cloned with the node (snapshot.go).
+	udpMissSeen map[string]bool
 	// peakMonoReads is the largest monoReads streak this incarnation reached at
 	// any moment of its life, a block after the streak included (monoReads is
 	// reset by a block, peakMonoReads is not): the listing run's TestMain setup
@@ -394,6 +405,7 @@ type fdEntry struct {
 	f  *fileFD   // an open file
 	u  *udpSock  // a bound UDP socket (udp.go)
 	p  *pipeEnd  // a pipe end or the null device (proc.go)
+	d  bool      // the synthetic fd directory /dev/fd (fs.go devfdNames): the entry names no object, the listing is read from n.fds at each fd_readdir; false, an ordinary descriptor
 }
 
 type listener struct {

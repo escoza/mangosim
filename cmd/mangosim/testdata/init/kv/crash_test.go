@@ -12,7 +12,9 @@ import (
 // operation, a reopen of what survived it, and a check against the model of
 // every acked call. A failure line starts with the rule the store broke:
 // opens-after-crash, readable-after-crash, prefix-consistency,
-// acked-survives, no-resurrection or atomic-batch.
+// acked-survives, no-resurrection, atomic-batch or writes-after-recovery
+// (after a read-back that passed, 3 new puts, Sync, Close and a clean
+// reopen must keep both sets).
 //
 // Off by default, and on only when the store's docs say so: KVStore.Maintain
 // (one maintenance pass; "nothing to do" is a nil error), KVWorkload.Reopens

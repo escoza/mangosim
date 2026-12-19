@@ -147,6 +147,7 @@ const (
 	FmtUDPReorder               = "udp REORDER %dB n%d:%d->n%d:%d (skips the FIFO)"
 	FmtUDPSend                  = "udp %s -> n%d:%d %dB %08x"
 	FmtUDPUnreachable           = "udp %s -> %d.%d.%d.%d:%d unreachable"
+	FmtUdpNomatch               = "udp to %s: no socket"
 	FmtUnsupportedENOSYS        = "unsupported %s%s returns ENOSYS"
 	FmtUnsupportedEndsGuest     = "unsupported %s%s is not implemented: the host ends the guest"
 	FmtUnsupportedExecEnds      = "unsupported exec: %s: %s: the host ends the guest"
@@ -316,6 +317,7 @@ var Kinds = []HostKind{
 	{Name: "UDPReorder", Format: FmtUDPReorder, Doc: "The host reorders a datagram past its socket's FIFO."},
 	{Name: "UDPSend", Format: FmtUDPSend, Doc: "The host sends a guest's datagram to its peer."},
 	{Name: "UDPUnreachable", Format: FmtUDPUnreachable, Doc: "A guest's datagram reaches no node and the host reports it unreachable."},
+	{Name: "UdpNomatch", Format: FmtUdpNomatch, Doc: "A guest's UDP send reached an address no socket held (mangosim.udp_nomatch); one line per distinct address of the node."},
 	{Name: "UnsupportedENOSYS", Format: FmtUnsupportedENOSYS, Doc: "A guest calls a host function the simulation does not implement and it returns ENOSYS."},
 	{Name: "UnsupportedEndsGuest", Format: FmtUnsupportedEndsGuest, Doc: "A guest calls a host function the simulation does not implement and the host ends it."},
 	{Name: "UnsupportedExecEnds", Format: FmtUnsupportedExecEnds, Doc: "A guest execs a form the simulation does not support and the host ends it."},

@@ -82,7 +82,10 @@ func (fs *FS) Crash() CrashReport {
 	fs.crashStrictBefore(keep, tags)
 	var renLost []uint64 // files that raise TagRenameOverUnsynced if reachable
 	fs.commit(keep)
-	fs.journal, fs.syncMark, fs.commitAt, fs.due, fs.lost, fs.sizePend = nil, 0, 0, 0, nil, nil // the running transaction is lost
+	// The running transaction is lost; a prefix of it committed above. No
+	// stored time was folded, so the durable pair is what a stat reports.
+	fs.journal, fs.syncMark, fs.commitAt, fs.due, fs.lost, fs.sizePend = nil, 0, 0, 0, nil, nil
+	fs.timesPend = nil
 	for _, in := range fs.loose {
 		in.looseListed = false
 	}
@@ -92,6 +95,10 @@ func (fs *FS) Crash() CrashReport {
 		in.cache = map[int64]struct{}{} // power loss empties the page cache
 		in.errSeq, in.errSeen = 0, 0    // a reloaded inode has a fresh errseq
 		in.unlinkedPath = ""            // unlinked open handles do not survive power loss
+		// A stored time that no fsync or commit made durable is lost: the
+		// reloaded inode holds the durable pair (the crash rule).
+		in.atime, in.atimeSet, in.mtime, in.mtimeSet = in.atimeDur, in.atimeDurSet, in.mtimeDur, in.mtimeDurSet
+		in.timesPending = false
 		if in.Dir {
 			in.ents = map[string]uint64{}
 			for n, c := range in.durEnts {

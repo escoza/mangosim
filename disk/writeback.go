@@ -727,6 +727,7 @@ func (fs *FS) commitAll(at int64, carries bool) {
 		}
 	}
 	fs.commitSizes()
+	fs.commitTimes() // the stored times the transaction's inode metadata carries
 	var done func(visits int)
 	if commitCheck != nil {
 		done = commitCheck(fs, at, carries)

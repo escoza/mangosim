@@ -262,7 +262,7 @@ func TestSnapshotSkipsMangosimDir(t *testing.T) {
 	}
 	write("go.mod", "module m\n")
 	write(compatSubdir+"/compat-1/mod/x.go", "package x\n")
-	m1, err := snapshotDir(dir, dir, "", "")
+	m1, err := snapshotDir(dir, dir, false, dir, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestSnapshotSkipsMangosimDir(t *testing.T) {
 	}
 	write(compatSubdir+"/compat-1/mod/x.go", "package x // edited\n")
 	write(compatSubdir+"/compat-2.tmp-9/y.go", "package y\n")
-	m2, err := snapshotDir(dir, dir, "", "")
+	m2, err := snapshotDir(dir, dir, false, dir, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestSnapshotSkipsMangosimDir(t *testing.T) {
 		t.Errorf("mount sha256 changed with .mangosim's contents: %s vs %s", m1.sha, m2.sha)
 	}
 	write("sub/"+compatSubdir+"x", "not ours\n") // only the name .mangosim is skipped
-	if m3, _ := snapshotDir(dir, dir, "", ""); m3.sha == m1.sha {
+	if m3, _ := snapshotDir(dir, dir, false, dir, "", ""); m3.sha == m1.sha {
 		t.Errorf("mount sha256 did not change with the package's own files")
 	}
 }

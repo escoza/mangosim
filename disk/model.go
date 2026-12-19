@@ -19,6 +19,7 @@ const (
 	EFBIG     Errno = 22
 	EINVAL    Errno = 28
 	EIO       Errno = 29
+	ELOOP     Errno = 32 // wasi ELOOP: too many symlink follows in one resolution (walk)
 	ENOSPC    Errno = 51
 	EISDIR    Errno = 31
 	ENOENT    Errno = 44

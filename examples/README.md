@@ -56,14 +56,20 @@ violating`). Every example in the table above has a planted bug; none is
 bug-free. (b) grpcpool is a nested module: `go test ./examples` covers it
 through `TestGRPCPoolExample`, and the two `refind/` modules through
 `TestRefindExamples`. (e) cachemutex and (g) flaky run under other
-paths (see their READMEs). Two packages are docs companions with no planted
+paths (see their READMEs). Three packages are docs companions with no planted
 bug: [clientview](clientview) measures the client-view table in
-[docs/concepts.md](../docs/concepts.md), and [boundary](boundary) is the
+[docs/concepts.md](../docs/concepts.md), [boundary](boundary) is the
 worked example for the `stable-fail` caveat in
 [docs/troubleshooting.md](../docs/troubleshooting.md) (a test comparing times at an exact boundary
 passes natively and fails on every seed under `go test -exec 'mangosim exec'`,
 which is why it is not inside flaky, the `mangosim exec` fixture whose every
-test must keep its historic verdict).
+test must keep its historic verdict), and [usname](usname) is the same for a
+store that names files by the microsecond: with the disk-call latencies off
+(`MANGOSIM_WRITE_LAT=0 MANGOSIM_OP_LAT=0`) two files created in a row get one
+name under `mangosim exec` and O_EXCL refuses the second. The exec defaults
+(2us of write and metadata-call latency, [docs/exec.md](../docs/exec.md))
+separate every name — the shape they were chosen for; usname's README quotes
+the measured table.
 
 (b) is a nested module because it needs `google.golang.org/grpc`;
 `TestGRPCPoolExample` in this directory runs its tests so `go test ./...`
@@ -75,7 +81,9 @@ too (each needs a third-party store): `TestRefindExamples` there runs their
 native tests the same way. Natively there is no power loss, so they pass; the
 failing runs are the ones under `go test -exec 'mangosim exec'` that
 [diskqueue50/README.md](refind/diskqueue50/README.md) and
-[nutsdb707/README.md](refind/nutsdb707/README.md) give.
+[nutsdb707/README.md](refind/nutsdb707/README.md) give. nutsdb707 also has
+`demo.sh`: one command that runs its bug build (which fails with the lost
+write) and its fixed build, in temporary copies, with no tracked file edited.
 
 (g) is the one that uses `mangosim exec` rather than a sweep; see
 [flaky/README.md](flaky/README.md).

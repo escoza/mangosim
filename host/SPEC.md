@@ -51,6 +51,7 @@ Files, by responsibility:
 | `memcap.go` | the per-instance memory allocator of `Config.MemPages`: on-demand growth, the cap, `Result.MemCapHit` and `Result.PeakMemPages` (invariant 7) |
 | `memgrow.go` | the memory.grow watch: the Go runtime's `growMemory` reports a refused grow, so `Result.MemCapHit` also names a grow wazero's own 65536-page limit refused (invariant 7) |
 | `loopback.go`, `udp.go` | TCP sockets on 127.0.0.1 for the stock `net` package; UDP datagrams |
+| `udpnomatch.go` | the net set's `mangosim.udp_nomatch` miss report: a datagram a guest's fake UDP send could not deliver traces one line per distinct address of the node and counts into `Result.UdpNomatch`/`UdpNomatchLast` (and `StoppedError`'s), which exec appends to a timeout reason; a guest with no miss never calls it, and a call draws nothing and moves no clock, queue or id (`TestUdpNomatchCostsOnlyItsLine`); a guest's trace can still move with its binary's layout (`scripts/targethash.sh` "When a pin moves") |
 | `proc.go` | `os/exec` as child guests of the same node |
 | `xsys.go` | the calls of the `golang.org/x/sys/unix` overlay that are not otherwise implemented |
 | `sched.go`, `fastpath.go` | the host halves of the `sched` set and of the SHA-256 / CRC-32 fast paths |
@@ -323,6 +324,99 @@ Files, by responsibility:
    pulled its writable mappings into the page cache, so a dead
    incarnation's memory is garbage while the run goes on
    (`TestExitedIncarnationReleased`, `TestExitedPullsBeforeRelease`).
+8. **The WASI file calls read what Linux's do.** On the disk model of
+   `disk` (its own spec is the package doc and its tests): `path_symlink`
+   stores the target as given (`ENOENT` only for an empty target,
+   `EEXIST` on an existing name, the mkdir's fault gates and journal op,
+   so an fsync or a crash's journal prefix keeps the link);
+   `path_readlink` answers with the link's own target (a link to a link
+   gives the first link's target), `EINVAL` on a path that is not a
+   symlink, truncated to the buffer as readlink(2) is, nothing written
+   past the buffer and the written length returned; `path_open` and
+   `path_filestat_get` read the dirflags argument: follow is
+   `LOOKUP_SYMLINK_FOLLOW` (what `Stat` and an open without `O_NOFOLLOW`
+   pass), no-follow is its absence (`Lstat`, an open with `O_NOFOLLOW`,
+   which is `ELOOP` on a link that names the file, `O_CREAT` included),
+   and a set-times
+   without the flag acts on the link itself, as utimensat's
+   `AT_SYMLINK_NOFOLLOW` does; a link stats as filetype 7 sized like its
+   target's text, and a dirent of one reads as type 7 (`os`:
+   `ModeSymlink`). A create (`O_CREAT`) through a dangling link makes the
+   link's target's file, as Linux's `do_open` does — the link stays a
+   link, a target whose parent is missing is `ENOENT`, the follows spend
+   the resolution's budget — and `O_CREAT|O_EXCL` on a link, dangling
+   included, is `EEXIST`, checked on the link as Linux's does. The two
+   set-times calls store what their fstflags name
+   through `disk.SetTimes`: an explicit value, or the node's clock for
+   `ATIM_NOW`/`MTIM_NOW`, nothing for a flag absent (`UTIME_OMIT`),
+   `EINVAL` for both flags of either pair at once or a bit outside the
+   four; a
+   `Stat` reads the stored pair back until a write or truncate clears it,
+   the set bits holding a stored epoch 0 apart from "not stored" (an
+   `os.Chtimes(f, time.Unix(0,0), time.Unix(0,0))` pin reads 0, as
+   Linux's `os.utime` does),
+   and the node's clock stays the answer for every time the inode does
+   not hold — which is every trace recorded before stored times, so a
+   guest that never sets a time traces byte for byte as before
+   (`writeFilestat`, `TestWasiFsGapsLinuxResults`). One draw per
+   `path_symlink` call, like the other metadata calls; `path_readlink`
+   and the set-times calls draw none, as they did before they were
+   served, so their callers' draw counts are theirs to keep.
+   Tests: `TestWasiFsGapsLinuxResults` (`fsgaps_test.go`, the raw imports
+   the os package cannot reach: `O_NOFOLLOW`, the `_NOW` flags, the
+   short-buffer readlink, the readdir's link type), beside
+   the disk package's symlink and stored-time tests.
+9. **The two fd directories are process state, not disk.** `path_open` of
+   `/dev/fd` and `/proc/self/fd` — served, like `/dev/null`, only where the
+   disk has no such name — hands out a descriptor of the kind `fdEntry.d`
+   whose `fd_readdir` lists the node's open descriptors: `"0"`, `"1"` and
+   `"2"` first (the guest's stdio, which the root's table holds no entries
+   for), then the table's numbers in fd order, the listing's own fd
+   included, every dirent a link as `/proc/self/fd`'s are natively. The
+   listing is computed at each `fd_readdir`, not captured at the open, so
+   a descriptor closed since the directory was opened is gone from it and
+   one opened since is in it. `path_filestat_get` of the directory name
+   answers the root's stat (a directory; the model keeps no procfs inode),
+   and of `/dev/fd/N` it answers for fd N under either flag value, as
+   Linux's magic link does (proc(5); an lstat of it would read the link,
+   which the model does not keep). An open of `/dev/fd/N` answers for fd N:
+   a file — the preopen's directory included — reopens, a new open file
+   description on the same inode whose offset starts at 0 (Linux reopens
+   the file, it does not dup, so the two descriptors share no offset); a
+   pipe reopens with the access mode of the NEW open, not the old fd's
+   direction — an `O_RDONLY` open of the write end is a read end of the
+   same pipe (it reads, its write is EBADF), an `O_WRONLY` open of a read
+   end writes it — and a read-write ask is `ENOTSUP`, the model keeps one
+   direction per end where Linux answers both; the null device reopens in
+   any mode (it reads EOF and discards writes); the main process's 0, 1
+   and 2 — named by the listing, held by no table entry — reopen as the
+   stdio they are: 0 reads EOF, 1 and 2 write the traced output, and so
+   does a reopen of any fd that writes it — a reopen of a reopen, a
+   child's stdio slot that is such a reopen — every iovec of a write
+   landing as fd 1's own write does; a
+   directory fd reopens read-only, a write ask is `EISDIR`, as open(2) of
+   a directory for writing is; a socket is `ENOTSUP` (one description per
+   endpoint); a number that is not open is `ENOENT`. A child's spawn stdio
+   still dups the parent's end with the parent's direction — inheritance,
+   not a reopen — and a traced end stays traced in the child's slot. A held
+   reopen of `/dev/fd/1` or `/dev/fd/2` is a pipe-kind table entry, so it
+   refuses the branch-point snapshot as a pipe does (`procSnapshotErr`:
+   "has a pipe open"). No draw, no disk call
+   and no latency in any of the fd-directory calls: procfs is memory, not
+   the disk, so a guest that never opens these paths traces byte for byte
+   as before, and they answer in every filesystem state — read-only and
+   shut down included — while the reopened file's own reads and stats keep
+   the disk's errors. A poll of the directory fd answers ready at once, as
+   Linux's poll of a directory fd does, and a fork's clone carries the
+   entry. A read of the directory fd itself and a read or seek through a
+   reopened one answer EBADF where Linux answers EISDIR for the read and 0
+   for the lseek (probed), as the fd-table fall-through answers.
+   Tests: the DEVFD rows of `TestWasiFsGapsLinuxResults` (`fsgaps_test.go`),
+   `TestDevFdForkCarriesDir`, `TestDevFdSpawnTraced`,
+   `TestDevFdChildReopenTraced`, `TestDevFdReopenOfReopenTraced`, the mutants of `testdata/devfd-mutants.tsv`,
+   and the boundary fixture (`TestFdCountFlat`, `TestDevFdReopen`,
+   `TestDevFdReopenAccessMode`, `TestDevFdStdioReopen`) under exec
+   (`TestExecFsGaps`).
 
 ## Determinism and trace obligations
 

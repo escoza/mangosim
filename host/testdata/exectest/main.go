@@ -102,6 +102,13 @@ func main() {
 	case "missing":
 		res("missing slash %v", exec.Command("/nope/tool.wasm").Run())
 		res("missing path %v", exec.Command("git").Run())
+	case "exe":
+		// TestProcExecutable: os.Executable next to the argv[0] the host
+		// started this guest with (the overlay answers the host's SelfExe for
+		// the argv[0] values mangosim gives, this program's host's error
+		// otherwise)
+		p, err := os.Executable()
+		res("exe %s %q %v", os.Args[0], p, err)
 	case "diskwasm":
 		// /bin/tool.wasm is this program (the test preloads it), found
 		// through $PATH and compiled from the disk
@@ -117,6 +124,64 @@ func main() {
 		c.Stdout = os.Stdout
 		res("longchild start=%v", c.Start())
 		res("longchild wait=%v", c.Wait())
+	case "devfdstdio":
+		// the child's stdout is the parent's reopen of /dev/fd/1: the traced
+		// end travels to the child (spawnProc's slot keeps traced), so its
+		// vio line lands in the child's own traced output, not the null
+		// device (TestDevFdSpawnTraced)
+		w, err := syscall.Open("/dev/fd/1", syscall.O_WRONLY, 0)
+		if err != nil {
+			res("devfdstdio open %v", err)
+			return
+		}
+		c := self("vio")
+		c.Stdout = os.NewFile(uintptr(w), "/dev/fd/1")
+		err = c.Run()
+		syscall.Close(w)
+		res("devfdstdio %v", err)
+	case "devfdstdio2":
+		// as devfdstdio, and the child itself reopens its stdout, the
+		// parent's traced reopen: the reopen of a traced end is the traced
+		// output again, so its vio2 line lands in the child's traced output
+		// (TestDevFdChildReopenTraced)
+		w, err := syscall.Open("/dev/fd/1", syscall.O_WRONLY, 0)
+		if err != nil {
+			res("devfdstdio2 open %v", err)
+			return
+		}
+		c := self("vioreopen", "vio2")
+		c.Stdout = os.NewFile(uintptr(w), "/dev/fd/1")
+		err = c.Run()
+		syscall.Close(w)
+		res("devfdstdio2 %v", err)
+	case "devfdinherit":
+		// the child inherits the parent's own stdout (no table entry in
+		// either) and reopens /dev/fd/1: its vio5 line lands in the child's
+		// traced output (TestDevFdChildReopenTraced)
+		c := self("vioreopen", "vio5")
+		c.Stdout = os.Stdout
+		res("devfdinherit %v", c.Run())
+	case "devfdreopen2":
+		// the main process reopens its own reopen of /dev/fd/1: vio4 through
+		// the first, vio3 through the second, both in the traced output
+		// (TestDevFdReopenOfReopenTraced)
+		w, err := syscall.Open("/dev/fd/1", syscall.O_WRONLY, 0)
+		if err != nil {
+			res("devfdreopen2 open %v", err)
+			return
+		}
+		n1, err := os.NewFile(uintptr(w), "/dev/fd/1").WriteString("vio4\n")
+		if err != nil {
+			res("devfdreopen2 first %v", err)
+			return
+		}
+		f2, err := os.OpenFile(fmt.Sprintf("/dev/fd/%d", w), os.O_WRONLY, 0)
+		if err != nil {
+			res("devfdreopen2 open2 %v", err)
+			return
+		}
+		n2, err := f2.WriteString("vio3\n")
+		res("devfdreopen2 first=%d second=%d %v", n1, n2, err)
 	case "fsyncchild":
 		// a child that outlives everything, a writable mapping of /m and an
 		// fsync loop on /f (TestKillFsyncChildAndMapping): before record i's
@@ -170,6 +235,38 @@ func main() {
 			prev = now
 		}
 		res("clockspin first=%d min=%d total=%d", int64(first), int64(min), int64(prev.Sub(start)))
+	case "clockstep":
+		// raw clock_time_get of both ids in a loop (TestClockStepIds):
+		// prints, per id in ns, the smallest delta between consecutive reads
+		// and the total advance from the first read to the last, so a test
+		// can tell a step that reached only one id from one that reached
+		// both. The minimum alone cannot: both ids read the node's shared
+		// compSkew, so a step gated on one id still reaches the other id
+		// through the interleaved sibling reads, and each id's smallest
+		// delta stays the step; the total advance per id does not.
+		const reads = 200
+		var prev, mins, first, tots [2]int64
+		mins[0], mins[1] = 1<<62, 1<<62
+		for i := 0; i < reads; i++ {
+			for id := uint32(0); id < 2; id++ {
+				var t uint64
+				if e := clockTimeGet(id, 0, &t); e != 0 {
+					res("clockstep err id=%d errno=%d", id, e)
+					return
+				}
+				if i == 0 {
+					first[id] = int64(t)
+				}
+				if i > 0 {
+					if d := int64(t) - prev[id]; d < mins[id] {
+						mins[id] = d
+					}
+				}
+				prev[id] = int64(t)
+			}
+		}
+		tots[0], tots[1] = prev[0]-first[0], prev[1]-first[1]
+		res("clockstep min0=%d min1=%d tot0=%d tot1=%d", mins[0], mins[1], tots[0], tots[1])
 	case "clockfork":
 		// clock reads before and after a sleep (TestClockChargeFork): the
 		// virtual clock must reach a branch point between the two spins
@@ -353,6 +450,17 @@ func helper(args []string) {
 	switch args[0] {
 	case "echo":
 		fmt.Print(strings.Join(args[1:], " "))
+	case "vio":
+		fmt.Println("vio")
+	case "vioreopen":
+		// reopen /dev/fd/1 inside the child and write args[1] through it
+		f, err := os.OpenFile("/dev/fd/1", os.O_WRONLY, 0)
+		if err != nil {
+			fmt.Println("vioreopen-open-failed", err)
+			return
+		}
+		n, err := f.WriteString(args[1] + "\n")
+		fmt.Println("vioreopen-wrote", n, err)
 	case "exit":
 		n, _ := strconv.Atoi(args[1])
 		os.Exit(n)

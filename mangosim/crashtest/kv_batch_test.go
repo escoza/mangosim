@@ -558,6 +558,7 @@ func TestKVDoneBatch(t *testing.T) {
 // set, says which Open returns a store with Batch, for the mismatch
 // refusals' tests.
 type batchFake struct {
+	after   afterKV            // the write-after-recovery step's puts and reopen, kept out of disk and trace
 	mu      sync.Mutex         // guards the rest
 	disk    [][]fakeWrite      // the candidates, in order; one candidate per call
 	split   bool               // a Batch lands one write per candidate
@@ -612,7 +613,20 @@ func (f *batchFake) host(faulted bool) kitHost {
 }
 
 // open is KVWorkload.Open: the first call is write's, later ones reopen.
-func (f *batchFake) open(string) (KVStore, error) {
+func (f *batchFake) open(dir string) (KVStore, error) {
+	f.mu.Lock()
+	crashed := f.crashed
+	f.mu.Unlock()
+	img := func() map[string][]byte { f.mu.Lock(); defer f.mu.Unlock(); return f.imageLocked(false) }
+	if s, ok := f.after.reopen(crashed, img); ok {
+		return s, nil
+	}
+	s, err := f.openStore(dir)
+	return f.after.wrap(s, crashed), err
+}
+
+// openStore is open's store value, before the step's wrap.
+func (f *batchFake) openStore(string) (KVStore, error) {
 	f.mu.Lock()
 	f.opens++
 	first := f.opens == 1

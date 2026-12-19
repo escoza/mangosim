@@ -142,9 +142,9 @@ func goldenMainOutputs(t *testing.T, fx goldenFixtures, scratch, raftTrace strin
 	// and one with a failure beside an unsupported test (exit 1, FAIL).
 	nv := filepath.Join(testWd, noVerdictDir)
 	for _, r := range []struct{ key, run string }{
-		{"exec/no-verdict-unsupported", "^(TestPass|TestSymlink|TestSkip)$"},
+		{"exec/no-verdict-unsupported", "^(TestPass|TestStatfs|TestSkip)$"},
 		{"exec/no-verdict-skip-only", "^(TestPass|TestSkip)$"},
-		{"exec/fail-and-unsupported", "^(TestFail|TestSymlink)$"},
+		{"exec/fail-and-unsupported", "^(TestFail|TestStatfs)$"},
 	} {
 		run(r.key, nv, []string{"MANGOSIM_OUT=" + filepath.Join(scratch, "exec-nv"), "MANGOSIM_SEEDS=1:2", "MANGOSIM_J=2", execCache},
 			"exec", fx.nvWasm, "-test.paniconexit0", "-test.timeout=10m0s", "-test.run="+r.run)

@@ -1,0 +1,1 @@
+fixture of the sibling package a/b, outside the package a

@@ -340,11 +340,14 @@ func TestKeepDiskExecEnv(t *testing.T) {
 		}
 	})
 	t.Run("another package", func(t *testing.T) {
-		// The header names another package's directory, whose files are
+		// The header names a package of another module, whose files are
 		// not the recorded mount: loadExecRun's refusal, before any capture.
-		other := retargetTrace(t, trace, func(h *host.Header) { h.Exec["dir"] = filepath.Join(testWd, noVerdictDir) })
+		// (A package of the same module mounts the same module root, so its
+		// replay is the recorded run and is not refused.)
+		otherPkg := filepath.Join(modFixtureDir, "a")
+		other := retargetTrace(t, trace, func(h *host.Header) { h.Exec["dir"] = filepath.Join(testWd, otherPkg) })
 		dir := filepath.Join(t.TempDir(), "keep")
-		rc, so, se := execIn(noVerdictDir, map[string]string{"MANGOSIM_REPLAY": other, "MANGOSIM_KEEP_DISK": dir})
+		rc, so, se := execIn(otherPkg, map[string]string{"MANGOSIM_REPLAY": other, "MANGOSIM_KEEP_DISK": dir})
 		if rc != 2 || strings.Contains(so, "identical") {
 			t.Errorf("exit %d, want the package refusal\n%s%s", rc, so, se)
 		}

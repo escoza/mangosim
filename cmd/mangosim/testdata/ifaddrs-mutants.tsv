@@ -1,0 +1,10 @@
+id	file	old	new
+ifaddrs-loopback-row-dropped	stdoverlay/_overlay/net/net/interface_stub.go	\t\t{Index: 1, MTU: 65536, Name: "lo", Flags: FlagUp | FlagLoopback | FlagRunning},\n	
+ifaddrs-v6loopback-addr-dropped	stdoverlay/_overlay/net/net/interface_stub.go	\t\t&IPNet{IP: IPv6loopback, Mask: CIDRMask(128, 128)},\n	
+ifaddrs-eth0-addr-hardcoded-10001	stdoverlay/_overlay/net/net/interface_stub.go	\treturn IP{b[0], b[1], b[2], b[3]}, nil	\treturn IP{10, 0, 0, 1}, nil
+ifaddrs-mac-not-derived-from-node	stdoverlay/_overlay/net/net/interface_stub.go	HardwareAddr: HardwareAddr{0x02, 0x0a, 0x00, 0x00, 0x01, ip[3]}	HardwareAddr: HardwareAddr{0x02, 0x0a, 0x00, 0x00, 0x01, ip[3] * 0}
+ifaddrs-byindex-wrong-row	stdoverlay/_overlay/net/net/interface_stub.go	\t\tif ifi.Index == ifindex {	\t\tif ifi.Index == 2 && ifindex == 1 {
+ifaddrs-lo-addrs-eth0-row	stdoverlay/_overlay/net/net/interface_stub.go	\tcase ifi.Name == "lo" || ifi.Name == "" && ifi.Index == 1:\n\t\treturn lo, nil	\tcase ifi.Name == "lo" || ifi.Name == "" && ifi.Index == 1:\n\t\treturn eth0, nil
+ifaddrs-all-addrs-swapped	stdoverlay/_overlay/net/net/interface_stub.go	\t\treturn append(lo, eth0...), nil	\t\treturn append(eth0, lo...), nil
+ifaddrs-mcast-addrs-filled	stdoverlay/_overlay/net/net/interface_stub.go	func interfaceMulticastAddrTable(ifi *Interface) ([]Addr, error) {\n\treturn nil, nil\n}	func interfaceMulticastAddrTable(ifi *Interface) ([]Addr, error) {\n\treturn interfaceAddrTable(ifi)\n}
+ifaddrs-foreign-iface-gets-eth0	stdoverlay/_overlay/net/net/interface_stub.go	\tcase ifi.Name == "eth0" || ifi.Name == "" && ifi.Index == 2:\n\t\treturn eth0, nil\n\t}\n\treturn nil, nil\n}	\tcase ifi.Name == "eth0" || ifi.Name == "" && ifi.Index == 2:\n\t\treturn eth0, nil\n\t}\n\treturn eth0, nil\n}

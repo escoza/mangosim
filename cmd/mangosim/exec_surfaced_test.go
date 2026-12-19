@@ -295,7 +295,11 @@ func summary(t *testing.T, out, pkgOut string) string {
 // count, without what moves between machines and runs (paths, hashes, wall
 // time).
 func TestExecFaultSurfacedReportUnchanged(t *testing.T) {
-	rc, out, rep, _ := runSurfaced(t, "^Test(SurfacedWrite|SurfacedNoIO)$", nil)
+	// The disk-call latencies are off (MANGOSIM_WRITE_LAT, MANGOSIM_OP_LAT):
+	// the pin is the fault-surfacing verdict content, not the disk-call
+	// latencies, and the golden records virtual_ns 0 (TestNoIO's frozen-disk
+	// run).
+	rc, out, rep, _ := runSurfaced(t, "^Test(SurfacedWrite|SurfacedNoIO)$", map[string]string{"MANGOSIM_WRITE_LAT": "0", "MANGOSIM_OP_LAT": "0"})
 	if rc != 1 || rep.Exit != 1 {
 		t.Fatalf("exit %d (report %d), want 1\n%s", rc, rep.Exit, out)
 	}

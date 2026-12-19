@@ -51,6 +51,7 @@ type execRun struct {
 	timeout     time.Duration       // Header.Exec["timeout"]: the run's wall deadline
 	tune        faultTune           // the header's fault knobs (fault_rate, faults_min, netclose)
 	clockCharge time.Duration       // Header.Exec["clock_charge"], 0 when absent
+	clockStep   time.Duration       // Header.Exec["clock_step"], virtual ns per read; 0 when absent (the frozen clock; an old trace replays as recorded)
 	clockPhase  host.ClockPhaseMode // Header.Exec["clock_phase"], host.ClockPhaseNone when absent (an old trace replays as recorded)
 	epoch       time.Time           // Header.Exec["clock_epoch"], the zero time when absent (the constant epoch; an old trace replays as recorded)
 	readLat     time.Duration       // Header.Exec["read_lat"], 0 when absent
@@ -144,6 +145,26 @@ func headerWatchdog(h host.Header) (time.Duration, error) {
 // it.
 func headerNetClose(h host.Header) (host.CloseMode, error) {
 	return parseNetClose(h.Exec["net_close"])
+}
+
+// headerClockStep parses the trace header's clock step
+// (Header.Exec["clock_step"], MANGOSIM_CLOCK_STEP): absent is 0 (off — a
+// trace recorded before the step's default existed, or with the step off,
+// replays with the frozen clock, as it was recorded), and a present value
+// must be a positive duration (the writer records one only when the step is
+// on; fail closed: 0, a negative one and garbage are refused). loadExecRun
+// and the env knob share this one parse, so what the tests exercise is the
+// parse the re-run side really uses, not a copy of it.
+func headerClockStep(h host.Header) (time.Duration, error) {
+	s := h.Exec["clock_step"]
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("clock_step %q: want a positive duration (0 = off, absent)", s)
+	}
+	return d, nil
 }
 
 // headerClockEpoch parses the trace header's clock epoch
@@ -323,6 +344,10 @@ func loadExecRunZone(file string, h host.Header, wasmPath, dirPath, zoneFirst st
 	if readLat, writeLat, opLat, err = headerCallLat(h); err != nil {
 		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
 	}
+	clockStep, err := headerClockStep(h)
+	if err != nil {
+		return nil, fmt.Errorf("%s: bad exec header: %w", file, err)
+	}
 	clockPhase := host.ClockPhaseNone
 	if s, ok := h.Exec["clock_phase"]; ok {
 		if clockPhase, err = host.ParseClockPhase(s); err != nil || clockPhase == host.ClockPhaseNone {
@@ -357,7 +382,7 @@ func loadExecRunZone(file string, h host.Header, wasmPath, dirPath, zoneFirst st
 	if err != nil {
 		return nil, err
 	}
-	x := &execRun{h: h, wasm: wasm, marks: guestErrMarks(wasm), mount: mount, zoneinfo: zoneinfo, dir: dir, vlimit: vlimit, clockCharge: clockCharge, clockPhase: clockPhase, epoch: epoch, readLat: readLat, writeLat: writeLat, opLat: opLat, spinYield: spinYield, watchdog: watchdog, timeout: timeout, prof: prof, model: model, tune: tune, argv0: argv0, files: files, sched: sched, crash: crash,
+	x := &execRun{h: h, wasm: wasm, marks: guestErrMarks(wasm), mount: mount, zoneinfo: zoneinfo, dir: dir, vlimit: vlimit, clockCharge: clockCharge, clockStep: clockStep, clockPhase: clockPhase, epoch: epoch, readLat: readLat, writeLat: writeLat, opLat: opLat, spinYield: spinYield, watchdog: watchdog, timeout: timeout, prof: prof, model: model, tune: tune, argv0: argv0, files: files, sched: sched, crash: crash,
 		comp: comp, fast: comp.FastErrModule(mod) == nil, mod: mod, hostWarn: hostWarn}
 	x.comp, err = execFirstCompile(mod, execCompileConfig(x.fast, x.comp, true), stderr) // re-runs are checked: bounded by their Ctx (execRun.run), never a worker's
 	if err != nil {
@@ -378,7 +403,7 @@ var execRuns atomic.Int64
 // the header's, or the header's with the plan's knob pins (withPlanKnobs).
 func (x *execRun) hostConfig(ctx context.Context, crash host.CrashMode, arm *host.Arm, plan *host.Plan, env []string) host.Config {
 	return execHostConfig(ctx, x.comp, x.fast, execHostSpec{vlimit: x.vlimit, fs: x.model.FS, sched: x.sched, closeMode: x.tune.Close,
-		clockCharge: x.clockCharge, clockPhase: x.clockPhase, epoch: x.epoch, readLat: x.readLat, writeLat: x.writeLat, opLat: x.opLat,
+		clockCharge: x.clockCharge, clockStep: x.clockStep, clockPhase: x.clockPhase, epoch: x.epoch, readLat: x.readLat, writeLat: x.writeLat, opLat: x.opLat,
 		spinYield: x.spinYield, watchdog: x.watchdog, tap: x.tap, crash: crash}, x.h.Seed, env, x.argv0, x.files, x.h.Args, arm, plan)
 }
 
@@ -877,11 +902,13 @@ func shrinkFinalErr(r *host.Result, got, want string) string {
 //
 // A trace from a binary built without -trimpath (no guest_dir) holds host
 // paths in the guest's view, so it is replayed from the recorded one only. A
-// -trimpath trace does not: the guest sees /mangosim/pkg whatever the host path
-// was, and the point is that the trace replays from another checkout. So the
-// candidates are the recorded directory (as on main, when it is intact), then
-// the recorded module-relative path in the module around the working
-// directory, then in the one around the trace file.
+// -trimpath trace does not: the guest sees /mangosim/mod/<pkg_rel> (the
+// module root mounted around the package), or /mangosim/pkg when the run
+// fell back to the package snapshot, whatever the host path was, and the
+// point is that the trace replays from another checkout. So the candidates
+// are the recorded directory (as on main, when it is intact), then the
+// recorded module-relative path in the module around the working directory,
+// then in the one around the trace file.
 func execDirCandidates(file string, h host.Header, dirFirst string) (dirs []string, looked string) {
 	if dirFirst != "" {
 		if abs, err := filepath.Abs(dirFirst); err == nil {
@@ -1103,6 +1130,16 @@ func resolveExecMount(file string, h host.Header, getenv func(string) string) (d
 // cd (TestResolveExecMountZoneAbs). A candidate that cannot be made absolute
 // is not offered, like a directory execDirCandidates cannot: it is listed as
 // tried, and the next one is matched.
+//
+// A header whose mount key says module (execMountModule) was recorded with
+// the whole module root mounted: each candidate package directory d stands
+// for the module around it (moduleAt, whose module path must be the
+// recorded one, when the header records one), snapshotted at the guest root
+// the header records with pkg_rel taken back off its guest_dir
+// (execModuleGuestRoot), or at the candidate's own module root for a trace
+// whose binary kept the host paths. A header without the key is a package
+// snapshot and is rebuilt as before, so headers recorded before the module
+// mount replay unchanged.
 func resolveExecMountZone(file string, h host.Header, getenv func(string) string, zoneFirst, dirFirst string) (dir, zoneinfo string, mount *execMount, err error) {
 	dirs, looked := execDirCandidates(file, h, dirFirst)
 	zones := execZoneCandidates(h, getenv)
@@ -1112,7 +1149,24 @@ func resolveExecMountZone(file string, h host.Header, getenv func(string) string
 	if zoneFirst != "" {
 		zones = append([]string{zoneFirst}, zones...)
 	}
+	scope, perr := parseMountScope(h.Exec["mount"])
+	if perr != nil {
+		return "", "", nil, fmt.Errorf("refusing to replay %s: %v", file, perr)
+	}
+	module := scope == execMountModule
 	guestDir := h.Exec["guest_dir"]
+	modPath, modKnown, modGuest := "", false, ""
+	if module {
+		modPath = strings.TrimSuffix(h.Exec["pkg"], "/"+h.Exec["pkg_rel"])
+		if h.Exec["pkg_rel"] == "." {
+			modPath = h.Exec["pkg"]
+		}
+		// A binary that kept the host paths records no pkg/pkg_rel: there is
+		// no recorded module path to compare, and the mount hash still
+		// decides whatever module the candidate names.
+		modKnown = h.Exec["pkg"] != "" || h.Exec["pkg_rel"] != ""
+		modGuest = execModuleGuestRoot(h)
+	}
 	want := h.Exec["mount_sha256"]
 	short := func(s string) string {
 		if len(s) > 12 {
@@ -1129,31 +1183,52 @@ func resolveExecMountZone(file string, h host.Header, getenv func(string) string
 			continue
 		}
 		found = true
-		if snapshotHolds(d, file) {
-			inside = append(inside, d)
-		}
-		gd := guestDir
-		if gd == "" {
+		hold, gd := d, guestDir
+		if module {
+			// The candidate names the package; the mount was the module
+			// around it. A candidate outside that module (a -dir given in
+			// another checkout, a hand-edited header) is not it.
+			root, path, ok := moduleAt(d)
+			if !ok || (modKnown && path != modPath) {
+				if modKnown {
+					tried = append(tried, d+": not the recorded module "+modPath)
+				} else {
+					tried = append(tried, d+": no module around it")
+				}
+				continue
+			}
+			hold = root
+			gd = modGuest
+			if gd == "" {
+				// A binary that kept the host paths (no guest_dir): the
+				// mount's guest paths are the real ones, so the module root
+				// is its own guest root.
+				gd = root
+			}
+		} else if gd == "" {
 			gd = d
 		}
+		if snapshotHolds(hold, file, module) {
+			inside = append(inside, hold)
+		}
 		for _, z := range zones {
-			m, serr := snapshotDir(d, gd, z, h.Exec["zoneinfo_guest"])
+			m, serr := snapshotDir(hold, gd, module, d, z, h.Exec["zoneinfo_guest"])
 			if serr != nil {
-				tried = append(tried, fmt.Sprintf("%s (zoneinfo %q): %v", d, z, serr))
+				tried = append(tried, fmt.Sprintf("%s (zoneinfo %q): %v", hold, z, serr))
 				continue
 			}
 			if m.sha == want {
 				az, aerr := zoneAbs(z)
 				if aerr != nil {
-					tried = append(tried, fmt.Sprintf("%s (zoneinfo %q): %v", d, z, aerr))
+					tried = append(tried, fmt.Sprintf("%s (zoneinfo %q): %v", hold, z, aerr))
 					continue
 				}
 				return d, az, m, nil
 			}
 			if z != "" {
-				tried = append(tried, fmt.Sprintf("%s with zoneinfo %s: mount sha256 %s", d, z, short(m.sha)))
+				tried = append(tried, fmt.Sprintf("%s with zoneinfo %s: mount sha256 %s", hold, z, short(m.sha)))
 			} else {
-				tried = append(tried, fmt.Sprintf("%s: mount sha256 %s", d, short(m.sha)))
+				tried = append(tried, fmt.Sprintf("%s: mount sha256 %s", hold, short(m.sha)))
 			}
 		}
 	}
@@ -1167,9 +1242,34 @@ func resolveExecMountZone(file string, h host.Header, getenv func(string) string
 	if len(inside) > 0 {
 		// The trace (a bundle's trace.txt) is part of the mount it is
 		// checked against, so no candidate can match while it stays there.
-		return "", "", nil, fmt.Errorf("refusing to replay %s: it is inside the package directory %s, which mangosim exec copies onto the simulated disk, so its own files change the mount; move it (a bundle: its whole directory) outside %s or under a mangosim-out directory; tried:%s", file, inside[0], inside[0], list)
+		kind := "the package directory"
+		if module {
+			kind = "the module root"
+		}
+		return "", "", nil, fmt.Errorf("refusing to replay %s: it is inside %s %s, which mangosim exec copies onto the simulated disk, so its own files change the mount; move it (a bundle: its whole directory) outside %s or under a mangosim-out directory; tried:%s", file, kind, inside[0], inside[0], list)
 	}
-	return "", "", nil, fmt.Errorf("refusing to replay %s: the package directory or the time zone database changed since the run (trace has mount sha256 %s); tried:%s", file, short(want), list)
+	return "", "", nil, fmt.Errorf("refusing to replay %s: the package directory or the time zone database changed since the run, or the simulator's own snapshot files did (a mangosim upgrade changes the files every mount holds; trace has mount sha256 %s); tried:%s%s", file, short(want), list, execSeedAgainLine(file, h))
+}
+
+// execModuleGuestRoot is the guest path a mount=module trace's module root
+// was mounted at: the recorded guest_dir (where the guest saw the package
+// directory) with its pkg_rel taken back off, "." being the module root's
+// own. "" when the header has no guest_dir or pkg_rel, or the two do not fit
+// together (a hand-edited header): then no candidate is matched and the
+// replay is refused, listing what was tried.
+func execModuleGuestRoot(h host.Header) string {
+	gd, rel := h.Exec["guest_dir"], h.Exec["pkg_rel"]
+	if gd == "" || rel == "" {
+		return ""
+	}
+	if rel == "." {
+		return gd
+	}
+	suf := "/" + rel
+	if !strings.HasSuffix(gd, suf) {
+		return ""
+	}
+	return strings.TrimSuffix(gd, suf)
 }
 
 // moduleAt is the root and module path of the module containing dir, and

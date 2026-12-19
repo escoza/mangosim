@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"go.escoza.com/mangosim/diag"
 	"go.escoza.com/mangosim/host"
 )
 
@@ -316,9 +317,21 @@ func reportMD(t *testing.T, env map[string]string, dir string) string {
 }
 
 func TestNativeLineBoundary(t *testing.T) {
-	env := map[string]string{}
+	// MANGOSIM_CLOCK_STEP=0: the clock step's default (1ns per read) makes
+	// TestSleepOvershoots pass — the read after the sleep is a step past the
+	// deadline, which is the caveat this example documents — so the run turns
+	// the step off to show the frozen clock the example is about. That this
+	// header records no clock_step key is TestExecClockStepHeader's cs="0"
+	// pin, and that a replay line for such a trace names 0s is
+	// TestExecReplayLineFS's; this test pins neither. -test.run narrows the
+	// run to the Sleep pair: with the step off, the three clock fixtures the
+	// example gained (TestReadsAdvance, TestMtimeAfterRewrite,
+	// TestEqualSpans) stable-fail too and each would print its own native
+	// command line, which this test's one-line wants do not count; their
+	// stable-fails are TestExecClockStepBoundary's.
+	env := map[string]string{"MANGOSIM_CLOCK_STEP": "0"}
 	wasm := buildTestWasm(t, boundaryDir)
-	rc, out, rep := runExec(t, boundaryDir, wasm, env)
+	rc, out, rep := runExec(t, boundaryDir, wasm, env, "-test.run=^TestSleep")
 	line, ok := nativeLineOf(t, out)
 	if !ok {
 		t.Fatalf("no native command line in the summary:\n%s", out)
@@ -469,8 +482,12 @@ func TestNativeLineCap(t *testing.T) {
 func TestExecNativeRuns(t *testing.T) {
 	t.Run("passes natively", func(t *testing.T) {
 		wasm := buildTestWasm(t, boundaryDir)
-		rc0, _, rep0 := runExec(t, boundaryDir, wasm, nil)
-		rc, out, rep := runExec(t, boundaryDir, wasm, map[string]string{"MANGOSIM_NATIVE": "5"})
+		// MANGOSIM_CLOCK_STEP=0: the step's default makes TestSleepOvershoots
+		// pass (the read after the sleep is a step past the deadline), so both
+		// runs turn it off to show the stable-fail the example documents — and
+		// the pair stays comparable (the setting is in both or in neither).
+		rc0, _, rep0 := runExec(t, boundaryDir, wasm, map[string]string{"MANGOSIM_CLOCK_STEP": "0"})
+		rc, out, rep := runExec(t, boundaryDir, wasm, map[string]string{"MANGOSIM_NATIVE": "5", "MANGOSIM_CLOCK_STEP": "0"})
 		line, ok := nativeLineOf(t, out)
 		if !ok {
 			t.Fatalf("no native command line:\n%s", out)
@@ -586,19 +603,32 @@ func TestExecNativeRuns(t *testing.T) {
 	t.Run("wall limit", func(t *testing.T) {
 		// The per-test wall limit (shortened by the test hook) stops a test
 		// that sleeps natively: the killed run counts in neither number,
-		// and the note says the sweep stopped with runs left.
-		nativeLimitsHook = func() (time.Duration, time.Duration) { return time.Second, 30 * time.Second }
+		// and the note says the sweep stopped with runs left. The limit is
+		// 8 s, not a bare second: nativeFill bounds the package's one native
+		// build by the same end, and `go test -c` can take seconds on a
+		// loaded box, so a shorter limit fails the subtest because the box
+		// is slow, not because the code is wrong. The warm build below
+		// keeps that build itself quick.
+		nativeLimitsHook = func() (time.Duration, time.Duration) { return 8 * time.Second, 60 * time.Second }
 		defer func() { nativeLimitsHook = nil }()
 		dir := nativeFixture(t, nativeSlowFiles)
 		wasm := buildTestWasm(t, dir)
-		rc0, _, rep0 := runExec(t, dir, wasm, nil)
-		rc, out, rep := runExec(t, dir, wasm, map[string]string{"MANGOSIM_NATIVE": "5"})
+		warmNativeBuild(t, dir)
+		// MANGOSIM_CLOCK_STEP=0: the step's default makes the fixture's
+		// TestSleepOvershoots pass under exec (the read after the sleep is a
+		// step past the deadline), so it would not be a stable-fail and no
+		// native sweep would run; both runs turn it off, the pair stays
+		// comparable (TestNativeLineBoundary's comment).
+		rc0, _, rep0 := runExec(t, dir, wasm, map[string]string{"MANGOSIM_CLOCK_STEP": "0"})
+		// Fifty runs of a 2 s sleep is 100 s, far past the 8 s limit, so
+		// the sweep always stops with runs left, however slow the box.
+		rc, out, rep := runExec(t, dir, wasm, map[string]string{"MANGOSIM_NATIVE": "50", "MANGOSIM_CLOCK_STEP": "0"})
 		if !strings.Contains(out, "(stopped at the time limit)") {
 			t.Errorf("no stopped-early note:\n%s", out)
 		}
 		ts := testByName(rep, "TestSleepOvershoots")
-		if ts == nil || ts.NativeNote != nativeStoppedNote || ts.NativeRuns >= 5 {
-			t.Errorf("report.json: %+v, want fewer than 5 finished runs and the stopped note", ts)
+		if ts == nil || ts.NativeNote != nativeStoppedNote || ts.NativeRuns >= 50 {
+			t.Errorf("report.json: %+v, want fewer than 50 finished runs and the stopped note", ts)
 		}
 		if rc != rc0 {
 			t.Errorf("exit %d with the setting, %d without", rc, rc0)
@@ -772,7 +802,10 @@ func TestNativeCommandRuns(t *testing.T) {
 	}
 	t.Run("plain", func(t *testing.T) {
 		wasm := buildTestWasm(t, boundaryDir)
-		_, out, _ := runExec(t, boundaryDir, wasm, nil)
+		// MANGOSIM_CLOCK_STEP=0: the step's default makes TestSleepOvershoots
+		// pass, so the run turns it off to show the stable-fail the example
+		// documents (TestNativeLineBoundary's comment).
+		_, out, _ := runExec(t, boundaryDir, wasm, map[string]string{"MANGOSIM_CLOCK_STEP": "0"})
 		line, ok := nativeLineOf(t, out)
 		if !ok {
 			t.Fatalf("no native command line:\n%s", out)
@@ -883,6 +916,27 @@ func TestNativeCommandRuns(t *testing.T) {
 			t.Errorf("the command's go env GOROOT is %q in the shadow's shell, want the user's %q", strings.TrimSpace(string(out2)), userRoot)
 		}
 	})
+}
+
+// warmNativeBuild warms the Go build cache for the fixture's native test
+// binary, `go test -c` into a throwaway output: the native run builds the
+// same package with the same environment (nativeEnv of a plain shell, the
+// test's own plus diag.NativeEnv's host GOOS and GOARCH and a cleared
+// GOFLAGS), so the build it bounds by a wall limit finds every step cached
+// instead of paying for a cold one on a loaded box. It fails the test with
+// the build's output when the fixture does not build.
+func warmNativeBuild(t *testing.T, dir string) {
+	t.Helper()
+	goCmd := nativeGo(nil)
+	if goCmd == "" {
+		t.Skip("no go tool on PATH")
+	}
+	cmd := exec.Command(goCmd, "test", "-c", "-o", filepath.Join(t.TempDir(), "warm.test"), ".")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), diag.NativeEnv()...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the warm native build failed: %v\n%s", err, out)
+	}
 }
 
 // goEnvGoroot is this machine's real GOROOT, the "user's" toolchain the

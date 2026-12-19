@@ -1,0 +1,8 @@
+id	file	old	new
+clockstep-header-default-dropped	cmd/mangosim/exec_report.go	\tif o.clockStep > 0 {\n\t\th.Exec["clock_step"] = o.clockStep.String() // only when on: a header without the key is the recorded off (the frozen clock), so an old trace replays as it was recorded\n\t}	
+clockstep-header-off-written	cmd/mangosim/exec_report.go	\tif o.clockStep > 0 {\n\t\th.Exec["clock_step"]	\tif o.clockStep >= 0 {\n\t\th.Exec["clock_step"]
+clockstep-absent-reads-on	cmd/mangosim/exec_shrink.go	\ts := h.Exec["clock_step"]\n\tif s == "" {\n\t\treturn 0, nil\n\t}	\ts := h.Exec["clock_step"]\n\tif s == "" {\n\t\treturn execClockStepDefault, nil\n\t}
+clockstep-replay-line-dropped	cmd/mangosim/exec_report.go	\t\tif k.key == "clock_step" {\n\t\t\tif v == "" { // absent is the recorded off (writeExecTrace records the step only when on)\n\t\t\t\tv = "0s"\n\t\t\t}\n\t\t\tif v == execClockStepDefault.String() {\n\t\t\t\tcontinue // the default: a pasted command runs it without the setting\n\t\t\t}\n\t\t}\n	
+clockstep-negative-accepted	cmd/mangosim/exec_options.go	\t\tif err != nil || v < 0 {\n\t\t\treturn nil, fmt.Errorf("MANGOSIM_CLOCK_STEP=%q: want a duration >= 0 (0 = off)", s)\n\t\t}	\t\tif err != nil {\n\t\t\treturn nil, fmt.Errorf("MANGOSIM_CLOCK_STEP=%q: want a duration >= 0 (0 = off)", s)\n\t\t}
+clockstep-env-ignored	cmd/mangosim/exec_run.go	\tcfg.ClockStep = spec.clockStep\n	
+clockstep-spec-dropped	cmd/mangosim/exec_run.go	clockCharge: o.clockCharge, clockStep: o.clockStep, clockPhase: o.clockPhase	clockCharge: o.clockCharge, clockPhase: o.clockPhase

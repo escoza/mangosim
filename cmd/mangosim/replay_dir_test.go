@@ -191,12 +191,24 @@ func TestShrinkExecDir(t *testing.T) {
 	}
 }
 
-// TestReplayBundleDir: replay <bundle-dir> -dir mounts the directory named,
-// so a bundle replays from an empty working directory; without -dir it is
-// refused there (the package is not in any checkout around the directory).
+// TestReplayBundleDir: replay <bundle-dir> -dir mounts the module around the
+// directory named, so a bundle replays from an empty working directory;
+// without -dir it is refused there (the package is not in any checkout
+// around the directory).
 func TestReplayBundleDir(t *testing.T) {
-	bundle, _ := rrBundle(t) // cwd is the bundle's package directory afterwards
-	pkg := copyDir(t, filepath.Join(testWd, classifyDir))
+	// Recorded and bundled inside a copy of the fixture's module: the
+	// checkout's own module mount covers the whole checkout, which no copy
+	// rebuilds, while this copy is the module the -dir row mounts again.
+	// The second copy is a fresh one, so the -dir replay proves the module
+	// around the named package directory is what is matched.
+	pkg := copyClassifyModule(t, t.TempDir())
+	reportFixture(t) // builds the fixture binary the recording runs
+	trace, err := recordClassify(t, filepath.Join(reportFix.dir, "classify.test.wasm"), pkg, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := reportBundleIn(t, pkg, trace)
+	pkg2 := copyClassifyModule(t, t.TempDir())
 	t.Chdir(t.TempDir())
 
 	rc, so, se := runReplay(bundle)
@@ -205,7 +217,7 @@ func TestReplayBundleDir(t *testing.T) {
 	}
 
 	wantRC, _ := replayExecExit(clsFail)
-	rc, so, se = runReplay("-dir", pkg, bundle)
+	rc, so, se = runReplay("-dir", pkg2, bundle)
 	if rc != wantRC || se != "" || !strings.Contains(so, "identical trace") {
 		t.Fatalf("bundle replay with -dir: rc=%d (want %d)\nstdout=%q\nstderr=%q", rc, wantRC, so, se)
 	}
@@ -247,7 +259,7 @@ func TestReplayShrinkDirNonTrimpath(t *testing.T) {
 
 	refusal := func(t *testing.T, label string, rc int, so, se string) {
 		t.Helper()
-		want := "the package directory or the time zone database changed since the run (trace has mount sha256 " + short + ")"
+		want := "the package directory or the time zone database changed since the run, or the simulator's own snapshot files did (a mangosim upgrade changes the files every mount holds; trace has mount sha256 " + short + ")"
 		if rc != 2 || so != "" || !strings.Contains(se, want) || !strings.Contains(se, other) {
 			t.Fatalf("%s: rc=%d (want 2)\nstdout=%q\nstderr=%q\nwant the mount-sha256 refusal naming %s", label, rc, so, se, other)
 		}

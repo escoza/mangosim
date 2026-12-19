@@ -214,10 +214,16 @@ func TestExecFaultsNet(t *testing.T) {
 // finishes with the guest's virtual clock still at 0; under net the same
 // echo has crossed armed segments, so it costs at least the profile's 1 ms
 // minimum latency, whatever else the faults did to it.
+// Both runs turn the disk-call latencies off (MANGOSIM_WRITE_LAT,
+// MANGOSIM_OP_LAT): the defaults charge the fixture's init() (100 creates
+// and 100 4 KiB writes came to 994049 ns at seed 2), which is not the hop
+// this test pins, and on the net side they would meet the 1 ms floor
+// without any armed segment.
 func TestExecFaultsNetVirtualLatency(t *testing.T) {
 	wasm := faultsFixture(t)
 	run := "-test.run=^TestTCPEcho$"
-	rc, out, rep := runExec(t, faultsDir, wasm, map[string]string{"MANGOSIM_FAULTS": "none", "MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2"}, run)
+	rc, out, rep := runExec(t, faultsDir, wasm, map[string]string{"MANGOSIM_FAULTS": "none", "MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2",
+		"MANGOSIM_WRITE_LAT": "0", "MANGOSIM_OP_LAT": "0"}, run)
 	if rc != 0 {
 		t.Fatalf("MANGOSIM_FAULTS=none: exit %d\n%s", rc, out)
 	}
@@ -236,7 +242,8 @@ func TestExecFaultsNetVirtualLatency(t *testing.T) {
 			t.Errorf("MANGOSIM_FAULTS=none seed %d: virtual_ns %d, want 0 (none arms nothing)", rec.Seed, rec.VirtualNS)
 		}
 	}
-	rc, out, rep = runExec(t, faultsDir, wasm, map[string]string{"MANGOSIM_FAULTS": "net", "MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2"}, run)
+	rc, out, rep = runExec(t, faultsDir, wasm, map[string]string{"MANGOSIM_FAULTS": "net", "MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2",
+		"MANGOSIM_WRITE_LAT": "0", "MANGOSIM_OP_LAT": "0"}, run)
 	if rc != 0 && rc != 1 {
 		t.Fatalf("MANGOSIM_FAULTS=net: exit %d, want 0 or 1 (a reset may fail a seed)\n%s", rc, out)
 	}

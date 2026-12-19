@@ -28,7 +28,7 @@ const noVerdictDir = "testdata/exec/noverdict"
 // the exit code execExit gives and the verdict line printVerdict prints
 // after it. TestNoVerdictSeedSets covers every seed-class set of one test.
 func TestNoVerdictLine(t *testing.T) {
-	const uReason = "fs: path_symlink is not implemented (the host ended the guest)"
+	const uReason = "syscall: statfs is not implemented (the host ended the guest)"
 	tst := func(name, rollup, reason string, seeds ...execRecord) execTest {
 		return execTest{Name: name, Rollup: rollup, Reason: reason, Seeds: seeds}
 	}
@@ -137,7 +137,7 @@ const (
 )
 
 // uReason is the unsupported seed's reason in TestNoVerdictSeedSets.
-const uReason = "fs: path_symlink is not implemented (the host ended the guest)"
+const uReason = "syscall: statfs is not implemented (the host ended the guest)"
 
 // nvSeedOf is the record of each seed bit of TestNoVerdictSeedSets.
 var nvSeedOf = map[int]execRecord{
@@ -256,7 +256,7 @@ func noVerdictPkg() string {
 // read as raw JSON and not back into execReport, has the key "skipped": true
 // on the skipped test's records and no "skipped" key on any other.
 func TestExecNoVerdict(t *testing.T) {
-	wasm := buildTestWasm(t, noVerdictDir)
+	wasm := buildStdWasm(t, noVerdictDir, "syscall")
 	pkg := noVerdictPkg()
 	for _, c := range []struct {
 		name, run string
@@ -264,18 +264,18 @@ func TestExecNoVerdict(t *testing.T) {
 		wantExit  int
 		want      string
 	}{
-		{"unsupported and skip", "^(TestPass|TestSymlink|TestSkip)$", nil, 3,
-			"mangosim exec: " + pkg + ": NO VERDICT (exit 3): 0 failed, 1 unsupported (TestSymlink: fs: path_symlink is not implemented (the host ended the guest)), 1 skipped; see " + diag.DocsURL + "#unsupported-call"},
+		{"unsupported and skip", "^(TestPass|TestStatfs|TestSkip)$", nil, 3,
+			"mangosim exec: " + pkg + ": NO VERDICT (exit 3): 0 failed, 1 unsupported (TestStatfs: syscall: statfs is not implemented (the host ended the guest)), 1 skipped; see " + diag.DocsURL + "#unsupported-call"},
 		{"skip only", "^(TestPass|TestSkip)$", nil, 3,
 			"mangosim exec: " + pkg + ": NO VERDICT (exit 3): 0 failed, 1 skipped (every test that did not pass called t.Skip); see " + diag.DocsURL + "#skipped-tests"},
 		{"inconclusive and skip", "^(TestExitZero|TestSkip)$", nil, 3,
 			"mangosim exec: " + pkg + ": NO VERDICT (exit 3): 0 failed, 1 inconclusive, 1 skipped; see " + diag.DocsURL + "#inconclusive"},
-		{"failure and unsupported", "^(TestFail|TestSymlink)$", nil, 1, "FAIL"},
-		{"unsupported excused", "^(TestPass|TestSymlink)$", map[string]string{"MANGOSIM_UNSUPPORTED_OK": "1"}, 0, "PASS"},
+		{"failure and unsupported", "^(TestFail|TestStatfs)$", nil, 1, "FAIL"},
+		{"unsupported excused", "^(TestPass|TestStatfs)$", map[string]string{"MANGOSIM_UNSUPPORTED_OK": "1"}, 0, "PASS"},
 		// One test whose seeds skip or make the unsupported call: each excuse
 		// covers only its own seeds.
 		{"mixed seeds, inconclusive excused", "^TestMixed$", map[string]string{"MANGOSIM_SEEDS": "1:8", "MANGOSIM_INCONCLUSIVE_OK": "1"}, 3,
-			"mangosim exec: " + pkg + ": NO VERDICT (exit 3): 0 failed, 1 unsupported (TestMixed: fs: path_symlink is not implemented (the host ended the guest)); see " + diag.DocsURL + "#unsupported-call"},
+			"mangosim exec: " + pkg + ": NO VERDICT (exit 3): 0 failed, 1 unsupported (TestMixed: syscall: statfs is not implemented (the host ended the guest)); see " + diag.DocsURL + "#unsupported-call"},
 		{"mixed seeds, unsupported excused", "^TestMixed$", map[string]string{"MANGOSIM_SEEDS": "1:8", "MANGOSIM_UNSUPPORTED_OK": "1"}, 3,
 			"mangosim exec: " + pkg + ": NO VERDICT (exit 3): 0 failed, 1 inconclusive; see " + diag.DocsURL + "#inconclusive"},
 		{"mixed seeds, both excused", "^TestMixed$", map[string]string{"MANGOSIM_SEEDS": "1:8", "MANGOSIM_INCONCLUSIVE_OK": "1", "MANGOSIM_UNSUPPORTED_OK": "1"}, 0, "PASS"},
@@ -336,7 +336,7 @@ func TestExecNoVerdict(t *testing.T) {
 // above go test's own FAIL line and exits 1, and go test -json ends the
 // package with a fail action (go test decides it from the exit status, not
 // from the runner's last line). test2json files the runner's closing lines
-// under the last test that ran (TestSymlink, which has no --- line), so the
+// under the last test that ran (TestStatfs, which has no --- line), so the
 // NO VERDICT line is looked for in every output event of the package.
 func TestExecNoVerdictGoTest(t *testing.T) {
 	if testing.Short() {
@@ -344,15 +344,25 @@ func TestExecNoVerdictGoTest(t *testing.T) {
 	}
 	bin := buildMangosim(t)
 	pkg := noVerdictPkg()
-	want := "mangosim exec: " + pkg + ": NO VERDICT (exit 3): 0 failed, 1 unsupported (TestSymlink: fs: path_symlink is not implemented (the host ended the guest)); see " + diag.DocsURL + "#unsupported-call"
+	// the fixture compiles only with the syscall set (its unsupported test
+	// calls syscall.Statfs, undefined on stock wasip1)
+	sets, err := stdSets("syscall")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kvs, err := stdEnvPairs(sets, t.TempDir(), os.Getenv("GOFLAGS"), os.Getenv("PATH"))
+	if err != nil {
+		skipNoOverlay(t, err)
+	}
+	want := "mangosim exec: " + pkg + ": NO VERDICT (exit 3): 0 failed, 1 unsupported (TestStatfs: syscall: statfs is not implemented (the host ended the guest)); see " + diag.DocsURL + "#unsupported-call"
 	goTest := func(asJSON bool) (string, error) {
-		args := []string{"test", "-count=1", "-exec", bin + " exec", "-run", "^(TestPass|TestSymlink)$"}
+		args := []string{"test", "-count=1", "-exec", bin + " exec", "-run", "^(TestPass|TestStatfs)$"}
 		if asJSON {
 			args = append(args, "-json")
 		}
 		c := exec.Command("go", append(args, ".")...)
 		c.Dir = filepath.Join(testWd, noVerdictDir)
-		c.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "MANGOSIM_OUT="+t.TempDir(), "MANGOSIM_SEEDS=1:2", "MANGOSIM_J=2")
+		c.Env = append(os.Environ(), append(kvs, "GOOS=wasip1", "GOARCH=wasm", "MANGOSIM_OUT="+t.TempDir(), "MANGOSIM_SEEDS=1:2", "MANGOSIM_J=2")...)
 		var so, se bytes.Buffer
 		c.Stdout, c.Stderr = &so, &se
 		err := c.Run()
@@ -418,13 +428,13 @@ func TestExecNoVerdictGoTest(t *testing.T) {
 		exit int
 		want string // the start of a line of the output
 	}{
-		{[]string{"MANGOSIM_INCONCLUSIVE_OK=1"}, 1, nv + "1 unsupported (TestMixed: fs: path_symlink is not implemented (the host ended the guest)); see " + diag.DocsURL + "#unsupported-call"},
+		{[]string{"MANGOSIM_INCONCLUSIVE_OK=1"}, 1, nv + "1 unsupported (TestMixed: syscall: statfs is not implemented (the host ended the guest)); see " + diag.DocsURL + "#unsupported-call"},
 		{[]string{"MANGOSIM_UNSUPPORTED_OK=1"}, 1, nv + "1 inconclusive; see " + diag.DocsURL + "#inconclusive"},
 		{[]string{"MANGOSIM_INCONCLUSIVE_OK=1", "MANGOSIM_UNSUPPORTED_OK=1"}, 0, "ok  \t" + pkg + "\t"},
 	} {
 		cmd := exec.Command("go", "test", "-count=1", "-exec", bin+" exec", "-run", "^TestMixed$", ".")
 		cmd.Dir = filepath.Join(testWd, noVerdictDir)
-		cmd.Env = append(append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "MANGOSIM_OUT="+t.TempDir(), "MANGOSIM_SEEDS=1:8", "MANGOSIM_J=2"), c.env...)
+		cmd.Env = append(append(append(os.Environ(), kvs...), "GOOS=wasip1", "GOARCH=wasm", "MANGOSIM_OUT="+t.TempDir(), "MANGOSIM_SEEDS=1:8", "MANGOSIM_J=2"), c.env...)
 		b, err := cmd.CombinedOutput()
 		rc := 0
 		if errors.As(err, &ee) {

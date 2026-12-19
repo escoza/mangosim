@@ -75,6 +75,7 @@ const (
 	BugBatchSplit   Bug = "batch-split"    // Batch writes each op as its own record, so a crash in the middle leaves a prefix readable
 	BugImportNoSync Bug = "import-no-sync" // Import returns before its one fsync
 	BugGroupAck     Bug = "group-ack"      // the notifier acks up to the last appended record instead of the last synced one; only OpenGroup's store uses it
+	BugKeepTornTail Bug = "keep-torn-tail" // Open keeps a torn last record, so later appends land behind it
 )
 
 // defaultChunk is the read chunk's default. The chunk matters only under
@@ -82,14 +83,14 @@ const (
 // torn.
 const defaultChunk = 1 << 20
 
-// ParseBug parses s: the empty string is BugNone, and the eight bug names are
+// ParseBug parses s: the empty string is BugNone, and the nine bug names are
 // the other accepted values.
 func ParseBug(s string) (Bug, error) {
 	switch Bug(s) {
-	case BugNone, BugNoSync, BugDeleteNoSync, BugNoCRC, BugStrictOpen, BugChunkSplit, BugBatchSplit, BugImportNoSync, BugGroupAck:
+	case BugNone, BugNoSync, BugDeleteNoSync, BugNoCRC, BugStrictOpen, BugChunkSplit, BugBatchSplit, BugImportNoSync, BugGroupAck, BugKeepTornTail:
 		return Bug(s), nil
 	}
-	return "", fmt.Errorf("crashkv: unknown bug %q: want one of %q, %q, %q, %q, %q, %q, %q, %q, %q", s, BugNone, BugNoSync, BugDeleteNoSync, BugNoCRC, BugStrictOpen, BugChunkSplit, BugBatchSplit, BugImportNoSync, BugGroupAck)
+	return "", fmt.Errorf("crashkv: unknown bug %q: want one of %q, %q, %q, %q, %q, %q, %q, %q, %q, %q", s, BugNone, BugNoSync, BugDeleteNoSync, BugNoCRC, BugStrictOpen, BugChunkSplit, BugBatchSplit, BugImportNoSync, BugGroupAck, BugKeepTornTail)
 }
 
 // Store is a key-value store whose records live in the file "log".
@@ -176,7 +177,10 @@ func Open(dir string, bug Bug, chunk int) (*Store, error) {
 		}
 		off += n
 	}
-	if off < len(data) { // a torn tail: drop it so a later append follows good bytes
+	// A torn tail: drop it so a later append follows good bytes. The
+	// keep-torn-tail bug leaves it, so the next Open stops at the same torn
+	// bytes and never reads what was appended behind them.
+	if off < len(data) && bug != BugKeepTornTail {
 		if err := f.Truncate(int64(off)); err != nil {
 			f.Close()
 			return nil, fmt.Errorf("crashkv: open %s: truncate: %w", name, err)

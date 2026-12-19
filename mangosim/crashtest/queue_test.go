@@ -30,6 +30,7 @@ type fakeQueueEvent struct {
 // the disk while the store is whole; once a call failed (failed), or with bug
 // close-error, it does not. bug plants bugs by name.
 type fakeQueue struct {
+	after         afterQueue        // the write-after-recovery step's pushes and reopen, kept out of the counts below
 	sync          bool              // the store has Sync
 	durablePop    bool              // smallQueue sets QueueWorkload.DurablePop from this
 	failPopDel    bool              // a failing write-side Pop removes the head message on disk before returning errFake; false: leaves the head intact
@@ -294,6 +295,9 @@ func (f *fakeQueue) image() [][]byte {
 
 // open is QueueWorkload.Open: the first call is write's, later ones reopen.
 func (f *fakeQueue) open(dir string) (QueueStore, error) {
+	if s, ok := f.after.reopen(f.ended); ok {
+		return s, nil
+	}
 	f.opens = append(f.opens, dir)
 	f.events = append(f.events, "open")
 	fs := &fakeQueueStore{}
@@ -379,7 +383,7 @@ func (f *fakeQueue) open(dir string) (QueueStore, error) {
 		// func, which the kit refuses.
 		s.Pop = nil
 	}
-	return s, nil
+	return f.after.wrap(s, f.ended), nil
 }
 
 // smallQueue is the workload the fake tests run.

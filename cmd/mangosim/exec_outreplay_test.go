@@ -90,8 +90,11 @@ func TestExecOutInsidePackageRejected(t *testing.T) {
 	for _, c := range []struct{ name, out, want string }{
 		{"relative", "bh-out", "relative"},
 		{"dot", ".", "relative"},
-		{"inside", filepath.Join(pkgDir, "bh-out"), "inside the package directory"},
-		{"is the package dir", pkgDir, "inside the package directory"},
+		// The run mounts the module root (outreplay is a package of the
+		// checkout's module), so the refusal names the module root; the
+		// package directory is inside it, and both wordings are true.
+		{"inside", filepath.Join(pkgDir, "bh-out"), "inside the module root"},
+		{"is the package dir", pkgDir, "inside the module root"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Cleanup(func() { os.RemoveAll(filepath.Join(pkgDir, "bh-out")) })

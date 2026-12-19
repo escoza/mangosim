@@ -87,15 +87,15 @@ func TestResolveExecMountZoneAbs(t *testing.T) {
 		}
 	}
 	const guestDir, zoneGuest = "/mangosim/pkg", execVirtualZoneinfo
-	mount, err := snapshotDir(pkg, guestDir, zip, zoneGuest)
+	mount, err := snapshotDir(pkg, guestDir, false, pkg, zip, zoneGuest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bmount, err := snapshotDir(pkg, guestDir, bzone, zoneGuest)
+	bmount, err := snapshotDir(pkg, guestDir, false, pkg, bzone, zoneGuest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	nomount, err := snapshotDir(pkg, guestDir, "", "")
+	nomount, err := snapshotDir(pkg, guestDir, false, pkg, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,12 @@
+id	file	old	new
+wildcard-retry-writeTo-dropped	net_fake.go	peer, _ := mangosimSockLookup(raddr.(sockaddr), ffd.fd.sotype)	peer, _ := (func() (*netFD, bool) { v, _ := sockets.Load(fakeAddr(raddr.(sockaddr))); ln, _ := v.(*netFD); return ln, ln != nil })()
+wildcard-retry-before-exact	net_fake.go	if v, ok := sockets.Load(fakeAddr(raddr)); ok {	if v, ok := sockets.Load(mangosimWildcardKey(sotype, raddr.family(), func() (p int) { p, _ = mangosimIPPort(raddr); return p }())); ok {
+wildcard-register-own-skipped	net_fake.go	own, extra := mangosimWildcardSlots(fd, port)\n\t\tffd.mangosimWild[0] = own\n\t\tif _, dup := sockets.LoadOrStore(own, fd); dup {\n\t\t\treturn syscall.EADDRINUSE\n\t\t}	own, extra := mangosimWildcardSlots(fd, port)\n\t\t_ = own
+wildcard-register-extra-skipped	net_fake.go	if extra != (fakeSockAddr{}) {\n\t\t\tffd.mangosimWild[1] = extra\n\t\t\tif _, dup := sockets.LoadOrStore(extra, fd); dup {\n\t\t\t\treturn syscall.EADDRINUSE\n\t\t\t}\n\t\t}	_ = extra
+wildcard-from-loopback-write-dropped	net_fake.go	return peer.queue.write(ffd.writeDeadline.Load(), p, mangosimFromLoopback(ffd.fd.raddr, ffd.fd.laddr.(sockaddr)))	return peer.queue.write(ffd.writeDeadline.Load(), p, ffd.fd.laddr.(sockaddr))
+wildcard-from-loopback-send-dropped	net_fake.go	return peer.queue.send(ffd.writeDeadline.Load(), p, mangosimFromLoopback(raddr, ffd.fd.laddr.(sockaddr)), block)	return peer.queue.send(ffd.writeDeadline.Load(), p, ffd.fd.laddr.(sockaddr), block)
+wildcard-from-loopback-wrong-ip	net_fake.go	return IPv4(127, 0, 0, 1)	return IPv4(127, 0, 0, 2)
+family-slot-collapsed	net_fake.go	return fakeSockAddr{family: -(fam + sotype), address: "*:" + mangosimItoa(port)}	return fakeSockAddr{family: -sotype, address: "*:" + mangosimItoa(port)}
+nonlocal-fallback-kept	net_fake.go	if !ok || !mangosimDestLoopback(raddr) {	if !ok {
+nonlocal-source-substituted	net_fake.go	if !mangosimDestLoopback(dest) {\n\t\treturn from\n\t}	_ = dest
+wildcard-close-release-dropped	net_fake.go	for _, key := range ffd.mangosimWild {\n\t\tif key.address != "" {\n\t\t\tsockets.CompareAndDelete(key, ffd.fd)\n\t\t}\n\t}	for _, key := range ffd.mangosimWild {\n\t\tif key.address != "" {\n\t\t\t_ = key\n\t\t}\n\t}

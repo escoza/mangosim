@@ -22,7 +22,10 @@
 // later Sync acks records after a lost tail, which breaks
 // prefix-consistency; nocrc accepts a record that is short or whose checksum
 // is wrong, which breaks prefix-consistency; strict-open fails the reopen on
-// a torn last record, which breaks opens-after-crash. The log has no remove
+// a torn last record, which breaks opens-after-crash; keep-torn-tail skips
+// Open's truncate of a torn last record, so the records appended after the
+// recovery land behind the torn bytes and the next Open stops before them,
+// which breaks writes-after-recovery. The log has no remove
 // operation, so no-resurrection cannot be broken and no bug plants it.
 //
 // Maintain compacts the current segment: it rewrites its records into a
@@ -36,8 +39,8 @@
 // the last whole record, which a clean reopen's check (LogWorkload.Reopens)
 // and the recovery check both catch, as acked-survives.
 //
-// nocrc and strict-open need MANGOSIM_FS=posix too, which tears an unsynced
-// append at any instant: ext4 writes nothing back in so short a run, so there
+// nocrc, strict-open and keep-torn-tail need MANGOSIM_FS=posix too, which
+// tears an unsynced append at any instant: ext4 writes nothing back in so short a run, so there
 // a lost append is gone whole. The gap bugs run on TestCrashLogMaintain and
 // TestCrashLogReopens, whose workloads wire Maintain and set Reopens.
 // docs/detection.md counts how often mangosim exec caught each bug on seeds 1
@@ -82,16 +85,17 @@ const (
 	BugStrictOpen      Bug = "strict-open"       // Open returns an error on a torn last record
 	BugMaintainNoSync  Bug = "maintain-no-sync"  // Maintain renames the rewritten segment without the fsync
 	BugReopenDropsLast Bug = "reopen-drops-last" // Open ignores the last whole record
+	BugKeepTornTail    Bug = "keep-torn-tail"    // Open keeps a torn last record, so later appends land behind it
 )
 
-// ParseBug parses s: the empty string is BugNone, and the six bug names are
-// the other accepted values.
+// ParseBug parses s: the empty string is BugNone, and the seven bug names
+// are the other accepted values.
 func ParseBug(s string) (Bug, error) {
 	switch Bug(s) {
-	case BugNone, BugNoSync, BugRollEarly, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast:
+	case BugNone, BugNoSync, BugRollEarly, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast, BugKeepTornTail:
 		return Bug(s), nil
 	}
-	return "", fmt.Errorf("crashlog: unknown bug %q: want one of %q, %q, %q, %q, %q, %q, %q", s, BugNone, BugNoSync, BugRollEarly, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast)
+	return "", fmt.Errorf("crashlog: unknown bug %q: want one of %q, %q, %q, %q, %q, %q, %q, %q", s, BugNone, BugNoSync, BugRollEarly, BugNoCRC, BugStrictOpen, BugMaintainNoSync, BugReopenDropsLast, BugKeepTornTail)
 }
 
 // Store is an append-only log whose records live in segment files in dir.
@@ -164,7 +168,10 @@ func Open(dir string, bug Bug, segSize int) (*Store, error) {
 			return nil, fmt.Errorf("crashlog: open %s: %w", path, err)
 		}
 		s.f, s.seg, s.n = f, i, int64(off)
-		if off < len(data) { // a torn tail: drop it so a later append follows good bytes
+		// A torn tail: drop it so a later append follows good bytes. The
+		// keep-torn-tail bug leaves it, so the next Open stops at the same
+		// torn bytes and never reads what was appended behind them.
+		if off < len(data) && bug != BugKeepTornTail {
 			if err := f.Truncate(int64(off)); err != nil {
 				f.Close()
 				return nil, fmt.Errorf("crashlog: open %s: truncate: %w", path, err)

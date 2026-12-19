@@ -71,12 +71,14 @@ type pipe struct {
 	readers, writers int    // open ends of each kind; readers 0 makes a write EPIPE, writers 0 makes a read EOF
 }
 
-// pipeEnd is one fd on a pipe. p == nil is the null device (/dev/null, a
-// child's null stdio slot): reads see EOF, writes are discarded.
+// pipeEnd is one fd on a pipe, the null device or the node's traced stdio.
+// p == nil is the null device (/dev/null, a child's null stdio slot): reads
+// see EOF, writes are discarded, in any access mode.
 type pipeEnd struct {
 	p      *pipe // the shared pipe; nil is the null device
 	write  bool  // true on the write end (writeTo); false on the read end (read)
 	closed bool  // this end has been closed (close is idempotent)
+	traced bool  // writes join the node's traced output and reads are EBADF (a reopen of a main process's fd 1 or 2, of such a reopen, or a child's stdio slot that is one: devfdReopen, spawn); false, a pipe end or the null device
 }
 
 // proc is a child process as its parent sees it.
@@ -142,12 +144,18 @@ func (s *Sim) sysprocattr(ctx context.Context, m api.Module, st []uint64) {
 	s.nosys("exec: ", name)(ctx, m, st)
 }
 
-// argv0 is the guest's argv[0] (Config.Argv0, default "guest").
+// DefaultArgv0 is the argv[0] a guest gets when Config.Argv0 is empty
+// (Config.argv0). The stdoverlay exec set's os/executable_wasm.go spells it as
+// a literal: a guest whose argv[0] is either this or SelfExe is one mangosim
+// runs, and its os.Executable answers SelfExe.
+const DefaultArgv0 = "guest"
+
+// argv0 is the guest's argv[0] (Config.Argv0, default DefaultArgv0).
 func (cfg Config) argv0() string {
 	if cfg.Argv0 != "" {
 		return cfg.Argv0
 	}
-	return "guest"
+	return DefaultArgv0
 }
 
 // root is the node incarnation n belongs to.
@@ -190,11 +198,11 @@ func (e *pipeEnd) writable() bool {
 }
 
 func (e *pipeEnd) read(bufs [][]byte) (uint32, uint32) {
+	if e.write || e.traced {
+		return 0, errnoBADF
+	}
 	if e.p == nil {
 		return 0, 0
-	}
-	if e.write {
-		return 0, errnoBADF
 	}
 	p := e.p
 	if len(p.buf) == 0 {
@@ -414,7 +422,11 @@ func (s *Sim) spawnProc(n *node, req spawnReq) (int, uint32) {
 			case e == nil:
 				return 0, errnoBADF
 			case e.p != nil:
-				slots[i] = &fdEntry{p: &pipeEnd{p: e.p.p, write: e.p.write}}
+				// traced travels with the end: a child's stdout that is the
+				// parent's reopen of /dev/fd/1 keeps writing the traced
+				// output, under the child's name (a slot without it is the
+				// null device, and the child's output vanishes)
+				slots[i] = &fdEntry{p: &pipeEnd{p: e.p.p, write: e.p.write, traced: e.p.traced}}
 			case e.f != nil && !e.f.in.Dir:
 				// the parent's open file description itself, as on Linux:
 				// one offset, and a flock taken through either fd is the

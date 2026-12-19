@@ -115,9 +115,12 @@ func TestExecZoneinfoFallback(t *testing.T) {
 
 // BH9: snapshotDir skipped every non-regular entry, so a fixture reached
 // through a symlink was missing on the simulated disk, silently. Symlinks
-// that stay inside the package directory are followed (files and
-// directories); one that leads outside it, is broken, or loops is skipped
-// with a warning.
+// inside the tree being copied are followed (files and directories); one
+// that leads outside it (outside the module root, for a module mount), is
+// broken, or loops is skipped with a warning naming the package under test.
+// The fixture's escape.txt pointed at a sibling package of the checkout, so
+// under the module mount it is inside the tree and is copied; its broken and
+// looping links are still skipped and warned about.
 func TestExecSymlinkFixture(t *testing.T) {
 	for _, l := range []string{"link.txt", "dirlink", "loop", "escape.txt", "broken.txt"} {
 		if fi, err := os.Lstat(filepath.Join(testWd, symlinkDir, "testdata", l)); err != nil || fi.Mode()&os.ModeSymlink == 0 {
@@ -136,7 +139,6 @@ func TestExecSymlinkFixture(t *testing.T) {
 		t.Errorf("exit %d, want 0 (native go test passes)\n%s", rc, so)
 	}
 	for _, w := range []string{
-		"testdata/escape.txt -> ", "leads outside the package directory",
 		"testdata/loop -> ", "loops back",
 		"testdata/broken.txt", "broken",
 	} {
@@ -144,7 +146,7 @@ func TestExecSymlinkFixture(t *testing.T) {
 			t.Errorf("stderr has no %q:\n%s", w, se)
 		}
 	}
-	if n := strings.Count(se, "mangosim exec: warning: skipped symlink"); n != 3 {
-		t.Errorf("%d skipped-symlink warnings, want 3 (escape, loop, broken):\n%s", n, se)
+	if n := strings.Count(se, "mangosim exec: warning: skipped symlink"); n != 2 {
+		t.Errorf("%d skipped-symlink warnings, want 2 (loop, broken):\n%s", n, se)
 	}
 }

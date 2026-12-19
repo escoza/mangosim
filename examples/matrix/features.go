@@ -24,7 +24,7 @@ import (
 // no row or exemption accounts for fails TestMatrixComplete.
 
 // cfgFeatures are the host.Config fields that are features.
-var cfgFeatures = []string{"Sched", "Yield", "ClockCharge", "ClockPhase", "Epoch", "SpinYield", "Liveness", "Supervisor", "Branch", "RandKills", "Arm"}
+var cfgFeatures = []string{"Sched", "Yield", "ClockCharge", "ClockPhase", "ClockStep", "Epoch", "SpinYield", "Liveness", "Supervisor", "Branch", "RandKills", "Arm"}
 
 // cfgWiring are the host.Config fields that are not features, each with the
 // reason. Every Config field is in cfgFeatures or here, never both, and a new

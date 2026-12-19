@@ -1,0 +1,293 @@
+/* site.css: escoza.com's home page — the component layer of the company design system over
+   tokens.css (copied as-is beside this file). Only the components the page uses are lifted from
+   the specimen. The theme selector, the pre-paint script and its storage live in index.html
+   (DESIGN_SYSTEM.md 3.3); this file draws whatever data-theme resolves to. */
+
+/* The page's families, the company's Spline Sans and Spline Sans Mono, self-hosted at
+   /mangosim/fonts/ (build.sh fetches them; OFL licences sit next to the files). Fallback stacks
+   are kept from the tokens. */
+@font-face {
+  font-family: "Spline Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Spline Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Spline Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Spline Sans Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Spline Sans Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-mono-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Spline Sans Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-mono-latin-600-normal.woff2") format("woff2");
+}
+
+:root {
+  --font-sans: "Spline Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: "Spline Sans Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas,
+    "Liberation Mono", monospace;
+}
+
+/* ---- Type levels (scale tokens) ---- */
+.mono-label {
+  font-family: var(--font-mono);
+  font-size: var(--type-mono-label-size);
+  line-height: var(--type-mono-label-lh);
+  letter-spacing: var(--type-mono-label-ls);
+  font-weight: var(--type-mono-label-weight);
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+.mono { font-family: var(--font-mono); font-size: var(--type-mono-code-size); font-variant-numeric: tabular-nums; }
+
+/* ---- Links (8.3): underlined, muted ink; nav and footer are the exceptions ---- */
+.link {
+  color: var(--text-primary);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  text-decoration-color: var(--text-muted);
+  transition: color var(--dur-base) var(--ease-out), text-decoration-color var(--dur-base) var(--ease-out);
+}
+.link:hover { color: var(--accent-hover); text-decoration-color: var(--accent-hover); }
+.link:active { color: var(--accent-active); text-decoration-color: var(--accent-active); }
+.link:focus-visible { outline: var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+/* ---- Skip link ---- */
+.skip-link {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-primary);
+  color: var(--text-on-primary);
+  font: var(--font-weight-medium) var(--type-body-sm-size)/1 var(--font-sans);
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+  transform: translateY(-200%);
+  z-index: var(--z-overlay);
+}
+.skip-link:focus-visible { transform: none; outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+
+/* ---- Navigation (8.1): 56px sticky bar, canvas, hairline bottom ---- */
+.nav {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-nav);
+  background: var(--surface-canvas);
+  border-bottom: var(--rule-hairline);
+}
+.nav-inner { display: flex; align-items: center; gap: var(--space-3); min-height: 56px; }
+.nav-brand {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--type-body-sm-size);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+  text-decoration: none;
+  white-space: nowrap;
+}
+/* The brand mark is the mango (the same static/mango.svg the docs use), sized to the
+   brand text's cap height; the link's text stays the accessible name. */
+.nav-mark { flex: none; }
+.nav-brand:hover { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 4px; text-decoration-thickness: 1px; }
+.nav-brand:focus-visible { outline: var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+.nav-links { display: flex; flex: none; align-items: stretch; gap: var(--space-1); }
+.nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 56px;
+  padding: 0 var(--space-3);
+  font-size: var(--type-body-sm-size);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--dur-base) var(--ease-out);
+}
+.nav-link::after {
+  content: "";
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: -1px;
+  height: 2px;
+  background-color: transparent;
+  transition: background-color var(--dur-base) var(--ease-out);
+}
+.nav-link:hover { color: var(--text-primary); }
+.nav-link:hover::after { background-color: var(--border-strong); }
+.nav-link[aria-current] { color: var(--text-primary); }
+.nav-link[aria-current]::after { background-color: var(--accent-primary); }
+.nav-link:focus-visible { outline: var(--focus-ring); outline-offset: -2px; border-radius: var(--radius-sm); }
+.nav-actions { display: flex; flex: none; align-items: center; gap: var(--space-2); margin-left: auto; }
+.nav .theme-cycle { min-width: 72px; }
+@media (max-width: 767px) {
+  .nav .seg { display: none; }
+  .nav .theme-cycle { display: inline-flex; }
+}
+
+/* ---- Theme selector (3.3): 28px segmented control; one cycling button below 768px ---- */
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel);
+  overflow: hidden;
+}
+.seg-btn {
+  height: 28px;
+  padding: 0 var(--space-3);
+  font: var(--font-weight-medium) var(--type-mono-label-size)/1 var(--font-mono);
+  letter-spacing: var(--type-mono-label-ls);
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  border-right: 1px solid var(--border-hairline);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.seg-btn:last-child { border-right: 0; }
+.seg-btn:hover { color: var(--text-primary); background: var(--surface-subtle); }
+.seg-btn[aria-pressed="true"] { background: var(--surface-primary); color: var(--text-on-primary); }
+.seg-btn:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.theme-cycle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel);
+  font: var(--font-weight-medium) var(--type-mono-label-size)/1 var(--font-mono);
+  letter-spacing: var(--type-mono-label-ls);
+  text-transform: uppercase;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.theme-cycle:hover { background: var(--surface-subtle); border-color: var(--text-primary); }
+.theme-cycle:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+
+/* ---- Buttons (8.2) ---- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: 40px;
+  padding: 0 var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  font-family: var(--font-sans);
+  font-size: var(--type-body-sm-size);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out);
+}
+.btn:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.btn--primary { background-color: var(--accent-primary); border-color: var(--accent-primary); color: var(--text-on-accent); }
+.btn--primary:hover { background-color: var(--accent-hover); border-color: var(--accent-hover); }
+.btn--primary:active { background-color: var(--accent-active); border-color: var(--accent-active); transform: translateY(1px); }
+.btn--secondary { background-color: var(--surface-panel); border-color: var(--border-strong); color: var(--text-primary); }
+.btn--secondary:hover { background-color: var(--surface-subtle); border-color: var(--text-primary); }
+
+/* ---- Layout (7) ---- */
+.container { width: 100%; max-width: var(--grid-max); margin-inline: auto; padding-inline: var(--grid-margin); }
+
+/* ---- Section (7.2): strong top rule, stacked header ---- */
+.section { border-top: var(--rule-strong); padding-block: var(--space-10) var(--space-12); }
+/* The page opens on its first section (no masthead): it starts at the system's section spacing
+   below the bar, whose hairline is the separator there — the section's own strong rule would
+   double it. */
+.section--first { border-top: 0; }
+.section-head { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: var(--space-4); padding-top: var(--space-4); }
+.section-index {
+  font: var(--font-weight-medium) var(--type-mono-code-size)/1.4 var(--font-mono);
+  letter-spacing: var(--type-mono-label-ls);
+  color: var(--accent-primary);
+  font-variant-numeric: tabular-nums;
+}
+.section-title {
+  font-size: var(--type-h2-size);
+  line-height: var(--type-h2-lh);
+  letter-spacing: var(--type-h2-ls);
+  font-weight: var(--type-h2-weight);
+}
+.section-sub { grid-column: 2; margin-top: var(--space-2); font-size: var(--type-body-size); line-height: 1.6; color: var(--text-secondary); max-width: 56ch; }
+
+/* ---- The project entry: a row (8.10), not a card: strong top rule, hairline bottom, no box,
+   hover --surface-subtle, the whole row one link, a 2px accent underline on the name ---- */
+.project {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-6);
+  row-gap: var(--space-1);
+  align-items: baseline;
+  margin-top: var(--space-6);
+  padding: var(--space-5) 0;
+  border-top: var(--rule-strong);
+  border-bottom: var(--rule-hairline);
+  color: var(--text-primary);
+  text-decoration: none;
+  transition: background-color var(--dur-base) var(--ease-out);
+}
+.project:hover { background: var(--surface-subtle); }
+.project:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.project-name { font-family: var(--font-mono); font-size: var(--type-h3-size); font-weight: var(--font-weight-semibold); color: var(--accent-strong); }
+.project:hover .project-name { text-decoration: underline; text-decoration-color: var(--accent-primary); text-decoration-thickness: 2px; text-underline-offset: 0.15em; }
+.project-desc { grid-column: 1 / -1; font-size: var(--type-body-sm-size); line-height: 1.6; color: var(--text-secondary); max-width: 60ch; }
+.project-arrow { font-family: var(--font-mono); font-size: var(--type-body-sm-size); color: var(--text-muted); transition: transform var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out); }
+.project:hover .project-arrow { transform: translateX(2px); color: var(--text-primary); }
+@media (max-width: 767px) { .project { grid-template-columns: minmax(0, 1fr); } .project-arrow { display: none; } }
+
+/* ---- Footer (8.23): one bottom row on a strong rule ---- */
+.footer { border-top: var(--rule-strong); padding-block: var(--space-8) var(--space-12); margin-top: var(--space-16); }
+.footer-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font: var(--font-weight-regular) var(--type-mono-label-size)/1.5 var(--font-mono);
+  letter-spacing: var(--type-mono-label-ls);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.footer-bottom a { color: var(--text-secondary); text-decoration: none; }
+.footer-bottom a:hover { color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--accent-primary); text-underline-offset: 0.2em; }
+.footer-bottom a:focus-visible { outline: var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+.footer-bottom .sep { color: var(--text-muted); }

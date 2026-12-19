@@ -117,6 +117,11 @@ func (fs *FS) Sync(in *Inode) (lost bool, e Errno) {
 			fs.pendStrict(TagFsyncRetryPersisted)
 		}
 		fs.persistFile(in)
+		// The fsync carries the inode's stored times too: the durable pair
+		// takes the live one (a stale FS.timesPend entry is skipped at the
+		// next commit). persistFile alone folds nothing — it also serves a
+		// writeback landing, which writes no inode (persistFile).
+		in.atimeDur, in.atimeDurSet, in.mtimeDur, in.mtimeDurSet, in.timesPending = in.atime, in.atimeSet, in.mtime, in.mtimeSet, false
 	}
 	return false, OK
 }
@@ -171,6 +176,12 @@ func (fs *FS) persistFile(in *Inode) {
 	in.syncCommit = false
 	in.sizePending = false // the durable size is the live one now
 	in.clearImageMarks()
+	// A stored time is NOT folded here: persistFile also persists a
+	// writeback landing's data (landWriteback), and a data writeback writes
+	// no inode — the pair is folded only by the fsync of the file (Sync) or
+	// a journal commit (commitTimes). A lost fsync a landing later rescues
+	// therefore makes the data durable but not the time, until the commit
+	// that rescues it folds the pair.
 }
 
 // flushed returns the durable content file in would have if its data were
@@ -308,6 +319,82 @@ func (fs *FS) ErrSeen(in *Inode, seq uint64) {
 	if seq > in.errSeen {
 		in.errSeen = seq
 	}
+}
+
+// SetTimes stores in's access and modification times (utimensat): atime and
+// mtime are ns since the epoch, and setAtime and setMtime say which to
+// store (the other keeps its live value). A stored time keeps its set bit
+// apart from its value (Inode.atimeSet), so exactly 0 is a stored time, as
+// Linux reports it back, and an unset one reports the clock. A write or
+// truncate clears the live pair (clearedTimes). The stored pair becomes
+// durable with the next fsync of the file, or of a directory, or with any
+// journal commit (Sync, commitTimes); a crash before one gives the durable
+// pair back (atimeDur, mtimeDur). No fault gate: utimensat allocates no
+// block.
+func (fs *FS) SetTimes(in *Inode, atime, mtime int64, setAtime, setMtime bool) {
+	fs.tick() // periodic commits due before this op (Mode.FS)
+	if !setAtime && !setMtime {
+		return
+	}
+	if setAtime {
+		in.atime, in.atimeSet = atime, true
+	}
+	if setMtime {
+		in.mtime, in.mtimeSet = mtime, true
+	}
+	fs.markTimes(in)
+}
+
+// markTimes lists in for the next commit's time fold, if it is not listed
+// already: its live stored pair may differ from the durable one. Idempotent
+// (Inode.timesPending), like FS.sizePend. No draws.
+func (fs *FS) markTimes(in *Inode) {
+	if in.timesPending {
+		return
+	}
+	in.timesPending = true
+	fs.timesPend = append(fs.timesPend, in)
+}
+
+// StoredTimes is the stored access and modification pair of in (SetTimes),
+// ns since the epoch, with the set bits that say which of the two is held:
+// a stored time of exactly 0 reads back as 0, an unset one as the clock
+// (the host's writeFilestat). It is the live pair: the durable twin
+// (atimeDur, mtimeDur) is the crash rule's, and a write or truncate clears
+// the live pair (clearedTimes). No draws.
+func (in *Inode) StoredTimes() (atime, mtime int64, atimeSet, mtimeSet bool) {
+	return in.atime, in.mtime, in.atimeSet, in.mtimeSet
+}
+
+// clearedTimes clears in's live stored pair, as a write or truncate sets
+// mtime and ctime to now on Linux (the model reports the clock instead: no
+// stored time) and lists the cleared pair for the next commit's fold, so a
+// later commit makes "unset" durable, as the write's time would be. No
+// draws.
+func (fs *FS) clearedTimes(in *Inode) {
+	if !in.atimeSet && !in.mtimeSet {
+		return // nothing stored: the hot write path stops here
+	}
+	in.atime, in.atimeSet, in.mtime, in.mtimeSet = 0, false, 0, false
+	fs.markTimes(in)
+}
+
+// commitTimes makes every stored time in FS.timesPend durable, as the
+// commit that carries dirty inode metadata does: a directory fsync's or a
+// file fsync's journal commit (commitAll, whatever closed it), the periodic
+// commit included. A file's own fsync folds only its pair (Sync), as
+// FSPosix commits no journal for it. Entries whose time is no longer
+// pending are skipped (Inode.timesPending): a stale listing is dropped. The
+// fold is a per-inode copy, so the order is never observed. No draws.
+func (fs *FS) commitTimes() {
+	for _, in := range fs.timesPend {
+		if !in.timesPending {
+			continue
+		}
+		in.atimeDur, in.atimeDurSet, in.mtimeDur, in.mtimeDurSet = in.atime, in.atimeSet, in.mtime, in.mtimeSet
+		in.timesPending = false
+	}
+	fs.timesPend = nil
 }
 
 func (fs *FS) commit(k int) {

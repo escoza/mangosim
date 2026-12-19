@@ -105,7 +105,7 @@ func TestResolveExecMountZoneDotsWd(t *testing.T) {
 	pkg, dotted := dotsWd(t, root)
 	envWrite(t, pkg, "go.mod", "module example.com/dots\n\ngo 1.24\n")
 	envWrite(t, pkg, "dots_test.go", "package dots\n\nimport \"testing\"\n\n// TestPass passes.\nfunc TestPass(t *testing.T) {}\n")
-	mount, err := snapshotDir(pkg, execVirtualDir, "", "")
+	mount, err := snapshotDir(pkg, execVirtualDir, false, pkg, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,8 +180,11 @@ func TestShrinkLegacyDotsWd(t *testing.T) {
 	if seed == nil {
 		t.Fatalf("no fault-fail seed with 2+ faults in 1:8\n%s", rb)
 	}
-	// Its trace as a mangosim before pkg_rel wrote it: pkg and pkg_rel
-	// dropped, the rest of the header and the body as recorded.
+	// Its trace as a mangosim before pkg_rel and the module mount wrote it:
+	// pkg, pkg_rel and mount dropped, and mount_sha256 re-pinned to the
+	// package snapshot at the virtual package directory - what that mangosim
+	// recorded of a -trimpath run. The rest of the header and the body are
+	// as recorded.
 	raw, err := os.ReadFile(seed.Trace)
 	if err != nil {
 		t.Fatal(err)
@@ -195,14 +198,21 @@ func TestShrinkLegacyDotsWd(t *testing.T) {
 	}
 	delete(h.Exec, "pkg")
 	delete(h.Exec, "pkg_rel")
-	legacy := filepath.Join(root, "legacy", "trace.txt")
-	envWrite(t, filepath.Dir(legacy), filepath.Base(legacy), string(h.Marshal(body)))
+	delete(h.Exec, "mount")
+	h.Exec["guest_dir"] = execVirtualDir // where that mangosim put a -trimpath package
 	// The recorded directory is gone; the package is root/dir, reached as
 	// root/sub/../dir: the working directory is the one candidate left.
 	pkg, dotted := dotsWd(t, root)
 	if err := os.Rename(rec, pkg); err != nil {
 		t.Fatal(err)
 	}
+	pkgMount, err := snapshotDir(pkg, execVirtualDir, false, pkg, h.Exec["zoneinfo_src"], h.Exec["zoneinfo_guest"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Exec["mount_sha256"] = pkgMount.sha
+	legacy := filepath.Join(root, "legacy", "trace.txt")
+	envWrite(t, filepath.Dir(legacy), filepath.Base(legacy), string(h.Marshal(body)))
 	t.Run("shrink", func(t *testing.T) {
 		t.Chdir(dotted)
 		plan := filepath.Join(root, "shrunk.json")

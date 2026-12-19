@@ -9,3 +9,4 @@ internal/raftcmd/raftcmd.go:Main  # why: pre-existing, shrink only (R16)
 shrink/shrink.go:Shrink  # why: pre-existing, shrink only (R16)
 targets/memberlist/check/check.go:Check  # why: pre-existing, shrink only (R16)
 viewer/viewer.go:parseLoc  # why: pre-existing (was Parse), shrink only (R16)
+cmd/mangosim/exec_snapshot.go:snapshotDir  # why: one lexical walk over the mounted tree (directories, followed links, files with the size-first limit check); the walk closure carries the mount state, and splitting the link handling out would pass its eight closeds by hand

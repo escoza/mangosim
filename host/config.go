@@ -293,6 +293,9 @@ func (cfg Config) check() error {
 	if err := cfg.checkClockCharge(); err != nil {
 		return err
 	}
+	if err := cfg.checkClockStep(); err != nil {
+		return err
+	}
 	if err := cfg.checkClockPhase(); err != nil {
 		return err
 	}
@@ -306,6 +309,14 @@ func (cfg Config) check() error {
 		return err
 	}
 	return cfg.checkSupervisor()
+}
+
+// checkClockStep validates Config.ClockStep.
+func (cfg Config) checkClockStep() error {
+	if cfg.ClockStep < 0 {
+		return fmt.Errorf("host: Config.ClockStep %v: want >= 0", cfg.ClockStep)
+	}
+	return nil
 }
 
 // checkForkAdjust validates the settings a ForkWith adjust callback may

@@ -62,6 +62,11 @@ func TestSweepSyncCostEndsDiskFullRetry(t *testing.T) {
 	// shard.Run reads its context only between seeds.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// -j 1: measured on purpose. A same-box A/B (st2-ab-before2 vs
+	// st2-ab-after, pg) ran the sweep at -j 2 and it was slower than at
+	// -j 1 (42.33 s vs 28.71 s): the two seeds' sims contend for the box's
+	// cores instead of overlapping waits, so the run keeps -j 1 and the
+	// seeds stay serial.
 	extra := []string{"-j", "1", "-seed-timeout", "2m", "-seed-timeout-preempt"}
 	args := append([]string{"-test.run=^TestSweepSyncCostHelper$", "--"}, sweepArgs(wasmPath, dir, "613005:613006", synccostArmOpts(), extra...)...)
 	cmd := exec.CommandContext(ctx, os.Args[0], args...)

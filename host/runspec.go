@@ -83,6 +83,22 @@ type RunSpec struct {
 	// replayed with it (mangosim exec records Header.Exec["clock_charge"]). Must
 	// be >= 0.
 	ClockCharge time.Duration
+	// ClockStep makes guest time move during compute, at a fixed rate.
+	// 0 (the default) is off and changes nothing. Else every clock_time_get
+	// adds ClockStep to that node's compute skew — no draw, no stream; the
+	// seed does not enter — which both clock ids include and the abstime
+	// poll_oneoff deadlines subtract (a relative deadline is s.now + timeout,
+	// no skew in it), so guest time is strictly monotonic per node and timers
+	// stay consistent with it. File times (writeFilestat) include the compute
+	// skew only while this knob is on: a ClockCharge-only run keeps the stat
+	// times writeFilestat had before the knob. While it is on, a file written
+	// after a reading never stats earlier than it — unless the run also has a
+	// realtime clock-step fault (Config.ClockSteps, plan clock-step): the
+	// fault's realOff moves the reading, and writeFilestat does not add it.
+	// s.now, the scheduler and trace timestamps are untouched. The advance is
+	// the same at every read, so a ratio between two spans the guest measures
+	// stays a property of the code, not of the seed. Must be >= 0.
+	ClockStep time.Duration
 	// ClockPhase moves the realtime clock's start per seed. ClockPhaseNone
 	// (the default) is off and changes nothing: realtime starts at epoch,
 	// 2026-01-01T00:00:00Z, and every trace is byte-identical to before the

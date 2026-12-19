@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"go.escoza.com/mangosim/host"
+	"go.escoza.com/mangosim/stdoverlay"
 )
 
 // X5: os/exec as child guests under mangosim exec. The fixture
@@ -114,6 +116,70 @@ func TestExecProcNoOverlay(t *testing.T) {
 	md, err := os.ReadFile(filepath.Join(execPkgOut(t, outDir, execprocDir), "report.md"))
 	if err != nil || !strings.Contains(string(md), "std overlay: none") {
 		t.Errorf("report.md has no std overlay line:\n%s", md)
+	}
+}
+
+const osexecDir = "testdata/exec/osexec"
+
+// TestExecOsExecutable: os.Executable, what resource detectors
+// (OpenTelemetry's process detector, traefik) read for the process name.
+// Built with the exec set it answers host.SelfExe at every seed — the run's
+// own output names the value (-test.v prints a passing test's output) — and
+// built without the set it keeps today's behaviour, failing on the stock
+// wasip1 error, so a path leaked to a binary that has no exec set is caught.
+func TestExecOsExecutable(t *testing.T) {
+	dir := filepath.Join(testWd, osexecDir)
+	wasm := buildStdWasm(t, dir, "exec")
+	rc, out, rep := runExec(t, osexecDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2"}, "-test.v")
+	if tt := testByName(rep, "TestExecutable"); rc != 0 || tt == nil || tt.Rollup != rollStablePass {
+		t.Fatalf("exec set: exit %d, %+v, want TestExecutable stable-pass\n%s", rc, tt, out)
+	}
+	if !strings.Contains(out, "os.Executable = "+host.SelfExe) {
+		t.Errorf("exec set: the run's output does not name os.Executable = %s:\n%s", host.SelfExe, out)
+	}
+	plain := buildTestWasm(t, dir)
+	rc, out, rep = runExec(t, osexecDir, plain, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2"})
+	tt := testByName(rep, "TestExecutable")
+	if rc != 1 || tt == nil || tt.Rollup != rollStableFail {
+		t.Fatalf("no exec set: exit %d, %+v, want TestExecutable stable-fail\n%s", rc, tt, out)
+	}
+	if !strings.Contains(out, "os.Executable: Executable not implemented for wasip1") {
+		t.Errorf("no exec set: the failure is not the stock wasip1 error:\n%s", out)
+	}
+}
+
+const osexeconlyDir = "testdata/exec/osexeconly"
+
+// TestExecOsExeconly: the detector's own shape — a binary whose only use of
+// the question is os.Executable, with no os/exec anywhere, so it imports no
+// function of the exec set and mangosim exec gives it the default argv[0]
+// (host.DefaultArgv0) and no marker file. os.Executable answers
+// host.SelfExe all the same, at every seed; the run's own output names the
+// value.
+func TestExecOsExeconly(t *testing.T) {
+	wasm := buildStdWasm(t, filepath.Join(testWd, osexeconlyDir), "exec")
+	rc, out, rep := runExec(t, osexeconlyDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_J": "2"}, "-test.v")
+	if tt := testByName(rep, "TestExecutable"); rc != 0 || tt == nil || tt.Rollup != rollStablePass {
+		t.Fatalf("detector-only: exit %d, %+v, want TestExecutable stable-pass\n%s", rc, tt, out)
+	}
+	if !strings.Contains(out, "os.Executable = "+host.SelfExe) {
+		t.Errorf("detector-only: the run's output does not name os.Executable = %s:\n%s", host.SelfExe, out)
+	}
+}
+
+// TestExecExecutableOverlayPins: the overlay's executable() spells exactly
+// the two argv[0] values mangosim gives a guest, and answers exactly
+// host.SelfExe's value: its source holds both literals as the host defines
+// them, so a literal changed on either side fails here by name.
+func TestExecExecutableOverlayPins(t *testing.T) {
+	src, err := stdoverlay.Source(stdoverlay.Exec, "os/executable_wasm.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lit := range []string{strconv.Quote(host.SelfExe), strconv.Quote(host.DefaultArgv0)} {
+		if !strings.Contains(string(src), lit) {
+			t.Errorf("the overlay's executable() does not name %s:\n%s", lit, src)
+		}
 	}
 }
 

@@ -71,6 +71,8 @@ type fakeKV struct {
 	// firstMaintain: the first Open returns a store with Maintain, later
 	// ones without, for the mismatch refusal's test.
 	firstMaintain bool
+
+	after afterKV // the write-after-recovery step's puts and reopen, kept out of the counts above
 }
 
 // fakeStore is one open store value.
@@ -187,6 +189,9 @@ func (f *fakeKV) image() map[string][]byte {
 
 // open is KVWorkload.Open: the first call is write's, later ones reopen.
 func (f *fakeKV) open(dir string) (KVStore, error) {
+	if s, ok := f.after.reopen(f.didCrash(), f.image); ok {
+		return s, nil
+	}
 	f.opens = append(f.opens, dir)
 	fs := &fakeStore{reopen: len(f.opens) > 1}
 	if len(f.opens) > 1 {
@@ -308,7 +313,7 @@ func (f *fakeKV) open(dir string) (KVStore, error) {
 		// func, which the kit refuses.
 		s.Get = nil
 	}
-	return s, nil
+	return f.after.wrap(s, f.didCrash()), nil
 }
 
 // view is what write's side holds for key: the writes on the disk and the
@@ -959,14 +964,16 @@ func TestRunKVSeed(t *testing.T) {
 
 // TestRunKVNative is RunKV itself under plain go test, with a *testing.T:
 // no crash is injected, the seed is 1, the store (durable at the call, then
-// at Sync) passes the exact check, and every generated call reached it.
+// at Sync) passes the exact check, and every generated call reached it,
+// then the write-after-recovery step's calls and its reopen (the real
+// host's crash_end, so the fake sees no crash and counts them).
 func TestRunKVNative(t *testing.T) {
 	for _, sync := range []bool{false, true} {
 		t.Run(fmt.Sprintf("sync=%v", sync), func(t *testing.T) {
 			f := &fakeKV{sync: sync, k: -1}
 			RunKV(t, KVWorkload{Open: f.open})
-			if want := len(kvGenerate(kvConfig{seed: 1, ops: kvDefaultOps, keys: kvDefaultKeys, maxValue: kvDefaultMaxValue, sync: sync}, 0)); f.calls != want || len(f.opens) != 2 {
-				t.Errorf("%d store calls, %d opens; want %d and 2", f.calls, len(f.opens), want)
+			if want := len(kvGenerate(kvConfig{seed: 1, ops: kvDefaultOps, keys: kvDefaultKeys, maxValue: kvDefaultMaxValue, sync: sync}, 0)) + afterCalls(sync); f.calls != want || len(f.opens) != 3 {
+				t.Errorf("%d store calls, %d opens; want %d and 3", f.calls, len(f.opens), want)
 			}
 			for _, id := range f.puts {
 				if id.seed != 1 {
@@ -1029,6 +1036,12 @@ func TestKVReportSiteChild(t *testing.T) {
 		RuleAckedSurvives:      "lose-puts",
 		RuleNoResurrection:     "lose-deletes",
 	}[site]
+	if site == RuleWritesAfterRecovery {
+		// The step runs in every shape through after.go; a log whose reopen
+		// after the step loses the last new record reaches the rule's site.
+		f := &fakeLog{bug: "after-drops-last", k: -1, seed: 7}
+		runLog(t, smallLog(f), f.host(false))
+	}
 	if site == RuleAtomicBatch {
 		// The batch rule needs a crash cut inside a batch's writes: sweep the
 		// cuts of a store that applies a batch key by key until one splits it.
@@ -1577,7 +1590,7 @@ func (e *memKV) open(string) (KVStore, error) {
 }
 
 func (e *memKV) put(k, v []byte) error {
-	if e.capture {
+	if e.capture && (len(k) == 0 || k[0] != 'n') { // the write-after-recovery step's puts (n%06d) run on the caller's goroutine by design
 		buf := make([]byte, 1<<16)
 		n := runtime.Stack(buf, false)
 		e.mu.Lock()

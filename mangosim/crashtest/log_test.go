@@ -89,6 +89,12 @@ func (f *fakeLog) host(native bool) kitHost {
 		mark: func() int64 { return int64(len(f.disk)) },
 		end: func() int64 {
 			f.ended = true // crashRecover calls it once, between write and recover
+			if f.k >= 1 && !f.has("ignore-cut") {
+				// The power loss: the disk keeps its first k candidates, and
+				// what the recovery appends follows them.
+				f.disk = f.disk[:min(int(f.k), len(f.disk))]
+				f.buf, f.held = nil, nil
+			}
 			return f.k
 		},
 		faulted: func() bool { return !native },
@@ -116,7 +122,7 @@ func (f *fakeLog) appendCall(rec []byte) error {
 		f.ids = append(f.ids, id)
 	}
 	f.flushHeld()
-	if f.calls == f.failAt {
+	if f.calls == f.failAt || f.has("after-append-error") && f.ended {
 		f.failed = true
 		return errFake
 	}
@@ -140,7 +146,7 @@ func (f *fakeLog) syncCall() error {
 	f.trace = append(f.trace, "sync")
 	f.events = append(f.events, "sync")
 	f.flushHeld()
-	if f.calls == f.failAt || f.has("sync-fails") {
+	if f.calls == f.failAt || f.has("sync-fails") || f.has("after-sync-error") && f.ended {
 		f.failed = true
 		return errFake
 	}
@@ -154,11 +160,12 @@ func (f *fakeLog) syncCall() error {
 	return nil
 }
 
-// image is what a reopen finds: the first k candidates after a crash, with
-// the bug's edit to the record list.
+// image is what a reopen finds: the first k candidates after a crash (end
+// cut the disk there once the write phase was over), with the bug's edit to
+// the record list.
 func (f *fakeLog) image() [][]byte {
 	d := f.disk
-	if f.k >= 1 && !f.has("ignore-cut") {
+	if f.k >= 1 && !f.has("ignore-cut") && !f.ended {
 		d = d[:min(int(f.k), len(d))]
 	}
 	img := slices.Clone(d)
@@ -169,6 +176,18 @@ func (f *fakeLog) image() [][]byte {
 		img = append(img, img[len(img)-1]) // repeat the last record
 	case f.has("reopen-drops-last") && len(img) > 0:
 		img = img[:len(img)-1] // a reopen that ignores the last whole record
+	}
+	if f.ended && len(f.opens) > 2 { // the reopen after the write-after-recovery step
+		switch {
+		case f.has("after-drops-last") && len(img) > 0:
+			img = img[:len(img)-1] // loses the last new record
+		case f.has("after-changes-first") && len(img) > 0:
+			img[0] = append(slices.Clone(img[0]), 'x') // a recovered record changed
+		case f.has("after-extra"):
+			img = append(img, []byte("foreign")) // a record no call wrote
+		case f.has("after-swaps-new") && len(img) > 1:
+			img[len(img)-1], img[len(img)-2] = img[len(img)-2], img[len(img)-1]
+		}
 	}
 	return img
 }
@@ -189,6 +208,10 @@ func (f *fakeLog) open(dir string) (LogStore, error) {
 			panic("bad page in " + dir)
 		case f.has("open-second-fails") && len(f.opens) == 2:
 			return LogStore{}, fmt.Errorf("open %s/LOCK: busy", dir)
+		case f.has("after-open-error") && f.ended && len(f.opens) > 2:
+			return LogStore{}, fmt.Errorf("open %s/LOCK: busy", dir)
+		case f.has("after-open-panic") && f.ended && len(f.opens) > 2:
+			panic("bad page in " + dir)
 		}
 		fs.img = f.image()
 	}
@@ -207,7 +230,7 @@ func (f *fakeLog) open(dir string) (LogStore, error) {
 				return nil, errors.New("store: closed")
 			case fs.recErr:
 				return nil, fmt.Errorf("read %s/log: bad block", dir)
-			case f.has("records-error"):
+			case f.has("records-error"), f.has("after-records-error") && f.ended && len(f.opens) > 2:
 				return nil, fmt.Errorf("read %s/log: bad block", dir)
 			}
 			return slices.Clone(fs.img), nil
@@ -216,11 +239,11 @@ func (f *fakeLog) open(dir string) (LogStore, error) {
 			fs.closed = true
 			f.events = append(f.events, "close")
 			f.flushHeld()
-			if !f.failed && !f.has("close-error") {
+			if !f.failed && !f.has("close-error") && !f.has("close-drops-buf") {
 				f.disk = append(f.disk, f.buf...)
 			}
 			f.buf = nil
-			if f.has("close-error") || f.has("close-error-reopen") && len(f.opens) > 1 {
+			if f.has("close-error") || f.has("close-error-reopen") && len(f.opens) > 1 || f.has("after-close-error") && f.ended && len(f.opens) > 2 {
 				return errFake
 			}
 			return nil
@@ -231,6 +254,9 @@ func (f *fakeLog) open(dir string) (LogStore, error) {
 	}
 	if f.wantsMaintain() && !(f.firstMaintain && len(f.opens) > 1) {
 		s.Maintain = f.maintainCall
+	}
+	if f.ended && len(f.opens) > 2 && f.has("after-no-records") {
+		s.Records = nil // the step's reopen misses a required func
 	}
 	if len(f.opens) > 1 && f.has("reopen-no-records") {
 		// The reopen returns a store whose Records is nil: a missing
@@ -706,14 +732,14 @@ func TestRunLogSeed(t *testing.T) {
 // TestRunLogNative is RunLog itself under plain go test, with a
 // *testing.T: no crash is injected, the seed is 1, the store (durable at
 // the call, then at Sync) passes the exact check, and every generated call
-// reached it.
+// reached it, then the write-after-recovery step's calls and its reopen.
 func TestRunLogNative(t *testing.T) {
 	for _, sync := range []bool{false, true} {
 		t.Run(fmt.Sprintf("sync=%v", sync), func(t *testing.T) {
 			f := &fakeLog{sync: sync, k: -1}
 			RunLog(t, LogWorkload{Open: f.open})
-			if want := len(logGenerate(logConfig{seed: 1, ops: kvDefaultOps, maxValue: kvDefaultMaxValue, sync: sync})); f.calls != want || len(f.opens) != 2 {
-				t.Errorf("%d store calls, %d opens; want %d and 2", f.calls, len(f.opens), want)
+			if want := len(logGenerate(logConfig{seed: 1, ops: kvDefaultOps, maxValue: kvDefaultMaxValue, sync: sync})) + afterCalls(sync); f.calls != want || len(f.opens) != 3 {
+				t.Errorf("%d store calls, %d opens; want %d and 3", f.calls, len(f.opens), want)
 			}
 			for _, id := range f.ids {
 				if id.seed != 1 {

@@ -12,7 +12,6 @@ import (
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
 
-	"go.escoza.com/mangosim/disk"
 	"go.escoza.com/mangosim/trace"
 )
 
@@ -87,6 +86,10 @@ func (s *Sim) installHost() error {
 	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("sock_name", s.sockName)), []api.ValueType{i32, i32}, []api.ValueType{i32}).Export("sock_name")
 	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("udp_bind", s.udpBind)), []api.ValueType{i32, i32, i32}, []api.ValueType{i32}).Export("udp_bind")
 	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("node_addrs", s.nodeAddrs)), []api.ValueType{i32, i32, i32}, []api.ValueType{i32}).Export("node_addrs")
+	// The net set's fake UDP miss report (udpnomatch.go): one call per
+	// datagram that found no socket. A guest with no miss never calls it
+	// (H1); it draws nothing, and only its own trace line is new.
+	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("udp_nomatch", s.udpNomatch)), []api.ValueType{i32, i32, i32}, nil).Export("udp_nomatch")
 	// The crash scope (crashscope.go): the crash/recover test helper's three calls.
 	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("crash_arm", s.crashArm)), []api.ValueType{i32, i32}, []api.ValueType{i32}).Export("crash_arm")
 	g.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(s.wrapProf("crash_mark", s.crashMark)), nil, []api.ValueType{api.ValueTypeI64}).Export("crash_mark")
@@ -185,6 +188,9 @@ func (s *Sim) clockTimeGet(ctx context.Context, m api.Module, st []uint64) {
 	if n := s.node(m); n != nil {
 		if s.clk.clockRng != nil {
 			s.clk.compSkew[n.id] += 1 + s.clk.clockRng.Int64N(2*int64(s.cfg.ClockCharge))
+		}
+		if s.cfg.ClockStep > 0 { // a fixed advance per read, both clock ids (runspec.go ClockStep)
+			s.clk.compSkew[n.id] += int64(s.cfg.ClockStep)
 		}
 		if id == 0 {
 			t += s.clk.realOff[n.id]
@@ -339,6 +345,13 @@ func (s *Sim) write(n *node, fd int32, bufs [][]byte) (uint32, uint32) {
 		return s.fileWrite(n, e.f, bufs, e.f.pos, true)
 	}
 	if e != nil && e.p != nil {
+		if e.p.traced { // a reopen of the main process's fd 1 or 2 (devfdReopen)
+			for _, b := range bufs {
+				n.writeOut(fd, b)
+				total += uint32(len(b))
+			}
+			return total, 0
+		}
 		return e.p.writeTo(bufs)
 	}
 	if e != nil && e.u != nil {
@@ -461,6 +474,8 @@ func (s *Sim) fdClose(ctx context.Context, m api.Module, st []uint64) {
 		s.closeUDP(e.u)
 	} else if e.p != nil {
 		e.p.close()
+	} else if e.d {
+		// the synthetic fd directory names nothing: closing frees the number
 	} else if s.cfg.Net.Close == CloseLinux {
 		s.closeLinux(e.ep) // RST when unread data is buffered (D10)
 	} else {
@@ -484,6 +499,8 @@ func (s *Sim) fdFdstatGet(ctx context.Context, m api.Module, st []uint64) {
 		if n.file(fd).in.Dir {
 			b[0] = filetypeDIR
 		}
+	case n.fds[fd] != nil && n.fds[fd].d:
+		b[0] = filetypeDIR // the synthetic fd directory (fs.go)
 	case n.fds[fd] != nil:
 		b[0] = filetypeSOCKET
 	default:
@@ -519,31 +536,11 @@ func (s *Sim) fdFdstatSetFlags(ctx context.Context, m api.Module, st []uint64) {
 
 func (s *Sim) fdFilestatGet(ctx context.Context, m api.Module, st []uint64) {
 	n := s.node(m)
-	fd := int32(st[0])
-	b := make([]byte, 64)
-	ft, isPipe := n.pipeFiletype(fd)
-	switch {
-	case isPipe:
-		b[16] = ft
-	case fd >= 0 && fd <= 2:
-		b[16] = filetypeCHAR
-	case n.file(fd) != nil:
-		f := n.file(fd)
-		if de := n.fs.StatErr(); de != disk.OK {
-			st[0] = n.derr(fmt.Sprintf("fstat ino=%d path=%s", f.in.Ino, trace.FormatPath(n.fs.Path(f.in))), de)
-			return
-		}
-		s.writeFilestat(m, uint32(st[1]), n, f.in)
-		st[0] = 0
-		return
-	case n.fds[fd] != nil:
-		b[16] = filetypeSOCKET
-	default:
+	e, ok := s.statByFD(m, uint32(st[1]), n, int32(st[0]), "fstat")
+	st[0] = e
+	if !ok {
 		st[0] = errnoBADF
-		return
 	}
-	m.Memory().Write(uint32(st[1]), b)
-	st[0] = 0
 }
 
 func (s *Sim) sockAccept(ctx context.Context, m api.Module, st []uint64) {

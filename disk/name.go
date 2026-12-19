@@ -31,9 +31,19 @@ func split(path string) []string {
 	return out
 }
 
+// maxFollows is the symlink follows one path resolution may make before it
+// fails with ELOOP: Linux's MAXSYMLINKS (40), counted across the whole
+// resolution, every followed component included.
+const maxFollows = 40
+
 // walk resolves all but the last component; returns the parent dir and the
-// last name ("" if path names dir itself).
-func (fs *FS) walk(dir *Inode, path string) (*Inode, string, Errno) {
+// last name ("" if path names dir itself). A symlinked component is
+// followed: an absolute target resolves from the root, a relative one from
+// the directory holding the link (Linux namei.c). left is the follows the
+// whole resolution has left (maxFollows at its start); every follow spends
+// one, a component's and the last component's alike, and the follow past
+// the last one is ELOOP. Unchanged for a tree with no symlink.
+func (fs *FS) walk(dir *Inode, path string, left *int) (*Inode, string, Errno) {
 	cs := split(path)
 	if len(cs) == 0 {
 		return dir, "", OK
@@ -50,7 +60,30 @@ func (fs *FS) walk(dir *Inode, path string) (*Inode, string, Errno) {
 		if !ok {
 			return nil, "", ENOENT
 		}
-		cur = fs.inodes[ino]
+		in := fs.inodes[ino]
+		if in.Symlink {
+			// The follow spends budget like any other: Linux's
+			// total_link_count counts every followed link, intermediate
+			// components included, so 41 self -> . components are ELOOP.
+			*left--
+			if *left < 0 {
+				return nil, "", ELOOP
+			}
+			start := cur // relative: from the directory holding the link
+			if strings.HasPrefix(in.target, "/") {
+				start = fs.Root()
+			}
+			t, e := fs.resolve(start, in.target, left)
+			if e != OK {
+				return nil, "", e
+			}
+			cur = t
+			continue // a target that is not a directory fails at the next check
+		}
+		if !in.Dir {
+			return nil, "", ENOTDIR
+		}
+		cur = in
 	}
 	if !cur.Dir {
 		return nil, "", ENOTDIR
@@ -62,8 +95,80 @@ func (fs *FS) walk(dir *Inode, path string) (*Inode, string, Errno) {
 	return cur, last, OK
 }
 
+// resolve resolves path from dir fully: every symlink in it is followed,
+// the last component's included. A dangling last component is ENOENT
+// (Lookup, stat). It draws nothing.
+func (fs *FS) resolve(dir *Inode, path string, left *int) (*Inode, Errno) {
+	p, name, e := fs.walk(dir, path, left)
+	if e != OK {
+		return nil, e
+	}
+	if name == "" {
+		return p, OK
+	}
+	in, _, _, e := fs.resolveLast(p, name, left)
+	if e != OK {
+		return nil, e
+	}
+	if in == nil {
+		return nil, ENOENT
+	}
+	return in, OK
+}
+
+// resolveLast resolves the entry name of directory p, following a symlink
+// there, and its target's own symlinks, while left lasts: each follow
+// counts against the resolution's budget (maxFollows, then ELOOP), a
+// component's as much as the last one's. It returns the entry's inode; a
+// name missing in an existing directory comes back as a nil inode with that
+// directory and name (the dangling end of a link's target), so Open's
+// create can make the file there (Linux's do_open creates through a
+// dangling link) and every other caller takes it for ENOENT (resolve). A
+// target whose parent is missing is the walk's ENOENT. It draws nothing.
+func (fs *FS) resolveLast(p *Inode, name string, left *int) (in, cp *Inode, cname string, e Errno) {
+	for {
+		ino, ok := p.ents[name]
+		if !ok {
+			return nil, p, name, OK
+		}
+		in = fs.inodes[ino]
+		if !in.Symlink {
+			return in, nil, "", OK
+		}
+		*left--
+		if *left < 0 {
+			return nil, nil, "", ELOOP
+		}
+		start := p // relative: from the directory holding the link
+		if strings.HasPrefix(in.target, "/") {
+			start = fs.Root()
+		}
+		tp, tname, e2 := fs.walk(start, in.target, left)
+		if e2 != OK {
+			return nil, nil, "", e2
+		}
+		if tname == "" {
+			return tp, nil, "", OK
+		}
+		p, name = tp, tname
+	}
+}
+
+// Lookup resolves path from dir, following symlinks: a symlinked directory
+// component is walked through (walk), a symlinked last component returns
+// the inode it points to (open, stat). A dangling link is ENOENT, a
+// resolution past maxFollows follows is ELOOP.
 func (fs *FS) Lookup(dir *Inode, path string) (*Inode, Errno) {
-	p, name, e := fs.walk(dir, path)
+	left := maxFollows
+	return fs.resolve(dir, path, &left)
+}
+
+// LookupNoFollow is Lookup without following a symlink at the last
+// component: it returns the link itself, as lstat and readlink see it. The
+// components before the last are still followed.
+func (fs *FS) LookupNoFollow(dir *Inode, path string) (*Inode, Errno) {
+	left := maxFollows
+	p, name, e := fs.walk(dir, path, &left)
 	if e != OK {
 		return nil, e
 	}
@@ -86,6 +191,13 @@ type OpenFlags struct {
 	// (SetReadonly) reads it: opening an existing file for writing then
 	// fails with EROFS, as open(2) does.
 	Write bool
+	// NoFollow: a symbolic link that names the file itself is ELOOP
+	// (open's O_NOFOLLOW); false follows it to its target, the read, the
+	// write and the truncate included, as open(2) does, and a create
+	// (O_CREAT) through a dangling link makes the link's target's file, as
+	// open(2) does. The components before the last are followed either way
+	// (walk).
+	NoFollow bool
 }
 
 func (fs *FS) Open(dir *Inode, path string, fl OpenFlags) (*Inode, Errno) {
@@ -93,7 +205,8 @@ func (fs *FS) Open(dir *Inode, path string, fl OpenFlags) (*Inode, Errno) {
 	if e := fs.shutErr(); e != OK {
 		return nil, e
 	}
-	p, name, e := fs.walk(dir, path)
+	left := maxFollows
+	p, name, e := fs.walk(dir, path, &left)
 	if e != OK {
 		return nil, e
 	}
@@ -108,6 +221,35 @@ func (fs *FS) Open(dir *Inode, path string, fl OpenFlags) (*Inode, Errno) {
 			return nil, EEXIST
 		}
 		in := fs.inodes[ino]
+		if in.Symlink {
+			// open follows a link that names the file itself, as Lookup
+			// does (Linux do_last), unless O_NOFOLLOW asked not to
+			// (do_nofollow_link: ELOOP), Create or not: O_CREAT|O_NOFOLLOW
+			// on an existing link is ELOOP too, so the symlink-attack-safe
+			// create pattern cannot write through it. The follow spends
+			// budget like any other (walk, resolveLast). With Create, a
+			// dangling target makes the target's file (do_open's create
+			// path, as os.Symlink then os.WriteFile on Linux does); the
+			// O_EXCL check above ran on the link, as Linux's does, so
+			// O_CREAT|O_EXCL on the dangling link is EEXIST. A target
+			// whose parent is missing is the walk's ENOENT; without
+			// Create, and with O_DIRECTORY (a create makes no directory),
+			// the dangling end is ENOENT.
+			if fl.NoFollow {
+				return nil, ELOOP
+			}
+			t, cp, cname, e := fs.resolveLast(p, name, &left)
+			if e != OK {
+				return nil, e
+			}
+			if t == nil {
+				if !fl.Create || fl.Directory {
+					return nil, ENOENT
+				}
+				return fs.createEntry(cp, cname)
+			}
+			in = t
+		}
 		if fl.Directory && !in.Dir {
 			return nil, ENOTDIR
 		}
@@ -127,6 +269,14 @@ func (fs *FS) Open(dir *Inode, path string, fl OpenFlags) (*Inode, Errno) {
 	if !fl.Create || fl.Directory {
 		return nil, ENOENT
 	}
+	return fs.createEntry(p, name)
+}
+
+// createEntry adds name to directory p as a regular file, Open's create
+// path: the dirent add's space and fault gates, then the new inode and its
+// journal op (link). A create through a dangling link lands here with its
+// target's parent and name.
+func (fs *FS) createEntry(p *Inode, name string) (*Inode, Errno) {
 	grow := fs.dirNeedsBlock(p, name)
 	sp := fs.prof().createSpace || grow
 	if e := fs.spaceErr(sp); e != OK {
@@ -154,7 +304,8 @@ func (fs *FS) Mkdir(dir *Inode, path string) Errno {
 	if e := fs.shutErr(); e != OK {
 		return e
 	}
-	p, name, e := fs.walk(dir, path)
+	left := maxFollows
+	p, name, e := fs.walk(dir, path, &left)
 	if e != OK {
 		return e
 	}
@@ -178,6 +329,74 @@ func (fs *FS) Mkdir(dir *Inode, path string) Errno {
 	return OK
 }
 
+// Symlink creates path as a symbolic link to target, as symlink(2) does.
+// It is Mkdir with a non-directory inode: the same fault gates, so an
+// injected EIO or a full disk can fail it, and the same journal op, so a
+// directory fsync or a crash's journal prefix keeps it. target is stored as
+// given and is never checked for existence (a dangling link is one), but an
+// empty target is ENOENT, as symlink(2) refuses. An existing name is
+// EEXIST. The link is never followed on the way in: walk resolves all but
+// the last component, so creating "l" where l itself is a link fails with
+// EEXIST, not through l.
+func (fs *FS) Symlink(dir *Inode, path, target string) Errno {
+	fs.tick() // periodic commits due before this op (Mode.FS)
+	if e := fs.shutErr(); e != OK {
+		return e
+	}
+	if target == "" {
+		return ENOENT
+	}
+	left := maxFollows
+	p, name, e := fs.walk(dir, path, &left)
+	if e != OK {
+		return e
+	}
+	if name == "" {
+		return EEXIST
+	}
+	if _, ok := p.ents[name]; ok {
+		return EEXIST
+	}
+	// A symlink always takes the space gate (a new inode and its first
+	// block), as a mkdir does.
+	grow := fs.dirNeedsBlock(p, name)
+	if e := fs.spaceErr(true); e != OK {
+		return e
+	}
+	if e := fs.fault(true, true); e != OK {
+		return e
+	}
+	in := fs.newInode(false)
+	in.Symlink, in.target = true, target
+	fs.link(p, name, in.Ino, grow)
+	return OK
+}
+
+// Readlink returns the target of the symbolic link path names, as
+// readlink(2) does: the link itself is looked up (LookupNoFollow), so a
+// link to a link gives the first link's target. A path that is not a
+// symlink is EINVAL.
+func (fs *FS) Readlink(dir *Inode, path string) (string, Errno) {
+	in, e := fs.LookupNoFollow(dir, path)
+	if e != OK {
+		return "", e
+	}
+	if !in.Symlink {
+		return "", EINVAL
+	}
+	return in.target, OK
+}
+
+// LinkLen is the size a stat of the symbolic link in reports: its target's
+// length in bytes, as Linux's st_size is of a link. 0 when in is not a
+// link. No draws.
+func (in *Inode) LinkLen() int {
+	if in.Symlink {
+		return len(in.target)
+	}
+	return 0
+}
+
 // remove is unlink and rmdir. The mount check comes before the victim
 // lookup, as in Linux: do_unlinkat and do_rmdir (fs/namei.c) call
 // mnt_want_write (EROFS on a read-only mount) right after resolving the
@@ -188,7 +407,8 @@ func (fs *FS) remove(dir *Inode, path string, wantDir bool) Errno {
 	if e := fs.shutErr(); e != OK {
 		return e
 	}
-	p, name, e := fs.walk(dir, path)
+	left := maxFollows
+	p, name, e := fs.walk(dir, path, &left)
 	if e != OK {
 		return e
 	}
@@ -234,11 +454,12 @@ func (fs *FS) Rename(odir *Inode, opath string, ndir *Inode, npath string) Errno
 	if e := fs.shutErr(); e != OK {
 		return e
 	}
-	op, oname, e := fs.walk(odir, opath)
+	oleft, nleft := maxFollows, maxFollows
+	op, oname, e := fs.walk(odir, opath, &oleft)
 	if e != OK {
 		return e
 	}
-	np, nname, e := fs.walk(ndir, npath)
+	np, nname, e := fs.walk(ndir, npath, &nleft)
 	if e != OK {
 		return e
 	}
@@ -327,9 +548,10 @@ func (fs *FS) isAncestor(a, b uint64) bool {
 }
 
 type DirEnt struct {
-	Name string // entry name within the directory
-	Ino  uint64 // inode number of the entry; never 0
-	Dir  bool   // true if the entry is a directory
+	Name    string // entry name within the directory
+	Ino     uint64 // inode number of the entry; never 0
+	Dir     bool   // true if the entry is a directory
+	Symlink bool   // true if the entry is a symbolic link (both flags false: a regular file)
 }
 
 func (fs *FS) List(dir *Inode) []DirEnt {
@@ -341,7 +563,7 @@ func (fs *FS) List(dir *Inode) []DirEnt {
 	out := make([]DirEnt, len(names))
 	for i, n := range names {
 		ino := dir.ents[n]
-		out[i] = DirEnt{Name: n, Ino: ino, Dir: fs.inodes[ino].Dir}
+		out[i] = DirEnt{Name: n, Ino: ino, Dir: fs.inodes[ino].Dir, Symlink: fs.inodes[ino].Symlink}
 	}
 	return out
 }

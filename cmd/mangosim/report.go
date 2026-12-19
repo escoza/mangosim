@@ -336,15 +336,28 @@ func reportParse(a *reportArgs, deps reportDeps, stderr io.Writer) (*reportPlan,
 		return nil, err
 	}
 	// The bundle is written into a temporary sibling of -o first, so -o's
-	// parent is what must stay out of the package's snapshot (execOutDir's
-	// rule for MANGOSIM_OUT): a bundle there would change the mount, so its
-	// own replay would be refused and every later recording would mount it.
-	// The refusal names the default (-o, beside the trace), which is always
+	// parent is what must stay out of the run's snapshot (execOutDir's rule
+	// for MANGOSIM_OUT): a bundle there would change the mount, so its own
+	// replay would be refused and every later recording would mount it. The
+	// refusal names the default (-o, beside the trace), which is always
 	// acceptable here: a path the snapshot holds has every ancestor held, so
 	// a directory holding the trace would hold the trace, and
-	// resolveExecMount refuses a trace whose package directory holds it.
-	if snapshotHolds(dir, filepath.Dir(p.out)) {
-		return nil, fmt.Errorf("-o %s is inside the package directory %s, which mangosim exec copies onto the simulated disk: the bundle's files would change the mount and its replay would be refused; give a directory outside it, or under a mangosim-out directory; -o %s, the default, would do", p.out, dir, filepath.Join(filepath.Dir(p.tracePath), "report"))
+	// resolveExecMount refuses a trace whose package directory holds it. A
+	// mount=module trace was recorded with the whole module root mounted, so
+	// the snapshot the check guards is the module root's.
+	scope, perr := parseMountScope(p.h.Exec["mount"])
+	if perr != nil {
+		return nil, fmt.Errorf("refusing to report %s: %v", p.tracePath, perr)
+	}
+	hold, kind := dir, "the package directory"
+	module := scope == execMountModule
+	if module {
+		if root, _, ok := moduleAt(dir); ok {
+			hold, kind = root, "the module root"
+		}
+	}
+	if snapshotHolds(hold, filepath.Dir(p.out), module) {
+		return nil, fmt.Errorf("-o %s is inside %s %s, which mangosim exec copies onto the simulated disk: the bundle's files would change the mount and its replay would be refused; give a directory outside it, or under a mangosim-out directory; -o %s, the default, would do", p.out, kind, hold, filepath.Join(filepath.Dir(p.tracePath), "report"))
 	}
 	// The recorded test binary, or a rebuild that takes its place: report
 	// publishes the binary, so the bytes must hash to the trace's

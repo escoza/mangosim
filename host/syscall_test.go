@@ -203,15 +203,17 @@ func TestSyscallStubsLenient(t *testing.T) {
 // struct whose Rdev the caller set (as Linux, which always writes st_rdev).
 // The host's character devices, fd 1 (File.Stat, and syscall.Fstat into a
 // struct whose Rdev the caller set) and an opened /dev/null, report Linux's
-// /dev/null number 1:3 (0x103). The disk has no symlinks: Symlink fails with
-// ENOSYS (a traced host stub), so no symlink is stat'ed; /l does not exist.
+// /dev/null number 1:3 (0x103). The disk holds symlinks (fs-gaps PR 2):
+// Symlink succeeds, and a Stat of the link follows it to the file while the
+// Lstat reads the link itself; only an open of /dev/null is served, so a
+// path stat of it is still no such file or directory.
 func TestSyscallRdev(t *testing.T) {
 	r := sysRun(t, sysCfg(1, "rdev"))
 	want := []string{
-		"rdev symlink err=symlink /f /l: function not implemented enosys=true",
+		"rdev symlink err=<nil> enosys=false",
 		"rdev /f stat=0x0 lstat=0x0",
 		"rdev /d stat=0x0 lstat=0x0",
-		"rdev /l stat=stat /l: no such file or directory lstat=lstat /l: no such file or directory",
+		"rdev /l stat=0x0 lstat=0x0",
 		"rdev fstat=0x0",
 		"rdev reused err=<nil> rdev=0x0",
 		"rdev stdout chardev=true rdev=0x103",

@@ -8,12 +8,12 @@ import (
 	"testing"
 )
 
-// TestRuleIDs pins the six rule ids and their evaluation order: scripts
+// TestRuleIDs pins the seven rule ids and their evaluation order: scripts
 // and reports match the ids, and the order decides which rule a run with
 // several violations fails on.
 func TestRuleIDs(t *testing.T) {
-	want := [...]string{"opens-after-crash", "readable-after-crash", "prefix-consistency", "acked-survives", "no-resurrection", "atomic-batch"}
-	if got := [...]string{RuleOpensAfterCrash, RuleReadableAfterCrash, RulePrefixConsistency, RuleAckedSurvives, RuleNoResurrection, RuleAtomicBatch}; got != want {
+	want := [...]string{"opens-after-crash", "readable-after-crash", "prefix-consistency", "acked-survives", "no-resurrection", "atomic-batch", "writes-after-recovery"}
+	if got := [...]string{RuleOpensAfterCrash, RuleReadableAfterCrash, RulePrefixConsistency, RuleAckedSurvives, RuleNoResurrection, RuleAtomicBatch, RuleWritesAfterRecovery}; got != want {
 		t.Errorf("rule ids = %q, want %q", got, want)
 	}
 	if ruleOrder != want {

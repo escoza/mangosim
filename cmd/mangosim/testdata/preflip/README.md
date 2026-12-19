@@ -20,7 +20,11 @@ The headers now carry `"version":2,"streams":3`. Both runs still acknowledge no 
 so their replays stay inconclusive. In the same PR the three exec fixtures' headers went from
 `"streams":2` to `"streams":3` and nothing else, as the streams PR 3 bumped them to 2: the exec tests
 re-pin the header to this tree's own build and drive the real re-run path, never a byte-identical body
-replay (Notes below), and their bodies and `trace_sha256` are unchanged. Before that, they were re-recorded in the codes-1128 PR (#1599), which rewords strings in the raft
+replay (Notes below), and their bodies and `trace_sha256` are unchanged. The net-gaps DNS PR re-pinned
+the three exec fixtures' `mount_sha256` the same way: the snapshot every `mangosim exec` mount now
+carries an `/etc/nsswitch.conf` and an `/etc/hosts` that names the guest, so the recorded hashes no
+longer matched what `loadExecRun` computes for the unchanged fixture directories; the bodies and every
+other header field are unchanged. Before that, they were re-recorded in the codes-1128 PR (#1599), which rewords strings in the raft
 guest's main package (the `-getput` flag's help text in `raftguest/main.go`, so the moved bytes
 reach the wasm): the guest's `guest_sha256` moved from
 `f4acf807…` to `a7495e33…` with no change in behaviour. Same commands, same toolchain (go 1.27.3),

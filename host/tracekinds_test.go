@@ -387,6 +387,25 @@ func tkSims() []tkRun {
 			s.udpArrive(&event{kind: evUDP, idx: 0, cid: 0, addr: u.key, buf: fr})
 			return trace(s)
 		}},
+		{name: "udp nomatch", sim: func(*testing.T) []byte {
+			// udpNomatch's dedup (mangosim.udp_nomatch, udpnomatch.go): the
+			// net set's fake reports a guest's UDP send that found no socket.
+			// No tracekinds guest reaches it (the net set's guests live under
+			// cmd/mangosim's udpnomatch fixture), so the run drives the host
+			// function by hand: the first datagram to an address traces its
+			// line, the second to the same address traces none, a second
+			// address traces its own.
+			n := &node{name: "n0.0"}
+			s := &Sim{byName: map[string]*node{n.name: n}}
+			m := stubMod{name: n.name, mem: stubMem{b: []byte("127.0.0.1:9")}}
+			ctx := context.Background()
+			st := []uint64{9, 0, uint64(len("127.0.0.1:9"))}
+			s.udpNomatch(ctx, m, st)
+			s.udpNomatch(ctx, m, st)
+			m = stubMod{name: n.name, mem: stubMem{b: []byte("[::1]:9")}}
+			s.udpNomatch(ctx, m, []uint64{9, 0, uint64(len("[::1]:9"))})
+			return trace(s)
+		}},
 		{name: "pctcp change point", sim: func(t *testing.T) []byte {
 			// TestNetSchedChangePointDemotes, seed 1: the first data segment
 			// sent at the one change time demotes its chain.

@@ -1,7 +1,8 @@
 // Package nutsdb707 re-finds github.com/nutsdb/nutsdb issue 707 with
 // crashtest.CrashRecover: recovery drops the first entry of an acknowledged,
 // fsynced transaction that follows an uncommitted tail left by a transaction
-// split across a data-file rotation.
+// split across a data-file rotation (demo.sh in this directory runs the bug
+// and fixed builds with one command).
 package nutsdb707
 
 import (

@@ -28,12 +28,12 @@ func TestCrashQueue(t *testing.T) {
 
 // TestParseBug checks the seven valid names and that invalid names list them all.
 func TestParseBug(t *testing.T) {
-	for _, s := range []string{"", "nosync", "pop-nosync", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last"} {
+	for _, s := range []string{"", "nosync", "pop-nosync", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last", "keep-torn-tail"} {
 		if b, err := ParseBug(s); err != nil || string(b) != s {
 			t.Fatalf("ParseBug(%q) = (%q, %v), want (%q, nil)", s, b, err, s)
 		}
 	}
-	const want = `crashqueue: unknown bug %q: want one of "", "nosync", "pop-nosync", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last"`
+	const want = `crashqueue: unknown bug %q: want one of "", "nosync", "pop-nosync", "nocrc", "strict-open", "maintain-no-sync", "reopen-drops-last", "keep-torn-tail"`
 	for _, s := range []string{"1", "NoSync", "nosync "} {
 		if _, err := ParseBug(s); err == nil || err.Error() != fmt.Sprintf(want, s) {
 			t.Errorf("ParseBug(%q) err = %v, want %q", s, err, fmt.Sprintf(want, s))

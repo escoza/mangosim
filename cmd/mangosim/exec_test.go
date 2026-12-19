@@ -13,26 +13,205 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"go.escoza.com/mangosim/shard"
 )
 
-// buildTestWasm builds dir's test binary for wasip1 (go test -c keeps the
-// name section, so runs are fast). Extra go flags (for example -trimpath
-// -buildvcs=false, the way the pre-flip fixtures' guests were built) come
-// after "test -c" and before -o.
-func buildTestWasm(t *testing.T, dir string, goflags ...string) string {
-	t.Helper()
-	out := filepath.Join(t.TempDir(), "pkg.test.wasm")
+// buildWasmFile builds dir's test binary for wasip1 into out (go test -c
+// keeps the name section, so runs are fast). Extra go flags (for example
+// -trimpath -buildvcs=false, the way the pre-flip fixtures' guests were
+// built) come after "test -c" and before -o. The error carries the go
+// command's output, so the caller's Fatal prints what went wrong.
+func buildWasmFile(dir, out string, goflags ...string) error {
 	args := append([]string{"test", "-c"}, goflags...)
 	args = append(args, "-o", out, ".")
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
 	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go test -c in %s: %v\n%s", dir, err, b)
+		return fmt.Errorf("go test -c in %s: %v\n%s", dir, err, b)
+	}
+	return nil
+}
+
+// fixtureWasmDir is one temp dir holding the fixture binaries' shared
+// masters, removed by TestMain after the last test, like raftWasmDir. The
+// files in it are read-only for callers: fixtureWasm gives every caller its
+// own copy in its own temp dir, the file shape buildTestWasm always
+// returned, so a caller that mutates or keeps its wasm still works on its
+// own file.
+var (
+	fixtureWasmDirOnce sync.Once
+	fixtureWasmDirPath string
+)
+
+func fixtureWasmDir() string {
+	fixtureWasmDirOnce.Do(func() {
+		d, err := os.MkdirTemp("", "mangosim-fixture-wasm-")
+		if err != nil {
+			panic(err)
+		}
+		fixtureWasmDirPath = d
+	})
+	return fixtureWasmDirPath
+}
+
+// fixtureWasmMemo holds one build per key per test process, the shape
+// raftBuildMemo gives the raft guest: several tests build the same fixture
+// (the boundary fixture alone is built four times in exec_native_test), and
+// a wasip1 build is the most expensive step an exec test takes that a build
+// may share. The mutex is held while the first caller builds; a caller whose
+// build fails leaves no entry, so every later caller builds — and fails —
+// on its own, the shape keepRaftGuest documents.
+var fixtureWasmMemo = struct {
+	sync.Mutex
+	master map[string]string // key → the built wasm's path under fixtureWasmDir()
+}{master: map[string]string{}}
+
+// fixtureWasm builds a wasm once per key per test process, with build, and
+// copies it to a fresh file in t's temp dir, the path every caller gets.
+// key must cover everything the bytes depend on: the fixture dir (as an
+// abs path, so two spellings of one dir are one build), the go flags, the
+// build env (fixtureEnvSum), and, for the overlay builds, the stdoverlay
+// sets (their bytes are a function of the sets: stdoverlay pins the sources
+// it patches per Go version, H3). What no key can cover is the fixture's
+// own sources: the tests treat the testdata/ fixtures as read-only inputs,
+// so within one process one key is one content. TestMain checks only
+// go.mod and go.sum, not testdata/.
+func fixtureWasm(t *testing.T, key string, build func(out string) error) string {
+	t.Helper()
+	fixtureWasmMemo.Lock()
+	master := fixtureWasmMemo.master[key]
+	if master == "" {
+		out := filepath.Join(fixtureWasmDir(), fmt.Sprintf("fixture-%x.wasm", sha256.Sum256([]byte(key))))
+		if err := build(out); err != nil {
+			fixtureWasmMemo.Unlock()
+			t.Fatal(err)
+		}
+		fixtureWasmMemo.master[key] = out
+		master = out
+	}
+	fixtureWasmMemo.Unlock()
+	b, err := os.ReadFile(master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasm := filepath.Join(t.TempDir(), "pkg.test.wasm")
+	if err := os.WriteFile(wasm, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return wasm
+}
+
+// fixtureEnvSum fingerprints the build env a shared fixture's go invocation
+// sees, the way raftBuildKeyOf hashes its build env: the process env sorted,
+// with extra appended after it (buildWasmFile's GOOS/GOARCH, or an overlay
+// build's own env, so they win), sha256'd. Every fixtureWasm key carries one,
+// so a build under a changed env (t.Setenv, a future caller's GOFLAGS) is a
+// different build.
+func fixtureEnvSum(extra ...string) string {
+	env := append(os.Environ(), extra...)
+	slices.Sort(env)
+	h := sha256.New()
+	for _, e := range env {
+		fmt.Fprintln(h, e)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// buildTestWasm builds dir's test binary for wasip1 into its own temp dir.
+// The build is memoized per (abs dir, go flags, build env) for the whole
+// test process (fixtureWasm): callers spell the same dir two ways (relative
+// into the package, testWd-joined), and filepath.Abs makes those one build.
+// A build runs no guest, so sharing it cannot move a run (R27 is about
+// t.Parallel and the execRuns counter).
+func buildTestWasm(t *testing.T, dir string, goflags ...string) string {
+	t.Helper()
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatalf("abs path of %s: %v", dir, err)
+	}
+	key := "test\x00" + abs + "\x00" + strings.Join(goflags, "\x00") + "\x00" + fixtureEnvSum("GOOS=wasip1", "GOARCH=wasm")
+	return fixtureWasm(t, key, func(out string) error {
+		return buildWasmFile(dir, out, goflags...)
+	})
+}
+
+// TestFixtureWasmMemoSharesOneBuild: the second caller of one key gets the
+// first build's bytes and the builder ran once — the mutant kill for a memo
+// that never caches (every caller would rebuild and the count would move).
+// It runs no go build: the builder here is a stub that stamps its call count
+// into the bytes, so the same check holds under -short. The third call pins
+// the copy-per-caller contract: a caller that writes its wasm must not
+// corrupt another caller's.
+func TestFixtureWasmMemoSharesOneBuild(t *testing.T) {
+	builds := 0
+	key := "memo-test\x00" + t.Name()
+	// The memo is process state and the counter is this call's (R23): under
+	// -count=2 or -shuffle on the key is already cached from the previous
+	// iteration, so drop it first. This test is the key's only user.
+	fixtureWasmMemo.Lock()
+	delete(fixtureWasmMemo.master, key)
+	fixtureWasmMemo.Unlock()
+	mk := func() string {
+		return fixtureWasm(t, key, func(out string) error {
+			builds++
+			return os.WriteFile(out, []byte(fmt.Sprintf("wasm %d", builds)), 0o644)
+		})
+	}
+	p1, p2, p3 := mk(), mk(), mk()
+	if builds != 1 {
+		t.Fatalf("the builder ran %d times for one key, want 1: the memo does not cache", builds)
+	}
+	b1, err := os.ReadFile(p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := os.ReadFile(p2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(b1, b2) || string(b1) != mustRead(t, p3) {
+		t.Fatalf("the calls' wasms differ (%q, %q): a memo hit did not return the first build's bytes", b1, b2)
+	}
+	if p1 == p2 || p2 == p3 {
+		t.Fatal("two calls share one file: a caller that writes its wasm would corrupt the other")
+	}
+}
+
+// buildTestWasms builds every dir's test binary for wasip1, concurrently,
+// and returns the paths in dirs' order. The builds are independent go
+// invocations, each into its own subdirectory of one temp dir, so running
+// them together only shares the go build cache (R27 is about t.Parallel and
+// the execRuns counter: a build runs no guest). A failure fails in t's
+// goroutine, in dirs' order, with buildTestWasm's message.
+func buildTestWasms(t *testing.T, dirs ...string) []string {
+	t.Helper()
+	out := make([]string, len(dirs))
+	errs := make([]error, len(dirs))
+	tmp := t.TempDir()
+	var wg sync.WaitGroup
+	for i, dir := range dirs {
+		wg.Add(1)
+		go func(i int, dir string) {
+			defer wg.Done()
+			wasm := filepath.Join(tmp, strconv.Itoa(i), "pkg.test.wasm")
+			if err := buildWasmFile(dir, wasm); err == nil {
+				out[i] = wasm
+			} else {
+				errs[i] = err
+			}
+		}(i, dir)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatalf("%v", err)
+		}
 	}
 	return out
 }
@@ -48,6 +227,15 @@ func runExec(t *testing.T, dir, wasm string, env map[string]string, args ...stri
 	}
 	if env["MANGOSIM_OUT"] == "" {
 		env["MANGOSIM_OUT"] = t.TempDir()
+	}
+	// The in-process exec run would otherwise compile its guest in memory on
+	// every call: TestMain hands this process a compile cache of its own, so
+	// pass it on (TestExecCacheGetenvOnly pins that exec reads no process
+	// env var on its own, which is why the value goes through the map). A
+	// caller that sets MANGOSIM_CACHE itself — the cache tests, or "off" —
+	// keeps its own value.
+	if env["MANGOSIM_CACHE"] == "" {
+		env["MANGOSIM_CACHE"] = os.Getenv("MANGOSIM_CACHE")
 	}
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(testWd, dir)
@@ -75,7 +263,7 @@ func execPkgOut(t *testing.T, out, dir string) string {
 		dir = filepath.Join(testWd, dir)
 	}
 	modRoot, pkg, _ := execPackage(dir)
-	d, err := execOutDir(out, modRoot, dir, pkg)
+	d, err := execOutDir(out, modRoot, dir, pkg, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,19 +296,19 @@ func TestExecOutDirInsideNamesDefault(t *testing.T) {
 		{"the module root's own package", modRoot},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := execOutDir(filepath.Join(c.dir, "out"), modRoot, c.dir, "x")
+			_, err := execOutDir(filepath.Join(c.dir, "out"), modRoot, c.dir, "x", false)
 			want := "; MANGOSIM_OUT=" + filepath.Join(modRoot, "mangosim-out", "exec") + ", the default, would do"
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("execOutDir inside %s: %v; want the refusal to name the default (%s)", c.dir, err, want)
 			}
-			if _, err := execOutDir(filepath.Join(modRoot, "mangosim-out", "exec"), modRoot, c.dir, "x"); err != nil {
+			if _, err := execOutDir(filepath.Join(modRoot, "mangosim-out", "exec"), modRoot, c.dir, "x", false); err != nil {
 				t.Errorf("the named default is refused too: %v", err)
 			}
 		})
 	}
 	// The relative-path refusal keeps its own advice (an absolute path), and
 	// no default is named there: the input is not inside anything.
-	_, err := execOutDir("relative", modRoot, pkg, "x")
+	_, err := execOutDir("relative", modRoot, pkg, "x", false)
 	if err == nil || strings.Contains(err.Error(), ", the default, would do") || !strings.Contains(err.Error(), "use an absolute path") {
 		t.Fatalf("relative MANGOSIM_OUT: %v; want the absolute-path advice and no default named", err)
 	}

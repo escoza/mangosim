@@ -246,6 +246,12 @@ type execReport struct {
 	zoneSrc     string // the zoneinfo database's absolute path on the host (execZoneinfo); "" when none
 	pkgRel      string // Package's directory relative to the module root, "." for the root
 	zoneGuest   string // the zoneinfo database's path the guest sees; "" when none
+	// mountScope is what the mount covered: execMountModule when the whole
+	// module root was mounted (the trace header's mount key, "module"),
+	// execMountPackage for the package directory alone (no mount key, so
+	// headers recorded before the module mount replay as before). Not in
+	// report.json: the header key is its record.
+	mountScope  execMountScope
 	Host        string `json:"host"`                  // host version the run ran on: the process's one evaluation of host.HostVersion (execPrepare), which every trace header's host is too
 	Seeds       string `json:"seeds"`                 // the seed range as "lo:hi"
 	Faults      string `json:"faults"`                // the faults label (faultsLabel): "none", a profile, or a profile plus its plan

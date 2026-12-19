@@ -167,15 +167,19 @@ func TestExecCrossPath(t *testing.T) {
 				t.Errorf("trace %s differs across checkouts: %s vs %s", k, h, r2.traces[k])
 			}
 		}
-		if r1.rep.GuestDir != execVirtualDir || r2.rep.GuestDir != execVirtualDir {
-			t.Errorf("guest dir = %q, %q; want %q", r1.rep.GuestDir, r2.rep.GuestDir, execVirtualDir)
+		if r1.rep.GuestDir != execModuleDir || r2.rep.GuestDir != execModuleDir {
+			// The fixture's package is its module's root package (pkg_rel
+			// "."), so the guest path of the package directory is the module
+			// mount's own.
+			t.Errorf("guest dir = %q, %q; want %q", r1.rep.GuestDir, r2.rep.GuestDir, execModuleDir)
 		}
 		if strings.Contains(r1.stderr, "not built with -trimpath") {
 			t.Errorf("warned about a trimpath build: %s", r1.stderr)
 		}
-		// The guest sees the virtual directory and a working LoadLocation,
-		// and none of the host paths.
-		for _, want := range []string{`wd "/mangosim/pkg"`, `pwd "/mangosim/pkg"`, `goroot ""`, "zone <nil>"} {
+		// The guest sees the module root (the fixture is its own module) as
+		// its working directory, and a working LoadLocation, and none of the
+		// host paths.
+		for _, want := range []string{`wd "/mangosim/mod"`, `pwd "/mangosim/mod"`, `goroot ""`, "zone <nil>"} {
 			if !strings.Contains(r1.stdout, want) {
 				t.Errorf("TestWhere output lacks %q:\n%s", want, r1.stdout)
 			}

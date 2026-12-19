@@ -1,5 +1,7 @@
 {{- /* The landing page, escoza.com/mangosim/. Its text comes from README.md and its terminal output is
-the recorded run in docs/quickstart.md; nothing here states a number the docs do not record. */ -}}
+the recorded run in docs/quickstart.md; nothing here states a number the docs do not record. The
+layout is the design system's: asymmetric masthead with a recorded run beside it, stacked section
+headers, hairline link panels and a footer link table. */ -}}
 {{ define "main" }}
 {{- $d := "docs/" | relURL -}}
 {{- /* menu.js needs the sidebar container; on a phone it is the docs menu, on a desktop it is hidden. */ -}}
@@ -7,12 +9,11 @@ the recorded run in docs/quickstart.md; nothing here states a number the docs do
 <main id="content" class="ms-home">
   <section class="ms-hero">
     <div class="ms-hero-text">
-      <p class="ms-eyebrow">escoza / mangosim &middot; Apache-2.0</p>
-      <div class="ms-rule" aria-hidden="true"></div>
+      <p class="ms-eyebrow"><img class="ms-mark" src="{{ "mango.svg" | relURL }}" width="14" height="14" alt="" aria-hidden="true"> escoza / mangosim &middot; Apache-2.0</p>
       <h1>Run your Go tests under a deterministic simulator</h1>
       <p class="ms-lede">Run your existing Go tests under mangosim, unchanged, and a failing seed leaves a trace that <code>mangosim replay</code> re-runs to the same trace. It is also a simulator for ordinary Go code (a service, a library, a few nodes talking over TCP): the same seed gives the same run, with the same binaries and options.</p>
       <p class="ms-lede">Pointed at other projects, it has found 12 new bugs in 7 Go projects so far: bbolt, go-sqlite3, hashicorp/raft, nsq, nutsdb, pebble and rosedb.</p>
-      <p class="ms-actions"><a class="ms-btn ms-btn-primary" href="{{ $d }}quickstart/">Quickstart</a> <a class="ms-btn" href="https://github.com/escoza/mangosim">GitHub</a></p>
+      <p class="ms-actions"><a class="ms-btn ms-btn-primary" href="{{ $d }}quickstart/">Quickstart</a> <a class="ms-btn ms-btn-secondary" href="https://github.com/escoza/mangosim">GitHub</a></p>
     </div>
     <figure class="ms-term" aria-label="Recorded output of the quickstart's planted-bug run">
       <figcaption>From the <a href="{{ $d }}quickstart/#3-find-the-bug">quickstart</a>, one recorded run, trimmed</figcaption>

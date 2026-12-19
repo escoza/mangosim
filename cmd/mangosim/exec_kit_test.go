@@ -195,7 +195,7 @@ const crashlogDir = "../../examples/crashlog"
 // planted bugs are selected by MANGOSIM_DEMO_BUG (examples/crashqueue/store.go).
 const crashqueueDir = "../../examples/crashqueue"
 
-// kitKillRules are the crash kit's six rule ids as their failure lines
+// kitKillRules are the crash kit's seven rule ids as their failure lines
 // start. The ids come from mangosim/crashtest's exported constants, one
 // source of truth (rules.go); the ": " keeps one id from matching another's
 // message.
@@ -206,6 +206,7 @@ var kitKillRules = []string{
 	crashtest.RuleReadableAfterCrash,
 	crashtest.RuleOpensAfterCrash,
 	crashtest.RuleAtomicBatch,
+	crashtest.RuleWritesAfterRecovery,
 }
 
 // kitKill is one row of kitKills: a planted bug of a crash kit example, the
@@ -236,11 +237,15 @@ type kitKill struct {
 // because ext4 writes a file's data out when a rename puts it over an existing
 // name (auto_da_alloc), so there the missing fsync loses nothing; the log's
 // reopen-drops-last fails every clean run's reopen check (stable-fail); the
-// queue's fires only when a reopen holds a record the state still needs, so
-// it is flaky, and what breaks depends on that state: an undelivered record
+// queue's fails every seed too (stable-fail) once the step runs, but what
+// breaks depends on the state the reopen meets: an undelivered record
 // lost is a hole or an empty queue short of a message (prefix-consistency,
 // acked-survives); a delivered record lost shifts the store's popped count,
-// and a message an earlier pop took comes back (no-resurrection).
+// and a message an earlier pop took comes back (no-resurrection); on a seed
+// where neither shows, the write-after-recovery step's reopen drops its
+// last push (writes-after-recovery). The keep-torn-tail rows need a torn
+// last record, so they pin posix as nocrc and strict-open do; they fail
+// only at the step after the recovery (writes-after-recovery).
 // import-no-sync may break two rules, also on one seed: a lost import of a
 // put is acked-survives, a lost import of a delete brings the key back, and
 // one crash can lose both.
@@ -249,6 +254,7 @@ var kitKills = []kitKill{
 	{crashkvDir, "TestCrashKV", "delete-nosync", one(crashtest.RuleNoResurrection), "1:50", "", "", ""},
 	{crashkvDir, "TestCrashKV", "nocrc", one(crashtest.RulePrefixConsistency), "1:50", "posix", "", ""},
 	{crashkvDir, "TestCrashKV", "strict-open", one(crashtest.RuleOpensAfterCrash), "1:50", "posix", "", ""},
+	{crashkvDir, "TestCrashKV", "keep-torn-tail", one(crashtest.RuleWritesAfterRecovery), "1:50", "posix", "", ""},
 	{crashkvDir, "TestCrashKVBatch", "batch-split", one(crashtest.RuleAtomicBatch), "1:50", "", "", ""},
 	{crashkvDir, "TestCrashKVModel", "nosync", one(crashtest.RuleAckedSurvives), "1:50", "", "", ""},
 	{crashkvDir, "TestCrashKVModel", "delete-nosync", one(crashtest.RuleNoResurrection), "1:50", "", "", ""},
@@ -259,14 +265,16 @@ var kitKills = []kitKill{
 	{crashlogDir, "TestCrashLog", "roll-early", one(crashtest.RulePrefixConsistency), "1:50", "", "", ""},
 	{crashlogDir, "TestCrashLog", "nocrc", one(crashtest.RulePrefixConsistency), "1:50", "posix", "", ""},
 	{crashlogDir, "TestCrashLog", "strict-open", one(crashtest.RuleOpensAfterCrash), "1:50", "posix", "", ""},
+	{crashlogDir, "TestCrashLog", "keep-torn-tail", one(crashtest.RuleWritesAfterRecovery), "1:50", "posix", "", ""},
 	{crashqueueDir, "TestCrashQueue", "nosync", one(crashtest.RuleAckedSurvives), "1:50", "", "", ""},
 	{crashqueueDir, "TestCrashQueue", "pop-nosync", one(crashtest.RuleNoResurrection), "1:50", "", "", ""},
 	{crashqueueDir, "TestCrashQueue", "nocrc", one(crashtest.RulePrefixConsistency), "1:50", "posix", "", ""},
 	{crashqueueDir, "TestCrashQueue", "strict-open", one(crashtest.RuleOpensAfterCrash), "1:50", "posix", "", ""},
+	{crashqueueDir, "TestCrashQueue", "keep-torn-tail", one(crashtest.RuleWritesAfterRecovery), "1:50", "posix", "", ""},
 	{crashlogDir, "TestCrashLogMaintain", "maintain-no-sync", one(crashtest.RuleAckedSurvives), "1:200", "posix", "", ""},
 	{crashlogDir, "TestCrashLogReopens", "reopen-drops-last", one(crashtest.RuleAckedSurvives), "1:200", "", rollStableFail, ""},
 	{crashqueueDir, "TestCrashQueueMaintain", "maintain-no-sync", one(crashtest.RuleAckedSurvives), "1:200", "posix", "", ""},
-	{crashqueueDir, "TestCrashQueueReopens", "reopen-drops-last", []string{crashtest.RulePrefixConsistency, crashtest.RuleAckedSurvives, crashtest.RuleNoResurrection}, "1:200", "", rollFlaky, ""},
+	{crashqueueDir, "TestCrashQueueReopens", "reopen-drops-last", []string{crashtest.RulePrefixConsistency, crashtest.RuleAckedSurvives, crashtest.RuleNoResurrection, crashtest.RuleWritesAfterRecovery}, "1:200", "", rollStableFail, ""},
 }
 
 // one is rule as a one-element list, for the rows that break one rule.
@@ -548,9 +556,8 @@ func TestKillRuleProblems(t *testing.T) {
 // TestExecKitKills is the crash kit plan's kill matrix (section 6): every
 // planted bug of examples/crashkv, examples/crashlog and examples/crashqueue
 // under mangosim exec fails on the rollup its row wants (fault-fail;
-// stable-fail where a clean run catches the bug too; flaky for the queue's
-// reopen-drops-last, which fires only when a reopen holds an undelivered
-// message), and every failing seed's trace names exactly one of its row's
+// stable-fail where a clean run catches the bug too, as both
+// reopen-drops-last rows do), and every failing seed's trace names exactly one of its row's
 // rules (killRuleProblems); the correct store of each example
 // (kitControls, pinned to the hand-written kitControlList) is stable-pass. The
 // derived list is checked against the hand-written one before any control
@@ -564,11 +571,19 @@ func TestKillRuleProblems(t *testing.T) {
 // examples, so a host or crashtest change could make a planted bug pass,
 // or fail on the wrong rule, unnoticed.
 func TestExecKitKills(t *testing.T) {
-	wasm := map[string]string{}
+	// One build per distinct dir, all three concurrently: the builds are
+	// independent go invocations (buildTestWasms), and serially they cost
+	// about 20 s of this test's wall time.
+	var dirs []string
 	for _, row := range kitKills {
-		if wasm[row.dir] == "" {
-			wasm[row.dir] = buildTestWasm(t, row.dir)
+		if !slices.Contains(dirs, row.dir) {
+			dirs = append(dirs, row.dir)
 		}
+	}
+	built := buildTestWasms(t, dirs...)
+	wasm := map[string]string{}
+	for i, dir := range dirs {
+		wasm[dir] = built[i]
 	}
 	for _, row := range kitKills {
 		t.Run(row.test+"/"+row.bug, func(t *testing.T) {
@@ -579,7 +594,11 @@ func TestExecKitKills(t *testing.T) {
 			env := map[string]string{
 				"MANGOSIM_DEMO_BUG": row.bug,
 				"MANGOSIM_SEEDS":    row.seeds,
-				"MANGOSIM_J":        "4",
+				// J is the harness's per-seed worker count only: the seeds
+				// are independent and each seed's verdict is the same at
+				// any J, so the box's spare cores shorten the 50- and
+				// 200-seed rows without touching a verdict.
+				"MANGOSIM_J": "8",
 			}
 			if row.fs != "" {
 				env[execFSEnv] = row.fs
@@ -604,13 +623,17 @@ func TestExecKitKills(t *testing.T) {
 			// Replay and shrink stay on crashkv's nosync rows (section 6's
 			// plan): one example's failing seed stands for the helper's
 			// replay and shrink, which TestExecCrashRecover and
-			// TestExecCrashShrink cover per example otherwise.
-			if row.dir == crashkvDir && row.bug == "nosync" {
+			// TestExecCrashShrink cover per example otherwise. The
+			// keep-torn-tail row of TestCrashKV is replayed and shrunk too:
+			// its failure comes from the write-after-recovery step, after the
+			// crash scope, so the trace and the one crash-point must still
+			// reproduce it.
+			if row.dir == crashkvDir && (row.bug == "nosync" || row.test == "TestCrashKV" && row.bug == "keep-torn-tail") {
 				rec := firstSeed(tt, clsFaultFail)
 				if rec == nil {
 					t.Fatalf("kill row %s bug %q: no fault-fail seed to replay", row.dir, row.bug)
 				}
-				kitKillReplayShrink(t, row.dir, row.test, wasm[row.dir], rec)
+				kitKillReplayShrink(t, row.dir, row.test, row.bug, wasm[row.dir], rec)
 			}
 		})
 	}
@@ -631,7 +654,7 @@ func TestExecKitKills(t *testing.T) {
 		n := kitSeeds(t, c.seeds)
 		t.Run("control/"+c.test, func(t *testing.T) {
 			entered = true
-			rc, out, rep := runExec(t, c.dir, wasm[c.dir], map[string]string{"MANGOSIM_SEEDS": c.seeds, "MANGOSIM_J": "4"}, "-test.run=^"+c.test+"$")
+			rc, out, rep := runExec(t, c.dir, wasm[c.dir], map[string]string{"MANGOSIM_SEEDS": c.seeds, "MANGOSIM_J": "8"}, "-test.run=^"+c.test+"$")
 			if tt := testByName(rep, c.test); rc != 0 || tt == nil || tt.Rollup != rollStablePass || len(tt.Seeds) != n {
 				t.Fatalf("control %s %s: exit %d, %+v; want exit 0 and stable-pass over %d seeds\n%s", c.dir, c.test, rc, tt, n, out)
 			}
@@ -709,11 +732,12 @@ func TestExecKitReadable(t *testing.T) {
 	}
 }
 
-// kitKillReplayShrink replays one failing seed of the nosync row to the
+// kitKillReplayShrink replays one failing seed of a row of bug to the
 // identical trace, shrinks it to the one crash-point, and replays that plan
 // to the same fault-fail: TestExecCrashRecover's replay and
-// TestExecCrashShrink's shrink, on examples/crashkv.
-func kitKillReplayShrink(t *testing.T, dir, test, wasm string, rec *execRecord) {
+// TestExecCrashShrink's shrink, on examples/crashkv. The plan records the
+// disk profile, so a posix row's plan re-runs on posix.
+func kitKillReplayShrink(t *testing.T, dir, test, bug, wasm string, rec *execRecord) {
 	t.Helper()
 	var so, se bytes.Buffer
 	if rc, _ := replayFile(rec.Trace, "", "", &so, &se); rc != 1 || !strings.Contains(so.String(), "identical trace "+rec.TraceSHA256) {
@@ -729,7 +753,7 @@ func kitKillReplayShrink(t *testing.T, dir, test, wasm string, rec *execRecord) 
 	if len(p.Faults) != 1 || len(cps) != 1 {
 		t.Fatalf("shrunk plan of seed %d: %+v, want the one crash-point\n%s", rec.Seed, p.Faults, so.String())
 	}
-	rc, out, rep := runExec(t, dir, wasm, map[string]string{"MANGOSIM_DEMO_BUG": "nosync", "MANGOSIM_PLAN": shrunk}, "-test.run=^"+test+"$")
+	rc, out, rep := runExec(t, dir, wasm, map[string]string{"MANGOSIM_DEMO_BUG": bug, "MANGOSIM_PLAN": shrunk}, "-test.run=^"+test+"$")
 	if tt := testByName(rep, test); rc != 1 || tt == nil || len(tt.Seeds) != 1 || tt.Seeds[0].Class != clsFaultFail {
 		t.Errorf("shrunk plan replay: exit %d, %+v; want exit 1 and fault-fail\n%s", rc, tt, out)
 	}

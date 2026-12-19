@@ -471,6 +471,14 @@ func (k *cloner) node(s *Sim, n *node) *node {
 	c.rng = k.rng(s, n.rng)
 	c.outBuf = append([]byte(nil), n.outBuf...)
 	c.subs = append([]sub(nil), n.subs...)
+	// The no-socket send report's addresses (udpnomatch.go): the branch's own
+	// set, so it traces the misses it takes.
+	for a := range n.udpMissSeen {
+		if c.udpMissSeen == nil {
+			c.udpMissSeen = make(map[string]bool, len(n.udpMissSeen))
+		}
+		c.udpMissSeen[a] = true
+	}
 	c.fs = k.disk(s, n.fs)
 	c.flags = map[int32]uint16{}
 	for fd, f := range n.flags {
@@ -488,6 +496,7 @@ func (k *cloner) node(s *Sim, n *node) *node {
 			ne.f = &f
 			files[e.f] = &f
 		}
+		ne.d = e.d // the synthetic fd directory names no object; the clone's listing reads from its own table (devfdNames)
 		c.fds[fd] = ne
 	}
 	cloneMaps(n, c, k.inodes[n.fs], files)

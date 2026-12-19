@@ -33,17 +33,33 @@ import (
 //     with no timer pending, so its hint is the conditional text, never
 //     "with a pending timer".
 func TestExecSpinHunt(t *testing.T) {
-	trapWasm := buildTestWasm(t, filepath.Join(testWd, spintrapDir))
-	setupWasm := buildTestWasm(t, filepath.Join(testWd, spinsetupDir))
-	teardownWasm := buildTestWasm(t, filepath.Join(testWd, spinteardownDir))
+	// The four fixture builds are independent go invocations, so run them
+	// together (buildTestWasms); the std one is built alongside them in its
+	// own goroutine, its error failing in this goroutine like the others'.
+	// The overlay env resolves here (stdOverlayEnv must skip on the test
+	// goroutine), then the build runs alone on the goroutine.
+	kvs := stdOverlayEnv(t, defaultStd, t.TempDir())
+	stdErr := make(chan error, 1)
+	procTrapWasm := filepath.Join(t.TempDir(), "pkg.test.wasm")
+	go func() {
+		stdErr <- buildStdWasmFile(filepath.Join(testWd, spintrapDir), defaultStd, kvs, procTrapWasm)
+	}()
+	built := buildTestWasms(t,
+		filepath.Join(testWd, spintrapDir),
+		filepath.Join(testWd, spinsetupDir),
+		filepath.Join(testWd, spinteardownDir),
+		filepath.Join(testWd, spinfaultDir),
+	)
+	trapWasm, setupWasm, teardownWasm, faultWasm := built[0], built[1], built[2], built[3]
 	// H2 and H7 need a child process that really reaches the memory cap:
 	// os/exec runs a child only under the stdlib overlay (eval "$(mangosim
 	// env)", as the hunt built it); a plain wasip1 build's cmd.Run fails at
 	// once, the parent passes, and both rows would hold vacuously.
-	procTrapWasm := buildStdWasm(t, filepath.Join(testWd, spintrapDir), defaultStd)
+	if err := <-stdErr; err != nil {
+		t.Fatalf("%v", err)
+	}
 
 	t.Run("H1_faulted_spin_hint", func(t *testing.T) {
-		faultWasm := buildTestWasm(t, filepath.Join(testWd, spinfaultDir))
 		env := map[string]string{
 			"MANGOSIM_SEEDS":           "1:1",
 			"MANGOSIM_TIMEOUT":         "30s",

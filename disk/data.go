@@ -225,6 +225,7 @@ func (fs *FS) writeAt(in *Inode, p []byte, off int64) (int, Errno) {
 	copy(in.data[off:], p)
 	fs.markDirty(in, off, end)
 	fs.sizeRaised(in, old, end)
+	fs.clearedTimes(in) // a write sets mtime to now on Linux; the model reports the clock again
 	fs.Stats.Writes++
 	return len(p), OK
 }
@@ -318,6 +319,7 @@ func (fs *FS) Allocate(in *Inode, off, n int64) Errno {
 func (fs *FS) truncate(in *Inode, size int64) {
 	old := int64(len(in.data))
 	in.commitSize, in.floorSize, in.sizeUp = 0, 0, 0 // the size the next commit carries is the truncate's (commitSizes)
+	fs.clearedTimes(in)                              // a truncate sets mtime and ctime to now on Linux
 	// The truncate's own size rides the journal, so the timer's landing
 	// persists the whole file as for a plain early timer, a sim choice.
 	in.wbMap, in.wbSnap = false, nil

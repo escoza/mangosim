@@ -1,18 +1,18 @@
 exit 1
 --- stdout
-=== RUN   TestSymlink
+=== RUN   TestStatfs
 === RUN   TestFail
-    noverdict_test.go:30: got 1, want 2
+    noverdict_test.go:32: got 1, want 2
 --- FAIL: TestFail (0.00s)
 mangosim exec: go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict: 2 tests x seeds 1:2 (faults none): 1 stable-fail, 1 unsupported
-mangosim exec:   unsupported   TestSymlink: fs: path_symlink is not implemented (the host ended the guest)
-mangosim exec:     replay: mangosim replay $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestSymlink/1/trace.txt
-mangosim exec:     view:   mangosim view $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestSymlink/1/trace.txt
+mangosim exec:   unsupported   TestStatfs: syscall: statfs is not implemented (the host ended the guest)
+mangosim exec:     replay: mangosim replay $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestStatfs/1/trace.txt
+mangosim exec:     view:   mangosim view $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestStatfs/1/trace.txt
 mangosim exec:   stable-fail   TestFail failing seeds [1 2]
 mangosim exec:     replay: mangosim replay $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestFail/1/trace.txt
 mangosim exec:     view:   mangosim view $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/TestFail/1/trace.txt
 mangosim exec:     native: cd $MODULE/cmd/mangosim/testdata/exec/noverdict && env -u GOOS -u GOARCH -u GOFLAGS go test -count=300 -timeout 0 -run '^TestFail$' .
-mangosim exec: unsupported: 1 (TestSymlink)
+mangosim exec: unsupported: 1 (TestStatfs)
 mangosim exec: report $SCRATCH/exec-nv/go.escoza.com/mangosim/cmd/mangosim/testdata/exec/noverdict/report.md
 FAIL
 --- stderr

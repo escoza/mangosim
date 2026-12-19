@@ -1,104 +1,899 @@
-/* custom.css: the mangosim palette, type and landing page over Hextra (tech.md s2). System fonts
-   only; no font file, no remote request. */
-:root {
-  --primary-hue: 211deg;
-  --primary-saturation: 70%;
-  --primary-lightness: 38%;
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
-  --bg: #FFFFFF; --bg-subtle: #F6F7F9; --bg-inset: #EDEFF2; --border: #DDE1E6;
-  --text: #1A1D21; --text-muted: #57606A; --accent: #1D5FA6; --accent-hover: #164A82;
-  --mango: #F2A01F; --ok: #1A7F4B; --warn: #9A6700; --danger: #C0362C;
+/* custom.css: the Basalt design system over Hextra (DESIGN_SYSTEM.md s13). The company tokens are
+   merged here at the top (Hextra ships no stylesheet hook that loads before its own bundle, and a
+   CSS file cannot @import one after it): the light block sits on html:not(.dark) and the dark block
+   on html.dark, so Hextra's own theme switch and its localStorage["color-theme"] stay the only
+   selector on these pages. Fonts are self-hosted Spline Sans and Spline Sans Mono (build.sh
+   fetches the WOFF2 files; no request to any font CDN at view time).
+   custom.css is concatenated after Hextra's compiled bundle and is not in a @layer, so the plain
+   selectors below win over every layered Tailwind rule regardless of specificity. */
+
+/* -----------------------------------------------------------------------------
+   00 · FONTS — Spline Sans (prose) and Spline Sans Mono (data and code), latin
+   subset, weights 400/500/600, font-display: swap. Files live at /mangosim/fonts/.
+   -------------------------------------------------------------------------- */
+@font-face {
+  font-family: "Spline Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-latin-400-normal.woff2") format("woff2");
 }
-html.dark {
-  --primary-lightness: 68%;
-  --bg: #0F1317; --bg-subtle: #161B21; --bg-inset: #1E252D; --border: #2A323C;
-  --text: #D8DEE5; --text-muted: #9099A4; --accent: #6CB0F2; --accent-hover: #93C5F7;
-  --ok: #4CC38A; --warn: #E3B341; --danger: #F47067;
+@font-face {
+  font-family: "Spline Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-latin-500-normal.woff2") format("woff2");
 }
-html.dark body, html.dark .hx\:dark\:bg-dark { background-color: var(--bg); }
-body { font-family: var(--font-sans); color: var(--text); }
+@font-face {
+  font-family: "Spline Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Spline Sans Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Spline Sans Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-mono-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Spline Sans Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/mangosim/fonts/spline-sans-mono-latin-600-normal.woff2") format("woff2");
+}
+
+/* -----------------------------------------------------------------------------
+   01 · COLOR PRIMITIVES  (reference only — not used below)
+   -------------------------------------------------------------------------- */
+html {
+  /* Neutrals */
+  --n-0:   #FBFBFC;
+  --n-50:  #F2F3F5;
+  --n-100: #E8EAEE;
+  --n-200: #D3D7DD;
+  --n-500: #7C828F;
+  --n-600: #59606B;
+  --n-700: #383E48;
+  --n-800: #3A404B;
+  --n-850: #2B3039;
+  --n-900: #14161A;
+
+  /* Accent (cobalt) */
+  --cobalt-200: #94B6FF;
+  --cobalt-300: #7FA5FF;
+  --cobalt-400: #6A93EE;
+  --cobalt-500: #1E4FC4;
+  --cobalt-600: #1942A8;
+  --cobalt-700: #14378F;
+
+  /* Status */
+  --ok-300:    #56C28C;
+  --ok-600:    #1A7548;
+  --warn-300:  #E0B050;
+  --warn-600:  #866100;
+  --error-300: #F37C76;
+  --error-600: #B3261E;
+
+  /* The accent Hextra draws itself: its primary-* scale is derived from these three
+     variables (222deg / 73% / 44% is #1E4FC4, the cobalt accent of the light theme). */
+  --primary-hue: 222deg;
+  --primary-saturation: 73%;
+  --primary-lightness: 44%;
+}
+
+/* -----------------------------------------------------------------------------
+   02 · SEMANTIC COLOR — LIGHT (Hextra's default; html:not(.dark) is also every
+   state before its head script has pinned a class)
+   -------------------------------------------------------------------------- */
+html:not(.dark) {
+  color-scheme: light;
+
+  /* Surfaces. canvas = page, panel = raised sheet, subtle = recessed well. */
+  --surface-canvas:         var(--n-50);
+  --surface-panel:          var(--n-0);
+  --surface-subtle:         var(--n-100);
+  /* Inverse = terminal / log surfaces. Dark in light mode. */
+  --surface-inverse:        var(--n-900);
+  /* Primary fill (neutral solid buttons, selected markers). */
+  --surface-primary:        var(--n-900);
+  --surface-primary-hover:  var(--n-850);
+  --surface-primary-active: var(--n-800);
+
+  /* Borders */
+  --border-hairline:        var(--n-200);   /* separators, decorative frames   */
+  --border-strong:          var(--n-500);   /* interactive boundaries (3.5:1)  */
+  /* Rules and focus are derived here, per theme, so a scoped theme resolves them. */
+  --rule-hairline:         1px solid var(--border-hairline);
+  --rule-strong:           1px solid var(--border-strong);
+  --rule-ink:              1px solid var(--text-primary);
+  --focus-ring:            2px solid var(--text-primary);
+  --inverse-hairline:       #2E323A;        /* hairline on the inverse surface */
+
+  /* Text */
+  --text-primary:           var(--n-900);   /* 16.3:1 on canvas */
+  --text-secondary:         var(--n-700);   /*  9.7:1 on canvas */
+  --text-muted:             var(--n-600);   /*  5.7:1 on canvas */
+  --text-on-primary:        var(--n-0);
+  --text-disabled:          var(--n-600);
+  --text-on-inverse:        #E6E8EC;        /* 14.8:1 on inverse */
+  --inverse-muted:          #949BA6;        /*  6.5:1 on inverse */
+
+  /* Accent — the color of action: the primary button, the active indicator. */
+  --accent-primary:         var(--cobalt-500);  /* 6.4:1 on canvas, 6.8:1 under paper text */
+  --accent-hover:           var(--cobalt-600);
+  --accent-active:          var(--cobalt-700);
+  --accent-strong:          var(--cobalt-600);  /* accent text on subtle/tinted surfaces */
+  --accent-surface:         #E9EDF8;            /* selected rows */
+  --text-on-accent:         var(--n-0);
+
+  /* Status — always paired with a text label, never color alone. */
+  --status-ok:              var(--ok-600);
+  --status-warn:            var(--warn-600);
+  --status-error:           var(--error-600);
+  --status-neutral:         var(--n-600);
+  --status-running:         var(--accent-primary);
+  --status-ok-surface:      #EDF3F1;
+  --status-warn-surface:    #F4F2ED;
+  --status-error-surface:   #F7EEEF;
+  --status-error-strong:    #8F1D17;
+
+  /* Inverse-surface accents (terminal prompt, result words) */
+  --inverse-accent:         var(--cobalt-300);
+  --inverse-ok:             var(--ok-300);
+  --inverse-warn:           var(--warn-300);
+  --inverse-error:          var(--error-300);
+
+  /* Code highlighting — muted, syntax-neutral. */
+  --code-comment:           var(--text-muted);
+  --code-keyword:           var(--text-primary);
+  --code-string:            var(--status-ok);
+  --code-literal:           var(--accent-primary);
+  --code-function:          var(--text-secondary);
+
+  --selection-bg:           var(--n-900);
+  --selection-fg:           var(--n-0);
+}
+
+/* -----------------------------------------------------------------------------
+   03 · TYPOGRAPHY — the scale of the design system; the families are the
+   company's (Spline Sans for argument, Spline Sans Mono for everything a
+   machine wrote or reads).
+   -------------------------------------------------------------------------- */
+html {
+  --font-sans: "Spline Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: "Spline Sans Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas,
+    "Liberation Mono", monospace;
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  /*                 size        line-height  tracking    weight  */
+  --type-display-size: 3rem;        --type-display-lh: 1.02;  --type-display-ls: -0.022em;  --type-display-weight: 600;  /* 48px */
+  --type-h1-size: 2rem;             --type-h1-lh: 1.10;       --type-h1-ls: -0.016em;       --type-h1-weight: 600;       /* 32px */
+  --type-h2-size: 1.5625rem;        --type-h2-lh: 1.20;       --type-h2-ls: -0.010em;       --type-h2-weight: 600;       /* 25px */
+  --type-h3-size: 1.25rem;          --type-h3-lh: 1.30;       --type-h3-ls: -0.006em;       --type-h3-weight: 600;       /* 20px */
+  --type-body-lg-size: 1.25rem;     --type-body-lg-lh: 1.55;  --type-body-lg-ls: -0.004em;  --type-body-lg-weight: 400;  /* 20px */
+  --type-body-size: 1rem;           --type-body-lh: 1.60;     --type-body-ls: 0;            --type-body-weight: 400;     /* 16px */
+  --type-body-sm-size: 0.875rem;    --type-body-sm-lh: 1.50;  --type-body-sm-ls: 0;         --type-body-sm-weight: 400;  /* 14px */
+  --type-mono-label-size: 0.75rem;  --type-mono-label-lh: 1.40; --type-mono-label-ls: 0.06em; --type-mono-label-weight: 500; /* 12px, uppercase */
+  --type-mono-code-size: 0.8125rem; --type-mono-code-lh: 1.65; --type-mono-code-ls: 0;      --type-mono-code-weight: 400; /* 13px */
+
+  --measure-body: 68ch;
+}
+
+/* -----------------------------------------------------------------------------
+   04–08 · SPACING, GRID, BORDERS, MOTION, STACKING (the parts the pages use)
+   -------------------------------------------------------------------------- */
+html {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --grid-max: 1200px;
+  --radius-sm: 2px;     /* controls */
+  --radius-md: 4px;     /* containers */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 100ms;
+  --dur-base: 140ms;
+}
+
+/* -----------------------------------------------------------------------------
+   09 · SEMANTIC COLOR — DARK (Hextra pins html.dark; wrapped in @media screen,
+   so print and PDF export always get the light theme)
+   -------------------------------------------------------------------------- */
+@media screen {
+  html.dark {
+    color-scheme: dark;
+
+    /* Hextra's dark accent: 222deg / 100% / 75% is #7FA5FF. */
+    --primary-hue: 222deg;
+    --primary-saturation: 100%;
+    --primary-lightness: 75%;
+
+    --surface-canvas:         #121316;
+    --surface-panel:          #191B1F;
+    --surface-subtle:         #0D0E10;
+    --surface-inverse:        #0D0E10;
+    --surface-primary:        #ECEEF1;
+    --surface-primary-hover:  #D9DBDF;
+    --surface-primary-active: #C5C8CD;
+
+    --border-hairline:        #272A30;
+    --border-strong:          #69707B;
+    --inverse-hairline:       #272A30;
+
+    --text-primary:           #ECEEF1;   /* 16.0:1 on canvas */
+    --text-secondary:         #B4B9C2;   /*  9.4:1 on canvas */
+    --text-muted:             #8B929D;   /*  5.9:1 on canvas */
+    --text-on-primary:        #121316;
+    --text-disabled:          #8B929D;
+    --text-on-inverse:        #ECEEF1;
+    --inverse-muted:          #8B929D;
+
+    --accent-primary:         var(--cobalt-300);  /* 7.7:1 on canvas */
+    --accent-hover:           var(--cobalt-200);
+    --accent-active:          var(--cobalt-400);
+    --accent-strong:          var(--cobalt-300);
+    --accent-surface:         #232935;
+    --text-on-accent:         #121316;
+
+    --status-ok:              var(--ok-300);
+    --status-warn:            var(--warn-300);
+    --status-error:           var(--error-300);
+    --status-neutral:         #8B929D;
+    --status-running:         var(--cobalt-300);
+    --status-ok-surface:      #1E2828;
+    --status-warn-surface:    #292723;
+    --status-error-surface:   #2A2326;
+    --status-error-strong:    #F9A29C;
+
+    --inverse-accent:         var(--cobalt-300);
+    --inverse-ok:             var(--ok-300);
+    --inverse-warn:           var(--warn-300);
+    --inverse-error:          var(--error-300);
+
+    /* Derived tokens: re-declared per theme so they resolve from the theme block. */
+    --rule-hairline:         1px solid var(--border-hairline);
+    --rule-strong:           1px solid var(--border-strong);
+    --rule-ink:              1px solid var(--text-primary);
+    --focus-ring:            2px solid var(--text-primary);
+    --code-comment:          var(--text-muted);
+    --code-keyword:          var(--text-primary);
+    --code-string:           var(--status-ok);
+    --code-literal:          var(--accent-strong);
+    --code-function:         var(--text-secondary);
+
+    --selection-bg:           #ECEEF1;
+    --selection-fg:           #121316;
+  }
+}
+
+/* -----------------------------------------------------------------------------
+   10 · BASE — the pieces of the system's reset the pages keep (Hextra ships the
+   rest via Tailwind preflight). Numerals are tabular wherever a machine reads them.
+   -------------------------------------------------------------------------- */
+body {
+  background-color: var(--surface-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  font-weight: var(--type-body-weight);
+  -webkit-font-smoothing: antialiased;
+}
 code, kbd, pre, samp { font-family: var(--font-mono); }
+table { font-variant-numeric: tabular-nums; }
+::selection { background-color: var(--selection-bg); color: var(--selection-fg); }
 
-/* Body text and headings */
-.content { font-size: 16px; line-height: 1.65; }
-.content > p, .content > ul, .content > ol, .content > blockquote { max-width: 46rem; }
-.content h2 { font-size: 1.4rem; font-weight: 650; margin-top: 2.5rem; padding-bottom: .3rem; border-bottom: 1px solid var(--border); }
-.content h3 { font-size: 1.125rem; font-weight: 650; }
-main h1 { font-size: 2rem; font-weight: 650; letter-spacing: -0.015em; }
-.content a:not(.ms-btn) { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-.content a:hover { color: var(--accent-hover); }
-
-/* Code: command blocks have a language; a bare fence is recorded output (docs/README.md). */
-.content :not(pre) > code { background: var(--bg-inset); border: 0; border-radius: 4px; padding: .1em .35em; font-size: .84em; }
-.content pre { background: var(--bg-subtle) !important; border: 1px solid var(--border); border-radius: 6px; font-size: .84em; line-height: 1.55; overflow-x: auto; white-space: pre; }
-.content pre code { white-space: pre; }
-.content .hextra-code-block pre:not(:has(code[data-lang])) { border-left: 3px solid var(--border); }
-
-/* Tables: full width, scroll inside their own box. */
-.content table { display: block; overflow-x: auto; font-size: 14px; }
-.content table th { background: var(--bg-subtle); }
-
-/* Sidebar: section labels small and upper-case; the active page an accent bar, not a pill. */
-.hextra-sidebar-container { font-size: 14px; }
-.hextra-sidebar-container li > span.hx\:cursor-default,
-.hextra-sidebar-container li.hx\:mt-5 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
-/* Only the current page is marked: every sidebar link carries a primary- hover class, so match on data-active. */
-.hextra-sidebar-container .hextra-sidebar-item[data-active=true] > a { background: transparent !important; box-shadow: inset 2px 0 0 var(--accent); color: var(--accent) !important; }
-/* The phone menu nests the docs under the Docs entry, where Hextra draws a section heading as a link
-   with no href (it is a page that is never rendered). Draw it as the heading it is. */
-.hextra-sidebar-container a[href=""] { pointer-events: none; cursor: default; margin-top: .75rem; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted) !important; background: none !important; }
-
-/* Wordmark: escoza / (mango dot) mangosim */
-.ms-wordmark { display: inline-flex; align-items: center; gap: .35em; white-space: nowrap; }
-.ms-escoza { font-family: var(--font-sans); font-weight: 500; letter-spacing: .04em; color: var(--text-muted); }
-.ms-slash { color: var(--border); }
-.ms-dot { display: inline-block; width: .5em; height: .5em; border-radius: 50%; background: var(--mango); }
-.ms-name { font-family: var(--font-mono); font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
-
-/* Footer: one line */
-.ms-footer { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; align-items: center; padding: 1.25rem 0; font-size: 14px; color: var(--text-muted); }
-.ms-footer a { color: var(--accent); }
-.ms-footer code { font-size: .9em; }
-
-/* Landing page */
-.ms-home { max-width: 72rem; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; color: var(--text); }
-.ms-hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 2.5rem; align-items: start; }
-.ms-eyebrow { font-size: 13px; color: var(--text-muted); letter-spacing: .02em; margin: 0 0 .75rem; }
-.ms-rule { width: 48px; height: 3px; background: var(--mango); margin-bottom: 1rem; }
-.ms-hero h1 { font-size: 2.4rem; line-height: 1.15; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 1rem; }
-.ms-lede { font-size: 1.08rem; line-height: 1.6; color: var(--text); }
-.ms-actions { margin-top: 1.5rem; display: flex; gap: .75rem; }
-.ms-btn { display: inline-block; padding: .55rem 1.1rem; border-radius: 6px; border: 1px solid var(--accent); color: var(--accent); font-weight: 600; font-size: 15px; }
-.ms-home .ms-btn-primary { background: var(--accent); color: #fff; text-decoration: none; }
-.ms-home .ms-btn { text-decoration: none; }
-html.dark .ms-home .ms-btn-primary { color: #0F1317; }
-.ms-btn:hover { filter: brightness(1.08); }
-.ms-term { margin: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-subtle); overflow: hidden; }
-.ms-term figcaption { font-size: 12px; color: var(--text-muted); padding: .5rem .9rem; border-bottom: 1px solid var(--border); }
-.ms-term figcaption a, .ms-home p a:not(.ms-btn), .ms-home li a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-.ms-term pre, .ms-code { margin: 0; padding: .9rem; overflow-x: auto; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; white-space: pre; }
-.ms-code { background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 6px; }
-.ms-cmd { color: var(--accent); }
-.ms-block { margin-top: 3.5rem; }
-.ms-block h2 { font-size: 1.4rem; font-weight: 650; margin: 0 0 .9rem; }
-.ms-block ul { list-style: disc; padding-left: 1.2rem; line-height: 1.6; }
-.ms-block li { margin: .35rem 0; }
-.ms-note { color: var(--text); max-width: 46rem; line-height: 1.6; margin: .75rem 0; }
-.ms-two { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; }
-.ms-card { display: flex; flex-direction: column; gap: .5rem; padding: 1.25rem; border: 1px solid var(--border); border-radius: 8px; color: var(--text); }
-.ms-card:hover { border-color: var(--accent); }
-.ms-card-label { font-weight: 650; }
-.ms-card > code { font-size: 14px; color: var(--accent); }
-.ms-four { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; border-top: 1px solid var(--border); padding-top: 2rem; }
-.ms-four a { display: flex; flex-direction: column; gap: .3rem; color: var(--text); }
-.ms-four a strong { color: var(--accent); }
-.ms-four a span { font-size: 14px; color: var(--text-muted); }
-@media (max-width: 900px) {
-  .ms-hero, .ms-two { grid-template-columns: 1fr; }
-  .ms-four { grid-template-columns: 1fr 1fr; }
-  .ms-hero h1 { font-size: 2rem; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
-/* The recorded run wraps rather than scrolls, so the verdict ("22 violating") shows on a phone. */
-.ms-term pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* =============================================================================
+   COMPONENT LAYER — Hextra's chrome and content, drawn with system surfaces,
+   hairlines and type. No gradients, no shadows, no blur, no radius above 4px.
+   ============================================================================= */
+
+/* ---- Content typography ---- */
+.content {
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+.content > p, .content > ul, .content > ol, .content > blockquote, .content > dl { max-width: var(--measure-body); }
+main h1 {
+  font-size: var(--type-h1-size);
+  line-height: var(--type-h1-lh);
+  letter-spacing: var(--type-h1-ls);
+  font-weight: var(--type-h1-weight);
+}
+.content h2 {
+  font-size: var(--type-h2-size);
+  line-height: var(--type-h2-lh);
+  letter-spacing: var(--type-h2-ls);
+  font-weight: var(--type-h2-weight);
+  margin-top: var(--space-12);
+  padding-bottom: var(--space-2);
+  border-bottom: var(--rule-hairline);
+}
+.content h3 {
+  font-size: var(--type-h3-size);
+  line-height: var(--type-h3-lh);
+  letter-spacing: var(--type-h3-ls);
+  font-weight: var(--type-h3-weight);
+}
+.content h4, .content h5, .content h6 {
+  font-size: var(--type-body-size);
+  font-weight: var(--font-weight-semibold);
+}
+.content hr { border-top: var(--rule-hairline); }
+/* Links: underlined, offset 0.2em, accent text; hover deepens (DESIGN_SYSTEM.md 8.3). */
+.content a:not(.subheading-anchor) {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  transition: color var(--dur-base) var(--ease-out);
+}
+.content a:not(.subheading-anchor):hover { color: var(--accent-hover); }
+
+/* ---- Inline code (13.15) ---- */
+.content :not(pre) > code, .content :not(pre) > samp {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  line-height: 1.4;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 1px var(--space-1);
+  color: var(--text-primary);
+}
+
+/* ---- Code blocks (8.9) and recorded output (8.10) ----
+   A fence opened with a language is a command block; a bare fence is recorded output
+   (docs/README.md), drawn as the terminal it is: the inverse surface. */
+.content .hextra-code-block {
+  border: var(--rule-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+.content .hextra-code-block pre,
+.content .hextra-code-block .highlight,
+.content .hextra-code-block .chroma {
+  background: var(--surface-subtle);
+}
+.content .hextra-code-block pre {
+  border-radius: 0;
+  font-size: var(--type-mono-code-size);
+  line-height: var(--type-mono-code-lh);
+  font-weight: var(--font-weight-regular);
+  tab-size: 2;
+  font-variant-ligatures: none;
+}
+/* Recorded output: no data-lang on the code, so the block is a terminal. */
+.content .hextra-code-block:has(code:not([data-lang])) {
+  background: var(--surface-inverse);
+  border-color: var(--inverse-hairline);
+}
+.content .hextra-code-block:has(code:not([data-lang])) :is(pre, .highlight, .chroma) {
+  background: var(--surface-inverse);
+}
+.content .hextra-code-block:has(code:not([data-lang])) pre { color: var(--text-on-inverse); }
+.content .hextra-code-block pre code { color: inherit; white-space: pre; }
+.content .hextra-code-block .hextra-code-filename {
+  position: static;
+  width: auto;
+  border-radius: 0;
+  border-bottom: var(--rule-hairline);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--type-mono-label-size);
+  font-weight: var(--font-weight-regular);
+  letter-spacing: var(--type-mono-label-ls);
+}
+/* Chroma's own palette is replaced by the system's four code colors, in both themes. */
+.content .chroma .c, .content .chroma .c1, .content .chroma .c2, .content .chroma .ch,
+.content .chroma .cm, .content .chroma .cp, .content .chroma .cpf, .content .chroma .cs, .content .chroma .cd {
+  color: var(--code-comment); font-style: italic; font-weight: var(--font-weight-regular);
+}
+.content .chroma .k, .content .chroma .kc, .content .chroma .kd, .content .chroma .kn,
+.content .chroma .kp, .content .chroma .kr, .content .chroma .kt, .content .chroma .kv {
+  color: var(--code-keyword); font-weight: var(--font-weight-semibold);
+}
+.content .chroma .s, .content .chroma .s1, .content .chroma .s2, .content .chroma .sa,
+.content .chroma .sb, .content .chroma .sc, .content .chroma .dl, .content .chroma .sd,
+.content .chroma .se, .content .chroma .sh, .content .chroma .si, .content .chroma .sr,
+.content .chroma .ss, .content .chroma .sx {
+  color: var(--code-string); font-weight: var(--font-weight-regular);
+}
+.content .chroma .m, .content .chroma .mb, .content .chroma .mf, .content .chroma .mh,
+.content .chroma .mi, .content .chroma .ml, .content .chroma .mo, .content .chroma .il {
+  color: var(--code-literal); font-weight: var(--font-weight-regular);
+}
+.content .chroma .nf, .content .chroma .fm { color: var(--code-function); font-weight: var(--font-weight-regular); }
+.content .chroma .nb, .content .chroma .nc, .content .chroma .no, .content .chroma .nv,
+.content .chroma .na, .content .chroma .nd, .content .chroma .ni, .content .chroma .ne {
+  color: var(--code-function); font-weight: var(--font-weight-regular);
+}
+.content .chroma .err { color: var(--status-error); background: none; }
+.content .chroma .lnt, .content .chroma .ln { color: var(--text-muted); }
+.content .chroma .hl { background: var(--accent-surface); }
+/* The copy button: a small hairline control, no blur. */
+.hextra-code-copy-btn {
+  background: var(--surface-panel) !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: var(--radius-sm) !important;
+  color: var(--text-secondary) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  opacity: 1 !important;
+}
+.hextra-code-copy-btn:hover { color: var(--text-primary) !important; border-color: var(--border-strong) !important; }
+.hextra-code-copy-btn .hextra-success-icon, .hextra-code-copy-btn.copied .hextra-success-icon { color: var(--status-ok); }
+
+/* ---- Tables (8.4): a panel with a hairline frame, mono-label heads, hairline rows ---- */
+.content table {
+  display: block;
+  overflow-x: auto;
+  width: 100%;
+  margin: var(--space-6) 0;
+  border: var(--rule-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  font-size: var(--type-body-sm-size);
+  line-height: 1.5;
+}
+.content table th {
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border-strong);
+  font: var(--font-weight-medium) var(--type-mono-label-size)/1.4 var(--font-mono);
+  letter-spacing: var(--type-mono-label-ls);
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.content table td {
+  border-bottom: var(--rule-hairline);
+  color: var(--text-primary);
+  vertical-align: top;
+  padding: var(--space-3) var(--space-4);
+}
+.content table th { padding: var(--space-3) var(--space-4); }
+.content table tbody tr:last-child td { border-bottom: 0; }
+.content table td code, .content table th code {
+  font-size: var(--type-mono-code-size);
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+/* ---- Callouts (8.11): a 3px left bar and a flat surface, two kinds ---- */
+.content .hextra-alert {
+  border: 0;
+  border-left: 3px solid var(--accent-strong);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  padding: var(--space-3) var(--space-4);
+}
+.content .hextra-alert[data-alert="warning"],
+.content .hextra-alert[data-alert="caution"] {
+  border-left-color: var(--status-error);
+  background: var(--status-error-surface);
+}
+.content .hextra-alert-title {
+  color: var(--accent-strong);
+  font: var(--font-weight-semibold) var(--type-mono-label-size)/1.6 var(--font-mono);
+  letter-spacing: var(--type-mono-label-ls);
+  text-transform: uppercase;
+}
+.content .hextra-alert[data-alert="warning"] .hextra-alert-title,
+.content .hextra-alert[data-alert="caution"] .hextra-alert-title { color: var(--status-error); }
+.content .hextra-alert-icon { display: none; }
+.content .hextra-alert-content { color: var(--text-primary); font-size: var(--type-body-sm-size); line-height: 1.6; }
+.content .hextra-alert-chevron { color: var(--text-muted); }
+
+/* ---- Blockquote (rare prose quotation) ---- */
+.content blockquote {
+  border-left: var(--rule-strong);
+  color: var(--text-secondary);
+  font-style: normal;
+}
+
+/* ---- Navbar (8.1): 56px, canvas, hairline bottom; no blur, no shadow ---- */
+.hextra-nav-container {
+  background: var(--surface-canvas);
+  border-bottom: var(--rule-hairline);
+}
+.hextra-nav-container-blur {
+  background: var(--surface-canvas) !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+/* Nav links and the search trigger: secondary ink, hover to primary; the mango of the
+   brand mark stays the one spot of colour in the bar. */
+nav a[class*="hx:"], nav a[class*="hx:"]:hover { text-decoration: none; }
+.hextra-nav-container nav a.hx\:relative:not(.hextra-search-trigger) {
+  color: var(--text-secondary);
+  transition: color var(--dur-base) var(--ease-out);
+}
+.hextra-nav-container nav a.hx\:relative:not(.hextra-search-trigger):hover { color: var(--text-primary); }
+.hextra-search-trigger { border-radius: var(--radius-sm); }
+.hextra-search-trigger .hextra-search-trigger-kbd {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--type-mono-label-size);
+  letter-spacing: var(--type-mono-label-ls);
+}
+.hextra-theme-toggle { border-radius: var(--radius-sm); }
+/* The default navbar title (before the wordmark partial takes the slot): system brand type. */
+.hextra-nav-container nav > a > span { font-family: var(--font-mono); font-weight: var(--font-weight-semibold); }
+.hextra-theme-toggle-options {
+  border: var(--rule-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  box-shadow: none !important;
+  padding: var(--space-1);
+}
+
+/* ---- Sidebar (docs navigation): labels, active bar, terminal-grade quiet ---- */
+/* The 16px top padding is the content column's (hx:pt-4), so the first heading starts where the
+   breadcrumb does instead of sitting flush under the navbar. */
+.hextra-sidebar-container { background: var(--surface-canvas); font-size: var(--type-body-sm-size); padding-top: var(--space-4); }
+.hextra-sidebar-container li > span.hx\:cursor-default,
+.hextra-sidebar-container li.hx\:mt-5 {
+  font: var(--font-weight-medium) var(--type-mono-label-size)/1.4 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: var(--type-mono-label-ls);
+  color: var(--text-muted);
+}
+/* Only the current page is marked: an inset accent bar on the item's own edge. */
+.hextra-sidebar-container .hextra-sidebar-item[data-active="true"] > a {
+  background: transparent !important;
+  box-shadow: inset 2px 0 0 var(--accent-primary);
+  border-radius: 0;
+  color: var(--text-primary) !important;
+  font-weight: var(--font-weight-medium);
+}
+.hextra-sidebar-container a[class*="hx:"]:hover { text-decoration: none; }
+/* The phone menu nests the docs under the Docs entry, where Hextra draws a section heading as a
+   link with no href (it is a page that is never rendered). Draw it as the heading it is. */
+.hextra-sidebar-container a[href=""] {
+  pointer-events: none;
+  cursor: default;
+  margin-top: var(--space-3);
+  font: var(--font-weight-medium) var(--type-mono-label-size)/1.4 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: var(--type-mono-label-ls);
+  color: var(--text-muted) !important;
+  background: none !important;
+}
+/* The phone sidebar's bottom bar: solid surface, hairline on top, no upward shadow. */
+.hextra-sidebar-container .hx\:sticky.hx\:bottom-0 {
+  background: var(--surface-canvas) !important;
+  box-shadow: none !important;
+  border-top: var(--rule-hairline);
+}
+
+/* ---- Table of contents ---- */
+.hextra-toc > div > p {
+  font: var(--font-weight-medium) var(--type-mono-label-size)/1.4 var(--font-mono);
+  letter-spacing: var(--type-mono-label-ls);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.hextra-toc a { color: var(--text-muted); text-decoration: none; }
+.hextra-toc a:hover { color: var(--text-primary); }
+.hextra-toc a.hextra-toc-active { color: var(--text-primary) !important; }
+/* The TOC column's sticky tail (edit link): solid canvas, hairline, no upward fade. */
+.hextra-toc .hx\:sticky.hx\:bottom-0 {
+  background: var(--surface-canvas) !important;
+  box-shadow: none !important;
+  border-top: var(--rule-hairline);
+}
+
+/* ---- Wordmark: escoza / (mango mark) mangosim ---- */
+/* Hextra calls the navbar-title partial directly in its end-justified bar: push it to the left edge
+   the way its own title anchor would. */
+nav > .ms-wordmark { margin-right: auto; }
+.ms-wordmark { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+/* Both halves are links (the navigation rule, 8.1: not underlined at rest, underlined on
+   hover), and focus draws the ring, as the home page's nav-brand does. Each link is one flex
+   line, so the mango and the word cannot wrap apart at any width, and the words share the
+   one baseline the wordmark's centring gives them. */
+.ms-wordmark a { display: inline-flex; align-items: center; gap: var(--space-2); text-decoration: none; }
+.ms-wordmark a:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+.ms-wordmark a:focus-visible { outline: var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+.ms-escoza {
+  font-family: var(--font-mono);
+  font-size: var(--type-body-sm-size);
+  font-weight: var(--font-weight-regular);
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
+/* The slash is set in the words' own mono face at their size, so the three runs share one baseline. */
+.ms-slash { font-family: var(--font-mono); font-size: var(--type-body-sm-size); color: var(--text-muted); }
+/* The brand mark, the mango (static/mango.svg), sized to the wordmark's cap height and centred
+   on the text by the flex boxes it sits in (the wordmark and the eyebrow are flex, and align
+   their items centre). The resets make img a block; flex: none holds the declared sizes. */
+.ms-mark { flex: none; }
+.ms-wordmark .ms-mark { width: 16px; height: 16px; }
+.ms-eyebrow .ms-mark { width: 14px; height: 14px; }
+.ms-name {
+  font-family: var(--font-mono);
+  font-size: var(--type-body-sm-size);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0;
+  color: var(--text-primary);
+}
+
+/* ---- Footer: one line on a hairline ---- */
+.hextra-footer {
+  background: var(--surface-canvas) !important;
+  border-top: var(--rule-strong);
+  margin-top: var(--space-16);
+}
+.ms-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  align-items: center;
+  padding: var(--space-5) 0;
+  font-size: var(--type-body-sm-size);
+  color: var(--text-muted);
+}
+.ms-footer a { color: var(--text-secondary); text-decoration: none; }
+.ms-footer a:hover { color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--accent-primary); text-underline-offset: 0.2em; }
+.ms-footer code { font-size: var(--type-mono-code-size); }
+
+/* ---- Search ---- */
+.hextra-search-trigger {
+  background: var(--surface-subtle) !important;
+  color: var(--text-muted);
+}
+.hextra-search-trigger:hover { color: var(--text-primary); }
+.hextra-search-dialog {
+  border: var(--rule-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  box-shadow: none !important;
+}
+.hextra-search-dialog::backdrop { background: rgba(20, 22, 26, 0.48); }
+.hextra-search-input-wrapper { border-bottom: var(--rule-hairline); }
+.hextra-search-input { caret-color: var(--accent-primary); }
+.hextra-search-input::placeholder { color: var(--text-muted); }
+.hextra-search-input-kbd {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+.hextra-search-results-inner li a { border-radius: var(--radius-sm); }
+.hextra-search-results-inner li a[data-active="true"],
+.hextra-search-results-inner li a:hover { background: var(--surface-subtle); }
+.hextra-search-match { color: var(--accent-strong); }
+.hextra-search-crumb, .hextra-search-excerpt, .hextra-search-title { color: var(--text-muted); }
+.hextra-search-crumb a { color: var(--text-secondary); }
+.hextra-search-empty { color: var(--text-muted); }
+
+/* ---- Meta lines: last-updated, edit link ---- */
+.content .hx\:text-xs, main .hx\:text-xs { color: var(--text-muted); }
+.content .hx\:border-t, main .hx\:border-t { border-color: var(--border-hairline); }
+
+/* =============================================================================
+   THE DOCS LANDING PAGE (/mangosim/) — asymmetric masthead, split sections,
+   one terminal, one command block, spec-ish link rows, footer link table.
+   Every string is the page's own; nothing here states a number the docs do not.
+   ============================================================================= */
+.ms-home { max-width: var(--grid-max); margin: 0 auto; padding: var(--space-12) var(--space-6) var(--space-16); color: var(--text-primary); }
+/* Prose links on the landing page follow the same link style as the docs (8.3). */
+.ms-home p a:not(.ms-btn), .ms-home li a {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+.ms-home p a:not(.ms-btn):hover, .ms-home li a:hover { color: var(--accent-hover); }
+
+/* Masthead: copy left, recorded run right (the hero of DESIGN_SYSTEM.md 8.23, 6/6 split). */
+.ms-hero { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); gap: var(--space-8); align-items: start; }
+.ms-hero-text { min-width: 0; }
+/* The eyebrow: a flex line, so the mango centres on the words' line instead of floating above it. */
+.ms-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--font-weight-medium) var(--type-mono-label-size)/1.4 var(--font-mono);
+  letter-spacing: var(--type-mono-label-ls);
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin: 0 0 var(--space-3);
+}
+.ms-hero h1 {
+  font-size: var(--type-display-size);
+  line-height: var(--type-display-lh);
+  letter-spacing: var(--type-display-ls);
+  font-weight: var(--type-display-weight);
+  max-width: 24ch;
+  margin: 0 0 var(--space-5);
+}
+.ms-lede {
+  font-size: var(--type-body-lg-size);
+  line-height: var(--type-body-lg-lh);
+  letter-spacing: var(--type-body-lg-ls);
+  color: var(--text-secondary);
+  max-width: 52ch;
+  margin: 0 0 var(--space-4);
+}
+.ms-lede code, .ms-note code, .ms-card code, .ms-block li code, .ms-block p code {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 1px var(--space-1);
+  color: var(--text-primary);
+}
+.ms-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-6); }
+.ms-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: var(--type-body-sm-size);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out);
+}
+.ms-btn-primary { background: var(--accent-primary); border-color: var(--accent-primary); color: var(--text-on-accent); }
+.ms-btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.ms-btn-secondary { background: var(--surface-panel); border-color: var(--border-strong); color: var(--text-primary); }
+.ms-btn-secondary:hover { background: var(--surface-subtle); border-color: var(--text-primary); }
+.ms-btn:active { transform: translateY(1px); }
+
+/* The recorded run: the terminal (8.10), the only dark surface in light mode. */
+.ms-term {
+  margin: 0;
+  border: 1px solid var(--inverse-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-inverse);
+  overflow: hidden;
+}
+.ms-term figcaption {
+  font: var(--font-weight-regular) var(--type-mono-label-size)/1.6 var(--font-mono);
+  letter-spacing: var(--type-mono-label-ls);
+  text-transform: uppercase;
+  color: var(--inverse-muted);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--inverse-hairline);
+}
+.ms-term figcaption a, .ms-term figcaption a:hover { color: var(--inverse-muted); text-decoration: underline; text-underline-offset: 0.2em; }
+.ms-term pre {
+  margin: 0;
+  padding: var(--space-4);
+  overflow-x: auto;
+  background: var(--surface-inverse);
+  color: var(--text-on-inverse);
+  font: var(--font-weight-regular) var(--type-mono-code-size)/var(--type-mono-code-lh) var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere; /* the recorded run wraps rather than scrolls, so the verdict shows on a phone */
+  font-variant-ligatures: none;
+  font-variant-numeric: tabular-nums;
+}
+.ms-term code { font: inherit; background: none; border: 0; padding: 0; color: inherit; }
+.ms-cmd { color: var(--inverse-accent); }
+
+/* Command block (8.9) */
+.ms-code {
+  margin: 0;
+  border: var(--rule-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  overflow-x: auto;
+}
+.ms-code pre, .ms-code { font-family: var(--font-mono); font-size: var(--type-mono-code-size); line-height: var(--type-mono-code-lh); }
+.ms-code pre, .ms-code { margin: 0; padding: var(--space-4); white-space: pre; font-variant-ligatures: none; }
+
+/* Sections: stacked headers (8.12) — a strong top rule, title, optional lead. */
+.ms-block { margin-top: var(--space-12); padding-top: var(--space-4); border-top: 1px solid var(--border-strong); }
+.ms-block h2 {
+  font-size: var(--type-h2-size);
+  line-height: var(--type-h2-lh);
+  letter-spacing: var(--type-h2-ls);
+  font-weight: var(--type-h2-weight);
+  margin: 0 0 var(--space-4);
+}
+.ms-block ul { list-style: disc; padding-left: 1.25em; line-height: var(--type-body-lh); max-width: var(--measure-body); }
+.ms-block li { margin: var(--space-1) 0; }
+.ms-block li::marker { color: var(--text-muted); }
+.ms-note { color: var(--text-secondary); max-width: var(--measure-body); line-height: var(--type-body-lh); margin: var(--space-3) 0; font-size: var(--type-body-size); }
+.ms-block p { max-width: var(--measure-body); }
+
+/* Two-column split (stacks under 1024px like the section pattern). */
+.ms-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-8); }
+.ms-two .ms-block { margin-top: var(--space-8); padding-top: var(--space-4); }
+.ms-two h2 { font-size: var(--type-h2-size); }
+
+/* The two paths: plain hairline panels, hover to a strong border. Not icon cards. */
+.ms-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  border: var(--rule-hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  transition: border-color var(--dur-base) var(--ease-out);
+}
+.ms-card:hover { border-color: var(--border-strong); text-decoration: none; }
+.ms-card-label { font-weight: var(--font-weight-semibold); }
+.ms-card > code { font-size: var(--type-mono-code-size); color: var(--accent-strong); align-self: flex-start; }
+.ms-card > span:last-child { font-size: var(--type-body-sm-size); line-height: 1.6; color: var(--text-secondary); }
+
+/* The footer link table: four columns on a hairline (footer of 8.23, this site's set). */
+.ms-four {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-5);
+  margin-top: var(--space-12);
+  border-top: var(--rule-hairline);
+  padding-top: var(--space-8);
+}
+.ms-four a { display: flex; flex-direction: column; gap: var(--space-1); color: var(--text-primary); text-decoration: none; }
+.ms-four a:hover { text-decoration: none; }
+.ms-four a strong { color: var(--accent-strong); font-weight: var(--font-weight-medium); }
+.ms-four a span { font-size: var(--type-body-sm-size); line-height: 1.5; color: var(--text-muted); }
+.ms-four a:hover strong { color: var(--accent-hover); text-decoration: underline; text-underline-offset: 0.2em; }
+
+@media (max-width: 1023px) {
+  .ms-hero { grid-template-columns: minmax(0, 1fr); }
+  .ms-two { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+  .ms-home { padding: var(--space-8) var(--space-5) var(--space-12); }
+  .ms-hero h1 { font-size: 2rem; } /* the compact scale: display steps down one step */
+  .ms-four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

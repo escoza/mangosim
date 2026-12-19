@@ -226,7 +226,12 @@ type KVWorkload struct {
 // Get(...) after recovery" failure. With Sync, the calls the workload's
 // early end left waiting for a Sync are not required, as after a failed
 // Sync. The first log line names the generator version and the workload
-// seed; every failure repeats the seed.
+// seed; every failure repeats the seed. A run that broke no rule and is not
+// vacuous then writes after the recovery: three puts on new keys through
+// the recovered store value, its Sync, Close and a clean reopen, after
+// which every key the check read must read the same and the three new keys
+// hold their values, else the test fails with RuleWritesAfterRecovery (a
+// call's error under a fault is only logged).
 //
 // Experimental: may change in any 0.x release.
 func RunKV(t TB, w KVWorkload) {
@@ -1175,7 +1180,10 @@ func kvDo(m *kvModel, s KVStore, client uint32, g kvGenOp, stop *atomic.Bool, mw
 // vacuous run: no operation acked, or (under mangosim exec) a store that
 // wrote nothing, so no crash could be injected; ce is the store call's
 // error that ended the workload, nil when it ran to its end. A no-fault
-// error fails after all of that found nothing, as a native run's does.
+// error fails after all of that found nothing, as a native run's does. A
+// run that passed all of that then takes the write-after-recovery step
+// (after.go): three puts on new keys before the Close, and a clean reopen
+// after it, judged under RuleWritesAfterRecovery.
 func kvRecover(t TB, open func(string) (KVStore, error), h kitHost, c *kvConfig, m *kvModel, ce *callErr, cr *Crash) {
 	cu := cutOf(cr)
 	s, err := openKV(open, cr.Dir)
@@ -1194,9 +1202,14 @@ func kvRecover(t TB, open func(string) (KVStore, error), h kitHost, c *kvConfig,
 	if msg := kvWritesDiffer(c.writes, s.Writes); msg != "" {
 		t.Fatalf("crashtest: the reopen returned a KVStore %s (seed=%d)", msg, c.seed)
 	}
-	vs, err := m.check(cu, scrubGet(cr.Dir, s.Get))
+	ka := &kvAfter{open: open, dir: cr.Dir, s: s, seed: c.seed, maxValue: c.maxValue} // the write-after-recovery step's side; record keeps the check's reads
+	vs, err := m.check(cu, ka.record(scrubGet(cr.Dir, s.Get)))
 	if err != nil {
 		t.Fatalf("%s; %s (seed=%d)", scrub(err, cr.Dir), cu, c.seed)
+	}
+	var after *afterRun // the write-after-recovery step, nil when it does not run
+	if afterDue(vs, ackedAny(m.h), cr, ce) {
+		after = writeAfterRecovery(t, h, ka, cu, cr.Dir, c.seed)
 	}
 	cerr := s.Close()
 	for _, l := range violationLines(vs) {
@@ -1228,6 +1241,7 @@ func kvRecover(t TB, open func(string) (KVStore, error), h kitHost, c *kvConfig,
 			failCallErr(t, callErr{msg: "Close after the check: " + scrub(cerr, cr.Dir), faulted: false}, c.seed)
 		}
 	}
+	after.verify(cerr == nil)
 }
 
 // ackedAny reports whether any call of h was acked by the store's contract:

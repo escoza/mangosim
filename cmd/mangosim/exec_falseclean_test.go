@@ -16,13 +16,13 @@ const falseCleanDir = "testdata/exec/falseclean"
 
 // TestExecFalseClean: the PR #50 reviews' probes. Each fails natively, so
 // none may be pass, unsupported or inconclusive, even with
-// MANGOSIM_INCONCLUSIVE_OK=1, except the tests that call os.Symlink:
-// mangosim exec runs the host in strict mode, which ends the guest at that
-// call, so those are unsupported.
+// MANGOSIM_INCONCLUSIVE_OK=1, except the tests that call syscall.Statfs
+// (a host stub): mangosim exec runs the host in strict mode, which ends the
+// guest at that call, so those are unsupported.
 func TestExecFalseClean(t *testing.T) {
-	wasm := buildTestWasm(t, falseCleanDir)
+	wasm := buildStdWasm(t, falseCleanDir, "syscall")
 	rc, out, rep := runExec(t, falseCleanDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_INCONCLUSIVE_OK": "1", "MANGOSIM_J": "4"})
-	if !strings.Contains(out, "mangosim exec: unsupported: 4 (") || !strings.Contains(out, "TestSymlinkFatal") {
+	if !strings.Contains(out, "mangosim exec: unsupported: 4 (") || !strings.Contains(out, "TestStatfsFatal") {
 		t.Errorf("the summary lacks the unsupported count and names\n%s", out)
 	}
 	if rc != 1 {
@@ -32,14 +32,14 @@ func TestExecFalseClean(t *testing.T) {
 		"TestLookupFail":      rollStableFail,
 		"TestDialLogThenFail": rollStableFail,
 		"TestPanicAfterPass":  rollStableFail,
-		"TestSymlinkFatal":    rollUnsupported,
-		"TestSymlinkExit":     rollUnsupported,
+		"TestStatfsFatal":     rollUnsupported,
+		"TestStatfsExit":      rollUnsupported,
 		// review 83
-		"TestSymlinkFallbackThenLogFatal": rollUnsupported,
-		"TestSymlinkFallbackThenThrow":    rollUnsupported,
-		"TestDialForgeThenExit":           rollStableFail,
-		"TestPrintMarker":                 rollStableFail,
-		"TestErrorThenSymlinkCleanup":     rollStableFail,
+		"TestStatfsFallbackThenLogFatal": rollUnsupported,
+		"TestStatfsFallbackThenThrow":    rollUnsupported,
+		"TestDialForgeThenExit":          rollStableFail,
+		"TestPrintMarker":                rollStableFail,
+		"TestErrorThenStatfsCleanup":     rollStableFail,
 	}
 	for _, tt := range rep.Tests {
 		w, ok := want[tt.Name]
@@ -55,8 +55,8 @@ func TestExecFalseClean(t *testing.T) {
 			if !strings.Contains(tt.Reason, "after --- PASS: panic: boom after test") {
 				t.Errorf("%s: reason %q, want the panic after --- PASS", tt.Name, tt.Reason)
 			}
-		case "TestSymlinkFatal", "TestSymlinkExit", "TestSymlinkFallbackThenLogFatal", "TestSymlinkFallbackThenThrow":
-			if w := "fs: path_symlink is not implemented (the host ended the guest)"; tt.Reason != w {
+		case "TestStatfsFatal", "TestStatfsExit", "TestStatfsFallbackThenLogFatal", "TestStatfsFallbackThenThrow":
+			if w := "syscall: statfs is not implemented (the host ended the guest)"; tt.Reason != w {
 				t.Errorf("%s: reason %q, want %q", tt.Name, tt.Reason, w)
 			}
 		case "TestDialForgeThenExit":
@@ -131,13 +131,13 @@ func TestExecClassifyUnsupported(t *testing.T) {
 }
 
 // TestExecStrictUnsupported runs the review-83 probes on the host directly.
-// Without strict mode os.Symlink returns ENOSYS, the guest falls
+// Without strict mode the stub returns ENOSYS, the guest falls
 // back or reports it, and every run is a fail: going on past ENOSYS never
 // makes a run unsupported. With strict mode (what mangosim exec sets) the host
 // ends the guest at the call, records it out of band, and the run is
 // unsupported. A newline in a sock_dial address is escaped in the trace.
 func TestExecStrictUnsupported(t *testing.T) {
-	wasm, err := os.ReadFile(buildTestWasm(t, falseCleanDir))
+	wasm, err := os.ReadFile(buildStdWasm(t, falseCleanDir, "syscall"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,10 +158,10 @@ func TestExecStrictUnsupported(t *testing.T) {
 		return r, classify(withErrMarks, test, r, err, "10m", "0s")
 	}
 	for _, c := range []struct{ test, call string }{
-		{"TestSymlinkFallbackThenLogFatal", "fs: path_symlink"},
-		{"TestSymlinkFallbackThenThrow", "fs: path_symlink"},
-		{"TestSymlinkFatal", "fs: path_symlink"},
-		{"TestSymlinkExit", "fs: path_symlink"},
+		{"TestStatfsFallbackThenLogFatal", "syscall: statfs"},
+		{"TestStatfsFallbackThenThrow", "syscall: statfs"},
+		{"TestStatfsFatal", "syscall: statfs"},
+		{"TestStatfsExit", "syscall: statfs"},
 	} {
 		r, o := run(c.test, false)
 		if o.Class != clsFail || r.Unsupported != nil {
@@ -203,8 +203,8 @@ func TestExecStrictUnsupported(t *testing.T) {
 // be evaluated, so it is never clean: exit 3, or 0 with MANGOSIM_UNSUPPORTED_OK=1.
 // The summary line gives the count and names either way.
 func TestExecUnsupportedExit(t *testing.T) {
-	wasm := buildTestWasm(t, falseCleanDir)
-	const sel = "-test.run=^(TestSymlinkFatal|TestSymlinkFallbackThenThrow)$"
+	wasm := buildStdWasm(t, falseCleanDir, "syscall")
+	const sel = "-test.run=^(TestStatfsFatal|TestStatfsFallbackThenThrow)$"
 	for _, c := range []struct {
 		env  string
 		want int
@@ -231,16 +231,17 @@ func TestExecUnsupportedExit(t *testing.T) {
 	}
 }
 
-// TestExecErrorThenUnsupported: t.Error, then os.Symlink in a cleanup: natively
-// a fail, so fail and rc 1 with and without MANGOSIM_UNSUPPORTED_OK=1.
+// TestExecErrorThenUnsupported: t.Error, then the stub call in a cleanup:
+// natively a fail, so fail and rc 1 with and without
+// MANGOSIM_UNSUPPORTED_OK=1.
 func TestExecErrorThenUnsupported(t *testing.T) {
-	wasm := buildTestWasm(t, falseCleanDir)
+	wasm := buildStdWasm(t, falseCleanDir, "syscall")
 	for _, env := range []string{"", "1"} {
-		rc, out, rep := runExec(t, falseCleanDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_UNSUPPORTED_OK": env}, "-test.run=^TestErrorThenSymlinkCleanup$")
+		rc, out, rep := runExec(t, falseCleanDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:2", "MANGOSIM_UNSUPPORTED_OK": env}, "-test.run=^TestErrorThenStatfsCleanup$")
 		if rc != 1 || rep.Exit != 1 || len(rep.Tests) != 1 || rep.Tests[0].Rollup != rollStableFail {
 			t.Errorf("MANGOSIM_UNSUPPORTED_OK=%q: exit %d, tests %+v, want stable-fail and exit 1\n%s", env, rc, rep.Tests, out)
 		}
-		if len(rep.Tests) == 1 && !strings.Contains(rep.Tests[0].Reason, "path_symlink") {
+		if len(rep.Tests) == 1 && !strings.Contains(rep.Tests[0].Reason, "statfs") {
 			t.Errorf("reason %q does not name the unsupported call", rep.Tests[0].Reason)
 		}
 	}
@@ -328,8 +329,8 @@ func TestExecReplayTimeout(t *testing.T) {
 // TestExecReplayUnsupported: an identical replay of an unsupported run is
 // exit 3 "unsupported reproduced (not a failure)", never 1.
 func TestExecReplayUnsupported(t *testing.T) {
-	wasm := buildTestWasm(t, falseCleanDir)
-	_, out, rep := runExec(t, falseCleanDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:1"}, "-test.run=^TestSymlinkFatal$")
+	wasm := buildStdWasm(t, falseCleanDir, "syscall")
+	_, out, rep := runExec(t, falseCleanDir, wasm, map[string]string{"MANGOSIM_SEEDS": "1:1"}, "-test.run=^TestStatfsFatal$")
 	if len(rep.Tests) != 1 || rep.Tests[0].Rollup != rollUnsupported || rep.Tests[0].Seeds[0].Trace == "" {
 		t.Fatalf("no unsupported trace:\n%s", out)
 	}

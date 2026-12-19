@@ -1,2 +1,2 @@
 exit 1
-mangosim replay: exec:TestTCPEcho seed 1: identical trace 682949c0eab9b92ff3ec3469a25f38e70e8c4959035b374c2bc3f039b9760597; class fail (fault: a fault was injected before the failure)
+mangosim replay: exec:TestTCPEcho seed 1: identical trace ec75e7a43cbf8e9d8d7f1f34cdbd8932dd8adc2e9d8ef889c1cfde0646546d3e; class fail (fault: a fault was injected before the failure)
